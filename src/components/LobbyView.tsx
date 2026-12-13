@@ -89,9 +89,11 @@ export function LobbyView({
   };
 
   const handleHostStart = () => {
+    const preset = WORLD_PRESETS.find((p) => p.id === selectedPresetId);
     createRoom({
       roomId: hostRoomId,
       passphrase: hostPassphrase,
+      openingChoices: preset?.openingChoices,
       world: {
         title: title.trim() || 'Untitled Campaign',
         location: location.trim(),

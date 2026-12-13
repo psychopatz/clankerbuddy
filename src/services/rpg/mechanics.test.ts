@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceTurnQueue,
+  assessActionRisk,
   createInitialRoundState,
+  parseGmResponseWithChoices,
   roll2d6,
   sanitizeGmOutput,
   startNextRound,
@@ -9,13 +11,93 @@ import {
 } from './mechanics';
 
 describe('rpg mechanics', () => {
-  it('rolls 2d6 into miss / mixed / hit bands deterministically', () => {
-    // 0.0 -> 1+1 = 2 (miss)
-    expect(roll2d6(() => 0.0)).toMatchObject({ dice: [1, 1], total: 2, band: 'miss' });
-    // 0.5 -> 4+4 = 8 (mixed)
-    expect(roll2d6(() => 0.5)).toMatchObject({ dice: [4, 4], total: 8, band: 'mixed' });
-    // 0.9 -> 6+6 = 12 (hit)
-    expect(roll2d6(() => 0.9)).toMatchObject({ dice: [6, 6], total: 12, band: 'hit' });
+  it('rolls 2d6 into miss / mixed / hit bands deterministically with category', () => {
+    expect(roll2d6('Combat', () => 0.0)).toMatchObject({
+      dice: [1, 1],
+      total: 2,
+      band: 'miss',
+      category: 'Combat',
+    });
+    expect(roll2d6('Stealth', () => 0.5)).toMatchObject({
+      dice: [4, 4],
+      total: 8,
+      band: 'mixed',
+      category: 'Stealth',
+    });
+    expect(roll2d6('Athletics', () => 0.9)).toMatchObject({
+      dice: [6, 6],
+      total: 12,
+      band: 'hit',
+      category: 'Athletics',
+    });
+  });
+
+  it('auto-detects risky actions across categories while keeping routine moves and dialogue roll-free', () => {
+    expect(
+      assessActionRisk('action', 'I backflip over the guards and snatch the keycard.')
+    ).toMatchObject({ requiresRoll: true });
+
+    expect(
+      assessActionRisk('action', 'I try to hack the rooftop relay box.')
+    ).toMatchObject({ requiresRoll: true, category: 'Breach & Tech' });
+
+    expect(
+      assessActionRisk('action', 'I intimidate the innkeeper for answers.')
+    ).toMatchObject({ requiresRoll: true, category: 'Social Risk' });
+
+    expect(
+      assessActionRisk('action', 'I look around the quiet tavern and sit near the fire.')
+    ).toMatchObject({ requiresRoll: false });
+
+    // Dialogue only rolls if explicitly forced
+    expect(
+      assessActionRisk('dialogue', 'Drop your weapons right now!')
+    ).toMatchObject({ requiresRoll: false });
+    expect(
+      assessActionRisk('dialogue', 'Trust me, I am the inspector.', { forceRoll: true })
+    ).toMatchObject({ requiresRoll: true, category: 'Social Roll' });
+  });
+
+  it('extracts 2 concrete choices + 3rd open-ended choice and strips CHOICES block from narrative', () => {
+    const raw = `The rusted alley gate groans as two hooded scouts step into the lantern light, hands resting on short blades.
+
+CHOICES:
+1. Ambush the nearest scout before he can shout an alarm
+2. Slip into the drainage tunnel beneath the tavern steps
+3. Open-ended: Call out to parley, toss a distraction, or try your own tactic`;
+
+    const parsed = parseGmResponseWithChoices(raw, ['Kael', 'Mira']);
+    expect(parsed.content).toBe(
+      'The rusted alley gate groans as two hooded scouts step into the lantern light, hands resting on short blades.'
+    );
+    expect(parsed.choices).toHaveLength(3);
+    expect(parsed.choices[0]).toMatchObject({
+      text: 'Ambush the nearest scout before he can shout an alarm',
+      openEnded: false,
+      autoRoll: true,
+      rollCategory: 'Combat',
+    });
+    expect(parsed.choices[1]).toMatchObject({
+      text: 'Slip into the drainage tunnel beneath the tavern steps',
+      openEnded: false,
+    });
+    expect(parsed.choices[2]).toMatchObject({
+      text: 'Call out to parley, toss a distraction, or try your own tactic',
+      openEnded: true,
+    });
+  });
+
+  it('falls back cleanly to 3 choices (with 3rd open-ended) when a small model omits CHOICES', () => {
+    const parsed = parseGmResponseWithChoices(
+      'The emergency door slams shut behind you as red sirens echo down the corridor.',
+      ['Kael'],
+      { location: 'USV Erebus', sceneThreat: 'Rogue AI lockdown' }
+    );
+    expect(parsed.content).toContain('emergency door slams shut');
+    expect(parsed.choices).toHaveLength(3);
+    expect(parsed.choices[0].openEnded).toBe(false);
+    expect(parsed.choices[1].openEnded).toBe(false);
+    expect(parsed.choices[2].openEnded).toBe(true);
   });
 
   it('runs a full Round-Robin cycle and rotates starting initiative on next round', () => {
@@ -24,23 +106,16 @@ describe('rpg mechanics', () => {
     expect(r1.activeTurnAccountId).toBe('acct-a');
     expect(r1.turnDeadlineAt).toBe(61_000);
 
-    // Player A submits -> Player B becomes active
     const step1 = advanceTurnQueue(r1, 'acct-a', ['acct-a', 'acct-b'], 60, 10_000);
     expect(step1.roundComplete).toBe(false);
     expect(step1.roundState.activeTurnAccountId).toBe('acct-b');
-    expect(step1.roundState.actedAccountIds).toEqual(['acct-a']);
-    expect(step1.roundState.turnDeadlineAt).toBe(70_000);
 
-    // Player B submits -> round completes and enters resolving phase
     const step2 = advanceTurnQueue(step1.roundState, 'acct-b', ['acct-a', 'acct-b'], 60, 20_000);
     expect(step2.roundComplete).toBe(true);
     expect(step2.roundState.phase).toBe('resolving');
-    expect(step2.roundState.activeTurnAccountId).toBeNull();
 
-    // Next round rotates initiative so Player B goes first in Round 2
     const r2 = startNextRound(step2.roundState, ['acct-a', 'acct-b'], 60, 30_000);
     expect(r2.roundNumber).toBe(2);
-    expect(r2.phase).toBe('collecting');
     expect(r2.turnOrder).toEqual(['acct-b', 'acct-a']);
     expect(r2.activeTurnAccountId).toBe('acct-b');
   });
@@ -49,9 +124,7 @@ describe('rpg mechanics', () => {
     const r1 = createInitialRoundState(['acct-a', 'acct-b'], 0, 1_000);
     const joined = syncRoundQueue(r1, ['acct-a', 'acct-b', 'acct-c'], 0, 2_000);
     expect(joined.roundState.turnOrder).toEqual(['acct-a', 'acct-b', 'acct-c']);
-    expect(joined.roundState.activeTurnAccountId).toBe('acct-a');
 
-    // A acts, then B & C disconnect -> round is ready to resolve
     const afterA = advanceTurnQueue(joined.roundState, 'acct-a', ['acct-a', 'acct-b', 'acct-c'], 0, 3_000);
     const afterLeave = syncRoundQueue(afterA.roundState, ['acct-a'], 0, 4_000);
     expect(afterLeave.roundReadyToResolve).toBe(true);

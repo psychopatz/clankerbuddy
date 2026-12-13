@@ -80,18 +80,23 @@ export function formatEntryForPrompt(
     case 'dialogue': {
       if (!body) return '';
       const quoted = body.startsWith('"') && body.endsWith('"') ? body : `"${body}"`;
+      if (entry.roll) {
+        const bandText = entry.roll.band.toUpperCase();
+        const cat = entry.roll.category ? ` (${entry.roll.category})` : '';
+        return `[Speech by ${speaker} | 2d6 Roll${cat}: ${entry.roll.total} (${entry.roll.dice[0]}+${entry.roll.dice[1]}) = ${bandText} (${entry.roll.label})]: ${quoted}`;
+      }
       return `[Speech by ${speaker}]: ${quoted}`;
     }
-    case 'risky_action': {
+    case 'risky_action':
+    case 'action': {
       if (!body) return '';
       if (entry.roll) {
         const bandText = entry.roll.band.toUpperCase();
-        return `[Risky Attempt by ${speaker} | 2d6 Roll: ${entry.roll.total} (${entry.roll.dice[0]}+${entry.roll.dice[1]}) = ${bandText} (${entry.roll.label})]: "${body}"`;
+        const cat = entry.roll.category ? ` (${entry.roll.category})` : '';
+        return `[Risky Attempt by ${speaker} | 2d6 Roll${cat}: ${entry.roll.total} (${entry.roll.dice[0]}+${entry.roll.dice[1]}) = ${bandText} (${entry.roll.label})]: "${body}"`;
       }
-      return `[Risky Attempt by ${speaker}]: "${body}"`;
+      return `[Attempted Action by ${speaker}]: "${body}"`;
     }
-    case 'action':
-      return body ? `[Attempted Action by ${speaker}]: "${body}"` : '';
     case 'pass':
       return `[${speaker} holds position and watches cautiously]`;
     case 'system':
@@ -179,10 +184,10 @@ export function buildRpgPrompt({
 
   const roundDirective =
     mode === 'continue'
-      ? 'Continue narrating the scene directly in-world as GM without acting for any player character.'
+      ? 'Continue narrating the scene directly in-world as GM without acting for any player character, then end with a CHOICES: block (1., 2., and 3. Open-ended: ...).'
       : world.gameMode === 'round_robin' && roundState
-        ? `Resolve Round ${roundState.roundNumber}'s player intents and any 2d6 roll results in vivid in-world prose, then present the new situation for Round ${roundState.roundNumber + 1}.`
-        : 'Respond directly in-world as GM to the latest player actions and dialogue, ending with an open hook.';
+        ? `Resolve Round ${roundState.roundNumber}'s player intents and any 2d6 roll results in vivid in-world prose, present the new situation for Round ${roundState.roundNumber + 1}, and end with a CHOICES: block (1. concrete move, 2. alternative move, 3. Open-ended: custom hook).`
+        : 'Respond directly in-world as GM to the latest player actions and dialogue, and end with a CHOICES: block (1. concrete move, 2. alternative move, 3. Open-ended: custom hook).';
 
   const footer = `\n[${roundDirective}]\nGM:`;
 

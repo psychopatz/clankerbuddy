@@ -11,7 +11,7 @@ export type EntryKind =
   | 'gm'
   | 'system';
 
-export type SubmitEntryKind = 'action' | 'risky_action' | 'dialogue' | 'pass' | 'ooc';
+export type SubmitEntryKind = 'action' | 'dialogue' | 'pass' | 'ooc';
 
 export type GmTriggerMode = 'manual' | 'all_acted' | 'every_turn';
 
@@ -24,6 +24,21 @@ export interface DiceRoll {
   total: number;
   band: RollBand;
   label: string;
+  category?: string;
+}
+
+export interface RiskAssessment {
+  requiresRoll: boolean;
+  category: string | null;
+  reason: string;
+}
+
+export interface SuggestedChoice {
+  id: string;
+  text: string;
+  openEnded: boolean;
+  autoRoll: boolean;
+  rollCategory?: string | null;
 }
 
 export type RoundPhase = 'collecting' | 'resolving';
@@ -80,6 +95,7 @@ export interface StoryEntry {
   model?: string;
   roundNumber?: number;
   roll?: DiceRoll;
+  choices?: SuggestedChoice[];
 }
 
 export interface WorldConfig {

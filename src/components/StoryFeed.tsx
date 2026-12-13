@@ -38,7 +38,7 @@ function RollBadge({ roll }: { roll: DiceRoll }) {
       title={roll.label}
     >
       <Dices className="h-3 w-3" />
-      2d6 [{roll.dice[0]}+{roll.dice[1]}={roll.total}] · {bandLabel}
+      {roll.category ? `${roll.category} · ` : ''}2d6 [{roll.dice[0]}+{roll.dice[1]}={roll.total}] · {bandLabel}
     </span>
   );
 }
@@ -163,7 +163,7 @@ export function StoryFeed() {
           const isEditing = editingId === entry.id;
           const isGm = entry.kind === 'gm';
           const isPass = entry.kind === 'pass';
-          const isRisky = entry.kind === 'risky_action';
+          const isRisky = entry.kind === 'risky_action' || Boolean(entry.roll);
           const isLatestGm = isGm && lastEntry?.id === entry.id;
 
           const authorProfile = entry.authorAccountId

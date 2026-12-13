@@ -8,9 +8,12 @@ import {
 import { buildDigestPrompt, buildRpgPrompt } from '../services/llm/promptBuilder';
 import {
   advanceTurnQueue,
+  assessActionRisk,
+  buildFallbackChoices,
+  buildSuggestedChoices,
   createInitialRoundState,
+  parseGmResponseWithChoices,
   roll2d6,
-  sanitizeGmOutput,
   startNextRound,
   syncRoundQueue,
 } from '../services/rpg/mechanics';
@@ -154,6 +157,10 @@ interface CreateRoomParams {
   roomId?: string;
   passphrase?: string;
   world: WorldConfig;
+  openingChoices?: {
+    concrete: [string, string];
+    openEndedHint: string;
+  };
 }
 
 interface JoinRoomParams {
@@ -230,7 +237,7 @@ interface RpgState {
   skipActiveTurn: (reason?: string) => void;
   forceResolveRound: () => void;
   summarizeStoryToMemory: () => Promise<void>;
-  submitEntry: (kind: SubmitEntryKind, content: string) => void;
+  submitEntry: (kind: SubmitEntryKind, content: string, options?: { forceRoll?: boolean }) => void;
   editEntry: (id: string, content: string) => void;
   rewindFromSeq: (fromSeq: number) => void;
   updateWorld: (patch: Partial<WorldConfig>) => void;
@@ -415,6 +422,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     peerId: string;
     kind: SubmitEntryKind;
     content: string;
+    forceRoll?: boolean;
     clientMsgId?: string;
     rejectPeerId?: string;
   }) => {
@@ -464,7 +472,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     const sender = state.participants[params.accountId];
     const nextSeq = get().lastSeq + 1;
-    const roll = params.kind === 'risky_action' ? roll2d6() : undefined;
+    const risk = assessActionRisk(params.kind, clean, { forceRoll: params.forceRoll });
+    const roll = risk.requiresRoll ? roll2d6(risk.category) : undefined;
 
     const entry: StoryEntry = {
       id: createId(),
@@ -505,8 +514,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
   };
 
   /**
-   * Commits a finished GM (or Digest) response on the Host, sanitizing small-model artifacts
-   * and advancing to the next Round-Robin round if applicable.
+   * Commits a finished GM (or Digest) response on the Host, sanitizing small-model artifacts,
+   * extracting the 3 recommended choices (2 concrete + 3rd open-ended), and advancing the round.
    */
   const finalizeAiOutputAsHost = (params: {
     mode: 'respond' | 'continue' | 'digest';
@@ -528,7 +537,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     const participantNames = Object.values(fresh.participants).map((p) => p.name);
-    const cleaned = sanitizeGmOutput(params.rawText, participantNames);
+    const parsed = parseGmResponseWithChoices(params.rawText, participantNames, {
+      location: fresh.world.location,
+      sceneThreat: fresh.world.sceneThreat,
+    });
     const nextSeq = fresh.lastSeq + 1;
     const gmEntry: StoryEntry = {
       id: createId(),
@@ -536,11 +548,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
       kind: 'gm',
       authorPeerId: 'gm',
       authorName: 'Game Master',
-      content: cleaned,
+      content: parsed.content,
       timestamp: Date.now(),
       model: params.model,
       roundNumber:
         fresh.world.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
+      choices: parsed.choices,
     };
 
     commitEntryAsHost(gmEntry);
@@ -1007,6 +1020,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           peerId: fromPeerId,
           kind: message.kind,
           content: message.content,
+          forceRoll: message.forceRoll,
           clientMsgId: message.clientMsgId,
           rejectPeerId: fromPeerId,
         });
@@ -1427,10 +1441,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     },
 
-    createRoom: ({ roomId, passphrase = '', world }) => {
+    createRoom: ({ roomId, passphrase = '', world, openingChoices }) => {
       const finalRoomId = (roomId?.trim() || generateRoomId()).toLowerCase();
       const now = Date.now();
       const opening = world.openingScene.trim();
+      const resolvedOpeningChoices = openingChoices
+        ? buildSuggestedChoices(openingChoices.concrete, openingChoices.openEndedHint)
+        : buildFallbackChoices(world.location, world.sceneThreat);
       const initialEntries: StoryEntry[] = opening
         ? [
             {
@@ -1443,6 +1460,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
               timestamp: now,
               model: 'Opening Scene',
               roundNumber: world.gameMode === 'round_robin' ? 1 : undefined,
+              choices: resolvedOpeningChoices,
             },
           ]
         : [];
@@ -1707,7 +1725,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       await dispatchAiJobAsHost('digest');
     },
 
-    submitEntry: (kind, content) => {
+    submitEntry: (kind, content, options) => {
       const clean = content.trim();
       if (kind !== 'pass' && !clean) return;
       const state = get();
@@ -1725,6 +1743,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           peerId: state.selfPeerId,
           kind,
           content: clean,
+          forceRoll: options?.forceRoll,
         });
       } else {
         broadcast(
@@ -1733,6 +1752,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             clientMsgId: createId(),
             kind,
             content: clean,
+            ...(options?.forceRoll ? { forceRoll: true } : {}),
           },
           state.hostPeerId ?? undefined
         );

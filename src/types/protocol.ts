@@ -46,6 +46,7 @@ export type WireMessage =
       clientMsgId: string;
       kind: SubmitEntryKind;
       content: string;
+      forceRoll?: boolean;
     }
   | {
       type: 'ENTRY_REJECTED';
