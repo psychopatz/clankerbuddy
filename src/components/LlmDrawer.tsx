@@ -66,10 +66,10 @@ export function LlmDrawer({ open, onClose }: LlmDrawerProps) {
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold text-zinc-100">
               <Cpu className="h-4 w-4 text-amber-400" />
-              LLM Backend & Model Picker (Host Only)
+              LLM Backend & Model Picker (Active AI Runner)
             </h2>
             <p className="text-xs text-zinc-400">
-              Choose free AI Horde or plug in any OpenAI-compatible API endpoint directly from your browser.
+              Whichever player is assigned as AI Runner executes calls locally from their browser—use AI Horde, OpenRouter, or local LM Studio / Ollama without exposing ports.
             </p>
           </div>
           <button
@@ -408,7 +408,7 @@ export function LlmDrawer({ open, onClose }: LlmDrawerProps) {
           <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             All API keys and endpoint URLs stay strictly in your browser&apos;s localStorage and are
-            never sent to guests over WebRTC.
+            never sent to other players over WebRTC.
           </p>
         </div>
 

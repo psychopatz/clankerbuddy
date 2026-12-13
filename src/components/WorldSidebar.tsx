@@ -1,4 +1,4 @@
-import { BookMarked, Download, HardDrive, ScrollText, Users } from 'lucide-react';
+import { BookMarked, Cpu, Download, HardDrive, ScrollText, Users } from 'lucide-react';
 import { PLAYER_COLORS } from '../data/presets';
 import { exportRoomToJson, getStorageUsageBytes } from '../services/storage/localStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
@@ -8,6 +8,7 @@ export function WorldSidebar() {
   const roomId = useRpgStore((s) => s.roomId);
   const role = useRpgStore((s) => s.role);
   const selfPeerId = useRpgStore((s) => s.selfPeerId);
+  const aiRunnerPeerId = useRpgStore((s) => s.aiRunnerPeerId);
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
   const activeAccount = useRpgStore(getActiveAccount);
   const world = useRpgStore((s) => s.world);
@@ -17,6 +18,7 @@ export function WorldSidebar() {
   const roomCreatedAt = useRpgStore((s) => s.roomCreatedAt);
   const updateActiveAccount = useRpgStore((s) => s.updateActiveAccount);
   const updateWorld = useRpgStore((s) => s.updateWorld);
+  const assignAiRunner = useRpgStore((s) => s.assignAiRunner);
 
   if (!roomId || !world || !role) return null;
 
@@ -47,18 +49,36 @@ export function WorldSidebar() {
   return (
     <aside className="flex h-full w-full flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-950 p-4 md:w-80 lg:w-96">
       <section className="mb-5 space-y-3">
-        <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          <Users className="h-3.5 w-3.5 text-amber-400" />
-          Party Roster ({Object.keys(participants).length})
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            <Users className="h-3.5 w-3.5 text-amber-400" />
+            Party Roster ({Object.keys(participants).length})
+          </h2>
+        </div>
+
+        {isHost && (
+          <p className="text-[11px] leading-snug text-zinc-500">
+            Assign any online player as the room&apos;s <strong className="text-zinc-300">AI Runner</strong>{' '}
+            to power the Game Master using their local LM Studio, Ollama, or API key.
+          </p>
+        )}
+
         <div className="space-y-2">
           {Object.values(participants).map((p) => {
             const online = onlineSet.has(p.peerId);
             const isSelf = p.peerId === selfPeerId;
+            const isRunner = aiRunnerPeerId
+              ? p.peerId === aiRunnerPeerId
+              : p.role === 'host';
+
             return (
               <div
                 key={p.peerId}
-                className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5 text-xs"
+                className={`rounded-lg border p-2.5 text-xs ${
+                  isRunner
+                    ? 'border-emerald-500/35 bg-emerald-950/15'
+                    : 'border-zinc-800 bg-zinc-900/70'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5 font-semibold text-zinc-100">
@@ -78,7 +98,50 @@ export function WorldSidebar() {
                     {online ? 'online' : 'offline'}
                   </span>
                 </div>
+
                 {p.persona && <p className="mt-1 text-zinc-400">{p.persona}</p>}
+
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    {p.role === 'host' && (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                        Room Host
+                      </span>
+                    )}
+                    {isRunner && (
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                        <Cpu className="h-2.5 w-2.5" />
+                        AI Runner
+                      </span>
+                    )}
+                  </div>
+
+                  {isHost && online && !isRunner && (
+                    <button
+                      type="button"
+                      onClick={() => assignAiRunner(p.peerId)}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-950/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
+                      title={
+                        isSelf
+                          ? 'Reclaim AI execution back to your browser'
+                          : `Promote ${p.name} to run the Game Master LLM from their browser`
+                      }
+                    >
+                      <Cpu className="h-2.5 w-2.5" />
+                      {isSelf ? 'Reclaim AI' : 'Make AI Runner'}
+                    </button>
+                  )}
+
+                  {isHost && !isSelf && isRunner && (
+                    <button
+                      type="button"
+                      onClick={() => assignAiRunner(selfPeerId)}
+                      className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                    >
+                      Take Back AI
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}

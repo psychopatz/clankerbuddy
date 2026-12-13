@@ -40,6 +40,8 @@ const IDLE_AI: AiJobStatus = { state: 'idle' };
 
 let activeTransport: TransportAdapter | null = null;
 let activeAbortController: AbortController | null = null;
+let activeLocalJobId: string | null = null;
+let activeRemoteJobId: string | null = null;
 let relayPollTimer: number | null = null;
 const processedClientMsgIds = new Set<string>();
 
@@ -112,9 +114,21 @@ export function computeTurnTracker(
   };
 }
 
-export function getActiveAccount(state: Pick<RpgState, 'accounts' | 'activeAccountId'>): LocalAccount | null {
+export function getActiveAccount(
+  state: Pick<RpgState, 'accounts' | 'activeAccountId'>
+): LocalAccount | null {
   if (!state.activeAccountId) return null;
   return state.accounts.find((a) => a.id === state.activeAccountId) ?? null;
+}
+
+export function isLocalAiRunner(
+  state: Pick<RpgState, 'roomId' | 'role' | 'selfPeerId' | 'aiRunnerPeerId'>
+): boolean {
+  if (!state.roomId || !state.selfPeerId) return false;
+  if (state.aiRunnerPeerId) {
+    return state.aiRunnerPeerId === state.selfPeerId;
+  }
+  return state.role === 'host';
 }
 
 interface CreateAccountInput {
@@ -140,7 +154,7 @@ interface RpgState {
   accounts: LocalAccount[];
   activeAccountId: string | null;
 
-  // Host-only LLM backend settings + fetched model cache
+  // Local LLM backend settings + fetched model cache (used whenever this client is AI Runner)
   llmSettings: LlmSettings;
   availableModels: ModelOption[];
   loadingModels: boolean;
@@ -154,6 +168,8 @@ interface RpgState {
   passphrase: string;
   role: Role | null;
   selfPeerId: string;
+  hostPeerId: string | null;
+  aiRunnerPeerId: string | null;
   roomCreatedAt: number;
   connectionState: 'disconnected' | 'connecting' | 'connected';
   synced: boolean;
@@ -190,6 +206,7 @@ interface RpgState {
   importSavedRoom: (rawJson: string) => RoomRecord;
 
   // In-room RPG actions
+  assignAiRunner: (peerId: string) => void;
   submitEntry: (kind: Exclude<EntryKind, 'gm' | 'system'>, content: string) => void;
   editEntry: (id: string, content: string) => void;
   rewindFromSeq: (fromSeq: number) => void;
@@ -233,6 +250,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  const updateAndBroadcastAiStatus = (status: AiJobStatus) => {
+    set({ aiStatus: status });
+    if (get().role === 'host') {
+      broadcast({ type: 'AI_STATUS', status });
+    }
+  };
+
   const buildSelfCharacter = (peerId: string, role: Role): CharacterProfile => {
     const acct = getActiveAccount(get());
     return {
@@ -244,6 +268,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
       role,
       color: acct?.color || PLAYER_COLORS[0],
     };
+  };
+
+  const commitEntryAsHost = (entry: StoryEntry) => {
+    set((s) => ({
+      entries: [...s.entries, entry],
+      lastSeq: Math.max(s.lastSeq, entry.seq),
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'ENTRY_COMMIT', entry });
   };
 
   const maybeAutoTriggerGm = () => {
@@ -272,13 +305,135 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
-  const commitEntryAsHost = (entry: StoryEntry) => {
-    set((s) => ({
-      entries: [...s.entries, entry],
-      lastSeq: Math.max(s.lastSeq, entry.seq),
-    }));
-    persistCurrentRoom();
-    broadcast({ type: 'ENTRY_COMMIT', entry });
+  /**
+   * Single unified LLM execution pipeline used by whichever client is the active AI Runner
+   * (either the Room Host running locally, or a promoted Guest executing on behalf of the Host).
+   */
+  const executeLocalLlmJob = async (params: {
+    jobId: string;
+    mode: 'respond' | 'continue';
+    world: WorldConfig;
+    participants: Record<string, CharacterProfile>;
+    entries: StoryEntry[];
+    replyToHostPeerId?: string;
+  }) => {
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+
+    const abortController = new AbortController();
+    activeAbortController = abortController;
+    activeLocalJobId = params.jobId;
+
+    const settings = get().llmSettings;
+    const built = buildRpgPrompt({
+      world: params.world,
+      participants: Object.values(params.participants),
+      entries: params.entries,
+      mode: params.mode,
+      maxContextLength: settings.maxContextLength,
+      maxLength: settings.maxLength,
+    });
+
+    const reportStatus = (status: AiJobStatus) => {
+      const enriched: AiJobStatus = { ...status, jobId: params.jobId };
+      if (params.replyToHostPeerId) {
+        set({ aiStatus: enriched });
+        broadcast(
+          { type: 'AI_JOB_STATUS', jobId: params.jobId, status: enriched },
+          params.replyToHostPeerId
+        );
+      } else {
+        updateAndBroadcastAiStatus(enriched);
+      }
+    };
+
+    try {
+      const result = await generateGmResponse({
+        prompt: built.prompt,
+        messages: built.messages,
+        stopSequences: built.stopSequences,
+        settings,
+        signal: abortController.signal,
+        onStatus: reportStatus,
+      });
+
+      const fresh = get();
+      if (!fresh.roomId || activeLocalJobId !== params.jobId) return;
+
+      if (params.replyToHostPeerId) {
+        broadcast(
+          {
+            type: 'AI_JOB_RESULT',
+            jobId: params.jobId,
+            text: result.text,
+            model: result.model,
+          },
+          params.replyToHostPeerId
+        );
+      } else {
+        const nextSeq = fresh.lastSeq + 1;
+        const gmEntry: StoryEntry = {
+          id: createId(),
+          seq: nextSeq,
+          kind: 'gm',
+          authorPeerId: 'gm',
+          authorName: 'Game Master',
+          content: result.text,
+          timestamp: Date.now(),
+          model: result.model,
+        };
+        commitEntryAsHost(gmEntry);
+        updateAndBroadcastAiStatus(IDLE_AI);
+      }
+    } catch (err) {
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      if (params.replyToHostPeerId) {
+        broadcast(
+          {
+            type: 'AI_JOB_ERROR',
+            jobId: params.jobId,
+            error: isAbort
+              ? 'Cancelled'
+              : err instanceof Error
+                ? err.message
+                : 'LLM generation failed.',
+            cancelled: isAbort,
+          },
+          params.replyToHostPeerId
+        );
+        if (isAbort) {
+          set({ aiStatus: IDLE_AI });
+        }
+      } else if (isAbort) {
+        updateAndBroadcastAiStatus(IDLE_AI);
+      } else {
+        const message = err instanceof Error ? err.message : 'LLM generation failed.';
+        updateAndBroadcastAiStatus({ state: 'error', error: message });
+      }
+    } finally {
+      if (activeAbortController === abortController) {
+        activeAbortController = null;
+      }
+      if (activeLocalJobId === params.jobId) {
+        activeLocalJobId = null;
+      }
+    }
+  };
+
+  const announceModelIfGuestRunner = (targetHostPeerId?: string | null) => {
+    const state = get();
+    if (state.role !== 'guest' || !isLocalAiRunner(state)) return;
+    const hostId = targetHostPeerId ?? state.hostPeerId;
+    if (!hostId) return;
+    broadcast(
+      {
+        type: 'AI_MODEL_ANNOUNCE',
+        modelLabel: getActiveModelLabel(state.llmSettings),
+      },
+      hostId
+    );
   };
 
   const handleIncomingMessage = (message: WireMessage, fromPeerId: string) => {
@@ -303,6 +458,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
           broadcast(
             {
               type: 'SYNC_SNAPSHOT',
+              hostPeerId: fresh.selfPeerId,
+              aiRunnerPeerId: fresh.aiRunnerPeerId || fresh.selfPeerId,
               world: fresh.world!,
               participants: fresh.participants,
               entries: fresh.entries,
@@ -311,7 +468,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
             },
             fromPeerId
           );
-          // Notify all connected peers of the new/updated party member
           broadcast({ type: 'PROFILE_UPDATE', profile: incomingProfile });
         }
         break;
@@ -322,6 +478,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
           broadcast(
             {
               type: 'SYNC_SNAPSHOT',
+              hostPeerId: state.selfPeerId,
+              aiRunnerPeerId: state.aiRunnerPeerId || state.selfPeerId,
               world: state.world,
               participants: state.participants,
               entries: state.entries,
@@ -339,6 +497,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
           set((s) => {
             const selfChar = buildSelfCharacter(s.selfPeerId, 'guest');
             return {
+              hostPeerId: message.hostPeerId || fromPeerId,
+              aiRunnerPeerId: message.aiRunnerPeerId || message.hostPeerId || fromPeerId,
               world: {
                 ...message.world,
                 triggerMode: normalizeTriggerMode(message.world.triggerMode),
@@ -355,7 +515,114 @@ export const useRpgStore = create<RpgState>((set, get) => {
             };
           });
           persistCurrentRoom();
+          announceModelIfGuestRunner(message.hostPeerId || fromPeerId);
         }
+        break;
+      }
+
+      case 'AI_RUNNER_ASSIGN': {
+        if (state.role === 'guest') {
+          // If this guest was running a job and lost the role, abort locally
+          if (
+            state.aiRunnerPeerId === state.selfPeerId &&
+            message.aiRunnerPeerId !== state.selfPeerId &&
+            activeAbortController
+          ) {
+            activeAbortController.abort();
+            activeAbortController = null;
+            activeLocalJobId = null;
+          }
+          set({ aiRunnerPeerId: message.aiRunnerPeerId });
+          if (message.aiRunnerPeerId === state.selfPeerId) {
+            announceModelIfGuestRunner(state.hostPeerId || fromPeerId);
+          }
+        }
+        break;
+      }
+
+      case 'AI_MODEL_ANNOUNCE': {
+        if (state.role === 'host' && fromPeerId === state.aiRunnerPeerId && state.world) {
+          const cleanLabel = message.modelLabel.trim() || 'Remote LLM';
+          if (state.world.activeModelLabel !== cleanLabel) {
+            get().updateWorld({ activeModelLabel: cleanLabel });
+          }
+        }
+        break;
+      }
+
+      case 'AI_JOB_START': {
+        // Promoted Guest receives a generation job from the Room Host
+        if (state.role !== 'guest') return;
+        if (state.aiRunnerPeerId !== state.selfPeerId) return;
+        const replyHost = state.hostPeerId || fromPeerId;
+        void executeLocalLlmJob({
+          jobId: message.jobId,
+          mode: message.mode,
+          world: message.world,
+          participants: message.participants,
+          entries: message.entries,
+          replyToHostPeerId: replyHost,
+        });
+        break;
+      }
+
+      case 'AI_JOB_STATUS': {
+        if (state.role !== 'host') return;
+        if (fromPeerId !== state.aiRunnerPeerId) return;
+        if (!activeRemoteJobId || message.jobId !== activeRemoteJobId) return;
+        updateAndBroadcastAiStatus(message.status);
+        break;
+      }
+
+      case 'AI_JOB_RESULT': {
+        if (state.role !== 'host') return;
+        if (fromPeerId !== state.aiRunnerPeerId) return;
+        if (!activeRemoteJobId || message.jobId !== activeRemoteJobId) return;
+
+        activeRemoteJobId = null;
+        const fresh = get();
+        const nextSeq = fresh.lastSeq + 1;
+        const gmEntry: StoryEntry = {
+          id: createId(),
+          seq: nextSeq,
+          kind: 'gm',
+          authorPeerId: 'gm',
+          authorName: 'Game Master',
+          content: message.text,
+          timestamp: Date.now(),
+          model: message.model,
+        };
+        commitEntryAsHost(gmEntry);
+        updateAndBroadcastAiStatus(IDLE_AI);
+        break;
+      }
+
+      case 'AI_JOB_ERROR': {
+        if (state.role !== 'host') return;
+        if (fromPeerId !== state.aiRunnerPeerId) return;
+        if (!activeRemoteJobId || message.jobId !== activeRemoteJobId) return;
+
+        activeRemoteJobId = null;
+        if (message.cancelled) {
+          updateAndBroadcastAiStatus(IDLE_AI);
+        } else {
+          const runnerName = state.participants[fromPeerId]?.name || 'AI Runner';
+          updateAndBroadcastAiStatus({
+            state: 'error',
+            error: `[${runnerName}] ${message.error}`,
+          });
+        }
+        break;
+      }
+
+      case 'AI_JOB_CANCEL': {
+        if (state.role !== 'guest') return;
+        if (activeLocalJobId && message.jobId === activeLocalJobId && activeAbortController) {
+          activeAbortController.abort();
+          activeAbortController = null;
+          activeLocalJobId = null;
+        }
+        set({ aiStatus: IDLE_AI });
         break;
       }
 
@@ -490,6 +757,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       void activeTransport.disconnect();
     }
     processedClientMsgIds.clear();
+    activeRemoteJobId = null;
+    activeLocalJobId = null;
 
     const transport = new TrysteroAdapter();
     activeTransport = transport;
@@ -498,6 +767,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     set((s) => ({
       selfPeerId,
+      hostPeerId: role === 'host' ? selfPeerId : null,
+      aiRunnerPeerId: role === 'host' ? selfPeerId : null,
       participants: {
         ...s.participants,
         [selfPeerId]: selfChar,
@@ -526,6 +797,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
           broadcast({ type: 'HELLO', profile: myChar, lastSeq: fresh.lastSeq }, peerId);
         },
         onPeerLeave: (peerId) => {
+          const prev = get();
+          const runnerDisconnected =
+            role === 'host' && prev.aiRunnerPeerId === peerId && peerId !== prev.selfPeerId;
+          const hadInFlightRemoteJob = runnerDisconnected && activeRemoteJobId !== null;
+          if (hadInFlightRemoteJob) {
+            activeRemoteJobId = null;
+          }
+
           set((s) => {
             const nextTyping = { ...s.typingPeers };
             delete nextTyping[peerId];
@@ -535,8 +814,22 @@ export const useRpgStore = create<RpgState>((set, get) => {
               typingPeers: nextTyping,
               connectionState:
                 role === 'host' ? 'connected' : remaining.length > 0 ? 'connected' : 'connecting',
+              ...(runnerDisconnected ? { aiRunnerPeerId: s.selfPeerId } : {}),
             };
           });
+
+          if (runnerDisconnected) {
+            const fresh = get();
+            const disconnectedName = prev.participants[peerId]?.name || 'AI Runner';
+            broadcast({ type: 'AI_RUNNER_ASSIGN', aiRunnerPeerId: fresh.selfPeerId });
+            get().updateWorld({ activeModelLabel: getActiveModelLabel(fresh.llmSettings) });
+            if (hadInFlightRemoteJob) {
+              updateAndBroadcastAiStatus({
+                state: 'error',
+                error: `${disconnectedName} disconnected mid-turn. AI Runner reverted back to Host.`,
+              });
+            }
+          }
         },
         onMessage: handleIncomingMessage,
         onError: (err) => {
@@ -546,7 +839,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
     );
 
     if (typeof window !== 'undefined') {
-      // Keep the browser URL bar accurate—include locked=1 if encrypted so raw URL copies warn the guest!
       const hashUrl = buildInviteUrl(roomId, passphrase, false);
       const hashOnly = hashUrl.slice(hashUrl.indexOf('#'));
       if (window.location.hash !== hashOnly) {
@@ -579,6 +871,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
     passphrase: '',
     role: null,
     selfPeerId: '',
+    hostPeerId: null,
+    aiRunnerPeerId: null,
     roomCreatedAt: 0,
     connectionState: 'disconnected',
     synced: false,
@@ -672,13 +966,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
         ...(providerChanged || baseChanged ? { availableModels: [], modelLoadError: null } : {}),
       });
 
-      // Sync active model display label to connected guests (never secrets/keys!)
       const state = get();
+      if (!state.roomId || !isLocalAiRunner(state)) return;
+
+      const label = getActiveModelLabel(next);
       if (state.role === 'host' && state.world) {
-        const label = getActiveModelLabel(next);
         if (state.world.activeModelLabel !== label) {
           get().updateWorld({ activeModelLabel: label });
         }
+      } else if (state.role === 'guest' && state.hostPeerId) {
+        broadcast({ type: 'AI_MODEL_ANNOUNCE', modelLabel: label }, state.hostPeerId);
       }
     },
 
@@ -811,6 +1108,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roomId: null,
         passphrase: '',
         role: null,
+        hostPeerId: null,
+        aiRunnerPeerId: null,
         connectionState: 'disconnected',
         synced: false,
         connectedPeerIds: [],
@@ -841,6 +1140,30 @@ export const useRpgStore = create<RpgState>((set, get) => {
         savedRooms: { ...s.savedRooms, [record.roomId]: record },
       }));
       return record;
+    },
+
+    assignAiRunner: (targetPeerId) => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId) return;
+      if (targetPeerId === state.aiRunnerPeerId) return;
+
+      const isSelf = targetPeerId === state.selfPeerId;
+      if (!isSelf && !state.connectedPeerIds.includes(targetPeerId)) {
+        return;
+      }
+
+      // Cancel any in-flight generation before switching AI Runner
+      get().cancelGmGeneration();
+
+      set({ aiRunnerPeerId: targetPeerId });
+      broadcast({ type: 'AI_RUNNER_ASSIGN', aiRunnerPeerId: targetPeerId });
+
+      if (isSelf) {
+        get().updateWorld({ activeModelLabel: getActiveModelLabel(state.llmSettings) });
+      } else {
+        const runnerName = state.participants[targetPeerId]?.name || 'Guest';
+        get().updateWorld({ activeModelLabel: `Connecting to ${runnerName}'s LLM...` });
+      }
     },
 
     submitEntry: (kind, content) => {
@@ -923,7 +1246,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (!state.roomId || !state.role || !state.world) return;
 
       if (state.role === 'guest') {
-        broadcast({ type: 'GM_REQUEST', mode });
+        broadcast({ type: 'GM_REQUEST', mode }, state.hostPeerId ?? undefined);
         return;
       }
 
@@ -931,62 +1254,45 @@ export const useRpgStore = create<RpgState>((set, get) => {
         return;
       }
 
-      const abortController = new AbortController();
-      activeAbortController = abortController;
+      const runnerId = state.aiRunnerPeerId || state.selfPeerId;
+      const jobId = createId();
 
-      const updateAiStatus = (status: AiJobStatus) => {
-        set({ aiStatus: status });
-        broadcast({ type: 'AI_STATUS', status });
-      };
-
-      const built = buildRpgPrompt({
-        world: state.world,
-        participants: Object.values(state.participants),
-        entries: state.entries,
-        mode,
-        maxContextLength: state.llmSettings.maxContextLength,
-        maxLength: state.llmSettings.maxLength,
-      });
-
-      try {
-        const result = await generateGmResponse({
-          prompt: built.prompt,
-          messages: built.messages,
-          stopSequences: built.stopSequences,
-          settings: state.llmSettings,
-          signal: abortController.signal,
-          onStatus: updateAiStatus,
-        });
-
-        const fresh = get();
-        if (!fresh.roomId) return;
-
-        const nextSeq = fresh.lastSeq + 1;
-        const gmEntry: StoryEntry = {
-          id: createId(),
-          seq: nextSeq,
-          kind: 'gm',
-          authorPeerId: 'gm',
-          authorName: 'Game Master',
-          content: result.text,
-          timestamp: Date.now(),
-          model: result.model,
-        };
-
-        commitEntryAsHost(gmEntry);
-        updateAiStatus(IDLE_AI);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          updateAiStatus(IDLE_AI);
+      // Delegated remote AI Runner path
+      if (runnerId !== state.selfPeerId) {
+        if (!state.connectedPeerIds.includes(runnerId)) {
+          // Auto-reclaim to Host if runner vanished
+          get().assignAiRunner(state.selfPeerId);
         } else {
-          const message = err instanceof Error ? err.message : 'LLM generation failed.';
-          updateAiStatus({ state: 'error', error: message });
-        }
-      } finally {
-        if (activeAbortController === abortController) {
-          activeAbortController = null;
+          activeRemoteJobId = jobId;
+          const runnerName = state.participants[runnerId]?.name || 'AI Runner';
+          updateAndBroadcastAiStatus({
+            state: 'queued',
+            jobId,
+            model: state.world.activeModelLabel || `${runnerName}'s LLM`,
+          });
+          broadcast(
+            {
+              type: 'AI_JOB_START',
+              jobId,
+              mode,
+              world: state.world,
+              participants: state.participants,
+              entries: state.entries,
+            },
+            runnerId
+          );
+          return;
         }
       }
+
+      // Host local execution path
+      await executeLocalLlmJob({
+        jobId,
+        mode,
+        world: state.world,
+        participants: state.participants,
+        entries: state.entries,
+      });
     },
 
     regenerateLastGm: async () => {
@@ -1000,14 +1306,38 @@ export const useRpgStore = create<RpgState>((set, get) => {
     },
 
     cancelGmGeneration: () => {
+      const state = get();
+
       if (activeAbortController) {
         activeAbortController.abort();
         activeAbortController = null;
       }
-      const state = get();
-      if (state.role === 'host' && state.aiStatus.state !== 'idle') {
+
+      if (state.role === 'host') {
+        if (activeRemoteJobId && state.aiRunnerPeerId && state.aiRunnerPeerId !== state.selfPeerId) {
+          broadcast(
+            { type: 'AI_JOB_CANCEL', jobId: activeRemoteJobId },
+            state.aiRunnerPeerId
+          );
+        }
+        activeRemoteJobId = null;
+        activeLocalJobId = null;
+        if (state.aiStatus.state !== 'idle') {
+          updateAndBroadcastAiStatus(IDLE_AI);
+        }
+      } else if (isLocalAiRunner(state) && activeLocalJobId && state.hostPeerId) {
+        const jobToCancel = activeLocalJobId;
+        activeLocalJobId = null;
+        broadcast(
+          {
+            type: 'AI_JOB_ERROR',
+            jobId: jobToCancel,
+            error: 'Cancelled',
+            cancelled: true,
+          },
+          state.hostPeerId
+        );
         set({ aiStatus: IDLE_AI });
-        broadcast({ type: 'AI_STATUS', status: IDLE_AI });
       }
     },
 

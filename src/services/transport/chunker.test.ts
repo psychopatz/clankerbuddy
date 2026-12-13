@@ -32,6 +32,8 @@ describe('transport chunker', () => {
 
     const snapshot: WireMessage = {
       type: 'SYNC_SNAPSHOT',
+      hostPeerId: 'host-peer',
+      aiRunnerPeerId: 'host-peer',
       world: {
         title: 'Ashen Frontier',
         setting: 'Ash Wastes',

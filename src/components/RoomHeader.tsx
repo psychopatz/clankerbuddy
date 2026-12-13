@@ -12,7 +12,7 @@ import {
   Sliders,
   Users,
 } from 'lucide-react';
-import { useRpgStore } from '../store/useRpgStore';
+import { isLocalAiRunner, useRpgStore } from '../store/useRpgStore';
 import { buildInviteUrl } from '../utils/invite';
 import { ModelQuickPicker } from './ModelQuickPicker';
 
@@ -30,17 +30,21 @@ export function RoomHeader({
   const roomId = useRpgStore((s) => s.roomId);
   const passphrase = useRpgStore((s) => s.passphrase);
   const role = useRpgStore((s) => s.role);
+  const aiRunnerPeerId = useRpgStore((s) => s.aiRunnerPeerId);
+  const participants = useRpgStore((s) => s.participants);
   const world = useRpgStore((s) => s.world);
   const synced = useRpgStore((s) => s.synced);
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
   const relayHealth = useRpgStore((s) => s.relayHealth);
   const leaveRoom = useRpgStore((s) => s.leaveRoom);
+  const isAiRunner = useRpgStore(isLocalAiRunner);
 
   const [copiedMode, setCopiedMode] = useState<'invite' | 'pass' | null>(null);
 
   if (!roomId || !world) return null;
 
   const peerCount = connectedPeerIds.length + 1;
+  const runnerProfile = aiRunnerPeerId ? participants[aiRunnerPeerId] : null;
 
   const copyText = async (text: string, mode: 'invite' | 'pass') => {
     try {
@@ -56,7 +60,7 @@ export function RoomHeader({
     <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950/95 px-4 py-2.5">
       <div className="flex min-w-0 items-center gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="truncate text-base font-semibold text-zinc-100">{world.title}</h1>
             <span
               className={`rounded-full px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide ${
@@ -67,6 +71,12 @@ export function RoomHeader({
             >
               {role}
             </span>
+            {isAiRunner && role === 'guest' && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
+                <Cpu className="h-3 w-3" />
+                AI Runner
+              </span>
+            )}
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
             <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-zinc-300">{roomId}</code>
@@ -139,7 +149,7 @@ export function RoomHeader({
           {copiedMode === 'invite' ? 'Invite Copied!' : 'Copy Invite'}
         </button>
 
-        {role === 'host' ? (
+        {isAiRunner ? (
           <>
             <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} compact />
             <button
@@ -153,15 +163,16 @@ export function RoomHeader({
             </button>
           </>
         ) : (
-          world.activeModelLabel && (
-            <span
-              className="inline-flex max-w-[200px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-[11px] font-mono text-zinc-400"
-              title="Host's active GM model"
-            >
-              <Cpu className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
-              <span className="truncate">{world.activeModelLabel}</span>
+          <span
+            className="inline-flex max-w-[240px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-[11px] font-mono text-zinc-400"
+            title="Active AI Runner and GM model"
+          >
+            <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-400/80" />
+            <span className="truncate">
+              {runnerProfile ? `${runnerProfile.name}: ` : ''}
+              {world.activeModelLabel || 'Remote LLM'}
             </span>
-          )
+          </span>
         )}
 
         <button

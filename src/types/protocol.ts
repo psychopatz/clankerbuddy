@@ -12,6 +12,8 @@ export type WireMessage =
     }
   | {
       type: 'SYNC_SNAPSHOT';
+      hostPeerId: string;
+      aiRunnerPeerId: string;
       world: WorldConfig;
       participants: Record<string, CharacterProfile>;
       entries: StoryEntry[];
@@ -53,6 +55,43 @@ export type WireMessage =
   | {
       type: 'AI_STATUS';
       status: AiJobStatus;
+    }
+  | {
+      type: 'AI_RUNNER_ASSIGN';
+      aiRunnerPeerId: string;
+    }
+  | {
+      type: 'AI_MODEL_ANNOUNCE';
+      modelLabel: string;
+    }
+  | {
+      type: 'AI_JOB_START';
+      jobId: string;
+      mode: 'respond' | 'continue';
+      world: WorldConfig;
+      participants: Record<string, CharacterProfile>;
+      entries: StoryEntry[];
+    }
+  | {
+      type: 'AI_JOB_STATUS';
+      jobId: string;
+      status: AiJobStatus;
+    }
+  | {
+      type: 'AI_JOB_RESULT';
+      jobId: string;
+      text: string;
+      model: string;
+    }
+  | {
+      type: 'AI_JOB_ERROR';
+      jobId: string;
+      error: string;
+      cancelled?: boolean;
+    }
+  | {
+      type: 'AI_JOB_CANCEL';
+      jobId: string;
     }
   | {
       type: 'TYPING';
