@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+RUN_DIR="$SCRIPT_DIR/.run"
+PID_FILE="$RUN_DIR/clankerbuddy.pid"
+PORT="${CLANKERBUDDY_PORT:-5173}"
+HOST="${CLANKERBUDDY_HOST:-127.0.0.1}"
+
+mkdir -p "$RUN_DIR"
+cd "$SCRIPT_DIR"
+
+usage() {
+  cat <<EOF
+ClankerBuddy Launcher
+
+Usage:
+  ./clankerbuddy.sh [command] [options]
+
+Commands:
+  dev        Start Vite dev server on http://${HOST}:${PORT} (default)
+  preview    Build production bundle and serve local preview
+  build      Run typecheck, unit tests, and production build
+  test       Run typecheck and unit tests
+  install    Install/refresh dependencies with pnpm
+  stop       Stop any running ClankerBuddy dev/preview process
+  -h, --help Show this help message
+
+Options (for dev/preview):
+  --no-open  Do not automatically open the browser
+  --lan      Bind to 0.0.0.0 so devices on your local network can connect
+
+Environment:
+  CLANKERBUDDY_PORT  Port to bind (default: 5173)
+  CLANKERBUDDY_HOST  Host to bind (default: 127.0.0.1)
+EOF
+}
+
+if ! command -v pnpm >/dev/null 2>&1; then
+  echo "Error: pnpm is not installed or not on PATH." >&2
+  exit 1
+fi
+
+terminate_pid() {
+  local pid="$1"
+  local label="$2"
+  if ! kill -0 "$pid" >/dev/null 2>&1; then
+    return
+  fi
+  echo "Stopping existing ${label} process (PID ${pid})..."
+  kill "$pid" >/dev/null 2>&1 || true
+  for _ in $(seq 1 20); do
+    if ! kill -0 "$pid" >/dev/null 2>&1; then
+      return
+    fi
+    sleep 0.2
+  done
+  kill -9 "$pid" >/dev/null 2>&1 || true
+}
+
+kill_tracked_instance() {
+  if [[ ! -f "$PID_FILE" ]]; then
+    return
+  fi
+  local pid
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  rm -f "$PID_FILE"
+  if [[ -n "$pid" && "$pid" != "$$" ]]; then
+    terminate_pid "$pid" "ClankerBuddy"
+  fi
+}
+
+kill_port_listener() {
+  local port="$1"
+  if ! command -v lsof >/dev/null 2>&1; then
+    return
+  fi
+  local pids
+  pids="$(lsof -ti "tcp:${port}" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -z "$pids" ]]; then
+    return
+  fi
+  for pid in $pids; do
+    if [[ "$pid" != "$$" ]]; then
+      terminate_pid "$pid" "port ${port} listener"
+    fi
+  done
+}
+
+ensure_deps() {
+  if [[ ! -d node_modules || ! -x node_modules/.bin/vite ]]; then
+    echo "Installing dependencies with pnpm..."
+    pnpm install
+  fi
+}
+
+open_browser_when_ready() {
+  local url="$1"
+  if ! command -v xdg-open >/dev/null 2>&1; then
+    return
+  fi
+  (
+    for _ in $(seq 1 30); do
+      if curl -fsS "$url" >/dev/null 2>&1; then
+        xdg-open "$url" >/dev/null 2>&1 &
+        exit 0
+      fi
+      sleep 0.25
+    done
+  ) &
+}
+
+CMD="dev"
+OPEN_BROWSER=1
+EXTRA_ARGS=()
+
+for arg in "$@"; do
+  case "$arg" in
+    dev|preview|build|test|install|stop)
+      CMD="$arg"
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --no-open)
+      OPEN_BROWSER=0
+      ;;
+    --lan)
+      HOST="0.0.0.0"
+      ;;
+    *)
+      EXTRA_ARGS+=("$arg")
+      ;;
+  esac
+done
+
+case "$CMD" in
+  install)
+    pnpm install
+    exit 0
+    ;;
+  stop)
+    kill_tracked_instance
+    kill_port_listener "$PORT"
+    echo "ClankerBuddy stopped."
+    exit 0
+    ;;
+  test)
+    ensure_deps
+    pnpm typecheck && pnpm test
+    exit 0
+    ;;
+  build)
+    ensure_deps
+    pnpm typecheck && pnpm test && pnpm build
+    exit 0
+    ;;
+  dev|preview)
+    ensure_deps
+    kill_tracked_instance
+    kill_port_listener "$PORT"
+
+    if [[ "$CMD" == "preview" ]]; then
+      pnpm build
+      LAUNCH_CMD=(pnpm exec vite preview --host "$HOST" --port "$PORT" --strictPort)
+    else
+      LAUNCH_CMD=(pnpm exec vite --host "$HOST" --port "$PORT" --strictPort)
+    fi
+
+    if (( ${#EXTRA_ARGS[@]} > 0 )); then
+      LAUNCH_CMD+=("${EXTRA_ARGS[@]}")
+    fi
+
+    DISPLAY_HOST="$HOST"
+    if [[ "$DISPLAY_HOST" == "0.0.0.0" ]]; then
+      DISPLAY_HOST="localhost"
+    fi
+    URL="http://${DISPLAY_HOST}:${PORT}"
+
+    echo "Starting ClankerBuddy (${CMD}) at ${URL} ..."
+    if (( OPEN_BROWSER == 1 )); then
+      open_browser_when_ready "$URL"
+    fi
+
+    "${LAUNCH_CMD[@]}" &
+    server_pid=$!
+    echo "$server_pid" > "$PID_FILE"
+
+    cleanup() {
+      local status=$?
+      trap - EXIT INT TERM
+      if kill -0 "$server_pid" >/dev/null 2>&1; then
+        kill "$server_pid" >/dev/null 2>&1 || true
+      fi
+      if [[ -f "$PID_FILE" && "$(cat "$PID_FILE" 2>/dev/null || true)" == "$server_pid" ]]; then
+        rm -f "$PID_FILE"
+      fi
+      exit "$status"
+    }
+    trap cleanup EXIT INT TERM
+
+    wait "$server_pid"
+    ;;
+esac

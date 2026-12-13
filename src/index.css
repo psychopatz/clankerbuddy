@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #09090b;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #27272a;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3f3f46;
+  }
+}
+
+.rpg-prose p {
+  margin-bottom: 0.65rem;
+  line-height: 1.7;
+}
+
+.rpg-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.rpg-prose em {
+  color: #fde68a;
+}
+
+.rpg-prose strong {
+  color: #fafafa;
+  font-weight: 600;
+}
+
+.rpg-prose ul,
+.rpg-prose ol {
+  margin: 0.5rem 0 0.75rem 1.25rem;
+}
+
+.rpg-prose ul {
+  list-style-type: disc;
+}
+
+.rpg-prose ol {
+  list-style-type: decimal;
+}
+
+.rpg-prose blockquote {
+  border-left: 2px solid #f59e0b;
+  padding-left: 0.75rem;
+  color: #d4d4d8;
+  font-style: italic;
+  margin: 0.5rem 0;
+}
+
+.rpg-prose code {
+  background: #18181b;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  font-size: 0.85em;
+}
