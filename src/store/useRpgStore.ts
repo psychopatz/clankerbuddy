@@ -68,6 +68,7 @@ import { clampCharacterStats, deriveCharacterPools } from '../services/rpg/aiAdj
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { resolveWorldRuleset, upgradeLegacyInventory } from '../services/rpg/ruleset';
 import { validateGmOutput } from '../services/rpg/validator';
+import { hydrateRoomMediaFromStorage } from '../services/storage/mediaDb';
 import {
   clearPendingJob,
   deleteRoomRecord,
@@ -3674,6 +3675,54 @@ export const useRpgStore = create<RpgState>((set, get) => {
     set({ decisionWorkerStatus: status });
   });
 
+  // Hydrate any IndexedDB-offloaded scene artwork across saved campaigns in the background
+  if (typeof window !== 'undefined' && Object.keys(initialSavedRooms).length > 0) {
+    void Promise.all(
+      Object.entries(initialSavedRooms).map(async ([id, rec]) => {
+        const hydrated = await hydrateRoomMediaFromStorage(rec);
+        return [id, hydrated] as const;
+      })
+    )
+      .then((pairs) => {
+        const hydratedMap: Record<string, RoomRecord> = {};
+        for (const [id, rec] of pairs) hydratedMap[id] = rec;
+        set((s) => {
+          const activeHydrated = s.roomId ? hydratedMap[s.roomId] : undefined;
+          return {
+            savedRooms: { ...hydratedMap, ...s.savedRooms },
+            ...(activeHydrated && s.world
+              ? {
+                  entries: s.entries.map((e) => {
+                    if (!e.imageDataUrl?.startsWith('idb://')) return e;
+                    const match = activeHydrated.entries.find((he) => he.id === e.id);
+                    return match?.imageDataUrl ? { ...e, imageDataUrl: match.imageDataUrl } : e;
+                  }),
+                  world:
+                    s.world.campaignMap && activeHydrated.world.campaignMap
+                      ? {
+                          ...s.world,
+                          campaignMap: {
+                            ...s.world.campaignMap,
+                            nodes: s.world.campaignMap.nodes.map((n) => {
+                              if (!n.imageDataUrl?.startsWith('idb://')) return n;
+                              const match = activeHydrated.world.campaignMap?.nodes.find(
+                                (hn) => hn.id === n.id
+                              );
+                              return match?.imageDataUrl
+                                ? { ...n, imageDataUrl: match.imageDataUrl }
+                                : n;
+                            }),
+                          },
+                        }
+                      : s.world,
+                }
+              : {}),
+          };
+        });
+      })
+      .catch(() => {});
+  }
+
   return {
     accounts: initialAccounts,
     activeAccountId: initialActiveAccountId,
@@ -4432,6 +4481,44 @@ export const useRpgStore = create<RpgState>((set, get) => {
       connectTransport(record.roomId, resolvedPassphrase, 'host');
       persistCurrentRoom();
 
+      // Ensure any IndexedDB-stored room artwork hydrates cleanly into live memory
+      void hydrateRoomMediaFromStorage(record)
+        .then((hydrated) => {
+          const cur = get();
+          if (cur.roomId !== record.roomId || !cur.world) return;
+          const entryArtChanged = cur.entries.some((e) => e.imageDataUrl?.startsWith('idb://'));
+          const nodeArtChanged = Boolean(
+            cur.world.campaignMap?.nodes.some((n) => n.imageDataUrl?.startsWith('idb://'))
+          );
+          if (!entryArtChanged && !nodeArtChanged) return;
+          set({
+            entries: cur.entries.map((e) => {
+              if (!e.imageDataUrl?.startsWith('idb://')) return e;
+              const match = hydrated.entries.find((he) => he.id === e.id);
+              return match?.imageDataUrl ? { ...e, imageDataUrl: match.imageDataUrl } : e;
+            }),
+            world:
+              cur.world.campaignMap && hydrated.world.campaignMap
+                ? {
+                    ...cur.world,
+                    campaignMap: {
+                      ...cur.world.campaignMap,
+                      nodes: cur.world.campaignMap.nodes.map((n) => {
+                        if (!n.imageDataUrl?.startsWith('idb://')) return n;
+                        const match = hydrated.world.campaignMap?.nodes.find(
+                          (hn) => hn.id === n.id
+                        );
+                        return match?.imageDataUrl
+                          ? { ...n, imageDataUrl: match.imageDataUrl }
+                          : n;
+                      }),
+                    },
+                  }
+                : cur.world,
+          });
+        })
+        .catch(() => {});
+
       // If an AI Horde text job was in flight within the last 15 min, try resuming it live!
       const canAutoResumeHorde =
         recoveredLlm &&
@@ -5007,6 +5094,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
       });
 
       void get().triggerGm('continue');
+
+      // Optional Auto-Illustrate New Rooms: paint a bespoke room backdrop in the background
+      const afterTravel = get();
+      if (
+        afterTravel.uiSettings.autoIllustrateRooms &&
+        !enteredNode.imageDataUrl &&
+        afterTravel.imageStatus.state === 'idle'
+      ) {
+        const genre = resolveWorldRuleset(nextWorld).genre;
+        const autoPrompt = `${enteredNode.title}, ${enteredNode.summary}, ${enteredNode.threatLabel}, ${genre} tabletop RPG environment, atmospheric wide shot, dramatic lighting`;
+        void afterTravel.requestSceneImage(autoPrompt);
+      }
     },
 
     triggerGm: async (mode = 'respond') => {

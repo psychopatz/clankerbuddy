@@ -1,26 +1,42 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import { AccountGate } from './components/AccountGate';
 import { AdventureBackdrop } from './components/AdventureBackdrop';
 import { Composer } from './components/Composer';
 import { ConfirmDialog } from './components/ConfirmDialog';
-import { DebugPanel } from './components/DebugPanel';
-import { DiceRollModal } from './components/DiceRollModal';
 import { GmStatusBanner } from './components/GmStatusBanner';
-import { ImagePromptModal } from './components/ImagePromptModal';
-import { LobbyView } from './components/LobbyView';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
-import { SessionCharacterModal } from './components/SessionCharacterModal';
-import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
+import type { SettingsTabId } from './components/SettingsModal';
 import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
+import { roomAmbience } from './services/audio/ambience';
 import { getActiveMapNode } from './services/rpg/campaignMap';
 import { collectAdventureGallery } from './services/storage/gallery';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
 import { buildDynamicDocumentTitle } from './utils/pageTitle';
+
+// Code-split heavy views & modals so initial app load and auto-resume stay snappy
+const LobbyView = lazy(() =>
+  import('./components/LobbyView').then((m) => ({ default: m.LobbyView }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const DebugPanel = lazy(() =>
+  import('./components/DebugPanel').then((m) => ({ default: m.DebugPanel }))
+);
+const DiceRollModal = lazy(() =>
+  import('./components/DiceRollModal').then((m) => ({ default: m.DiceRollModal }))
+);
+const ImagePromptModal = lazy(() =>
+  import('./components/ImagePromptModal').then((m) => ({ default: m.ImagePromptModal }))
+);
+const SessionCharacterModal = lazy(() =>
+  import('./components/SessionCharacterModal').then((m) => ({ default: m.SessionCharacterModal }))
+);
 
 export function App() {
   const activeAccount = useRpgStore(getActiveAccount);
@@ -33,6 +49,8 @@ export function App() {
   const world = useRpgStore((s) => s.world);
   const roundState = useRpgStore((s) => s.roundState);
   const entries = useRpgStore((s) => s.entries);
+  const soundEnabled = useRpgStore((s) => s.soundEnabled);
+  const uiSettings = useRpgStore((s) => s.uiSettings);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const imageStatus = useRpgStore((s) => s.imageStatus);
   const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
@@ -62,7 +80,6 @@ export function App() {
   );
 
   // Strict IN-GAME scope: strictly tied to the ACTIVE Campaign Map room node's own artwork!
-  // Entering a new unillustrated room never leaks an earlier room's background image.
   const activeMapNode = useMemo(
     () => getActiveMapNode(world?.campaignMap),
     [world?.campaignMap]
@@ -70,7 +87,7 @@ export function App() {
 
   const roomSlides = useMemo(() => {
     if (world?.campaignMap) {
-      if (activeMapNode?.imageDataUrl) {
+      if (activeMapNode?.imageDataUrl && !activeMapNode.imageDataUrl.startsWith('idb://')) {
         return [
           {
             id: `node-art-${activeMapNode.id}`,
@@ -83,7 +100,14 @@ export function App() {
       return [];
     }
     return collectAdventureGallery({}, entries, world?.title || '');
-  }, [world?.campaignMap, activeMapNode?.id, activeMapNode?.imageDataUrl, activeMapNode?.title, entries, world?.title]);
+  }, [
+    world?.campaignMap,
+    activeMapNode?.id,
+    activeMapNode?.imageDataUrl,
+    activeMapNode?.title,
+    entries,
+    world?.title,
+  ]);
 
   const latestSceneImageUrl = roomSlides[0]?.src ?? null;
 
@@ -93,6 +117,25 @@ export function App() {
     imageStatus.state === 'queued' ||
     imageStatus.state === 'generating' ||
     lobbyHasActiveWork;
+
+  // Sync procedural Web Audio room ambience with active room type, genre, and volume
+  useEffect(() => {
+    roomAmbience.sync({
+      enabled: Boolean(roomId && soundEnabled && uiSettings.ambientAudioEnabled),
+      volumePct: uiSettings.ambientVolume,
+      nodeKind: activeMapNode?.kind,
+      genre: world?.ruleset?.genre,
+    });
+  }, [
+    roomId,
+    soundEnabled,
+    uiSettings.ambientAudioEnabled,
+    uiSettings.ambientVolume,
+    activeMapNode?.kind,
+    world?.ruleset?.genre,
+  ]);
+
+  useEffect(() => () => roomAmbience.stop(), []);
 
   // Seamless auto-resume when refreshing a browser tab whose #room=... hash points to a locally hosted save
   useEffect(() => {
@@ -156,13 +199,17 @@ export function App() {
             onOpenSettings={() => openSettings('appearance')}
           />
         </div>
-        <SettingsModal
-          open={settingsOpen}
-          initialTab={settingsTab}
-          onClose={() => setSettingsOpen(false)}
-        />
+        <Suspense fallback={null}>
+          {settingsOpen && (
+            <SettingsModal
+              open={settingsOpen}
+              initialTab={settingsTab}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )}
+          <DebugPanel />
+        </Suspense>
         <ToastContainer />
-        <DebugPanel />
         <ConfirmDialog />
       </div>
     );
@@ -173,21 +220,33 @@ export function App() {
       <div className="rpg-stage-bg relative min-h-full text-zinc-100">
         <AdventureBackdrop slides={menuGallerySlides} showcaseActive showCaption />
         <div className="relative z-10 min-h-full">
-          <LobbyView
-            initialJoinRoomId={pendingInvite?.roomId ?? ''}
-            initialJoinPassphrase={pendingInvite?.passphrase ?? ''}
-            initialRequiresPassphrase={pendingInvite?.requiresPassphrase ?? false}
-            onOpenSettings={(tab) => openSettings(tab ?? 'appearance')}
-            onWorkStateChange={setLobbyHasActiveWork}
-          />
+          <Suspense
+            fallback={
+              <div className="flex min-h-dvh items-center justify-center text-xs text-zinc-400">
+                Loading ClankerBuddy Lobby...
+              </div>
+            }
+          >
+            <LobbyView
+              initialJoinRoomId={pendingInvite?.roomId ?? ''}
+              initialJoinPassphrase={pendingInvite?.passphrase ?? ''}
+              initialRequiresPassphrase={pendingInvite?.requiresPassphrase ?? false}
+              onOpenSettings={(tab) => openSettings(tab ?? 'appearance')}
+              onWorkStateChange={setLobbyHasActiveWork}
+            />
+          </Suspense>
         </div>
-        <SettingsModal
-          open={settingsOpen}
-          initialTab={settingsTab}
-          onClose={() => setSettingsOpen(false)}
-        />
+        <Suspense fallback={null}>
+          {settingsOpen && (
+            <SettingsModal
+              open={settingsOpen}
+              initialTab={settingsTab}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )}
+          <DebugPanel />
+        </Suspense>
         <ToastContainer />
-        <DebugPanel />
         <ConfirmDialog />
       </div>
     );
@@ -260,16 +319,22 @@ export function App() {
         </div>
       </div>
 
-      <DiceRollModal />
-      <SettingsModal
-        open={settingsOpen}
-        initialTab={settingsTab}
-        onClose={() => setSettingsOpen(false)}
-      />
-      <ImagePromptModal open={imageModalOpen} onClose={() => setImageModalOpen(false)} />
-      <SessionCharacterModal />
+      <Suspense fallback={null}>
+        <DiceRollModal />
+        {settingsOpen && (
+          <SettingsModal
+            open={settingsOpen}
+            initialTab={settingsTab}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        {imageModalOpen && (
+          <ImagePromptModal open={imageModalOpen} onClose={() => setImageModalOpen(false)} />
+        )}
+        <SessionCharacterModal />
+        <DebugPanel />
+      </Suspense>
       <ToastContainer />
-      <DebugPanel />
       <ConfirmDialog />
     </div>
   );

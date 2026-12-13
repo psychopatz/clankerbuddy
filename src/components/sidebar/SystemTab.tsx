@@ -1,10 +1,16 @@
-import { Brain, Download, HardDrive, ImageOff, Trash2, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BookOpen, Brain, Download, FileText, HardDrive, ImageOff, Trash2, Zap } from 'lucide-react';
 import {
   exportRoomToJson,
   getAllSavedImagesStats,
   getRoomImageStats,
   getStorageUsageBytes,
 } from '../../services/storage/localStore';
+import { getMediaDbStats } from '../../services/storage/mediaDb';
+import {
+  exportChronicleToHtml,
+  exportChronicleToMarkdown,
+} from '../../services/storage/storyExport';
 import { confirmAction } from '../../store/useConfirmStore';
 import { useRpgStore } from '../../store/useRpgStore';
 import type { RoomRecord } from '../../types/rpg';
@@ -25,6 +31,15 @@ export function SystemTab() {
   const purgeRoomImages = useRpgStore((s) => s.purgeRoomImages);
   const purgeAllSavedImages = useRpgStore((s) => s.purgeAllSavedImages);
 
+  const [idbStats, setIdbStats] = useState<{ count: number; bytes: number }>({
+    count: 0,
+    bytes: 0,
+  });
+
+  useEffect(() => {
+    void getMediaDbStats().then(setIdbStats);
+  }, [entries.length, savedRooms]);
+
   if (!roomId || !world || !role) return null;
 
   const isHost = role === 'host';
@@ -34,7 +49,21 @@ export function SystemTab() {
   const roomImgStats = getRoomImageStats({ entries, world });
   const allImgStats = getAllSavedImagesStats(savedRooms);
   const roomImgKb = Math.round(roomImgStats.bytes / 1024);
-  const allImgKb = Math.round(allImgStats.bytes / 1024);
+  const allImgKb = Math.max(
+    Math.round(allImgStats.bytes / 1024),
+    Math.round(idbStats.bytes / 1024)
+  );
+  const allImgCount = Math.max(allImgStats.imageCount, idbStats.count);
+
+  const downloadBlob = (content: string, mime: string, filename: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleExport = () => {
     const record: RoomRecord = {
@@ -48,13 +77,17 @@ export function SystemTab() {
       lastSeq,
       roundState,
     };
-    const blob = new Blob([exportRoomToJson(record)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `clankerbuddy-${roomId}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(exportRoomToJson(record), 'application/json', `clankerbuddy-${roomId}.json`);
+  };
+
+  const handleExportStoryHtml = () => {
+    const html = exportChronicleToHtml({ world, participants, entries });
+    downloadBlob(html, 'text/html;charset=utf-8', `clankerbuddy-${roomId}-storybook.html`);
+  };
+
+  const handleExportStoryMd = () => {
+    const md = exportChronicleToMarkdown({ world, participants, entries });
+    downloadBlob(md, 'text/markdown;charset=utf-8', `clankerbuddy-${roomId}-chronicle.md`);
   };
 
   const handlePurgeRoomImages = async () => {
@@ -200,10 +233,9 @@ export function SystemTab() {
         </div>
 
         <div className="flex items-center justify-between text-[11px] text-zinc-400">
-          <span>Scene Images Stored</span>
+          <span>IndexedDB Scene Art</span>
           <span className="font-mono text-zinc-300">
-            Room: {roomImgKb} KB ({roomImgStats.imageCount}) · All: {allImgKb} KB (
-            {allImgStats.imageCount})
+            Room: {roomImgKb} KB ({roomImgStats.imageCount}) · All: {allImgKb} KB ({allImgCount})
           </span>
         </div>
 
@@ -220,13 +252,34 @@ export function SystemTab() {
 
           <button
             type="button"
-            disabled={allImgStats.imageCount === 0}
+            disabled={allImgCount === 0}
             onClick={() => void handlePurgeAllImages()}
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-950/25 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-950/45 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Purge All Saved Images ({allImgKb} KB)
           </button>
+
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={handleExportStoryHtml}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-950/25 px-2.5 py-2 text-[11px] font-medium text-sky-200 transition hover:bg-sky-950/45"
+              title="Download a self-contained illustrated HTML Story Book"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Story Book (.html)
+            </button>
+            <button
+              type="button"
+              onClick={handleExportStoryMd}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-[11px] font-medium text-zinc-200 transition hover:border-amber-500/40 hover:text-amber-200"
+              title="Download chronicle as clean Markdown"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Chronicle (.md)
+            </button>
+          </div>
 
           <button
             type="button"

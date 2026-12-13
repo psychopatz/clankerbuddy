@@ -22,7 +22,7 @@ export function collectAdventureGallery(
 
   const pushEntry = (entry: StoryEntry, campaignTitle: string) => {
     const src = entry.imageDataUrl;
-    if (!src || seen.has(src)) return;
+    if (!src || src.startsWith('idb://') || seen.has(src)) return;
     seen.add(src);
     slides.push({
       id: entry.id,

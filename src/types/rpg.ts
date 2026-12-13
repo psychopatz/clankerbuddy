@@ -471,6 +471,12 @@ export interface UiSettings {
   backdropBlurPx: number;
   /** Showcase saved adventure artwork across Main UI & generation screens. */
   backdropShowcase: boolean;
+  /** Automatically illustrate unillustrated rooms when entering a new FTL Sector Map node. */
+  autoIllustrateRooms: boolean;
+  /** Enable procedural Web Audio ambient soundscapes tailored to active room type & genre. */
+  ambientAudioEnabled: boolean;
+  /** 0..100 — volume level for procedural room ambience (default 35). */
+  ambientVolume: number;
 }
 
 export interface RagSettings {

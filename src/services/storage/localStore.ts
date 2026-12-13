@@ -14,6 +14,12 @@ import {
   resolveWorldRuleset,
   upgradeLegacyInventory,
 } from '../rpg/ruleset';
+import {
+  clearAllMediaDb,
+  collectRoomMediaIds,
+  dehydrateRoomMediaForStorage,
+  deleteMediaIds,
+} from './mediaDb';
 import type {
   CharacterAbility,
   CharacterProfile,
@@ -491,6 +497,18 @@ export function loadUiSettings(): UiSettings {
         typeof parsed.backdropShowcase === 'boolean'
           ? parsed.backdropShowcase
           : DEFAULT_UI_SETTINGS.backdropShowcase,
+      autoIllustrateRooms:
+        typeof parsed.autoIllustrateRooms === 'boolean'
+          ? parsed.autoIllustrateRooms
+          : DEFAULT_UI_SETTINGS.autoIllustrateRooms,
+      ambientAudioEnabled:
+        typeof parsed.ambientAudioEnabled === 'boolean'
+          ? parsed.ambientAudioEnabled
+          : DEFAULT_UI_SETTINGS.ambientAudioEnabled,
+      ambientVolume:
+        typeof parsed.ambientVolume === 'number' && Number.isFinite(parsed.ambientVolume)
+          ? Math.max(0, Math.min(100, Math.round(parsed.ambientVolume)))
+          : DEFAULT_UI_SETTINGS.ambientVolume,
     };
   } catch {
     return { ...DEFAULT_UI_SETTINGS };
@@ -549,7 +567,8 @@ export function saveRoomRecord(record: RoomRecord): boolean {
   if (!hasLocalStorage()) return false;
   try {
     const rooms = loadRoomsMap();
-    rooms[record.roomId] = record;
+    // Offload heavy base64 images to IndexedDB so localStorage stays lean (~50KB instead of 5MB)
+    rooms[record.roomId] = dehydrateRoomMediaForStorage(record);
     window.localStorage.setItem(KEYS.rooms, JSON.stringify(rooms));
     return true;
   } catch {
@@ -776,8 +795,12 @@ export function purgeImagesFromRoomRecord(room: RoomRecord): {
   freedBytes: number;
 } {
   const stats = getRoomImageStats(room);
-  if (stats.imageCount === 0) {
+  const mediaIds = collectRoomMediaIds(room);
+  if (stats.imageCount === 0 && mediaIds.length === 0) {
     return { record: room, purgedCount: 0, freedBytes: 0 };
+  }
+  if (mediaIds.length > 0) {
+    void deleteMediaIds(mediaIds);
   }
 
   const entries = room.entries.map((e) => {
@@ -838,6 +861,7 @@ export function purgeAllSavedImagesFromStorage(): {
       // Ignore storage error
     }
   }
+  void clearAllMediaDb();
 
   return { rooms: next, purgedCount, freedBytes };
 }

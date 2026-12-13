@@ -550,6 +550,9 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   backdropVisibility: 68,
   backdropBlurPx: 1,
   backdropShowcase: true,
+  autoIllustrateRooms: false,
+  ambientAudioEnabled: false,
+  ambientVolume: 35,
 };
 
 export const PLAYER_COLORS = [
