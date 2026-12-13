@@ -215,7 +215,7 @@ export interface OnnxLlmModelPreset {
 
 export const ONNX_LLM_MODEL_PRESETS: OnnxLlmModelPreset[] = [
   {
-    id: 'onnx-community/SmolLM2-360M-Instruct',
+    id: 'HuggingFaceTB/SmolLM2-360M-Instruct',
     label: 'SmolLM2 360M Instruct',
     sizeLabel: '~260 MB',
     recommendedDtype: 'q4',
@@ -254,7 +254,7 @@ export interface OnnxRagModelPreset {
 
 export const ONNX_RAG_MODEL_PRESETS: OnnxRagModelPreset[] = [
   {
-    id: 'Xenova/bge-micro-v2',
+    id: 'TaylorAI/bge-micro-v2',
     label: 'BGE Micro v2 (Ultra-Light)',
     sizeLabel: '~17 MB',
     dims: 384,
@@ -303,7 +303,7 @@ export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
 
 export const DEFAULT_RAG_SETTINGS: RagSettings = {
   provider: 'onnx',
-  onnxModel: 'Xenova/bge-micro-v2',
+  onnxModel: 'TaylorAI/bge-micro-v2',
   openaiBaseUrl: 'http://localhost:1234/v1',
   openaiApiKey: '',
   openaiModel: 'text-embedding-nomic-embed-text-v1.5',

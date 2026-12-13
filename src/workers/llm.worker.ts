@@ -54,7 +54,13 @@ async function ensureGenerator(
   modelId: string,
   preferredDtype: 'q4f16' | 'q4' | 'q8'
 ): Promise<GeneratorFn> {
-  const cleanId = modelId.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
+  const rawId = modelId.trim();
+  const cleanId =
+    rawId === 'onnx-community/SmolLM2-360M-Instruct'
+      ? 'HuggingFaceTB/SmolLM2-360M-Instruct'
+      : rawId === 'onnx-community/SmolLM2-135M-Instruct'
+        ? 'HuggingFaceTB/SmolLM2-135M-Instruct'
+        : rawId || 'onnx-community/Qwen2.5-0.5B-Instruct';
   const cacheKey = `${cleanId}::${preferredDtype}`;
 
   if (generatorPromise && loadedKey === cacheKey) {

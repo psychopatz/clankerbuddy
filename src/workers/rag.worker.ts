@@ -29,7 +29,10 @@ function postStatus(payload: {
 }
 
 async function ensurePipeline(modelId: string): Promise<EmbedderFn> {
-  const cleanId = modelId.trim() || 'Xenova/bge-micro-v2';
+  const cleanId =
+    modelId.trim() === 'Xenova/bge-micro-v2'
+      ? 'TaylorAI/bge-micro-v2'
+      : modelId.trim() || 'TaylorAI/bge-micro-v2';
 
   if (embedderPromise && loadedModelId === cleanId) {
     return embedderPromise;

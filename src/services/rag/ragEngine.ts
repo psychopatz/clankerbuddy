@@ -164,7 +164,7 @@ function callWorker(
 }
 
 export async function warmupOnnxRagModel(modelId: string): Promise<void> {
-  const cleanId = modelId.trim() || 'Xenova/bge-micro-v2';
+  const cleanId = modelId.trim() || 'TaylorAI/bge-micro-v2';
   if (workerStatus.state === 'ready' && workerStatus.model === cleanId) {
     return;
   }
@@ -250,7 +250,7 @@ export async function retrieveRelevantMemories(params: {
 
   const modelId =
     settings.provider === 'onnx'
-      ? settings.onnxModel.trim() || 'Xenova/bge-micro-v2'
+      ? settings.onnxModel.trim() || 'TaylorAI/bge-micro-v2'
       : settings.openaiModel.trim();
 
   // If ONNX is selected but not loaded yet, trigger background warmup and serve BM25 immediately

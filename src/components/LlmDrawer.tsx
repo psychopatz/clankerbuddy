@@ -1037,7 +1037,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                         type="text"
                         value={ragSettings.onnxModel}
                         onChange={(e) => updateRagSettings({ onnxModel: e.target.value })}
-                        placeholder="Xenova/bge-micro-v2"
+                        placeholder="TaylorAI/bge-micro-v2"
                         className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
                       />
                       <button

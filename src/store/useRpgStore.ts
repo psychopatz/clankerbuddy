@@ -472,7 +472,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const hasHordeKey = !isAnonymousHordeKey(state.llmSettings.hordeApiKey);
     const ragModel =
       state.ragSettings.provider === 'onnx'
-        ? state.ragSettings.onnxModel.trim() || 'Xenova/bge-micro-v2'
+        ? state.ragSettings.onnxModel.trim() || 'TaylorAI/bge-micro-v2'
         : state.ragSettings.provider === 'openai-compat'
           ? state.ragSettings.openaiModel.trim() || 'Embeddings API'
           : 'BM25 Instant';
@@ -2943,7 +2943,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     },
 
     warmupRagModel: async () => {
-      const modelId = get().ragSettings.onnxModel.trim() || 'Xenova/bge-micro-v2';
+      const modelId = get().ragSettings.onnxModel.trim() || 'TaylorAI/bge-micro-v2';
       try {
         await warmupOnnxRagModel(modelId);
         syncSelfCapabilities();

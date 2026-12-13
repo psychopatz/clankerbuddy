@@ -180,10 +180,18 @@ export function loadLlmSettings(): LlmSettings {
         : 'horde';
     const onnxDtype =
       parsed.onnxDtype === 'q4' || parsed.onnxDtype === 'q8' ? parsed.onnxDtype : 'q4f16';
+    const rawOnnxModel = typeof parsed.onnxModel === 'string' ? parsed.onnxModel.trim() : '';
+    const onnxModel =
+      rawOnnxModel === 'onnx-community/SmolLM2-360M-Instruct'
+        ? 'HuggingFaceTB/SmolLM2-360M-Instruct'
+        : rawOnnxModel === 'onnx-community/SmolLM2-135M-Instruct'
+          ? 'HuggingFaceTB/SmolLM2-135M-Instruct'
+          : rawOnnxModel || DEFAULT_LLM_SETTINGS.onnxModel;
     return {
       ...DEFAULT_LLM_SETTINGS,
       ...parsed,
       provider,
+      onnxModel,
       onnxDtype,
       hordeModels: Array.isArray(parsed.hordeModels)
         ? parsed.hordeModels
@@ -240,10 +248,16 @@ export function loadRagSettings(): RagSettings {
     const parsed = JSON.parse(raw) as Partial<RagSettings>;
     const provider =
       parsed.provider === 'openai-compat' || parsed.provider === 'bm25' ? parsed.provider : 'onnx';
+    const rawRagModel = typeof parsed.onnxModel === 'string' ? parsed.onnxModel.trim() : '';
+    const onnxModel =
+      rawRagModel === 'Xenova/bge-micro-v2'
+        ? 'TaylorAI/bge-micro-v2'
+        : rawRagModel || DEFAULT_RAG_SETTINGS.onnxModel;
     return {
       ...DEFAULT_RAG_SETTINGS,
       ...parsed,
       provider,
+      onnxModel,
       topK:
         typeof parsed.topK === 'number' && Number.isFinite(parsed.topK)
           ? Math.max(1, Math.min(6, Math.round(parsed.topK)))
