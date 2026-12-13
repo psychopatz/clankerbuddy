@@ -2,12 +2,18 @@ import { describe, expect, it } from 'vitest';
 import type { ComputePolicy, PeerCapabilities } from '../../types/rpg';
 import { selectComputeCandidates } from './balancer';
 
-function makeCap(overrides: Partial<PeerCapabilities> & { accountId: string; peerId: string }): PeerCapabilities {
+function makeCap(
+  overrides: Partial<PeerCapabilities> & { accountId: string; peerId: string }
+): PeerCapabilities {
   return {
     shareCompute: true,
+    volunteerServerManager: false,
+    hasWebGpu: false,
+    cpuCores: 4,
     llmProvider: 'horde',
     llmModelLabel: 'AI Horde (Auto)',
     hasCustomLlm: false,
+    onnxLlmReady: false,
     hasHordeKey: false,
     imageProvider: 'horde',
     imageModelLabel: 'Auto Multi-Lane',
@@ -48,8 +54,42 @@ describe('compute load balancer', () => {
       hostPeerId: 'p-host',
     });
 
-    // guestA has 0 jobs and 0 failures -> picked first; host second; failing guestB last
     expect(ranked.map((r) => r.accountId)).toEqual(['guestA', 'host', 'guestB']);
+  });
+
+  it('prioritizes a volunteered Server Manager running local WebGPU ONNX LLM over Horde anon', () => {
+    const policy: ComputePolicy = {
+      balancingMode: 'auto',
+      pinnedLlmAccountId: null,
+      pinnedImageAccountId: null,
+      pinnedRagAccountId: null,
+    };
+
+    const caps: Record<string, PeerCapabilities> = {
+      host: makeCap({ accountId: 'host', peerId: 'p-host' }),
+      powerPc: makeCap({
+        accountId: 'powerPc',
+        peerId: 'p-power',
+        volunteerServerManager: true,
+        hasWebGpu: true,
+        cpuCores: 16,
+        llmProvider: 'onnx',
+        llmModelLabel: 'ONNX · Qwen2.5-1.5B-Instruct',
+        onnxLlmReady: true,
+      }),
+    };
+
+    const ranked = selectComputeCandidates({
+      role: 'llm',
+      policy,
+      capabilitiesMap: caps,
+      onlineAccountIds: ['host', 'powerPc'],
+      hostAccountId: 'host',
+      hostPeerId: 'p-host',
+    });
+
+    expect(ranked[0].accountId).toBe('powerPc');
+    expect(ranked[0].reason).toContain('Server Mgr');
   });
 
   it('prefers stronger PC hosting ready ONNX RAG for the whole party', () => {
@@ -68,6 +108,7 @@ describe('compute load balancer', () => {
         ragProvider: 'onnx',
         ragModel: 'Xenova/bge-small-en-v1.5',
         ragReady: true,
+        hasWebGpu: true,
       }),
     };
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import { AccountGate } from './components/AccountGate';
 import { Composer } from './components/Composer';
+import { DebugPanel } from './components/DebugPanel';
 import { GmStatusBanner } from './components/GmStatusBanner';
 import { ImagePromptModal } from './components/ImagePromptModal';
 import { LlmDrawer } from './components/LlmDrawer';
@@ -46,6 +47,7 @@ export function App() {
       <>
         <AccountGate pendingInvite={initialInvite} />
         <ToastContainer />
+        <DebugPanel />
       </>
     );
   }
@@ -61,6 +63,7 @@ export function App() {
         />
         <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
         <ToastContainer />
+        <DebugPanel />
       </>
     );
   }
@@ -143,6 +146,7 @@ export function App() {
       <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
       <ImagePromptModal open={imageModalOpen} onClose={() => setImageModalOpen(false)} />
       <ToastContainer />
+      <DebugPanel />
     </div>
   );
 }

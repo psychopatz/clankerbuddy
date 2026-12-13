@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  Server,
   Share2,
   ShieldCheck,
   Sparkles,
@@ -17,10 +18,16 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { ONNX_RAG_MODEL_PRESETS, OPENAI_ENDPOINT_PRESETS } from '../data/presets';
+import {
+  ONNX_LLM_MODEL_PRESETS,
+  ONNX_RAG_MODEL_PRESETS,
+  OPENAI_ENDPOINT_PRESETS,
+} from '../data/presets';
+import { detectLocalHardware } from '../services/compute/hardware';
 import { isAnonymousHordeKey } from '../services/horde/auth';
 import { clearVectorCache } from '../services/storage/vectorDb';
 import { useRpgStore } from '../store/useRpgStore';
+import type { OnnxDtype } from '../types/rpg';
 
 interface LlmDrawerProps {
   open: boolean;
@@ -48,9 +55,13 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
 
   const ragSettings = useRpgStore((s) => s.ragSettings);
   const ragWorkerStatus = useRpgStore((s) => s.ragWorkerStatus);
+  const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
   const updateRagSettings = useRpgStore((s) => s.updateRagSettings);
   const warmupRagModel = useRpgStore((s) => s.warmupRagModel);
+  const warmupOnnxLlm = useRpgStore((s) => s.warmupOnnxLlm);
   const pushToast = useRpgStore((s) => s.pushToast);
+
+  const hw = detectLocalHardware();
 
   const [section, setSection] = useState<'text' | 'image' | 'rag'>(initialTab);
   const [showKey, setShowKey] = useState(false);
@@ -88,6 +99,8 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   if (!open) return null;
 
   const isHordeText = llmSettings.provider === 'horde';
+  const isOnnxText = llmSettings.provider === 'onnx';
+  const isOpenAiText = llmSettings.provider === 'openai-compat';
   const isHordeImage = imageSettings.provider === 'horde';
   const isAnonKey = isAnonymousHordeKey(llmSettings.hordeApiKey);
 
@@ -185,31 +198,43 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-sm">
           {section === 'text' ? (
             <>
-              {/* Text Provider Switcher */}
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
+              {/* 3-Way Text Provider Switcher */}
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
                 <button
                   type="button"
                   onClick={() => updateLlmSettings({ provider: 'horde' })}
-                  className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
                     isHordeText
                       ? 'bg-amber-500 text-zinc-950'
                       : 'text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  AI Horde (Free Distributed)
+                  AI Horde
                 </button>
                 <button
                   type="button"
                   onClick={() => updateLlmSettings({ provider: 'openai-compat' })}
-                  className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${
-                    !isHordeText
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                    isOpenAiText
                       ? 'bg-sky-500 text-zinc-950'
                       : 'text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
                   <Globe className="h-3.5 w-3.5" />
-                  OpenAI-Compatible API
+                  OpenAI-Compat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateLlmSettings({ provider: 'onnx' })}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                    isOnnxText
+                      ? 'bg-violet-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  <Server className="h-3.5 w-3.5" />
+                  Local ONNX
                 </button>
               </div>
 
@@ -277,7 +302,150 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                 </p>
               </div>
 
-              {!isHordeText && (
+              {isOnnxText && (
+                <div className="space-y-3 rounded-xl border border-violet-500/30 bg-violet-950/15 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-violet-200">
+                      Run Local ONNX Text LLM in Browser (WebGPU / WASM)
+                    </div>
+                    <span className="rounded bg-zinc-900 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      {hw.hasWebGpu ? 'WebGPU Detected' : 'WASM CPU Mode'} · {hw.cpuCores} cores
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-zinc-300">
+                    Turns this browser tab into a self-contained local LLM server for the entire
+                    party over WebRTC — zero external APIs or Horde queues. Best on desktop GPUs
+                    with WebGPU; models cache in your browser after the first download.
+                  </p>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {ONNX_LLM_MODEL_PRESETS.map((preset) => {
+                      const active = llmSettings.onnxModel.trim() === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            updateLlmSettings({
+                              onnxModel: preset.id,
+                              onnxDtype: preset.recommendedDtype,
+                            })
+                          }
+                          className={`rounded-xl border p-2.5 text-left transition ${
+                            active
+                              ? 'border-violet-400/75 bg-violet-500/20'
+                              : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-semibold text-zinc-100">
+                              {preset.label}
+                            </span>
+                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                              {preset.sizeLabel}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+                            {preset.note}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                    <div className="sm:col-span-7">
+                      <label className="mb-1 block text-[11px] font-medium text-zinc-300">
+                        HuggingFace ONNX Model ID (editable)
+                      </label>
+                      <input
+                        type="text"
+                        value={llmSettings.onnxModel}
+                        onChange={(e) => updateLlmSettings({ onnxModel: e.target.value })}
+                        placeholder="onnx-community/Qwen2.5-0.5B-Instruct"
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] font-medium text-zinc-300">
+                        Quant
+                      </label>
+                      <select
+                        value={llmSettings.onnxDtype}
+                        onChange={(e) =>
+                          updateLlmSettings({ onnxDtype: e.target.value as OnnxDtype })
+                        }
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-2 font-mono text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                      >
+                        <option value="q4f16">q4f16</option>
+                        <option value="q4">q4</option>
+                        <option value="q8">q8</option>
+                      </select>
+                    </div>
+                    <div className="flex items-end sm:col-span-3">
+                      <button
+                        type="button"
+                        disabled={
+                          onnxLlmStatus.state === 'loading' || onnxLlmStatus.state === 'generating'
+                        }
+                        onClick={() => void warmupOnnxLlm()}
+                        className="inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-violet-500 px-3 text-xs font-semibold text-zinc-950 hover:bg-violet-400 disabled:opacity-50"
+                      >
+                        {onnxLlmStatus.state === 'loading' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5" />
+                        )}
+                        {onnxLlmStatus.state === 'ready' &&
+                        onnxLlmStatus.model === llmSettings.onnxModel.trim()
+                          ? 'Loaded'
+                          : 'Load Model'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live ONNX LLM Worker Status */}
+                  <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-zinc-300">
+                        ONNX LLM Worker:{' '}
+                        <strong
+                          className={
+                            onnxLlmStatus.state === 'ready'
+                              ? 'text-emerald-400'
+                              : onnxLlmStatus.state === 'error'
+                                ? 'text-rose-400'
+                                : 'text-violet-300'
+                          }
+                        >
+                          {onnxLlmStatus.state === 'ready'
+                            ? `Ready (${onnxLlmStatus.backend?.toUpperCase() || 'WASM'} ${onnxLlmStatus.dtype || ''})`
+                            : onnxLlmStatus.state === 'generating'
+                              ? 'Generating narration...'
+                              : onnxLlmStatus.state === 'loading'
+                                ? `Downloading / Compiling (${onnxLlmStatus.progress ?? 0}%)`
+                                : onnxLlmStatus.state === 'error'
+                                  ? 'Error'
+                                  : 'Not loaded (click Load Model to warm up)'}
+                        </strong>
+                      </span>
+                    </div>
+                    {onnxLlmStatus.state === 'loading' && (
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          className="h-full bg-violet-400 transition-all"
+                          style={{ width: `${onnxLlmStatus.progress ?? 8}%` }}
+                        />
+                      </div>
+                    )}
+                    {onnxLlmStatus.state === 'error' && onnxLlmStatus.error && (
+                      <p className="mt-1 text-[11px] text-rose-300">{onnxLlmStatus.error}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {isOpenAiText && (
                 <div className="space-y-4">
                   <div>
                     <div className="mb-1.5 text-xs font-medium text-zinc-400">
@@ -351,7 +519,8 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                 </div>
               )}
 
-              {/* Text Model Picker List */}
+              {/* Text Model Picker List (for AI Horde & OpenAI-Compat) */}
+              {!isOnnxText && (
               <div className="space-y-2.5 border-t border-zinc-800 pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-zinc-200">
@@ -455,6 +624,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                   )}
                 </div>
               </div>
+              )}
 
               {/* Generation Sliders */}
               <div className="grid grid-cols-1 gap-4 border-t border-zinc-800 pt-4 sm:grid-cols-2">
@@ -727,6 +897,42 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
           ) : (
             /* SEMANTIC RAG & PARTY SHARING TAB */
             <>
+              {/* Volunteer as Dedicated Server Manager (for powerful PCs) */}
+              <div className="flex items-start justify-between gap-4 rounded-xl border border-violet-500/35 bg-violet-950/20 p-3.5">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-violet-200">
+                    <Server className="h-3.5 w-3.5" />
+                    Volunteer as Party Server Manager
+                    <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-normal text-emerald-300">
+                      {hw.hasWebGpu ? 'WebGPU' : 'WASM'} · {hw.cpuCores}c
+                      {hw.deviceMemoryGb ? ` · ${hw.deviceMemoryGb}GB` : ''}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-zinc-300">
+                    Enable this if you have a powerful PC (local GPU, LM Studio/Ollama, Browser
+                    ONNX, or high-kudos Horde key). The room&apos;s Auto-Balancer will prioritize
+                    your machine as the primary compute server for Text, Image, and ONNX RAG.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !ragSettings.volunteerServerManager;
+                    updateRagSettings({
+                      volunteerServerManager: next,
+                      ...(next ? { shareCompute: true } : {}),
+                    });
+                  }}
+                  className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                    ragSettings.volunteerServerManager
+                      ? 'border-violet-400/70 bg-violet-500 text-zinc-950'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {ragSettings.volunteerServerManager ? 'Server Mgr ON' : 'Volunteer'}
+                </button>
+              </div>
+
               {/* Share Compute Opt-In Toggle */}
               <div className="flex items-start justify-between gap-4 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3.5">
                 <div className="space-y-1">

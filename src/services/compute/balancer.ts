@@ -11,14 +11,28 @@ export interface BalancedCandidate {
   reason: string;
 }
 
-function scoreCandidateForRole(role: ComputeRole, cap: PeerCapabilities): { score: number; reason: string } {
+function scoreCandidateForRole(
+  role: ComputeRole,
+  cap: PeerCapabilities
+): { score: number; reason: string } {
   let score = 0;
   let reason = 'Local fallback';
 
+  // Volunteered Server Manager gets strong priority across all compute roles
+  if (cap.volunteerServerManager) {
+    score += 35;
+  }
+
   if (role === 'llm') {
     if (cap.hasCustomLlm) {
-      score += 45;
+      score += 48;
       reason = `Custom API (${cap.llmModelLabel})`;
+    } else if (cap.llmProvider === 'onnx' && cap.onnxLlmReady) {
+      score += cap.hasWebGpu ? 46 : 36;
+      reason = `Local ONNX LLM (${cap.llmModelLabel})`;
+    } else if (cap.llmProvider === 'onnx') {
+      score += 24;
+      reason = `ONNX LLM (${cap.llmModelLabel})`;
     } else if (cap.hasHordeKey) {
       const kudosBonus = Math.min(18, Math.floor(Math.max(0, cap.hordeKudos ?? 0) / 2500));
       score += 26 + kudosBonus;
@@ -31,7 +45,7 @@ function scoreCandidateForRole(role: ComputeRole, cap: PeerCapabilities): { scor
     score -= cap.textJobs * 7;
   } else if (role === 'image') {
     if (cap.hasCustomImage) {
-      score += 45;
+      score += 48;
       reason = `Custom Image API (${cap.imageModelLabel})`;
     } else if (cap.hasHordeKey) {
       const kudosBonus = Math.min(18, Math.floor(Math.max(0, cap.hordeKudos ?? 0) / 2500));
@@ -45,7 +59,7 @@ function scoreCandidateForRole(role: ComputeRole, cap: PeerCapabilities): { scor
   } else {
     // RAG prefers a stronger PC hosting ready ONNX or local OpenAI-compat embeddings
     if (cap.ragProvider === 'onnx' && cap.ragReady) {
-      score += 45;
+      score += cap.hasWebGpu ? 50 : 45;
       reason = `ONNX Ready (${cap.ragModel})`;
     } else if (cap.ragProvider === 'openai-compat') {
       score += 40;
@@ -58,6 +72,10 @@ function scoreCandidateForRole(role: ComputeRole, cap: PeerCapabilities): { scor
       reason = 'BM25 Instant';
     }
     score -= cap.ragJobs * 2;
+  }
+
+  if (cap.volunteerServerManager) {
+    reason = `Server Mgr · ${reason}`;
   }
 
   // Strongly penalize peers experiencing recent errors/rate-limits so load shifts away automatically
@@ -97,9 +115,9 @@ export function selectComputeCandidates(params: {
     if (!cap) continue;
     const isHost = accountId === hostAccountId;
     const isPinned = policy.balancingMode === 'manual' && pinnedAccountId === accountId;
+    const isSharing = cap.shareCompute || cap.volunteerServerManager;
 
-    // Non-host peers only enter the pool if they opted in to shareCompute (or Host explicitly pinned them)
-    if (!isHost && !cap.shareCompute && !isPinned) {
+    if (!isHost && !isSharing && !isPinned) {
       continue;
     }
 
@@ -114,7 +132,6 @@ export function selectComputeCandidates(params: {
 
   eligible.sort((a, b) => b.score - a.score || a.accountId.localeCompare(b.accountId));
 
-  // Always guarantee Host as final safety net
   if (!eligible.some((c) => c.accountId === hostAccountId)) {
     eligible.push({
       accountId: hostAccountId,

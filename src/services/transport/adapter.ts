@@ -1,5 +1,5 @@
 import type { WireMessage } from '../../types/protocol';
-import type { RelayHealth } from '../../types/rpg';
+import type { PeerNetworkStats, RelayHealth, RelaySocketDetail } from '../../types/rpg';
 
 export interface TransportCallbacks {
   onMessage: (message: WireMessage, peerId: string) => void;
@@ -21,4 +21,6 @@ export interface TransportAdapter {
   getSelfId(): string;
   getConnectedPeers(): string[];
   getRelayHealth(): RelayHealth;
+  getRelayDetails(): RelaySocketDetail[];
+  getPeerNetworkStats(): Promise<PeerNetworkStats[]>;
 }

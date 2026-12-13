@@ -15,7 +15,9 @@ export type SubmitEntryKind = 'action' | 'dialogue' | 'pass' | 'ooc';
 
 export type GmTriggerMode = 'manual' | 'all_acted' | 'every_turn';
 
-export type LlmProviderKind = 'horde' | 'openai-compat';
+export type LlmProviderKind = 'horde' | 'openai-compat' | 'onnx';
+
+export type OnnxDtype = 'q4f16' | 'q4' | 'q8';
 
 export type ImageProviderKind = 'horde' | 'openai-compat';
 
@@ -136,6 +138,9 @@ export interface LlmSettings {
   openaiBaseUrl: string;
   openaiApiKey: string;
   openaiModel: string;
+  // Local Browser ONNX Text LLM (WebGPU / WASM Web Worker)
+  onnxModel: string;
+  onnxDtype: OnnxDtype;
   // Shared generation parameters
   maxLength: number;
   maxContextLength: number;
@@ -165,6 +170,8 @@ export interface RagSettings {
   recentWindowEntries: number;
   /** Opt in to share this client's LLM, Image, and ONNX RAG compute for party load balancing. */
   shareCompute: boolean;
+  /** Volunteer this machine as the party's dedicated Server Manager (preferred primary compute host). */
+  volunteerServerManager: boolean;
 }
 
 export interface HordeAccountStatus {
@@ -175,13 +182,24 @@ export interface HordeAccountStatus {
   checkedAt: number;
 }
 
+export interface LocalHardwareInfo {
+  hasWebGpu: boolean;
+  cpuCores: number;
+  deviceMemoryGb?: number;
+}
+
 export interface PeerCapabilities {
   accountId: string;
   peerId: string;
   shareCompute: boolean;
+  volunteerServerManager: boolean;
+  hasWebGpu: boolean;
+  cpuCores: number;
+  deviceMemoryGb?: number;
   llmProvider: LlmProviderKind;
   llmModelLabel: string;
   hasCustomLlm: boolean;
+  onnxLlmReady: boolean;
   hasHordeKey: boolean;
   hordeUsername?: string;
   hordeKudos?: number;
@@ -236,6 +254,57 @@ export interface RagWorkerStatus {
   error?: string;
 }
 
+export interface OnnxLlmWorkerStatus {
+  state: 'idle' | 'loading' | 'ready' | 'generating' | 'error';
+  model?: string;
+  progress?: number;
+  backend?: string;
+  dtype?: string;
+  error?: string;
+}
+
+export interface GenerationTelemetry {
+  kind: 'llm' | 'image';
+  runnerAccountId?: string;
+  runnerName: string;
+  provider: string;
+  model: string;
+  durationMs: number;
+  estimatedTokens?: number;
+  recalledCount?: number;
+  timestamp: number;
+}
+
+export interface PeerNetworkStats {
+  peerId: string;
+  connectionState: string;
+  iceConnectionState: string;
+  remoteIp?: string;
+  remotePort?: number;
+  remoteCandidateType?: string;
+  localIp?: string;
+  localPort?: number;
+  localCandidateType?: string;
+  protocol?: string;
+  rttMs?: number;
+  bytesSent: number;
+  bytesReceived: number;
+}
+
+export interface RelaySocketDetail {
+  url: string;
+  state: 'CONNECTING' | 'OPEN' | 'CLOSING' | 'CLOSED';
+}
+
+export interface DebugWireEvent {
+  id: string;
+  direction: 'in' | 'out';
+  type: string;
+  peerId?: string;
+  bytes: number;
+  timestamp: number;
+}
+
 export interface ModelOption {
   id: string;
   label: string;
@@ -249,7 +318,10 @@ export interface AiJobStatus {
   queuePosition?: number;
   waitTime?: number;
   model?: string;
+  provider?: string;
   runnerName?: string;
+  runnerAccountId?: string;
+  startedAt?: number;
   error?: string;
 }
 
@@ -260,7 +332,10 @@ export interface ImageJobStatus {
   queuePosition?: number;
   waitTime?: number;
   model?: string;
+  provider?: string;
   runnerName?: string;
+  runnerAccountId?: string;
+  startedAt?: number;
   error?: string;
 }
 

@@ -1,5 +1,7 @@
+import { ONNX_LLM_MODEL_PRESETS } from '../../data/presets';
 import type { AiJobStatus, LlmSettings, ModelOption } from '../../types/rpg';
 import { HORDE_API_BASE, HORDE_CLIENT_AGENT, normalizeHordeApiKey } from '../horde/auth';
+import { generateViaOnnxLlm } from './onnxClient';
 import type { ChatMessage } from './promptBuilder';
 
 const POLL_INTERVAL_MS = 2500;
@@ -32,6 +34,11 @@ export function normalizeBaseUrl(baseUrl: string): string {
 }
 
 export function getActiveModelLabel(settings: LlmSettings): string {
+  if (settings.provider === 'onnx') {
+    const model = settings.onnxModel.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
+    const short = model.includes('/') ? model.split('/').pop()! : model;
+    return `ONNX · ${short}`;
+  }
   if (settings.provider === 'openai-compat') {
     return settings.openaiModel.trim() || 'Unset Model';
   }
@@ -45,6 +52,15 @@ export function getActiveModelLabel(settings: LlmSettings): string {
 }
 
 export async function fetchAvailableModels(settings: LlmSettings): Promise<ModelOption[]> {
+  if (settings.provider === 'onnx') {
+    return ONNX_LLM_MODEL_PRESETS.map((m) => ({
+      id: m.id,
+      label: m.label,
+      provider: 'onnx' as const,
+      meta: m.sizeLabel,
+    }));
+  }
+
   if (settings.provider === 'horde') {
     const res = await fetch(`${HORDE_API_BASE}/status/models?type=text`, {
       headers: {
@@ -365,6 +381,24 @@ async function generateViaOpenAiCompat({
 }
 
 export async function generateGmResponse(params: GenerateGmParams): Promise<GenerateGmResult> {
+  if (params.settings.provider === 'onnx') {
+    const modelId = params.settings.onnxModel.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
+    params.onStatus({
+      state: 'generating',
+      model: `ONNX · ${modelId.split('/').pop() || modelId}`,
+      provider: 'onnx',
+    });
+    return generateViaOnnxLlm({
+      modelId,
+      dtype: params.settings.onnxDtype || 'q4f16',
+      messages: params.messages,
+      maxNewTokens: params.settings.maxLength,
+      temperature: params.settings.temperature,
+      topP: params.settings.topP,
+      repPen: params.settings.repPen,
+      signal: params.signal,
+    });
+  }
   if (params.settings.provider === 'openai-compat') {
     return generateViaOpenAiCompat(params);
   }

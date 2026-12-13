@@ -205,6 +205,45 @@ export const OPENAI_ENDPOINT_PRESETS: OpenAiEndpointPreset[] = [
   },
 ];
 
+export interface OnnxLlmModelPreset {
+  id: string;
+  label: string;
+  sizeLabel: string;
+  recommendedDtype: 'q4f16' | 'q4' | 'q8';
+  note: string;
+}
+
+export const ONNX_LLM_MODEL_PRESETS: OnnxLlmModelPreset[] = [
+  {
+    id: 'onnx-community/SmolLM2-360M-Instruct',
+    label: 'SmolLM2 360M Instruct',
+    sizeLabel: '~260 MB',
+    recommendedDtype: 'q4',
+    note: 'Ultra-lightweight fallback that runs even on CPU/WASM laptops.',
+  },
+  {
+    id: 'onnx-community/Qwen2.5-0.5B-Instruct',
+    label: 'Qwen2.5 0.5B Instruct',
+    sizeLabel: '~380 MB',
+    recommendedDtype: 'q4f16',
+    note: 'Fast browser-native instruct model; great default for quick testing.',
+  },
+  {
+    id: 'onnx-community/Llama-3.2-1B-Instruct-ONNX',
+    label: 'Llama 3.2 1B Instruct',
+    sizeLabel: '~750 MB',
+    recommendedDtype: 'q4f16',
+    note: 'Solid RP narration quality for WebGPU PCs acting as party Server Manager.',
+  },
+  {
+    id: 'onnx-community/Qwen2.5-1.5B-Instruct',
+    label: 'Qwen2.5 1.5B Instruct',
+    sizeLabel: '~1.0 GB',
+    recommendedDtype: 'q4f16',
+    note: 'Best local in-browser coherence for strong desktop GPUs (WebGPU).',
+  },
+];
+
 export interface OnnxRagModelPreset {
   id: string;
   label: string;
@@ -244,6 +283,8 @@ export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   openaiBaseUrl: 'https://openrouter.ai/api/v1',
   openaiApiKey: '',
   openaiModel: 'meta-llama/llama-3.3-70b-instruct:free',
+  onnxModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
+  onnxDtype: 'q4f16',
   maxLength: 320,
   maxContextLength: 4096,
   temperature: 0.78,
@@ -269,6 +310,7 @@ export const DEFAULT_RAG_SETTINGS: RagSettings = {
   topK: 3,
   recentWindowEntries: 10,
   shareCompute: true,
+  volunteerServerManager: false,
 };
 
 export const PLAYER_COLORS = [

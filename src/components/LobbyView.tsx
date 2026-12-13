@@ -311,12 +311,18 @@ export function LobbyView({
                       Game Master LLM Backend:{' '}
                       <span
                         className={
-                          llmSettings.provider === 'horde' ? 'text-amber-300' : 'text-sky-300'
+                          llmSettings.provider === 'onnx'
+                            ? 'text-violet-300'
+                            : llmSettings.provider === 'horde'
+                              ? 'text-amber-300'
+                              : 'text-sky-300'
                         }
                       >
-                        {llmSettings.provider === 'horde'
-                          ? 'AI Horde (Free)'
-                          : `OpenAI-Compat (${llmSettings.openaiBaseUrl.replace(/^https?:\/\//, '')})`}
+                        {llmSettings.provider === 'onnx'
+                          ? `Local ONNX (${llmSettings.onnxModel.split('/').pop() || llmSettings.onnxModel})`
+                          : llmSettings.provider === 'horde'
+                            ? 'AI Horde (Free)'
+                            : `OpenAI-Compat (${llmSettings.openaiBaseUrl.replace(/^https?:\/\//, '')})`}
                       </span>
                     </div>
                     <button

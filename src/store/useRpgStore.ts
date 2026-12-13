@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { DEFAULT_GM_INSTRUCTIONS, PLAYER_COLORS, WORLD_PRESETS } from '../data/presets';
 import { playSoundEffect, primeAudioContext } from '../services/audio/sfx';
 import { selectComputeCandidates } from '../services/compute/balancer';
+import { detectLocalHardware } from '../services/compute/hardware';
 import { fetchHordeUserInfo, isAnonymousHordeKey } from '../services/horde/auth';
 import {
   buildSceneImagePrompt,
@@ -13,6 +14,11 @@ import {
   generateGmResponse,
   getActiveModelLabel,
 } from '../services/llm/client';
+import {
+  getOnnxLlmStatus,
+  subscribeOnnxLlmStatus,
+  warmupOnnxLlmModel,
+} from '../services/llm/onnxClient';
 import { buildDigestPrompt, buildRpgPrompt } from '../services/llm/promptBuilder';
 import { buildRagQueryText, splitRecentAndArchive } from '../services/rag/chunker';
 import {
@@ -61,19 +67,23 @@ import type {
   CharacterProfile,
   ComputePolicy,
   ComputeRole,
+  GenerationTelemetry,
   HordeAccountStatus,
   ImageJobStatus,
   ImageSettings,
   LlmSettings,
   LocalAccount,
   ModelOption,
+  OnnxLlmWorkerStatus,
   PeerCapabilities,
   PeerEventKind,
+  PeerNetworkStats,
   RagRecallMeta,
   RagSettings,
   RagWorkerStatus,
   RecalledMemory,
   RelayHealth,
+  RelaySocketDetail,
   Role,
   RoomRecord,
   RoundState,
@@ -107,6 +117,7 @@ interface ActiveLlmAttemptContext {
   recalledMemories: RecalledMemory[];
   recentWindowEntries: number;
   remainingCandidateAccountIds: string[];
+  startedAt: number;
 }
 let activeLlmAttempt: ActiveLlmAttemptContext | null = null;
 
@@ -120,8 +131,21 @@ interface ActiveImageAttemptContext {
   displayPrompt: string;
   targetEntryId?: string;
   remainingCandidateAccountIds: string[];
+  startedAt: number;
 }
 let activeImageAttempt: ActiveImageAttemptContext | null = null;
+
+export async function getTransportDebugSnapshot(): Promise<{
+  relays: RelaySocketDetail[];
+  peers: PeerNetworkStats[];
+}> {
+  if (!activeTransport) {
+    return { relays: [], peers: [] };
+  }
+  const relays = activeTransport.getRelayDetails();
+  const peers = await activeTransport.getPeerNetworkStats();
+  return { relays, peers };
+}
 
 interface PendingRemoteRag {
   resolve: (res: {
@@ -290,6 +314,7 @@ interface RpgState {
 
   ragSettings: RagSettings;
   ragWorkerStatus: RagWorkerStatus;
+  onnxLlmStatus: OnnxLlmWorkerStatus;
 
   // Persisted campaigns
   savedRooms: Record<string, RoomRecord>;
@@ -311,10 +336,12 @@ interface RpgState {
   transportError: string | null;
   storageWarning: string | null;
 
-  // Dynamic Compute Balancing & RAG Recall telemetry
+  // Dynamic Compute Balancing, RAG Recall & Generation Telemetry
   computePolicy: ComputePolicy;
   peerCapabilities: Record<string, PeerCapabilities>;
   lastRagMeta: RagRecallMeta | null;
+  lastLlmTelemetry: GenerationTelemetry | null;
+  lastImageTelemetry: GenerationTelemetry | null;
 
   // Canonical RPG state (participants keyed by accountId!)
   world: WorldConfig | null;
@@ -337,10 +364,11 @@ interface RpgState {
   deleteLocalAccount: (accountId: string) => void;
   signOutLocalAccount: () => void;
 
-  // LLM, Image, Horde Key & RAG actions
+  // LLM, Image, Horde Key, ONNX & RAG actions
   updateLlmSettings: (patch: Partial<LlmSettings>) => void;
   refreshModels: () => Promise<void>;
   checkHordeAccount: () => Promise<void>;
+  warmupOnnxLlm: () => Promise<void>;
   updateImageSettings: (patch: Partial<ImageSettings>) => void;
   refreshImageModels: () => Promise<void>;
   updateRagSettings: (patch: Partial<RagSettings>) => void;
@@ -427,10 +455,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const state = get();
     const acctId = getActiveAccount(state)?.id || peerIdOverride || state.selfPeerId || 'local';
     const existing = state.peerCapabilities[acctId];
+    const hw = detectLocalHardware();
     const hasCustomLlm =
       state.llmSettings.provider === 'openai-compat' &&
       Boolean(state.llmSettings.openaiBaseUrl.trim()) &&
       Boolean(state.llmSettings.openaiModel.trim());
+    const onnxModelId = state.llmSettings.onnxModel.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
+    const onnxLlmReady =
+      state.llmSettings.provider === 'onnx' &&
+      (state.onnxLlmStatus.state === 'ready' || state.onnxLlmStatus.state === 'generating') &&
+      state.onnxLlmStatus.model === onnxModelId;
     const hasCustomImage =
       state.imageSettings.provider === 'openai-compat' &&
       Boolean(state.imageSettings.openaiBaseUrl.trim()) &&
@@ -450,10 +484,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
     return {
       accountId: acctId,
       peerId: peerIdOverride || state.selfPeerId || '',
-      shareCompute: state.role === 'host' ? true : state.ragSettings.shareCompute,
+      shareCompute:
+        state.role === 'host'
+          ? true
+          : state.ragSettings.shareCompute || state.ragSettings.volunteerServerManager,
+      volunteerServerManager: state.ragSettings.volunteerServerManager,
+      hasWebGpu: hw.hasWebGpu,
+      cpuCores: hw.cpuCores,
+      deviceMemoryGb: hw.deviceMemoryGb,
       llmProvider: state.llmSettings.provider,
       llmModelLabel: getActiveModelLabel(state.llmSettings),
       hasCustomLlm,
+      onnxLlmReady,
       hasHordeKey,
       hordeUsername: state.hordeAccountStatus?.username,
       hordeKudos: state.hordeAccountStatus?.kudos,
@@ -482,6 +524,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       computePolicy: state.computePolicy,
       peerCapabilities: state.peerCapabilities,
       lastRagMeta: state.lastRagMeta,
+      lastLlmTelemetry: state.lastLlmTelemetry,
+      lastImageTelemetry: state.lastImageTelemetry,
     });
   };
 
@@ -817,9 +861,32 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const fresh = get();
     if (!fresh.roomId || !fresh.world) return;
 
+    const startedAt = activeLlmAttempt?.startedAt ?? Date.now();
+    const durationMs = Math.max(1, Date.now() - startedAt);
+    const runnerCap = params.runnerAccountId ? fresh.peerCapabilities[params.runnerAccountId] : undefined;
+    const runnerName =
+      (params.runnerAccountId && fresh.participants[params.runnerAccountId]?.name) ||
+      fresh.aiStatus.runnerName ||
+      'Host';
+
     if (params.runnerAccountId) {
       recordPeerJobOutcome(params.runnerAccountId, 'llm', true);
     }
+
+    const telemetry: GenerationTelemetry = {
+      kind: 'llm',
+      runnerAccountId: params.runnerAccountId,
+      runnerName,
+      provider: runnerCap?.llmProvider || fresh.aiStatus.provider || 'horde',
+      model: params.model,
+      durationMs,
+      estimatedTokens: fresh.lastRagMeta?.estimatedTokens,
+      recalledCount: fresh.lastRagMeta?.recalledCount,
+      timestamp: Date.now(),
+    };
+    set({ lastLlmTelemetry: telemetry });
+    broadcastComputeStateAsHost();
+
     activeLlmAttempt = null;
     activeRemoteLlmPeerId = null;
 
@@ -882,9 +949,30 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const fresh = get();
     if (!fresh.roomId) return;
 
+    const startedAt = activeImageAttempt?.startedAt ?? Date.now();
+    const durationMs = Math.max(1, Date.now() - startedAt);
+    const runnerCap = params.runnerAccountId ? fresh.peerCapabilities[params.runnerAccountId] : undefined;
+    const runnerName =
+      (params.runnerAccountId && fresh.participants[params.runnerAccountId]?.name) ||
+      fresh.imageStatus.runnerName ||
+      'Host';
+
     if (params.runnerAccountId) {
       recordPeerJobOutcome(params.runnerAccountId, 'image', true);
     }
+
+    const telemetry: GenerationTelemetry = {
+      kind: 'image',
+      runnerAccountId: params.runnerAccountId,
+      runnerName,
+      provider: runnerCap?.imageProvider || fresh.imageStatus.provider || 'horde',
+      model: params.model,
+      durationMs,
+      timestamp: Date.now(),
+    };
+    set({ lastImageTelemetry: telemetry });
+    broadcastComputeStateAsHost();
+
     activeImageAttempt = null;
     activeRemoteImagePeerId = null;
 
@@ -1160,11 +1248,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     }
 
+    const jobStartedAt = Date.now();
     const reportStatus = (status: AiJobStatus) => {
       const enriched: AiJobStatus = {
         ...status,
         jobId: params.jobId,
         runnerName,
+        runnerAccountId: params.runnerAccountId,
+        provider: status.provider || settings.provider,
+        startedAt: jobStartedAt,
       };
       if (params.replyToHostPeerId) {
         set({ aiStatus: enriched });
@@ -1281,6 +1373,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         state: 'queued',
         jobId,
         runnerName,
+        runnerAccountId: targetAccountId,
+        provider: targetCap?.llmProvider || 'horde',
+        startedAt: Date.now(),
         model: targetCap?.llmModelLabel || `${runnerName}'s LLM`,
       });
       const { lightEntries, lightParticipants } = stripHeavyMedia(
@@ -1340,12 +1435,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
       getActiveAccount(get())?.characterName ||
       'Host';
 
+    const imgStartedAt = Date.now();
     const reportStatus = (status: ImageJobStatus) => {
       const enriched: ImageJobStatus = {
         ...status,
         jobId: params.jobId,
         targetEntryId: params.targetEntryId,
         runnerName,
+        runnerAccountId: params.runnerAccountId,
+        provider: status.provider || imageSettings.provider,
+        startedAt: imgStartedAt,
       };
       if (params.replyToHostPeerId) {
         set({ imageStatus: enriched });
@@ -1469,6 +1568,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         jobId,
         targetEntryId: activeImageAttempt.targetEntryId,
         runnerName,
+        runnerAccountId: targetAccountId,
+        provider: targetCap?.imageProvider || 'horde',
+        startedAt: Date.now(),
         model: targetCap?.imageModelLabel || `${runnerName}'s Image Gen`,
       });
       broadcast(
@@ -1530,6 +1632,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       recalledMemories,
       recentWindowEntries,
       remainingCandidateAccountIds: fallbacks.slice(0, 2),
+      startedAt: Date.now(),
     };
 
     await launchLlmOnCandidateAsHost(primary || selfAccountId);
@@ -1560,6 +1663,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       displayPrompt,
       targetEntryId,
       remainingCandidateAccountIds: fallbacks.slice(0, 2),
+      startedAt: Date.now(),
     };
 
     await launchImageOnCandidateAsHost(primary || selfAccountId);
@@ -1661,6 +1765,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
               computePolicy: fresh.computePolicy,
               peerCapabilities: fresh.peerCapabilities,
               lastRagMeta: fresh.lastRagMeta,
+              lastLlmTelemetry: fresh.lastLlmTelemetry,
+              lastImageTelemetry: fresh.lastImageTelemetry,
             },
             fromPeerId
           );
@@ -1714,6 +1820,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
             computePolicy: message.computePolicy,
             peerCapabilities: message.peerCapabilities,
             ...(message.lastRagMeta !== undefined ? { lastRagMeta: message.lastRagMeta } : {}),
+            ...(message.lastLlmTelemetry !== undefined
+              ? { lastLlmTelemetry: message.lastLlmTelemetry }
+              : {}),
+            ...(message.lastImageTelemetry !== undefined
+              ? { lastImageTelemetry: message.lastImageTelemetry }
+              : {}),
           });
         }
         break;
@@ -1761,6 +1873,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
               computePolicy: state.computePolicy,
               peerCapabilities: state.peerCapabilities,
               lastRagMeta: state.lastRagMeta,
+              lastLlmTelemetry: state.lastLlmTelemetry,
+              lastImageTelemetry: state.lastImageTelemetry,
             },
             fromPeerId
           );
@@ -1802,6 +1916,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
               computePolicy: message.computePolicy || DEFAULT_COMPUTE_POLICY,
               peerCapabilities: message.peerCapabilities || {},
               lastRagMeta: message.lastRagMeta ?? null,
+              lastLlmTelemetry: message.lastLlmTelemetry ?? null,
+              lastImageTelemetry: message.lastImageTelemetry ?? null,
               synced: true,
               connectionState: 'connected',
             };
@@ -2522,9 +2638,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
-  // Subscribe to ONNX Web Worker progress/ready events
+  // Subscribe to ONNX RAG & ONNX LLM Web Worker progress/ready events
   subscribeRagWorkerStatus((status) => {
     set({ ragWorkerStatus: status });
+    if (status.state === 'ready') {
+      syncSelfCapabilities();
+    }
+  });
+
+  subscribeOnnxLlmStatus((status) => {
+    set({ onnxLlmStatus: status });
     if (status.state === 'ready') {
       syncSelfCapabilities();
     }
@@ -2551,6 +2674,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     ragSettings: loadRagSettings(),
     ragWorkerStatus: getRagWorkerStatus(),
+    onnxLlmStatus: getOnnxLlmStatus(),
 
     savedRooms: loadRoomsMap(),
 
@@ -2573,6 +2697,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
     computePolicy: DEFAULT_COMPUTE_POLICY,
     peerCapabilities: {},
     lastRagMeta: null,
+    lastLlmTelemetry: null,
+    lastImageTelemetry: null,
 
     world: null,
     participants: {},
@@ -2755,6 +2881,26 @@ export const useRpgStore = create<RpgState>((set, get) => {
           variant: 'error',
           title: 'Horde key check failed',
           description: err instanceof Error ? err.message : 'Could not verify key.',
+        });
+      }
+    },
+
+    warmupOnnxLlm: async () => {
+      const { onnxModel, onnxDtype } = get().llmSettings;
+      const modelId = onnxModel.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
+      try {
+        await warmupOnnxLlmModel(modelId, onnxDtype || 'q4f16');
+        syncSelfCapabilities();
+        get().pushToast({
+          variant: 'success',
+          title: 'Local ONNX LLM ready',
+          description: `${modelId} loaded in Web Worker and ready to serve the party.`,
+        });
+      } catch (err) {
+        get().pushToast({
+          variant: 'error',
+          title: 'ONNX LLM failed to load',
+          description: err instanceof Error ? err.message : 'Check model ID or browser memory.',
         });
       }
     },
@@ -3031,6 +3177,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         computePolicy: DEFAULT_COMPUTE_POLICY,
         peerCapabilities: {},
         lastRagMeta: null,
+        lastLlmTelemetry: null,
+        lastImageTelemetry: null,
         world: null,
         participants: {},
         entries: [],

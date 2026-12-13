@@ -12,6 +12,7 @@ import {
   PenLine,
   Plus,
   ScrollText,
+  Server,
   Sparkles,
   Unlock,
   UserX,
@@ -224,21 +225,36 @@ export function WorldSidebar() {
                 {/* Safe Compute Capability & Job Counter Pills */}
                 {cap && (
                   <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                    {cap.volunteerServerManager && (
+                      <span
+                        className="inline-flex items-center gap-0.5 rounded bg-violet-500/20 px-1.5 py-0.5 font-semibold text-violet-200"
+                        title={`Volunteered Server Manager (${cap.hasWebGpu ? 'WebGPU' : 'WASM'}, ${cap.cpuCores} cores)`}
+                      >
+                        <Server className="h-2.5 w-2.5" />
+                        Server Mgr
+                      </span>
+                    )}
                     <span
                       className={`rounded px-1.5 py-0.5 font-mono ${
                         cap.hasCustomLlm
                           ? 'bg-sky-500/15 text-sky-300'
-                          : cap.hasHordeKey
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-zinc-800 text-zinc-400'
+                          : cap.llmProvider === 'onnx'
+                            ? 'bg-violet-500/20 text-violet-200'
+                            : cap.hasHordeKey
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-zinc-800 text-zinc-400'
                       }`}
                       title={`Text backend: ${cap.llmModelLabel}`}
                     >
                       {cap.hasCustomLlm
                         ? 'Custom LLM'
-                        : cap.hasHordeKey
-                          ? `Horde${cap.hordeKudos !== undefined ? ` ${cap.hordeKudos}` : ' Key'}`
-                          : 'Horde 00000'}
+                        : cap.llmProvider === 'onnx'
+                          ? cap.onnxLlmReady
+                            ? 'ONNX LLM'
+                            : 'ONNX (idle)'
+                          : cap.hasHordeKey
+                            ? `Horde${cap.hordeKudos !== undefined ? ` ${cap.hordeKudos}` : ' Key'}`
+                            : 'Horde 00000'}
                     </span>
                     <span
                       className={`rounded px-1.5 py-0.5 font-mono ${
@@ -252,13 +268,13 @@ export function WorldSidebar() {
                     >
                       {cap.ragProvider === 'onnx'
                         ? cap.ragReady
-                          ? 'ONNX Ready'
-                          : 'ONNX'
+                          ? 'ONNX RAG'
+                          : 'RAG'
                         : cap.ragProvider === 'openai-compat'
                           ? 'Embed API'
                           : 'BM25'}
                     </span>
-                    {!cap.shareCompute && p.role !== 'host' && (
+                    {!cap.shareCompute && !cap.volunteerServerManager && p.role !== 'host' && (
                       <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-500">
                         Not sharing
                       </span>

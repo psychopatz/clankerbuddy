@@ -8,7 +8,10 @@ interface ModelQuickPickerProps {
   compact?: boolean;
 }
 
-export function ModelQuickPicker({ onOpenBackendSettings, compact = false }: ModelQuickPickerProps) {
+export function ModelQuickPicker({
+  onOpenBackendSettings,
+  compact = false,
+}: ModelQuickPickerProps) {
   const llmSettings = useRpgStore((s) => s.llmSettings);
   const availableModels = useRpgStore((s) => s.availableModels);
   const loadingModels = useRpgStore((s) => s.loadingModels);
@@ -36,10 +39,13 @@ export function ModelQuickPicker({ onOpenBackendSettings, compact = false }: Mod
   }, [open]);
 
   const isHorde = llmSettings.provider === 'horde';
+  const isOnnx = llmSettings.provider === 'onnx';
   const activeLabel = getActiveModelLabel(llmSettings);
 
-  const filtered = availableModels.filter((m) =>
-    m.id.toLowerCase().includes(search.trim().toLowerCase())
+  const filtered = availableModels.filter(
+    (m) =>
+      m.id.toLowerCase().includes(search.trim().toLowerCase()) ||
+      m.label.toLowerCase().includes(search.trim().toLowerCase())
   );
 
   return (
@@ -53,7 +59,11 @@ export function ModelQuickPicker({ onOpenBackendSettings, compact = false }: Mod
         title="Pick AI model or edit LLM backend"
       >
         <span className="flex min-w-0 items-center gap-1.5">
-          <Cpu className={`h-3.5 w-3.5 shrink-0 ${isHorde ? 'text-amber-400' : 'text-sky-400'}`} />
+          <Cpu
+            className={`h-3.5 w-3.5 shrink-0 ${
+              isOnnx ? 'text-violet-400' : isHorde ? 'text-amber-400' : 'text-sky-400'
+            }`}
+          />
           <span className="truncate font-mono text-[11px]">{activeLabel}</span>
         </span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
@@ -63,7 +73,11 @@ export function ModelQuickPicker({ onOpenBackendSettings, compact = false }: Mod
         <div className="absolute right-0 z-40 mt-1.5 w-80 max-w-[90vw] rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 shadow-2xl">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-              {isHorde ? 'AI Horde Models' : 'OpenAI-Compat Models'}
+              {isOnnx
+                ? 'Local Browser ONNX LLMs'
+                : isHorde
+                  ? 'AI Horde Models'
+                  : 'OpenAI-Compat Models'}
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -115,7 +129,9 @@ export function ModelQuickPicker({ onOpenBackendSettings, compact = false }: Mod
               }`}
             >
               <span>Auto-pick any active worker</span>
-              {llmSettings.hordeModels.length === 0 && <Check className="h-3.5 w-3.5 text-amber-400" />}
+              {llmSettings.hordeModels.length === 0 && (
+                <Check className="h-3.5 w-3.5 text-amber-400" />
+              )}
             </button>
           )}
 
@@ -134,15 +150,19 @@ export function ModelQuickPicker({ onOpenBackendSettings, compact = false }: Mod
               </div>
             ) : (
               filtered.slice(0, 50).map((m) => {
-                const selected = isHorde
-                  ? llmSettings.hordeModels.includes(m.id)
-                  : llmSettings.openaiModel.trim() === m.id;
+                const selected = isOnnx
+                  ? llmSettings.onnxModel.trim() === m.id
+                  : isHorde
+                    ? llmSettings.hordeModels.includes(m.id)
+                    : llmSettings.openaiModel.trim() === m.id;
                 return (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => {
-                      if (isHorde) {
+                      if (isOnnx) {
+                        updateLlmSettings({ onnxModel: m.id });
+                      } else if (isHorde) {
                         updateLlmSettings({ hordeModels: [m.id] });
                       } else {
                         updateLlmSettings({ openaiModel: m.id });
@@ -151,11 +171,15 @@ export function ModelQuickPicker({ onOpenBackendSettings, compact = false }: Mod
                     }}
                     className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs ${
                       selected
-                        ? 'bg-amber-500/15 text-amber-200'
+                        ? isOnnx
+                          ? 'bg-violet-500/15 text-violet-200'
+                          : 'bg-amber-500/15 text-amber-200'
                         : 'text-zinc-300 hover:bg-zinc-900'
                     }`}
                   >
-                    <span className="truncate font-mono text-[11px]">{m.id}</span>
+                    <span className="truncate font-mono text-[11px]">
+                      {isOnnx ? m.label : m.id}
+                    </span>
                     <span className="shrink-0 text-[10px] text-zinc-500">
                       {m.meta || (selected ? 'active' : '')}
                     </span>

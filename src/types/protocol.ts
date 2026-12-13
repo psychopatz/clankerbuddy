@@ -2,6 +2,7 @@ import type {
   AiJobStatus,
   CharacterProfile,
   ComputePolicy,
+  GenerationTelemetry,
   ImageJobStatus,
   PeerCapabilities,
   PeerEventKind,
@@ -30,6 +31,8 @@ export type WireMessage =
       computePolicy: ComputePolicy;
       peerCapabilities: Record<string, PeerCapabilities>;
       lastRagMeta?: RagRecallMeta | null;
+      lastLlmTelemetry?: GenerationTelemetry | null;
+      lastImageTelemetry?: GenerationTelemetry | null;
     }
   | {
       type: 'SYNC_REQUEST';
@@ -50,6 +53,8 @@ export type WireMessage =
       computePolicy?: ComputePolicy;
       peerCapabilities?: Record<string, PeerCapabilities>;
       lastRagMeta?: RagRecallMeta | null;
+      lastLlmTelemetry?: GenerationTelemetry | null;
+      lastImageTelemetry?: GenerationTelemetry | null;
     }
   | {
       type: 'ROOM_REJECTED';

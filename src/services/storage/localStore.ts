@@ -174,10 +174,17 @@ export function loadLlmSettings(): LlmSettings {
     const raw = window.localStorage.getItem(KEYS.llm);
     if (!raw) return { ...DEFAULT_LLM_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<LlmSettings>;
+    const provider =
+      parsed.provider === 'openai-compat' || parsed.provider === 'onnx'
+        ? parsed.provider
+        : 'horde';
+    const onnxDtype =
+      parsed.onnxDtype === 'q4' || parsed.onnxDtype === 'q8' ? parsed.onnxDtype : 'q4f16';
     return {
       ...DEFAULT_LLM_SETTINGS,
       ...parsed,
-      provider: parsed.provider === 'openai-compat' ? 'openai-compat' : 'horde',
+      provider,
+      onnxDtype,
       hordeModels: Array.isArray(parsed.hordeModels)
         ? parsed.hordeModels
         : DEFAULT_LLM_SETTINGS.hordeModels,
@@ -250,6 +257,10 @@ export function loadRagSettings(): RagSettings {
         typeof parsed.shareCompute === 'boolean'
           ? parsed.shareCompute
           : DEFAULT_RAG_SETTINGS.shareCompute,
+      volunteerServerManager:
+        typeof parsed.volunteerServerManager === 'boolean'
+          ? parsed.volunteerServerManager
+          : DEFAULT_RAG_SETTINGS.volunteerServerManager,
     };
   } catch {
     return { ...DEFAULT_RAG_SETTINGS };
@@ -337,6 +348,17 @@ export function getStorageUsageBytes(): number {
     }
   }
   return total;
+}
+
+export function getStorageBreakdown(): { key: string; bytes: number }[] {
+  if (!hasLocalStorage()) return [];
+  return Object.entries(KEYS).map(([name, key]) => {
+    const value = window.localStorage.getItem(key);
+    return {
+      key: name,
+      bytes: value ? (key.length + value.length) * 2 : 0,
+    };
+  });
 }
 
 export function exportRoomToJson(room: RoomRecord): string {
