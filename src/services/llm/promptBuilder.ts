@@ -330,7 +330,7 @@ export function buildRpgPrompt({
         : ' Keep strong narrative direction toward the Objective; use PHASE: loot_round, bonus_round, breather, ambush, or climax inside DIRECTOR: whenever the story earns a special beat.';
 
   const schemaReminder =
-    ' End with a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional NOTE:/REWARD:/LOCATION:/OBJECTIVE:/THREAT:/TARGETS:) followed by CHOICES: listing 2 concrete moves tagged [ROLL: 2d6|Category] (or 3d6/1d20 or [SAFE]) and 1 "[SAFE] Open-ended:" custom hook.';
+    ' End with a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional NOTE:/REWARD:/LOCATION:/OBJECTIVE:/THREAT:/TARGETS:) followed by CHOICES: listing 2 concrete moves tagged [ROLL: Nd6|Category] where N=1..6 is the difficulty gauge (1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]) and 1 "[SAFE] Open-ended:" custom hook.';
 
   const roundDirective =
     mode === 'continue'

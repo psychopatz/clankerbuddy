@@ -52,21 +52,20 @@ export function App() {
 
   const oocCount = entries.filter((e) => e.kind === 'ooc').length;
 
-  // Collect all unique generated adventure illustrations across all saved campaigns + current room
-  const adventureSlides = useMemo(
-    () => collectAdventureGallery(savedRooms, entries, world?.title || ''),
-    [savedRooms, entries, world?.title]
+  // Collect all unique generated adventure illustrations across all saved campaigns (MENU ONLY)
+  const menuGallerySlides = useMemo(
+    () => collectAdventureGallery(savedRooms, [], ''),
+    [savedRooms]
+  );
+
+  // Strict IN-GAME scope: ONLY artwork generated inside THIS active room (never leaks other saved campaigns!)
+  const roomSlides = useMemo(
+    () => collectAdventureGallery({}, entries, world?.title || ''),
+    [entries, world?.title]
   );
 
   // Newest scene illustration in the active room (used when idle in-room)
-  const latestSceneImageUrl = useMemo(() => {
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      if (entries[i].imageDataUrl) {
-        return entries[i].imageDataUrl!;
-      }
-    }
-    return null;
-  }, [entries]);
+  const latestSceneImageUrl = roomSlides[0]?.src ?? null;
 
   const isGeneratingNow =
     aiStatus.state === 'queued' ||
@@ -121,7 +120,7 @@ export function App() {
   if (!activeAccount) {
     return (
       <div className="rpg-stage-bg relative min-h-full text-zinc-100">
-        <AdventureBackdrop slides={adventureSlides} showcaseActive showCaption />
+        <AdventureBackdrop slides={menuGallerySlides} showcaseActive showCaption />
         <div className="relative z-10 min-h-full">
           <AccountGate
             pendingInvite={pendingInvite}
@@ -144,7 +143,7 @@ export function App() {
   if (!roomId) {
     return (
       <div className="rpg-stage-bg relative min-h-full text-zinc-100">
-        <AdventureBackdrop slides={adventureSlides} showcaseActive showCaption />
+        <AdventureBackdrop slides={menuGallerySlides} showcaseActive showCaption />
         <div className="relative z-10 min-h-full">
           <LobbyView
             initialJoinRoomId={pendingInvite?.roomId ?? ''}
@@ -168,11 +167,12 @@ export function App() {
 
   return (
     <div className="rpg-stage-bg relative flex h-dvh flex-col overflow-hidden text-zinc-100">
+      {/* In-game backdrop strictly scoped to THIS room's own artwork only (never other campaigns) */}
       <AdventureBackdrop
-        slides={adventureSlides}
-        showcaseActive={isGeneratingNow || !latestSceneImageUrl}
+        slides={roomSlides}
+        showcaseActive={isGeneratingNow && roomSlides.length > 1}
         pinnedRoomImage={latestSceneImageUrl}
-        showCaption={isGeneratingNow}
+        showCaption={false}
       />
 
       <div className="relative z-10 flex h-full flex-col overflow-hidden">
@@ -221,7 +221,7 @@ export function App() {
           </main>
 
           {sidebarOpen && (
-            <div className="fixed inset-y-0 right-0 z-30 w-80 max-w-full bg-zinc-950/95 shadow-2xl backdrop-blur-md md:static md:w-auto md:shadow-none">
+            <div className="fixed inset-y-0 right-0 z-30 w-80 max-w-full shadow-2xl md:static md:w-auto md:shadow-none">
               <WorldSidebar
                 activeTab={sidebarTab}
                 onSelectTab={setSidebarTab}

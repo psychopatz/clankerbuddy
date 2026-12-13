@@ -178,33 +178,6 @@ function createD6FaceTextures(face: number, gold: boolean): {
   return { map, bumpMap };
 }
 
-function createNumberBadgeTexture(num: number, gold: boolean): THREE.CanvasTexture {
-  const size = 128;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
-
-  ctx.fillStyle = gold ? 'rgba(251, 191, 36, 0.95)' : 'rgba(9, 9, 11, 0.82)';
-  ctx.strokeStyle = gold ? '#fef3c7' : 'rgba(251, 191, 36, 0.85)';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, 44, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = gold ? '#451a03' : '#fafafa';
-  ctx.font = '800 50px ui-monospace, SFMono-Regular, monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(String(num), size / 2, size / 2 + 2);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 function createFeltTexture(): THREE.CanvasTexture {
   const w = 512;
   const h = 288;
@@ -243,8 +216,6 @@ function createFeltTexture(): THREE.CanvasTexture {
 interface DieVisual {
   group: THREE.Group;
   mesh: THREE.Mesh;
-  badge?: THREE.Sprite;
-  lastBadgeNum?: number;
   lastGold?: boolean;
 }
 
@@ -477,42 +448,37 @@ export default function ThreeDiceTray({
     aimGroup.add(aimShaft, aimHead);
     scene.add(aimGroup);
 
-    // 5. Build 3D Dice Meshes matching exact physics count & sides
-    const effectiveSides = playback?.sides ?? sides;
+    // 5. Build Unified Pure-Nd6 3D Cube Meshes (1..6 cubes, zero split polyhedron paths)
+    const effectiveSides = 6;
     const effectiveCount = Math.max(1, Math.min(6, playback?.diceCount ?? diceCount));
     const highlightCrit = Boolean(playback?.highlightCrit);
 
     // Prebuild d6 ivory + gold material sets (material indices: +X=3, -X=4, +Y=2, -Y=5, +Z=1, -Z=6)
     const d6FaceOrder = [3, 4, 2, 5, 1, 6];
-    let ivoryD6Mats: THREE.MeshStandardMaterial[] | null = null;
-    let goldD6Mats: THREE.MeshStandardMaterial[] | null = null;
-
-    if (effectiveSides === 6) {
-      ivoryD6Mats = d6FaceOrder.map((face) => {
-        const { map, bumpMap } = createD6FaceTextures(face, false);
-        const mat = new THREE.MeshStandardMaterial({
-          map,
-          bumpMap,
-          bumpScale: 0.06,
-          roughness: 0.24,
-          metalness: 0.06,
-        });
-        disposables.push(map, bumpMap, mat);
-        return mat;
+    const ivoryD6Mats = d6FaceOrder.map((face) => {
+      const { map, bumpMap } = createD6FaceTextures(face, false);
+      const mat = new THREE.MeshStandardMaterial({
+        map,
+        bumpMap,
+        bumpScale: 0.06,
+        roughness: 0.24,
+        metalness: 0.06,
       });
-      goldD6Mats = d6FaceOrder.map((face) => {
-        const { map, bumpMap } = createD6FaceTextures(face, true);
-        const mat = new THREE.MeshStandardMaterial({
-          map,
-          bumpMap,
-          bumpScale: 0.06,
-          roughness: 0.22,
-          metalness: 0.55,
-        });
-        disposables.push(map, bumpMap, mat);
-        return mat;
+      disposables.push(map, bumpMap, mat);
+      return mat;
+    });
+    const goldD6Mats = d6FaceOrder.map((face) => {
+      const { map, bumpMap } = createD6FaceTextures(face, true);
+      const mat = new THREE.MeshStandardMaterial({
+        map,
+        bumpMap,
+        bumpScale: 0.06,
+        roughness: 0.22,
+        metalness: 0.55,
       });
-    }
+      disposables.push(map, bumpMap, mat);
+      return mat;
+    });
 
     const radiusFactor =
       effectiveCount === 1
@@ -524,68 +490,19 @@ export default function ThreeDiceTray({
             : 0.08;
     const dieWorldRadius = (Math.min(TRAY_W, TRAY_H) * radiusFactor) / WORLD_SCALE;
 
-    const polyMat = new THREE.MeshStandardMaterial({
-      color: 0x27272a,
-      roughness: 0.28,
-      metalness: 0.45,
-      flatShading: true,
-    });
-    const polyGoldMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      roughness: 0.22,
-      metalness: 0.65,
-      flatShading: true,
-    });
-    const polyEdgeMat = new THREE.LineBasicMaterial({
-      color: new THREE.Color(playback?.accentColor || accentColor),
-      transparent: true,
-      opacity: 0.85,
-    });
-    disposables.push(polyMat, polyGoldMat, polyEdgeMat);
-
     const diceVisuals: DieVisual[] = [];
     for (let i = 0; i < effectiveCount; i += 1) {
       const group = new THREE.Group();
-      let mesh: THREE.Mesh;
-      let badge: THREE.Sprite | undefined;
-
-      if (effectiveSides === 6 && ivoryD6Mats) {
-        const cubeSize = dieWorldRadius * 1.88;
-        const geo = new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize);
-        disposables.push(geo);
-        mesh = new THREE.Mesh(geo, ivoryD6Mats);
-        mesh.rotation.order = 'ZYX';
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        group.add(mesh);
-      } else {
-        const polyGeo =
-          effectiveSides === 20
-            ? new THREE.IcosahedronGeometry(dieWorldRadius * 1.15, 0)
-            : effectiveSides === 12
-              ? new THREE.DodecahedronGeometry(dieWorldRadius * 1.15, 0)
-              : new THREE.OctahedronGeometry(dieWorldRadius * 1.18, 0);
-        const edgesGeo = new THREE.EdgesGeometry(polyGeo);
-        disposables.push(polyGeo, edgesGeo);
-        mesh = new THREE.Mesh(polyGeo, polyMat);
-        mesh.rotation.order = 'ZYX';
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        const wire = new THREE.LineSegments(edgesGeo, polyEdgeMat);
-        mesh.add(wire);
-        group.add(mesh);
-
-        const badgeTex = createNumberBadgeTexture(effectiveSides, false);
-        const spriteMat = new THREE.SpriteMaterial({ map: badgeTex, depthTest: false });
-        disposables.push(badgeTex, spriteMat);
-        badge = new THREE.Sprite(spriteMat);
-        badge.scale.set(dieWorldRadius * 1.35, dieWorldRadius * 1.35, 1);
-        badge.position.set(0, 0, dieWorldRadius * 1.35);
-        group.add(badge);
-      }
-
+      const cubeSize = dieWorldRadius * 1.88;
+      const geo = new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize);
+      disposables.push(geo);
+      const mesh = new THREE.Mesh(geo, ivoryD6Mats);
+      mesh.rotation.order = 'ZYX';
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
       scene.add(group);
-      diceVisuals.push({ group, mesh, badge });
+      diceVisuals.push({ group, mesh });
     }
 
     // Create physics simulation if in playback mode
@@ -594,7 +511,7 @@ export default function ThreeDiceTray({
         ? createDiceSimulation({
             width: TRAY_W,
             height: TRAY_H,
-            sides: playback.sides,
+            sides: 6,
             diceCount: playback.diceCount,
             targetFaces: playback.targetFaces,
             seed: playback.seed,
@@ -609,7 +526,7 @@ export default function ThreeDiceTray({
     let settledNotified = false;
 
     const applyDieTransform = (vis: DieVisual, die: DieBody, useGold: boolean) => {
-      const halfZ = die.sides === 6 ? dieWorldRadius * 0.94 : dieWorldRadius * 1.12;
+      const halfZ = dieWorldRadius * 0.94;
       vis.group.position.set(
         simToWorldX(die.x),
         simToWorldY(die.y),
@@ -617,23 +534,9 @@ export default function ThreeDiceTray({
       );
       vis.mesh.rotation.set(die.rx, die.ry, die.rz, 'ZYX');
 
-      if (die.sides === 6 && goldD6Mats && ivoryD6Mats && vis.lastGold !== useGold) {
+      if (vis.lastGold !== useGold) {
         vis.mesh.material = useGold ? goldD6Mats : ivoryD6Mats;
         vis.lastGold = useGold;
-      } else if (die.sides !== 6) {
-        if (vis.lastGold !== useGold) {
-          vis.mesh.material = useGold ? polyGoldMat : polyMat;
-          vis.lastGold = useGold;
-        }
-        if (vis.badge && (vis.lastBadgeNum !== die.displayFace || vis.lastGold !== useGold)) {
-          const oldMap = (vis.badge.material as THREE.SpriteMaterial).map;
-          const nextMap = createNumberBadgeTexture(die.displayFace, useGold);
-          (vis.badge.material as THREE.SpriteMaterial).map = nextMap;
-          (vis.badge.material as THREE.SpriteMaterial).needsUpdate = true;
-          oldMap?.dispose();
-          disposables.push(nextMap);
-          vis.lastBadgeNum = die.displayFace;
-        }
       }
     };
 

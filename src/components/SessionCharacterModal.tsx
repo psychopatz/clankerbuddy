@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Dices,
+  Gauge,
   Loader2,
+  Lock,
   Minus,
   Plus,
   RefreshCw,
@@ -29,7 +31,7 @@ import {
 } from '../services/rpg/aiAdjudicator';
 import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
 import {
-  DICE_PRESETS,
+  diceIdForCount,
   evaluateDiceOutcome,
   generateRollSeed,
   getDiceSpec,
@@ -40,7 +42,6 @@ import { useRpgStore } from '../store/useRpgStore';
 import type {
   CharacterAuditResult,
   CharacterStats,
-  DicePresetId,
   DiceSweetSpot,
   DiceThrowVector,
   WishRollMode,
@@ -105,10 +106,8 @@ export function SessionCharacterModal() {
   const [auditBusy, setAuditBusy] = useState(false);
   const auditAbortRef = useRef<AbortController | null>(null);
 
-  // Unified 3D Dice Tray state
-  const [diceId, setDiceId] = useState<DicePresetId>('2d6');
-  const [diceCount, setDiceCount] = useState<number>(2);
-  const [calledNumber, setCalledNumber] = useState<number>(7);
+  // Unified Pure-Nd6 3D Dice Tray state (no auto-selected Called Number!)
+  const [calledNumber, setCalledNumber] = useState<number | null>(null);
   const [aimSweetSpot, setAimSweetSpot] = useState<DiceSweetSpot>(() =>
     createSweetSpot(generateRollSeed())
   );
@@ -119,11 +118,7 @@ export function SessionCharacterModal() {
 
   useEffect(() => {
     if (!needsSessionCharacter || !world) return;
-    const defaultDice = world.dicePreset || '2d6';
-    const spec = getDiceSpec(defaultDice);
-    setDiceId(defaultDice);
-    setDiceCount(spec.count);
-    setCalledNumber(Math.round((spec.min + spec.max) / 2));
+    setCalledNumber(null);
     setAimSweetSpot(createSweetSpot(generateRollSeed()));
     setCharName('');
     setPersona('');
@@ -154,7 +149,31 @@ export function SessionCharacterModal() {
   }, [world, persona, strengthInput, flawInput, parsedWishes]);
 
   const activeAudit = aiAudit ?? liveLocalAudit;
-  const activeSpec = useMemo(() => getDiceSpec(diceId, diceCount), [diceId, diceCount]);
+
+  // Difficulty Gauge scales automatically with wish greed/rarity (more d6 = harder to nail your Called Number!)
+  const wishDifficultyCount = useMemo(() => {
+    const baseCount = getDiceSpec(world?.dicePreset || '2d6').count;
+    if (wishMode === 'random') return Math.max(2, Math.min(4, baseCount));
+    const legalWishes = (activeAudit?.auditedWishes ?? []).filter((w) => w.legal);
+    if (legalWishes.length === 0) return Math.max(1, Math.min(3, baseCount));
+    const rareCount = legalWishes.filter((w) => w.tier === 'rare').length;
+    const uncommonCount = legalWishes.filter((w) => w.tier === 'uncommon').length;
+    let count = 2;
+    if (rareCount >= 2) count = 5;
+    else if (rareCount === 1) count = 4;
+    else if (legalWishes.length >= 3 || uncommonCount >= 2) count = 3;
+    return Math.max(1, Math.min(6, count));
+  }, [world?.dicePreset, wishMode, activeAudit]);
+
+  const activeSpec = useMemo(() => getDiceSpec(undefined, wishDifficultyCount), [wishDifficultyCount]);
+
+  // Reset Called Number if changing wishes/mode changes the valid Nd6 range
+  useEffect(() => {
+    if (calledNumber !== null && (calledNumber < activeSpec.min || calledNumber > activeSpec.max)) {
+      setCalledNumber(null);
+    }
+  }, [activeSpec.min, activeSpec.max, calledNumber]);
+
   const statSum = stats.body + stats.mind + stats.craft;
   const remainingPts = STAT_BUDGET_SUM - statSum;
   const derivedPools = useMemo(() => deriveCharacterPools(stats), [stats]);
@@ -168,22 +187,6 @@ export function SessionCharacterModal() {
       if (delta > 0 && nextSum > STAT_BUDGET_SUM) return prev;
       return { ...prev, [key]: nextVal };
     });
-  };
-
-  const handleSelectDice = (next: DicePresetId) => {
-    const sp = getDiceSpec(next);
-    setDiceId(next);
-    setDiceCount(sp.count);
-    setCalledNumber(Math.round((sp.min + sp.max) / 2));
-  };
-
-  const handleAdjustCount = (delta: number) => {
-    const next = Math.max(1, Math.min(6, diceCount + delta));
-    setDiceCount(next);
-    const sp = getDiceSpec(diceId, next);
-    setCalledNumber((prev) =>
-      prev < sp.min || prev > sp.max ? Math.round((sp.min + sp.max) / 2) : prev
-    );
   };
 
   const handleAutoBio = async () => {
@@ -259,12 +262,12 @@ export function SessionCharacterModal() {
 
   const handleThrowLoadoutDice = useCallback(
     (vector: DiceThrowVector) => {
-      if (!ruleset || !activeAudit) return;
+      if (!ruleset || !activeAudit || calledNumber === null) return;
       setError(null);
 
       const seed = generateRollSeed();
       const phys = simulateDiceToRest({
-        sides: activeSpec.sides,
+        sides: 6,
         diceCount: activeSpec.count,
         seed,
         sweetSpot: aimSweetSpot,
@@ -273,10 +276,10 @@ export function SessionCharacterModal() {
 
       const roll = evaluateDiceOutcome({
         dice: phys.faces,
-        diceId,
-        sides: activeSpec.sides,
+        diceId: diceIdForCount(activeSpec.count),
+        sides: 6,
         category: wishMode === 'random' ? 'Random RNG Kit' : 'Loadout Wish Roll',
-        calledNumber: wishMode === 'refinement' ? calledNumber : undefined,
+        calledNumber,
         modifiers: phys.precisionHit ? [{ label: 'Precision Toss', value: 1 }] : [],
         precisionBonus: phys.precisionHit,
       });
@@ -289,8 +292,8 @@ export function SessionCharacterModal() {
         wishText,
         ruleset,
         persona,
-        diceId,
-        calledNumber: wishMode === 'refinement' ? calledNumber : undefined,
+        diceId: diceIdForCount(activeSpec.count),
+        calledNumber,
         throwVector: vector,
         preResolvedRoll: roll,
         preResolvedSeed: seed,
@@ -308,7 +311,7 @@ export function SessionCharacterModal() {
       setRollSettled(false);
       setPlaybackSpec({
         id: `session-roll-${seed}`,
-        sides: activeSpec.sides,
+        sides: 6,
         diceCount: activeSpec.count,
         targetFaces: phys.faces,
         seed,
@@ -321,11 +324,10 @@ export function SessionCharacterModal() {
     [
       ruleset,
       activeAudit,
+      calledNumber,
       activeSpec,
       aimSweetSpot,
-      diceId,
       wishMode,
-      calledNumber,
       stats,
       wishText,
       persona,
@@ -722,57 +724,34 @@ export function SessionCharacterModal() {
             </div>
           )}
 
-          {/* 4. Unified 3D Interactive Physics Dice Tray */}
+          {/* 4. Unified Pure-Nd6 3D Interactive Physics Dice Tray (Hidden until Called Number is chosen!) */}
           <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
             {!outcome && (
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-zinc-200">
-                  {wishMode === 'refinement'
-                    ? `Call Natural Total (${activeSpec.min}–${activeSpec.max}) & Throw ${diceNotation}:`
-                    : `Throw ${diceNotation} to Roll Your Pure RNG Kit:`}
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
+                  <Target className="h-3.5 w-3.5 text-sky-400" />
+                  {calledNumber !== null
+                    ? `Called Natural Total: #${calledNumber} (${activeSpec.min}–${activeSpec.max})`
+                    : `Pick Your Called Number (${activeSpec.min}–${activeSpec.max}) to Reveal the 3D Dice`}
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="inline-flex items-center rounded-md border border-zinc-800 bg-zinc-950 px-1 py-0.5 text-[10px]">
-                    <button
-                      type="button"
-                      disabled={diceCount <= 1}
-                      onClick={() => handleAdjustCount(-1)}
-                      className="rounded p-0.5 text-zinc-400 hover:text-zinc-100 disabled:opacity-35"
-                    >
-                      <Minus className="h-2.5 w-2.5" />
-                    </button>
-                    <span className="px-1.5 font-mono font-bold text-amber-300">
-                      {diceCount}×d{activeSpec.sides}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={diceCount >= 6}
-                      onClick={() => handleAdjustCount(1)}
-                      className="rounded p-0.5 text-zinc-400 hover:text-zinc-100 disabled:opacity-35"
-                    >
-                      <Plus className="h-2.5 w-2.5" />
-                    </button>
-                  </div>
-                  {(['2d6', '3d6', '1d20', '2d10', '1d6'] as DicePresetId[]).map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => handleSelectDice(id)}
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                        diceId === id && diceCount === DICE_PRESETS[id].count
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                          : 'border-zinc-800 bg-zinc-950 text-zinc-400'
-                      }`}
-                    >
-                      {id}
-                    </button>
-                  ))}
-                </div>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                    activeSpec.count <= 2
+                      ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                      : activeSpec.count === 3
+                        ? 'border-orange-500/50 bg-orange-500/15 text-orange-200'
+                        : 'border-rose-500/55 bg-rose-500/15 text-rose-200'
+                  }`}
+                  title="Wish Difficulty Gauge: rarer or more numerous wishes add d6 dice, diluting your odds of hitting your Called Number"
+                >
+                  <Gauge className="h-3 w-3" />
+                  {activeSpec.difficultyLabel} · {diceNotation}
+                </span>
               </div>
             )}
 
-            {!outcome && wishMode === 'refinement' && (
-              <div className="flex max-h-16 flex-wrap gap-1 overflow-y-auto">
+            {!outcome && (
+              <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto">
                 {rangeNums.map((n) => (
                   <button
                     key={n}
@@ -780,7 +759,7 @@ export function SessionCharacterModal() {
                     onClick={() => setCalledNumber(n)}
                     className={`h-7 min-w-[28px] rounded border font-mono text-[11px] font-bold transition ${
                       calledNumber === n
-                        ? 'border-sky-400 bg-sky-500 text-zinc-950'
+                        ? 'scale-105 border-sky-400 bg-sky-500 text-zinc-950 shadow-sm'
                         : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-sky-500/50'
                     }`}
                   >
@@ -790,19 +769,35 @@ export function SessionCharacterModal() {
               </div>
             )}
 
-            <DiceTrayCanvas
-              mode={playbackSpec ? 'playback' : 'aim'}
-              sides={activeSpec.sides}
-              diceCount={activeSpec.count}
-              sweetSpot={aimSweetSpot}
-              accentColor={activeAccount?.color || '#f59e0b'}
-              soundEnabled={soundEnabled}
-              playback={playbackSpec}
-              onThrow={handleThrowLoadoutDice}
-              onSettled={handleSettled}
-            />
+            {playbackSpec || calledNumber !== null ? (
+              <DiceTrayCanvas
+                mode={playbackSpec ? 'playback' : 'aim'}
+                sides={6}
+                diceCount={activeSpec.count}
+                sweetSpot={aimSweetSpot}
+                accentColor={activeAccount?.color || '#f59e0b'}
+                soundEnabled={soundEnabled}
+                playback={playbackSpec}
+                onThrow={handleThrowLoadoutDice}
+                onSettled={handleSettled}
+              />
+            ) : (
+              <div className="flex aspect-[16/9] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-sky-500/35 bg-zinc-950/60 p-5 text-center">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-sky-500/35 bg-sky-500/10 text-sky-300">
+                  <Lock className="h-4 w-4" />
+                </div>
+                <div className="text-xs font-semibold text-zinc-100">
+                  Choose a Called Number Above to Unlock the 3D Dice Tray
+                </div>
+                <p className="max-w-md text-[11px] leading-relaxed text-zinc-400">
+                  Rarer or larger wishlists add more d6 dice ({diceNotation} ·{' '}
+                  <strong className="text-amber-200">{activeSpec.difficultyLabel}</strong>),
+                  diluting your odds. Exact Call guarantees a Critical loadout!
+                </p>
+              </div>
+            )}
 
-            {!outcome && (
+            {!outcome && calledNumber !== null && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-zinc-400">
                   One fair roll per session character — grab &amp; flick the 3D dice, or Quick Toss:
@@ -821,7 +816,7 @@ export function SessionCharacterModal() {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
                 >
                   <Dices className="h-3.5 w-3.5 text-amber-400" />
-                  Quick Toss {diceNotation}
+                  Quick Toss {diceNotation} (Call #{calledNumber})
                 </button>
               </div>
             )}

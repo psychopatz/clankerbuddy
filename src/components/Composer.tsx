@@ -77,7 +77,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const ruleset = world ? resolveWorldRuleset(world) : null;
   const activeDiceId = world?.dicePreset || '2d6';
   const activeScenePhase = world?.scene?.phase || 'standard';
-  const isBonusDieBeat = activeScenePhase === 'loot_round' || activeScenePhase === 'bonus_round';
   const isDowned = Boolean(
     myProfile && (myProfile.hp <= 0 || myProfile.condition.toLowerCase() === 'downed')
   );
@@ -174,10 +173,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
   const effectiveDiceId = selectedChoice?.diceId || activeDiceId;
   const baseDiceSpec = getDiceSpec(effectiveDiceId, selectedChoice?.diceCount);
-  const effectiveDiceCount =
-    selectedChoice?.diceCount ??
-    (isBonusDieBeat ? Math.min(6, baseDiceSpec.count + 1) : baseDiceSpec.count);
-  const effectiveDiceNotation = `${effectiveDiceCount}d${baseDiceSpec.sides}`;
+  const effectiveDiceCount = selectedChoice?.diceCount ?? baseDiceSpec.count;
+  const effectiveDiceNotation = `${effectiveDiceCount}d6`;
   const effectiveCategory =
     selectedChoice?.rollCategory ||
     riskPreview.category ||
@@ -293,12 +290,12 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       : 'Speak in character...';
 
   return (
-    <div className="shrink-0 border-t border-zinc-800/90 bg-zinc-950/92 px-3.5 py-2 backdrop-blur-md">
-      <div className="mx-auto max-w-3xl space-y-1.5">
+    <div className="pointer-events-none shrink-0 bg-transparent px-3.5 pb-2.5 pt-1">
+      <div className="pointer-events-auto mx-auto max-w-3xl space-y-1.5">
         {isRoundRobin &&
         !disconnectedGuest &&
         (roundState.phase === 'resolving' || !isMyTurnInRoundRobin) ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/80 px-4 py-3 text-sm text-zinc-200">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/92 px-4 py-3 text-sm text-zinc-200 shadow-lg backdrop-blur-md">
             <div className="flex items-center gap-2.5">
               {waitingOnIsWriting ? (
                 <PenLine className="h-4 w-4 shrink-0 animate-pulse text-amber-400" />
@@ -344,9 +341,9 @@ export function Composer({ onOpenOoc }: ComposerProps) {
           </div>
         ) : (
           <>
-            {/* Suggested Moves — compact 1-line bar by default so the Story Feed gets full breathing room */}
+            {/* Suggested Moves — compact solid card floating cleanly over the transparent stage */}
             {!disconnectedGuest && latestChoices.length > 0 && (
-              <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/45 px-2.5 py-1">
+              <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/92 px-2.5 py-1.5 shadow-md backdrop-blur-md">
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
@@ -463,17 +460,12 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   {activeScenePhase.replace('_', ' ')}:
                 </span>
                 <span className="truncate">{world.scene.phaseNote}</span>
-                {isBonusDieBeat && (
-                  <span className="ml-auto shrink-0 rounded bg-black/35 px-1.5 py-0.5 font-mono text-[9px] font-bold">
-                    +1 Bonus Die
-                  </span>
-                )}
               </div>
             )}
 
             {/* Downed Warning Banner (0 HP) */}
             {!disconnectedGuest && isDowned && (
-              <div className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/45 px-3 py-2 text-xs text-rose-200">
+              <div className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/85 px-3 py-2 text-xs text-rose-200 shadow-md backdrop-blur-md">
                 <Heart className="h-4 w-4 shrink-0 text-rose-400" />
                 <span>
                   <strong>You are Downed (0 HP).</strong> Use a healing item/skill on yourself,
@@ -484,7 +476,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
             {/* Owned Loadout & Target Bar (Strict Ownership Enforcement) */}
             {!disconnectedGuest && myProfile && ruleset && (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/80 bg-zinc-900/45 px-2.5 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/90 bg-zinc-950/92 px-2.5 py-1.5 text-[11px] shadow-md backdrop-blur-md">
                 <span className="inline-flex items-center gap-1 rounded-md bg-zinc-950/80 px-2 py-0.5 font-mono text-[10px] text-rose-300">
                   <Heart className="h-2.5 w-2.5" />
                   {myProfile.hp}/{myProfile.maxHp}
@@ -599,6 +591,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               </div>
             )}
 
+            {/* Solid Floating Action Input Dock over Transparent Stage */}
+            <div className="space-y-1.5 rounded-2xl border border-zinc-800/95 bg-zinc-950/94 p-2.5 shadow-xl backdrop-blur-md">
             {/* Mode Switcher + Live Auto-Roll Detector Pill */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -762,6 +756,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 )}
                 {effectiveNeedsRoll ? `Throw ${effectiveDiceNotation}` : 'Send'}
               </button>
+            </div>
             </div>
           </>
         )}

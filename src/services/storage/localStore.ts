@@ -80,12 +80,12 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     location: typeof raw?.location === 'string' ? raw.location : '',
     sceneThreat: typeof raw?.sceneThreat === 'string' ? raw.sceneThreat : '',
     dicePreset:
-      raw?.dicePreset === '1d20' ||
-      raw?.dicePreset === '2d10' ||
+      raw?.dicePreset === '1d6' ||
+      raw?.dicePreset === '2d6' ||
       raw?.dicePreset === '3d6' ||
       raw?.dicePreset === '4d6' ||
-      raw?.dicePreset === '1d12' ||
-      raw?.dicePreset === '1d6'
+      raw?.dicePreset === '5d6' ||
+      raw?.dicePreset === '6d6'
         ? raw.dicePreset
         : '2d6',
     ruleset: raw?.ruleset,

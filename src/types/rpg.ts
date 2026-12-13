@@ -29,14 +29,18 @@ export type BalancingMode = 'auto' | 'manual';
 
 export type RollBand = 'miss' | 'mixed' | 'hit' | 'crit';
 
-export type DicePresetId = '2d6' | '3d6' | '4d6' | '1d20' | '2d10' | '1d12' | '1d6';
+export type DicePresetId = '1d6' | '2d6' | '3d6' | '4d6' | '5d6' | '6d6';
+
+export type DifficultyTier = 'easy' | 'standard' | 'hard' | 'brutal' | 'extreme' | 'nightmare';
 
 export interface DiceSpec {
   id: DicePresetId;
   count: number;
-  sides: number;
+  sides: 6;
   min: number;
   max: number;
+  difficulty: DifficultyTier;
+  difficultyLabel: string;
   label: string;
 }
 

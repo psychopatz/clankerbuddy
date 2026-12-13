@@ -155,14 +155,15 @@ describe('3D dice physics, player throw influence & modifiers', () => {
       calledNumber: 3,
     });
 
-    const nat20 = rollDiceWithCall({
-      diceId: '1d20',
+    const brutal4d6 = rollDiceWithCall({
+      diceId: '4d6',
       category: 'Combat',
-      calledNumber: 10,
+      calledNumber: 24,
       rng: () => 0.99,
     });
-    expect(nat20.dice).toEqual([20]);
-    expect(nat20.total).toBe(20);
-    expect(nat20.band).toBe('crit');
+    expect(brutal4d6.dice).toEqual([6, 6, 6, 6]);
+    expect(brutal4d6.total).toBe(24);
+    expect(brutal4d6.band).toBe('crit');
+    expect(brutal4d6.callMatch).toBe('exact');
   });
 });

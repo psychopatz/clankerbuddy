@@ -21,8 +21,8 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
   if (!roomId || !world || !role) return null;
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md md:w-80 lg:w-96">
-      <div className="shrink-0 border-b border-zinc-800/80 bg-zinc-900/40 p-2">
+    <aside className="flex h-full w-full flex-col border-l border-zinc-800/75 bg-zinc-950/68 backdrop-blur-md md:w-80 lg:w-96">
+      <div className="shrink-0 border-b border-zinc-800/70 bg-zinc-900/35 p-2">
         <div className="grid grid-cols-4 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[11px]">
           <button
             type="button"

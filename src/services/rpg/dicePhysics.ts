@@ -162,28 +162,18 @@ function wrapAngleDiff(target: number, current: number): number {
   return diff;
 }
 
-function computePolyFaceFromRotation(die: DieBody, seed: number): number {
-  // Deterministic 3D orientation hash so every spin, bounce, and travel angle genuinely shifts the top facet
-  const qx = Math.round(((die.rx % (Math.PI * 2)) + Math.PI * 2) * 10);
-  const qy = Math.round(((die.ry % (Math.PI * 2)) + Math.PI * 2) * 10);
-  const qz = Math.round(((die.rz % (Math.PI * 2)) + Math.PI * 2) * 7);
-  const h =
-    Math.imul((qx * 73856093) ^ (qy * 19349663) ^ (qz * 83492791) ^ (die.bounces * 2654435761) ^ seed ^ (die.id * 4099), 0x45d9f3b) >>>
-    0;
-  return (h % die.sides) + 1;
-}
-
 export function createDiceSimulation(params: {
   width: number;
   height: number;
-  sides: number;
+  sides?: number;
   diceCount?: number;
   targetFaces?: number[];
   seed: number;
   sweetSpot?: DiceSweetSpot;
   throwVector: DiceThrowVector;
 }): DiceSimState {
-  const { width, height, sides, targetFaces, seed, throwVector } = params;
+  const { width, height, targetFaces, seed, throwVector } = params;
+  const sides = 6;
   const rng = createSeededRng(seed);
   const count = Math.max(1, Math.min(6, params.diceCount ?? targetFaces?.length ?? 2));
 
@@ -483,31 +473,15 @@ export function stepDiceSimulation(
       die.wz = 0;
       die.omega = 0;
 
-      if (die.sides === 6) {
-        const finalFace = die.targetFace ?? getTopD6Face(die.rx, die.ry, die.rz);
-        const faceMeta = D6_FACES.find((f) => f.face === finalFace) ?? D6_FACES[0];
-        die.rx = faceMeta.restRx;
-        die.ry = faceMeta.restRy;
-        die.displayFace = finalFace;
-      } else {
-        die.displayFace = die.targetFace ?? computePolyFaceFromRotation(die, seed);
-      }
+      const finalFace = die.targetFace ?? getTopD6Face(die.rx, die.ry, die.rz);
+      const faceMeta = D6_FACES.find((f) => f.face === finalFace) ?? D6_FACES[0];
+      die.rx = faceMeta.restRx;
+      die.ry = faceMeta.restRy;
+      die.displayFace = finalFace;
       die.settled = true;
     } else {
       allStopped = false;
-      if (die.sides === 6) {
-        die.displayFace = getTopD6Face(die.rx, die.ry, die.rz);
-      } else {
-        const tumbleIntervalMs = Math.max(45, Math.min(180, 2600 / Math.max(20, speed + spinning * 30)));
-        if (state.elapsedMs - die.lastTumbleAt >= tumbleIntervalMs) {
-          die.lastTumbleAt = state.elapsedMs;
-          if (die.targetFace && (state.elapsedMs > MAX_SIM_MS * 0.72 || (speed < 75 && die.z < 5))) {
-            die.displayFace = die.targetFace;
-          } else {
-            die.displayFace = computePolyFaceFromRotation(die, seed);
-          }
-        }
-      }
+      die.displayFace = getTopD6Face(die.rx, die.ry, die.rz);
     }
   }
 
@@ -529,7 +503,7 @@ export function stepDiceSimulation(
 export function simulateDiceToRest(params: {
   width?: number;
   height?: number;
-  sides: number;
+  sides?: number;
   diceCount: number;
   seed: number;
   sweetSpot?: DiceSweetSpot;

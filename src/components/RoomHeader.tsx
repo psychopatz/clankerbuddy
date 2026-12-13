@@ -110,7 +110,7 @@ export function RoomHeader({
   };
 
   return (
-    <header className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 bg-zinc-950/95 px-4 py-2.5 backdrop-blur-md">
+    <header className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/75 bg-zinc-950/68 px-4 py-2.5 backdrop-blur-md">
       {/* Left: Brand Logo + Campaign Title + Compact Metadata */}
       <div className="flex min-w-0 items-center gap-2.5">
         <ClankerBuddyLogo size={32} className="hidden sm:block" />

@@ -155,16 +155,16 @@ export function HostSetupPanel({
 
         <div>
           <label className="mb-1 block text-[11px] text-zinc-400">
-            Dice System (Interactive Physics Throw)
+            Base Roll Difficulty (Nd6 Gauge · More Dice = Harder)
           </label>
           <select
             value={dicePreset}
             onChange={(e) => onDicePresetChange(e.target.value as DicePresetId)}
             className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-amber-200 focus:border-amber-500 focus:outline-none"
           >
-            {Object.values(DICE_PRESETS).map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {preset.label}
+            {(['1d6', '2d6', '3d6', '4d6'] as DicePresetId[]).map((id) => (
+              <option key={id} value={id}>
+                {DICE_PRESETS[id].label}
               </option>
             ))}
           </select>

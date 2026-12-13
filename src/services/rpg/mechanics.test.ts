@@ -93,12 +93,12 @@ CHOICES:
     });
   });
 
-  it('parses agentic LLM roll tags ([ROLL: 3d6 | Scavenge], [SAFE]) on suggested choices', () => {
+  it('parses agentic LLM roll tags ([ROLL: 3d6 | Scavenge], [ROLL: Brutal | Combat], [SAFE]) into pure Nd6 difficulty pools', () => {
     const raw = `The vault hatch hisses open, revealing dust-covered crates and a flickering terminal.
 
 CHOICES:
 1. [ROLL: 3d6 | Scavenge] Crack open the armored medical supply locker
-2. [SAFE] Regroup by the doorway and inspect the wall schematic
+2. [ROLL: Brutal | Combat] Hold the hallway against the charging brute
 3. [SAFE] Open-ended: Trade items with your partner or call out down the hall`;
 
     const parsed = parseGmResponseWithChoices(raw, ['Patrick']);
@@ -112,8 +112,11 @@ CHOICES:
       llmDirected: true,
     });
     expect(parsed.choices[1]).toMatchObject({
-      text: 'Regroup by the doorway and inspect the wall schematic',
-      autoRoll: false,
+      text: 'Hold the hallway against the charging brute',
+      autoRoll: true,
+      diceId: '4d6',
+      diceCount: 4,
+      rollCategory: 'Combat',
       llmDirected: true,
     });
     expect(parsed.choices[2].openEnded).toBe(true);

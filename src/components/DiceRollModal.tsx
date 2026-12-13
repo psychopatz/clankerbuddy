@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Dices, Hand, Minus, Plus, Sparkles, Target, X } from 'lucide-react';
+import { Dices, Gauge, Hand, Lock, Sparkles, Target, X } from 'lucide-react';
 import { playSoundEffect } from '../services/audio/sfx';
 import { createSweetSpot } from '../services/rpg/dicePhysics';
 import {
   computeCharacterRollModifiers,
-  DICE_PRESETS,
+  diceIdForCount,
   generateRollSeed,
   getDiceSpec,
 } from '../services/rpg/mechanics';
@@ -13,6 +13,14 @@ import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { DicePresetId, DiceSweetSpot, DiceThrowVector } from '../types/rpg';
 import { AvatarBadge } from './AvatarBadge';
 import { DiceTrayCanvas, type DiceTrayPlaybackSpec } from './DiceTrayCanvas';
+
+function difficultyBadgeStyle(count: number): string {
+  if (count <= 1) return 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200';
+  if (count === 2) return 'border-amber-500/45 bg-amber-500/15 text-amber-200';
+  if (count === 3) return 'border-orange-500/50 bg-orange-500/15 text-orange-200';
+  if (count === 4) return 'border-rose-500/55 bg-rose-500/15 text-rose-200';
+  return 'border-violet-500/55 bg-violet-500/20 text-violet-200';
+}
 
 export function DiceRollModal() {
   const pendingLocalRoll = useRpgStore((s) => s.pendingLocalRoll);
@@ -27,7 +35,8 @@ export function DiceRollModal() {
 
   const [diceId, setDiceId] = useState<DicePresetId>('2d6');
   const [diceCount, setDiceCount] = useState<number>(2);
-  const [calledNumber, setCalledNumber] = useState<number>(7);
+  // Mandatory player choice: NO auto-selection; 3D dice tray stays hidden until player picks a number!
+  const [calledNumber, setCalledNumber] = useState<number | null>(null);
   const [aimSweetSpot, setAimSweetSpot] = useState<DiceSweetSpot>(() =>
     createSweetSpot(generateRollSeed())
   );
@@ -37,17 +46,16 @@ export function DiceRollModal() {
   const isThrower = Boolean(pendingLocalRoll && !activeDiceEvent);
   const open = isPlayback || isThrower;
 
-  // Reset tray defaults & spawn a fresh dynamic Sweet-Spot Ring whenever a new throw opens
+  // Reset difficulty pool & require a fresh Called Number selection on every roll
   useEffect(() => {
     if (!pendingLocalRoll) return;
     const spec = getDiceSpec(pendingLocalRoll.diceId, pendingLocalRoll.diceCount);
     setDiceId(spec.id);
     setDiceCount(spec.count);
-    setCalledNumber(Math.round((spec.min + spec.max) / 2));
+    setCalledNumber(null);
     setAimSweetSpot(createSweetSpot(generateRollSeed()));
   }, [pendingLocalRoll]);
 
-  // Reset settled banner whenever a new broadcast arrives
   useEffect(() => {
     if (!activeDiceEvent) {
       setSettledEventId(null);
@@ -56,7 +64,10 @@ export function DiceRollModal() {
 
   const activeSpec = useMemo(() => {
     if (activeDiceEvent) {
-      return getDiceSpec(activeDiceEvent.diceId, activeDiceEvent.diceCount ?? activeDiceEvent.roll.dice.length);
+      return getDiceSpec(
+        activeDiceEvent.diceId,
+        activeDiceEvent.diceCount ?? activeDiceEvent.roll.dice.length
+      );
     }
     return getDiceSpec(diceId, diceCount);
   }, [activeDiceEvent, diceId, diceCount]);
@@ -84,28 +95,13 @@ export function DiceRollModal() {
     });
   }, [pendingLocalRoll, world, activeAccount?.id, participants]);
 
-  const handleSelectDicePreset = (nextId: DicePresetId) => {
-    const spec = getDiceSpec(nextId);
-    setDiceId(spec.id);
-    setDiceCount(spec.count);
-    setCalledNumber(Math.round((spec.min + spec.max) / 2));
-  };
-
-  const handleAdjustCount = (delta: number) => {
-    const nextCount = Math.max(1, Math.min(6, diceCount + delta));
-    setDiceCount(nextCount);
-    const spec = getDiceSpec(diceId, nextCount);
-    setCalledNumber((prev) =>
-      prev < spec.min || prev > spec.max ? Math.round((spec.min + spec.max) / 2) : prev
-    );
-  };
-
   const handleFireThrow = useCallback(
     (vector: DiceThrowVector) => {
-      if (!pendingLocalRoll) return;
+      if (!pendingLocalRoll || calledNumber === null) return;
+      const lockedId = diceIdForCount(diceCount);
       submitEntry(pendingLocalRoll.kind, pendingLocalRoll.content, {
         forceRoll: pendingLocalRoll.forceRoll,
-        diceId,
+        diceId: lockedId,
         diceCount,
         calledNumber,
         sweetSpot: aimSweetSpot,
@@ -117,7 +113,7 @@ export function DiceRollModal() {
       });
       closeRollTray();
     },
-    [pendingLocalRoll, submitEntry, diceId, diceCount, calledNumber, aimSweetSpot, closeRollTray]
+    [pendingLocalRoll, calledNumber, submitEntry, diceCount, aimSweetSpot, closeRollTray]
   );
 
   const handlePlaybackSettled = useCallback(() => {
@@ -138,10 +134,13 @@ export function DiceRollModal() {
 
   const playbackSpec = useMemo<DiceTrayPlaybackSpec | null>(() => {
     if (!activeDiceEvent) return null;
-    const spec = getDiceSpec(activeDiceEvent.diceId, activeDiceEvent.diceCount ?? activeDiceEvent.roll.dice.length);
+    const spec = getDiceSpec(
+      activeDiceEvent.diceId,
+      activeDiceEvent.diceCount ?? activeDiceEvent.roll.dice.length
+    );
     return {
       id: activeDiceEvent.rollId,
-      sides: spec.sides,
+      sides: 6,
       diceCount: spec.count,
       targetFaces: activeDiceEvent.roll.dice,
       seed: activeDiceEvent.seed,
@@ -159,7 +158,8 @@ export function DiceRollModal() {
     { length: activeSpec.max - activeSpec.min + 1 },
     (_, i) => activeSpec.min + i
   );
-  const diceNotation = `${activeSpec.count}d${activeSpec.sides}`;
+  const diceNotation = activeSpec.id;
+  const hasCalledNumber = calledNumber !== null;
 
   const roll = activeDiceEvent?.roll;
   const bandPalette =
@@ -177,7 +177,7 @@ export function DiceRollModal() {
       role="dialog"
       aria-modal="true"
     >
-      <div className="cb-animate-modal flex max-h-[95vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-zinc-950 shadow-2xl">
+      <div className="cb-animate-modal flex max-h-[95vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-zinc-950/95 shadow-2xl backdrop-blur-md">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/70 px-5 py-3">
           {isPlayback && activeDiceEvent ? (
@@ -191,7 +191,10 @@ export function DiceRollModal() {
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-zinc-100">
                   {activeDiceEvent.actorName} threw{' '}
-                  <span className="font-mono text-amber-300">{diceNotation}</span>
+                  <span className="font-mono text-amber-300">{diceNotation}</span>{' '}
+                  <span className="text-xs font-normal text-zinc-400">
+                    ({activeSpec.difficultyLabel})
+                  </span>
                 </div>
                 <div className="truncate text-[11px] text-zinc-400">
                   {activeDiceEvent.category} · Called{' '}
@@ -201,13 +204,20 @@ export function DiceRollModal() {
             </div>
           ) : (
             <div>
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+              <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-amber-200">
                 <Dices className="h-4 w-4 text-amber-400" />
-                Aim, Call &amp; Throw Your 3D Dice ({diceNotation})
+                <span>Call Your Number &amp; Throw ({diceNotation})</span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${difficultyBadgeStyle(activeSpec.count)}`}
+                  title="Difficulty gauge: more d6 widens the sum range and dilutes your Called Number odds"
+                >
+                  <Gauge className="h-3 w-3" />
+                  {activeSpec.difficultyLabel} · {diceNotation}
+                </span>
               </h2>
               <p className="text-[11px] text-zinc-400">
-                {pendingLocalRoll?.category || 'Risky Check'} — your real throw physics &amp;
-                Sweet-Spot aim sync live to all players!
+                {pendingLocalRoll?.category || 'Risky Check'} — more dice = harder challenge (wider{' '}
+                {activeSpec.min}–{activeSpec.max} spread).
               </p>
             </div>
           )}
@@ -246,62 +256,22 @@ export function DiceRollModal() {
             )}
           </div>
 
-          {/* Thrower Controls: Dice Preset + Multi-Dice Count (+/-) + Called Number */}
+          {/* Mandatory Called Number Picker (NO auto-selection!) */}
           {isThrower && (
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
                   <Target className="h-3.5 w-3.5 text-sky-400" />
-                  Call Natural Total ({activeSpec.min}–{activeSpec.max})
+                  {hasCalledNumber
+                    ? `Called Natural Total: #${calledNumber} (range ${activeSpec.min}–${activeSpec.max})`
+                    : `Step 1: Choose Your Called Number (${activeSpec.min}–${activeSpec.max})`}
                 </span>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {/* Multi-Dice Count Stepper (1–6 dice) */}
-                  <div className="inline-flex items-center rounded-lg border border-zinc-800 bg-zinc-900 px-1 py-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      disabled={diceCount <= 1}
-                      onClick={() => handleAdjustCount(-1)}
-                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-35"
-                      title="Remove a die"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="px-2 font-mono font-bold text-amber-300">
-                      {diceCount}×d{activeSpec.sides}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={diceCount >= 6}
-                      onClick={() => handleAdjustCount(1)}
-                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-35"
-                      title="Add another die to the tray (up to 6)"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-
-                  {/* Quick Presets */}
-                  <div className="inline-flex flex-wrap gap-1">
-                    {(['2d6', '3d6', '1d20', '2d10', '1d12', '1d6'] as DicePresetId[]).map((id) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => handleSelectDicePreset(id)}
-                        className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold transition ${
-                          diceId === id && diceCount === DICE_PRESETS[id].count
-                            ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                            : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {id}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <span className="font-mono text-[10px] text-zinc-400">
+                  {activeSpec.count}d6 · {activeSpec.max - activeSpec.min + 1} possible totals
+                </span>
               </div>
 
-              <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto pr-1">
+              <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto pr-1">
                 {numberRange.map((num) => {
                   const picked = calledNumber === num;
                   return (
@@ -323,18 +293,35 @@ export function DiceRollModal() {
             </div>
           )}
 
-          {/* Unified Bigger 3D Interactive Physics Dice Tray */}
-          <DiceTrayCanvas
-            mode={isPlayback ? 'playback' : 'aim'}
-            sides={activeSpec.sides}
-            diceCount={activeSpec.count}
-            sweetSpot={activeDiceEvent?.sweetSpot ?? aimSweetSpot}
-            accentColor={activeDiceEvent?.actorColor || activeAccount?.color || '#f59e0b'}
-            soundEnabled={soundEnabled}
-            playback={playbackSpec}
-            onThrow={handleFireThrow}
-            onSettled={handlePlaybackSettled}
-          />
+          {/* 3D Dice Tray — strictly hidden in aim mode until player picks their Called Number! */}
+          {isPlayback || hasCalledNumber ? (
+            <DiceTrayCanvas
+              mode={isPlayback ? 'playback' : 'aim'}
+              sides={6}
+              diceCount={activeSpec.count}
+              sweetSpot={activeDiceEvent?.sweetSpot ?? aimSweetSpot}
+              accentColor={activeDiceEvent?.actorColor || activeAccount?.color || '#f59e0b'}
+              soundEnabled={soundEnabled}
+              playback={playbackSpec}
+              onThrow={handleFireThrow}
+              onSettled={handlePlaybackSettled}
+            />
+          ) : (
+            <div className="flex aspect-[16/9] w-full flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed border-sky-500/35 bg-zinc-900/45 p-6 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-full border border-sky-500/35 bg-sky-500/10 text-sky-300">
+                <Lock className="h-5 w-5" />
+              </div>
+              <div className="text-sm font-semibold text-zinc-100">
+                Pick Your Called Number ({activeSpec.min}–{activeSpec.max}) to Reveal the 3D Dice
+              </div>
+              <p className="max-w-md text-xs leading-relaxed text-zinc-400">
+                Exact Call triggers a <strong className="text-violet-300">Critical Call!</strong>{' '}
+                and Close Call (±1) grants a <strong className="text-sky-300">Lucky Edge</strong>.
+                Difficulty is <strong className="text-amber-200">{activeSpec.difficultyLabel}</strong>{' '}
+                ({diceNotation}) — more dice dilutes your jackpot odds.
+              </p>
+            </div>
+          )}
 
           {/* Thrower Footer */}
           {isThrower && (
@@ -351,22 +338,24 @@ export function DiceRollModal() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleFireThrow({
-                      startX: 0.16 + Math.random() * 0.1,
-                      startY: 0.62 + Math.random() * 0.16,
-                      vx: 1.45 + Math.random() * 0.55,
-                      vy: -0.9 - Math.random() * 0.5,
-                      spin: (Math.random() > 0.5 ? 1 : -1) * (15 + Math.random() * 8),
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-zinc-950 shadow-sm transition hover:bg-amber-400"
-                >
-                  <Hand className="h-3.5 w-3.5" />
-                  Quick Toss {diceNotation} (Call #{calledNumber})
-                </button>
+                {hasCalledNumber && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleFireThrow({
+                        startX: 0.16 + Math.random() * 0.1,
+                        startY: 0.62 + Math.random() * 0.16,
+                        vx: 1.45 + Math.random() * 0.55,
+                        vy: -0.9 - Math.random() * 0.5,
+                        spin: (Math.random() > 0.5 ? 1 : -1) * (15 + Math.random() * 8),
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-zinc-950 shadow-sm transition hover:bg-amber-400"
+                  >
+                    <Hand className="h-3.5 w-3.5" />
+                    Quick Toss {diceNotation} (Call #{calledNumber})
+                  </button>
+                )}
               </div>
             </div>
           )}

@@ -17,28 +17,78 @@ import type {
 import { isBrokenChoiceText, trimAtWordBoundary } from './validator';
 
 export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
-  '2d6': { id: '2d6', count: 2, sides: 6, min: 2, max: 12, label: '2d6 (2–12 · Classic PbtA)' },
-  '3d6': { id: '3d6', count: 3, sides: 6, min: 3, max: 18, label: '3d6 (3–18 · Bell Curve)' },
-  '4d6': { id: '4d6', count: 4, sides: 6, min: 4, max: 24, label: '4d6 (4–24 · Heavy Pool)' },
-  '1d20': { id: '1d20', count: 1, sides: 20, min: 1, max: 20, label: '1d20 (1–20 · Tabletop D20)' },
-  '2d10': { id: '2d10', count: 2, sides: 10, min: 2, max: 20, label: '2d10 (2–20 · Twin Ten)' },
-  '1d12': { id: '1d12', count: 1, sides: 12, min: 1, max: 12, label: '1d12 (1–12 · Gritty)' },
-  '1d6': { id: '1d6', count: 1, sides: 6, min: 1, max: 6, label: '1d6 (1–6 · Quick Die)' },
+  '1d6': {
+    id: '1d6',
+    count: 1,
+    sides: 6,
+    min: 1,
+    max: 6,
+    difficulty: 'easy',
+    difficultyLabel: 'Easy',
+    label: '1d6 (1–6 · Easy / High Call Odds)',
+  },
+  '2d6': {
+    id: '2d6',
+    count: 2,
+    sides: 6,
+    min: 2,
+    max: 12,
+    difficulty: 'standard',
+    difficultyLabel: 'Standard',
+    label: '2d6 (2–12 · Standard Adventure)',
+  },
+  '3d6': {
+    id: '3d6',
+    count: 3,
+    sides: 6,
+    min: 3,
+    max: 18,
+    difficulty: 'hard',
+    difficultyLabel: 'Hard',
+    label: '3d6 (3–18 · Hard / Diluted Odds)',
+  },
+  '4d6': {
+    id: '4d6',
+    count: 4,
+    sides: 6,
+    min: 4,
+    max: 24,
+    difficulty: 'brutal',
+    difficultyLabel: 'Brutal',
+    label: '4d6 (4–24 · Brutal Challenge)',
+  },
+  '5d6': {
+    id: '5d6',
+    count: 5,
+    sides: 6,
+    min: 5,
+    max: 30,
+    difficulty: 'extreme',
+    difficultyLabel: 'Extreme',
+    label: '5d6 (5–30 · Extreme Challenge)',
+  },
+  '6d6': {
+    id: '6d6',
+    count: 6,
+    sides: 6,
+    min: 6,
+    max: 36,
+    difficulty: 'nightmare',
+    difficultyLabel: 'Nightmare',
+    label: '6d6 (6–36 · Nightmare Odds)',
+  },
 };
 
+export function diceIdForCount(count: number): DicePresetId {
+  const clamped = Math.max(1, Math.min(6, Math.round(count)));
+  return `${clamped}d6` as DicePresetId;
+}
+
 export function getDiceSpec(id?: DicePresetId, countOverride?: number): DiceSpec {
-  const base = (id && DICE_PRESETS[id]) || DICE_PRESETS['2d6'];
   if (typeof countOverride === 'number' && Number.isFinite(countOverride)) {
-    const count = Math.max(1, Math.min(6, Math.round(countOverride)));
-    return {
-      ...base,
-      count,
-      min: count,
-      max: count * base.sides,
-      label: `${count}d${base.sides} (${count}–${count * base.sides})`,
-    };
+    return DICE_PRESETS[diceIdForCount(countOverride)];
   }
-  return base;
+  return (id && DICE_PRESETS[id]) || DICE_PRESETS['2d6'];
 }
 
 export function mapCategoryToStatKey(category?: string | null): 'body' | 'mind' | 'craft' {
@@ -253,27 +303,30 @@ export function evaluateDiceOutcome(params: {
   modifiers?: RollModifierItem[];
   precisionBonus?: boolean;
 }): DiceRoll {
-  const count = Math.max(1, params.dice.length);
+  const count = Math.max(1, Math.min(6, params.dice.length));
   const spec = getDiceSpec(params.diceId, count);
-  const sides = params.sides ?? spec.sides;
+  const sides = 6;
   const minRaw = count;
-  const maxRaw = count * sides;
+  const maxRaw = count * 6;
   const rawTotal = params.dice.reduce((sum, v) => sum + v, 0);
   const modifiers = params.modifiers ?? [];
   const modifierTotal = modifiers.reduce((sum, m) => sum + m.value, 0);
   const total = rawTotal + modifierTotal;
 
-  // Determine base outcome band using effective total scaled to the dice range
+  // Difficulty-scaled Nd6 outcome bands:
+  // More dice narrows the central bell curve AND dilutes Called Number odds, making
+  // high-difficulty 3d6-6d6 checks genuinely harder without stats/traits/precision!
   let band: RollBand;
-  if (count === 2 && sides === 6) {
+  if (count === 1) {
+    band = total >= 6 ? 'crit' : total <= 2 ? 'miss' : total <= 4 ? 'mixed' : 'hit';
+  } else if (count === 2) {
     band = total >= 12 ? 'crit' : total <= 6 ? 'miss' : total <= 9 ? 'mixed' : 'hit';
-  } else if (count === 1 && sides === 20) {
-    band = rawTotal === 20 || total >= 20 ? 'crit' : total <= 7 ? 'miss' : total <= 14 ? 'mixed' : 'hit';
-  } else if (count === 1 && sides === 6) {
-    band = total <= 2 ? 'miss' : total <= 4 ? 'mixed' : 'hit';
   } else {
     const pct = (total - minRaw) / Math.max(1, maxRaw - minRaw);
-    band = pct >= 0.94 ? 'crit' : pct < 0.42 ? 'miss' : pct < 0.74 ? 'mixed' : 'hit';
+    // Higher dice count raises the bar slightly on top of natural bell-curve dilution
+    const missCut = Math.min(0.56, 0.44 + (count - 2) * 0.03);
+    const hitCut = Math.min(0.78, 0.72 + (count - 2) * 0.015);
+    band = pct >= 0.93 ? 'crit' : pct < missCut ? 'miss' : pct < hitCut ? 'mixed' : 'hit';
   }
 
   // Called Number compares against the raw natural dice total (so players call the physical roll!)
@@ -373,35 +426,56 @@ export function roll2d6(category?: string | null, rng: () => number = Math.rando
   return rollDiceWithCall({ diceId: '2d6', category, rng });
 }
 
-const VALID_DICE_IDS = new Set<DicePresetId>([
-  '2d6',
-  '3d6',
-  '4d6',
-  '1d20',
-  '2d10',
-  '1d12',
-  '1d6',
-]);
+const DIFFICULTY_WORD_TO_COUNT: Record<string, number> = {
+  easy: 1,
+  simple: 1,
+  routine: 1,
+  standard: 2,
+  normal: 2,
+  medium: 2,
+  hard: 3,
+  difficult: 3,
+  tough: 3,
+  brutal: 4,
+  veryhard: 4,
+  extreme: 5,
+  deadly: 5,
+  nightmare: 6,
+  impossible: 6,
+};
 
+/**
+ * Normalizes any LLM-emitted dice or difficulty token into the unified pure-Nd6 difficulty gauge
+ * (1d6 Easy .. 6d6 Nightmare). Zero split polyhedron types.
+ */
 function parseDiceTagToken(rawToken: string): { diceId?: DicePresetId; diceCount?: number } {
-  const m = /(\d)\s*d\s*(6|10|12|20)/i.exec(rawToken);
-  if (!m) return {};
-  const count = Math.max(1, Math.min(6, Number(m[1])));
-  const sides = Number(m[2]);
-  const exact = `${count}d${sides}` as DicePresetId;
-  if (VALID_DICE_IDS.has(exact)) {
-    return { diceId: exact, diceCount: count };
+  const cleanWord = rawToken.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (DIFFICULTY_WORD_TO_COUNT[cleanWord] !== undefined) {
+    const c = DIFFICULTY_WORD_TO_COUNT[cleanWord];
+    return { diceId: diceIdForCount(c), diceCount: c };
   }
-  const baseId: DicePresetId =
-    sides === 20 ? '1d20' : sides === 12 ? '1d12' : sides === 10 ? '2d10' : '2d6';
-  return { diceId: baseId, diceCount: count };
+
+  const m = /(\d)\s*d\s*(\d+)/i.exec(rawToken);
+  if (!m) return {};
+  const rawCount = Number(m[1]);
+  const rawSides = Number(m[2]);
+
+  // Pure Nd6 maps 1-to-1; if an LLM accidentally emits 1d20/1d12/2d10, translate cleanly by range into Nd6 difficulty
+  let count: number;
+  if (rawSides === 6) {
+    count = Math.max(1, Math.min(6, rawCount));
+  } else {
+    const approxMax = rawCount * rawSides;
+    count = approxMax >= 24 ? 5 : approxMax >= 18 ? 4 : approxMax >= 12 ? 3 : 2;
+  }
+  return { diceId: diceIdForCount(count), diceCount: count };
 }
 
 /**
  * Parses an optional LLM agentic prefix tag on a choice line:
  *   `[ROLL: 3d6 | Scavenge] Pry open the safe`
- *   `[ROLL: 1d20 | Combat] Charge the brute`
- *   `[ROLL] Leap across the gap`
+ *   `[ROLL: Hard | Combat] Charge the brute`
+ *   `[ROLL: 4d6 | Brutal | Breach] Override the turret core`
  *   `[SAFE] Catch your breath and inspect the ledger`
  */
 function parseAgenticChoiceLine(rawLine: string): {
