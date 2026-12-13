@@ -1,5 +1,11 @@
-import { DEFAULT_LLM_SETTINGS } from '../../data/presets';
-import type { LlmSettings, LocalAccount, RoomRecord } from '../../types/rpg';
+import { DEFAULT_GM_INSTRUCTIONS, DEFAULT_LLM_SETTINGS } from '../../data/presets';
+import type {
+  CharacterProfile,
+  LlmSettings,
+  LocalAccount,
+  RoomRecord,
+  WorldConfig,
+} from '../../types/rpg';
 
 const PREFIX = 'clankerbuddy:v1';
 const KEYS = {
@@ -15,6 +21,82 @@ function hasLocalStorage(): boolean {
   } catch {
     return false;
   }
+}
+
+export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): WorldConfig {
+  const trigger =
+    raw?.triggerMode === 'manual' ||
+    raw?.triggerMode === 'every_turn' ||
+    raw?.triggerMode === 'all_acted'
+      ? raw.triggerMode
+      : 'all_acted';
+
+  return {
+    title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title : 'Untitled Campaign',
+    setting: typeof raw?.setting === 'string' ? raw.setting : '',
+    openingScene: typeof raw?.openingScene === 'string' ? raw.openingScene : '',
+    gmInstructions:
+      typeof raw?.gmInstructions === 'string' && raw.gmInstructions.trim()
+        ? raw.gmInstructions
+        : DEFAULT_GM_INSTRUCTIONS,
+    memoryNotes: typeof raw?.memoryNotes === 'string' ? raw.memoryNotes : '',
+    gameMode: raw?.gameMode === 'freeform' ? 'freeform' : 'round_robin',
+    triggerMode: trigger,
+    turnTimerSec:
+      typeof raw?.turnTimerSec === 'number' && Number.isFinite(raw.turnTimerSec)
+        ? Math.max(0, Math.round(raw.turnTimerSec))
+        : 90,
+    maxTurnChars:
+      typeof raw?.maxTurnChars === 'number' && Number.isFinite(raw.maxTurnChars)
+        ? Math.max(0, Math.round(raw.maxTurnChars))
+        : 350,
+    roomLocked: Boolean(raw?.roomLocked),
+    location: typeof raw?.location === 'string' ? raw.location : '',
+    sceneThreat: typeof raw?.sceneThreat === 'string' ? raw.sceneThreat : '',
+    activeModelLabel: typeof raw?.activeModelLabel === 'string' ? raw.activeModelLabel : undefined,
+  };
+}
+
+export function normalizeParticipantsMap(
+  raw: Record<string, Partial<CharacterProfile>> | undefined
+): Record<string, CharacterProfile> {
+  if (!raw || typeof raw !== 'object') return {};
+  const normalized: Record<string, CharacterProfile> = {};
+
+  for (const [key, item] of Object.entries(raw)) {
+    if (!item || typeof item !== 'object') continue;
+    const accountId =
+      typeof item.accountId === 'string' && item.accountId.trim() ? item.accountId : key;
+    normalized[accountId] = {
+      accountId,
+      peerId: typeof item.peerId === 'string' ? item.peerId : key,
+      handle: typeof item.handle === 'string' ? item.handle : 'player',
+      name: typeof item.name === 'string' && item.name.trim() ? item.name : 'Adventurer',
+      persona: typeof item.persona === 'string' ? item.persona : '',
+      role: item.role === 'host' ? 'host' : 'guest',
+      color: typeof item.color === 'string' && item.color ? item.color : '#38bdf8',
+      hp: typeof item.hp === 'number' && Number.isFinite(item.hp) ? item.hp : 6,
+      maxHp: typeof item.maxHp === 'number' && Number.isFinite(item.maxHp) ? Math.max(1, item.maxHp) : 6,
+      condition:
+        typeof item.condition === 'string' && item.condition.trim() ? item.condition : 'Healthy',
+      inventory: Array.isArray(item.inventory)
+        ? item.inventory.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [],
+    };
+  }
+
+  return normalized;
+}
+
+export function normalizeRoomRecord(raw: RoomRecord): RoomRecord {
+  const entries = Array.isArray(raw.entries) ? raw.entries : [];
+  return {
+    ...raw,
+    world: normalizeWorldConfig(raw.world),
+    participants: normalizeParticipantsMap(raw.participants),
+    entries,
+    lastSeq: entries.reduce((max, item) => Math.max(max, item.seq || 0), raw.lastSeq || 0),
+  };
 }
 
 export function loadAccounts(): LocalAccount[] {
@@ -103,7 +185,14 @@ export function loadRoomsMap(): Record<string, RoomRecord> {
     const raw = window.localStorage.getItem(KEYS.rooms);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, RoomRecord>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, RoomRecord> = {};
+    for (const [id, rec] of Object.entries(parsed)) {
+      if (rec && typeof rec === 'object') {
+        out[id] = normalizeRoomRecord(rec);
+      }
+    }
+    return out;
   } catch {
     return {};
   }
@@ -169,10 +258,9 @@ export function parseImportedRoomJson(raw: string): RoomRecord {
     throw new Error('Invalid ClankerBuddy save file.');
   }
 
-  return {
+  return normalizeRoomRecord({
     ...candidate,
     role: 'host',
     updatedAt: Date.now(),
-    lastSeq: candidate.entries.reduce((max, item) => Math.max(max, item.seq || 0), 0),
-  };
+  });
 }

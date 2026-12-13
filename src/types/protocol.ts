@@ -1,4 +1,11 @@
-import type { AiJobStatus, CharacterProfile, EntryKind, StoryEntry, WorldConfig } from './rpg';
+import type {
+  AiJobStatus,
+  CharacterProfile,
+  RoundState,
+  StoryEntry,
+  SubmitEntryKind,
+  WorldConfig,
+} from './rpg';
 
 export type WireMessage =
   | {
@@ -16,15 +23,34 @@ export type WireMessage =
       aiRunnerPeerId: string;
       world: WorldConfig;
       participants: Record<string, CharacterProfile>;
+      onlineAccountIds: string[];
+      roundState: RoundState;
       entries: StoryEntry[];
       lastSeq: number;
       aiStatus: AiJobStatus;
     }
   | {
+      type: 'ROOM_REJECTED';
+      reason: string;
+    }
+  | {
+      type: 'PRESENCE_SYNC';
+      onlineAccountIds: string[];
+    }
+  | {
+      type: 'ROUND_STATE_UPDATE';
+      roundState: RoundState;
+    }
+  | {
       type: 'ENTRY_SUBMIT';
       clientMsgId: string;
-      kind: Exclude<EntryKind, 'gm' | 'system'>;
+      kind: SubmitEntryKind;
       content: string;
+    }
+  | {
+      type: 'ENTRY_REJECTED';
+      clientMsgId: string;
+      reason: string;
     }
   | {
       type: 'ENTRY_COMMIT';
@@ -67,10 +93,11 @@ export type WireMessage =
   | {
       type: 'AI_JOB_START';
       jobId: string;
-      mode: 'respond' | 'continue';
+      mode: 'respond' | 'continue' | 'digest';
       world: WorldConfig;
       participants: Record<string, CharacterProfile>;
       entries: StoryEntry[];
+      roundState: RoundState;
     }
   | {
       type: 'AI_JOB_STATUS';
@@ -80,6 +107,7 @@ export type WireMessage =
   | {
       type: 'AI_JOB_RESULT';
       jobId: string;
+      mode: 'respond' | 'continue' | 'digest';
       text: string;
       model: string;
     }
@@ -95,7 +123,7 @@ export type WireMessage =
     }
   | {
       type: 'TYPING';
-      peerId: string;
+      accountId: string;
       name: string;
       isTyping: boolean;
     };

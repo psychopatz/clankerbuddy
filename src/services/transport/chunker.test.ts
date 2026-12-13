@@ -6,7 +6,7 @@ describe('transport chunker', () => {
   it('sends small messages inline without chunking', () => {
     const msg: WireMessage = {
       type: 'TYPING',
-      peerId: 'p1',
+      accountId: 'a1',
       name: 'Kael',
       isTyping: true,
     };
@@ -36,13 +36,29 @@ describe('transport chunker', () => {
       aiRunnerPeerId: 'host-peer',
       world: {
         title: 'Ashen Frontier',
+        location: 'Crossroads Tavern',
+        sceneThreat: 'Storm incoming',
         setting: 'Ash Wastes',
         openingScene: 'Rain falls.',
         gmInstructions: 'Narrate clearly.',
         memoryNotes: 'Key facts.',
+        gameMode: 'round_robin',
         triggerMode: 'all_acted',
+        turnTimerSec: 90,
+        maxTurnChars: 350,
+        roomLocked: false,
       },
       participants: {},
+      onlineAccountIds: ['a1'],
+      roundState: {
+        roundNumber: 1,
+        phase: 'collecting',
+        turnOrder: ['a1'],
+        activeTurnAccountId: 'a1',
+        actedAccountIds: [],
+        turnStartedAt: 1_700_000_000_000,
+        turnDeadlineAt: null,
+      },
       entries: largeEntries,
       lastSeq: 80,
       aiStatus: { state: 'idle' },

@@ -1,48 +1,76 @@
 import { describe, expect, it } from 'vitest';
-import type { CharacterProfile, StoryEntry, WorldConfig } from '../../types/rpg';
+import type { CharacterProfile, RoundState, StoryEntry, WorldConfig } from '../../types/rpg';
 import { buildRpgPrompt } from './promptBuilder';
 
 const sampleWorld: WorldConfig = {
   title: 'Neon Debt',
+  location: 'Helix Tower Loading Bay',
+  sceneThreat: 'Two armed guards patrolling; drone sweep in 2 minutes',
   setting: 'New Manila Sprawl, 2089.',
   openingScene: 'Rain falls on Helix Tower.',
   gmInstructions: 'Be concise and reactive.',
   memoryNotes: '- Target: Courier drive in Sub-level 3.',
+  gameMode: 'round_robin',
   triggerMode: 'all_acted',
+  turnTimerSec: 90,
+  maxTurnChars: 350,
+  roomLocked: false,
 };
 
 const participants: CharacterProfile[] = [
   {
-    peerId: 'p1',
     accountId: 'a1',
+    peerId: 'p1',
     handle: 'psychopatz',
     name: 'Kael',
     persona: 'Deck runner',
     role: 'host',
     color: '#38bdf8',
+    hp: 6,
+    maxHp: 6,
+    condition: 'Healthy',
+    inventory: ['Deck', 'Lockpick'],
   },
   {
-    peerId: 'p2',
     accountId: 'a2',
+    peerId: 'p2',
     handle: 'alex',
     name: 'Mira',
     persona: 'Street medic',
     role: 'guest',
     color: '#a78bfa',
+    hp: 4,
+    maxHp: 6,
+    condition: 'Bruised',
+    inventory: ['Medkit'],
   },
   {
-    peerId: 'p3',
     accountId: 'a3',
+    peerId: 'p3',
     handle: 'sam',
     name: 'Kael',
     persona: 'Heavy gunner',
     role: 'guest',
     color: '#34d399',
+    hp: 6,
+    maxHp: 6,
+    condition: 'Healthy',
+    inventory: [],
   },
 ];
 
+const roundState: RoundState = {
+  roundNumber: 2,
+  phase: 'resolving',
+  turnOrder: ['a1', 'a2', 'a3'],
+  activeTurnAccountId: null,
+  actedAccountIds: ['a1', 'a2', 'a3'],
+  turnStartedAt: null,
+  turnDeadlineAt: null,
+};
+
 describe('buildRpgPrompt', () => {
-  it('supports 3+ players, disambiguates duplicate names by handle, excludes OOC, and builds OpenAI chat messages', () => {
+  it('fences player intents, injects 2d6 rolls & party state, disambiguates duplicate names, and excludes OOC', () => {
     const entries: StoryEntry[] = [
       {
         id: '1',
@@ -67,13 +95,19 @@ describe('buildRpgPrompt', () => {
       {
         id: '3',
         seq: 3,
-        kind: 'action',
+        kind: 'risky_action',
         authorPeerId: 'p1',
         authorAccountId: 'a1',
         authorHandle: 'psychopatz',
         authorName: 'Kael',
-        content: 'jacks into the junction panel.',
+        content: 'jacks into the junction panel to kill the cameras.',
         timestamp: 3,
+        roll: {
+          dice: [2, 3],
+          total: 5,
+          band: 'miss',
+          label: 'Miss — fails or backfires',
+        },
       },
       {
         id: '4',
@@ -89,12 +123,12 @@ describe('buildRpgPrompt', () => {
       {
         id: '5',
         seq: 5,
-        kind: 'action',
+        kind: 'pass',
         authorPeerId: 'p3',
         authorAccountId: 'a3',
         authorHandle: 'sam',
         authorName: 'Kael',
-        content: 'covers the rear staircase.',
+        content: 'Passed turn',
         timestamp: 5,
       },
     ];
@@ -103,15 +137,20 @@ describe('buildRpgPrompt', () => {
       world: sampleWorld,
       participants,
       entries,
+      roundState,
       mode: 'respond',
       maxContextLength: 4096,
       maxLength: 260,
     });
 
     expect(built.prompt).toContain('PARTY (3 HUMAN PLAYERS)');
-    expect(built.prompt).toContain('Kael (@psychopatz): jacks into the junction panel.');
-    expect(built.prompt).toContain('Mira says: "Keep it quiet, two guards just walked past."');
-    expect(built.prompt).toContain('Kael (@sam): covers the rear staircase.');
+    expect(built.prompt).toContain('Location: Helix Tower Loading Bay');
+    expect(built.prompt).toContain('HP 4/6 | Bruised | Items: Medkit');
+    expect(built.prompt).toContain('2d6 Roll: 5 (2+3) = MISS');
+    expect(built.prompt).toContain('Kael (@psychopatz)');
+    expect(built.prompt).toContain('[Speech by Mira]: "Keep it quiet, two guards just walked past."');
+    expect(built.prompt).toContain('[Kael (@sam) holds position and watches cautiously]');
+    expect(built.prompt).toContain("Resolve Round 2's player intents");
     expect(built.prompt).not.toContain('brb grabbing water lol');
     expect(built.includedEntries).toBe(4);
 
@@ -122,8 +161,7 @@ describe('buildRpgPrompt', () => {
       content: 'The loading bay door slides open.',
     });
     expect(built.messages[2].role).toBe('user');
-    expect(built.messages[2].content).toContain('Kael (@psychopatz): jacks into the junction panel.');
-    expect(built.messages[2].content).toContain('Kael (@sam): covers the rear staircase.');
+    expect(built.messages[2].content).toContain('2d6 Roll: 5 (2+3) = MISS');
   });
 
   it('truncates oldest turns when context budget is tight', () => {
@@ -140,7 +178,7 @@ describe('buildRpgPrompt', () => {
     }));
 
     const built = buildRpgPrompt({
-      world: sampleWorld,
+      world: { ...sampleWorld, gameMode: 'freeform' },
       participants: [participants[0]],
       entries,
       mode: 'continue',

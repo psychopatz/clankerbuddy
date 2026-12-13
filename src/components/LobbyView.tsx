@@ -4,9 +4,11 @@ import {
   FolderOpen,
   KeyRound,
   Lock,
+  MessageSquare,
   Play,
   Sliders,
   Sparkles,
+  Swords,
   Trash2,
   Upload,
   UserCog,
@@ -15,7 +17,7 @@ import {
 import { WORLD_PRESETS } from '../data/presets';
 import { getStorageUsageBytes } from '../services/storage/localStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import type { GmTriggerMode } from '../types/rpg';
+import type { GameMode, GmTriggerMode } from '../types/rpg';
 import { generatePassphrase, generateRoomId, parseInviteInput } from '../utils/invite';
 import { ModelQuickPicker } from './ModelQuickPicker';
 
@@ -35,6 +37,8 @@ export function LobbyView({
   const activeAccount = useRpgStore(getActiveAccount);
   const llmSettings = useRpgStore((s) => s.llmSettings);
   const savedRooms = useRpgStore((s) => s.savedRooms);
+  const transportError = useRpgStore((s) => s.transportError);
+  const clearTransportError = useRpgStore((s) => s.clearTransportError);
   const signOutLocalAccount = useRpgStore((s) => s.signOutLocalAccount);
   const createRoom = useRpgStore((s) => s.createRoom);
   const resumeSavedRoom = useRpgStore((s) => s.resumeSavedRoom);
@@ -45,13 +49,19 @@ export function LobbyView({
   const [tab, setTab] = useState<'host' | 'join'>(initialJoinRoomId ? 'join' : 'host');
 
   // Host form state
+  const [gameMode, setGameMode] = useState<GameMode>('round_robin');
+  const [turnTimerSec, setTurnTimerSec] = useState<number>(90);
+  const [maxTurnChars, setMaxTurnChars] = useState<number>(350);
+  const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
+
   const [selectedPresetId, setSelectedPresetId] = useState(WORLD_PRESETS[0].id);
   const [title, setTitle] = useState(WORLD_PRESETS[0].world.title);
+  const [location, setLocation] = useState(WORLD_PRESETS[0].world.location);
+  const [sceneThreat, setSceneThreat] = useState(WORLD_PRESETS[0].world.sceneThreat);
   const [setting, setSetting] = useState(WORLD_PRESETS[0].world.setting);
   const [openingScene, setOpeningScene] = useState(WORLD_PRESETS[0].world.openingScene);
   const [memoryNotes, setMemoryNotes] = useState(WORLD_PRESETS[0].world.memoryNotes);
   const [gmInstructions, setGmInstructions] = useState(WORLD_PRESETS[0].world.gmInstructions);
-  const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
   const [hostRoomId, setHostRoomId] = useState(() => generateRoomId());
   const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
 
@@ -70,6 +80,8 @@ export function LobbyView({
     if (!preset) return;
     setSelectedPresetId(preset.id);
     setTitle(preset.world.title);
+    setLocation(preset.world.location);
+    setSceneThreat(preset.world.sceneThreat);
     setSetting(preset.world.setting);
     setOpeningScene(preset.world.openingScene);
     setMemoryNotes(preset.world.memoryNotes);
@@ -82,11 +94,17 @@ export function LobbyView({
       passphrase: hostPassphrase,
       world: {
         title: title.trim() || 'Untitled Campaign',
+        location: location.trim(),
+        sceneThreat: sceneThreat.trim(),
         setting: setting.trim(),
         openingScene: openingScene.trim(),
         gmInstructions: gmInstructions.trim(),
         memoryNotes: memoryNotes.trim(),
+        gameMode,
         triggerMode,
+        turnTimerSec,
+        maxTurnChars,
+        roomLocked: false,
       },
     });
   };
@@ -171,6 +189,19 @@ export function LobbyView({
           )}
         </header>
 
+        {transportError && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-950/40 px-4 py-2.5 text-xs text-rose-200">
+            <span>{transportError}</span>
+            <button
+              type="button"
+              onClick={clearTransportError}
+              className="rounded px-2 py-0.5 text-rose-300 hover:bg-rose-500/20"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left Main Panel: Host or Join */}
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5 lg:col-span-8">
@@ -203,12 +234,72 @@ export function LobbyView({
 
             {tab === 'host' ? (
               <div className="space-y-4">
+                {/* Game Mode Selector */}
+                <div>
+                  <label className="mb-2 block text-xs font-medium text-zinc-400">
+                    Select Game Mode
+                  </label>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setGameMode('round_robin')}
+                      className={`rounded-xl border p-3.5 text-left transition ${
+                        gameMode === 'round_robin'
+                          ? 'border-amber-500/70 bg-amber-500/10'
+                          : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                          <Swords className="h-3.5 w-3.5 text-amber-400" />
+                          Round-Robin RPG
+                        </span>
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                          Anti-Grief
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+                        GM presents a situation, then players react 1-by-1 in rotating turn order
+                        with 2d6 risky checks, turn timer, and single-batch GM resolution.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setGameMode('freeform')}
+                      className={`rounded-xl border p-3.5 text-left transition ${
+                        gameMode === 'freeform'
+                          ? 'border-sky-500/70 bg-sky-500/10'
+                          : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                          <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
+                          Freeform Classic
+                        </span>
+                        <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                          Open Flow
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+                        Classic flexible tabletop chat where any player can act, speak, or roll
+                        2d6 anytime with manual or auto GM triggers.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
                 {/* Inline LLM Backend & Model Picker */}
                 <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-zinc-200">
                       Game Master LLM Backend:{' '}
-                      <span className={llmSettings.provider === 'horde' ? 'text-amber-300' : 'text-sky-300'}>
+                      <span
+                        className={
+                          llmSettings.provider === 'horde' ? 'text-amber-300' : 'text-sky-300'
+                        }
+                      >
                         {llmSettings.provider === 'horde'
                           ? 'AI Horde (Free)'
                           : `OpenAI-Compat (${llmSettings.openaiBaseUrl.replace(/^https?:\/\//, '')})`}
@@ -261,17 +352,69 @@ export function LobbyView({
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
                     />
                   </div>
+                  {gameMode === 'round_robin' ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-1 block text-xs text-zinc-400">Turn Timer</label>
+                        <select
+                          value={turnTimerSec}
+                          onChange={(e) => setTurnTimerSec(Number(e.target.value))}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
+                        >
+                          <option value={0}>Off</option>
+                          <option value={60}>60s</option>
+                          <option value={90}>90s</option>
+                          <option value={120}>120s</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-zinc-400">Char Cap</label>
+                        <select
+                          value={maxTurnChars}
+                          onChange={(e) => setMaxTurnChars(Number(e.target.value))}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
+                        >
+                          <option value={250}>250</option>
+                          <option value={350}>350</option>
+                          <option value={600}>600</option>
+                          <option value={0}>None</option>
+                        </select>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="mb-1 block text-xs text-zinc-400">AI GM Turn Pacing</label>
+                      <select
+                        value={triggerMode}
+                        onChange={(e) => setTriggerMode(e.target.value as GmTriggerMode)}
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value="all_acted">Auto after all online players act</option>
+                        <option value="manual">Manual only (Ask GM button / /gm)</option>
+                        <option value="every_turn">Auto after every player turn</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs text-zinc-400">AI GM Turn Pacing</label>
-                    <select
-                      value={triggerMode}
-                      onChange={(e) => setTriggerMode(e.target.value as GmTriggerMode)}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-                    >
-                      <option value="all_acted">Auto after all active players act</option>
-                      <option value="manual">Manual only (Ask GM button / /gm)</option>
-                      <option value="every_turn">Auto after every player turn</option>
-                    </select>
+                    <label className="mb-1 block text-xs text-zinc-400">Starting Location</label>
+                    <input
+                      type="text"
+                      value={location}
+                      onChange={(e) => setLocation(e.target.value)}
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-zinc-400">Immediate Threat / Stakes</label>
+                    <input
+                      type="text"
+                      value={sceneThreat}
+                      onChange={(e) => setSceneThreat(e.target.value)}
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    />
                   </div>
                 </div>
 
@@ -346,14 +489,15 @@ export function LobbyView({
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400"
                 >
                   <Play className="h-4 w-4" />
-                  Launch Multiplayer Room as Host
+                  Launch {gameMode === 'round_robin' ? 'Round-Robin' : 'Freeform'} Room as Host
                 </button>
               </div>
             ) : (
               <div className="space-y-4">
                 <p className="text-xs text-zinc-400">
                   Paste the invite link or room code from your Host. Guests don&apos;t need any API
-                  key—the Host runs the Game Master LLM and syncs the story over WebRTC.
+                  key—unless the Host promotes you to AI Runner so the party can use your local LM
+                  Studio / Ollama.
                 </p>
 
                 <div>
@@ -450,8 +594,13 @@ export function LobbyView({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-zinc-100">
-                          {room.world.title}
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-zinc-100">
+                            {room.world.title}
+                          </span>
+                          <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] uppercase text-zinc-400">
+                            {room.world.gameMode === 'freeform' ? 'Freeform' : 'Round-Robin'}
+                          </span>
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
                           {room.roomId} · {room.entries.length} entries

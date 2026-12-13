@@ -1,0 +1,220 @@
+import { useEffect, useState } from 'react';
+import {
+  Check,
+  Clock,
+  Flame,
+  MapPin,
+  MessageCircle,
+  SkipForward,
+  Sparkles,
+  Swords,
+} from 'lucide-react';
+import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
+
+interface RoundHudProps {
+  oocOpen: boolean;
+  oocCount: number;
+  onToggleOoc: () => void;
+}
+
+function formatCountdown(deadlineAt: number | null, now: number): string | null {
+  if (!deadlineAt) return null;
+  const remainingSec = Math.max(0, Math.ceil((deadlineAt - now) / 1000));
+  const mins = Math.floor(remainingSec / 60);
+  const secs = remainingSec % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
+  const world = useRpgStore((s) => s.world);
+  const role = useRpgStore((s) => s.role);
+  const roundState = useRpgStore((s) => s.roundState);
+  const participants = useRpgStore((s) => s.participants);
+  const activeAccount = useRpgStore(getActiveAccount);
+  const aiStatus = useRpgStore((s) => s.aiStatus);
+  const skipActiveTurn = useRpgStore((s) => s.skipActiveTurn);
+  const forceResolveRound = useRpgStore((s) => s.forceResolveRound);
+
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (
+      !world ||
+      world.gameMode !== 'round_robin' ||
+      roundState.phase !== 'collecting' ||
+      !roundState.turnDeadlineAt
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [world, roundState.phase, roundState.turnDeadlineAt]);
+
+  if (!world) return null;
+
+  const isRoundRobin = world.gameMode === 'round_robin';
+  const isHost = role === 'host';
+  const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
+  const countdown =
+    isRoundRobin && roundState.phase === 'collecting'
+      ? formatCountdown(roundState.turnDeadlineAt, now)
+      : null;
+
+  const myAccountId = activeAccount?.id;
+  const isMyTurn =
+    isRoundRobin &&
+    roundState.phase === 'collecting' &&
+    roundState.activeTurnAccountId === myAccountId;
+
+  return (
+    <div className="border-b border-zinc-800/90 bg-zinc-900/60 px-4 py-2">
+      <div className="mx-auto flex max-w-4xl flex-col gap-2">
+        {/* Top row: Mode / Round + Location + Threat + OOC Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            {isRoundRobin ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-200">
+                <Swords className="h-3 w-3" />
+                Round {roundState.roundNumber}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 font-medium text-sky-300">
+                Freeform Classic
+              </span>
+            )}
+
+            {world.location.trim() && (
+              <span className="inline-flex items-center gap-1 text-zinc-300">
+                <MapPin className="h-3.5 w-3.5 text-zinc-500" />
+                {world.location}
+              </span>
+            )}
+
+            {world.sceneThreat.trim() && (
+              <span
+                className="inline-flex max-w-md items-center gap-1 truncate rounded-md border border-rose-500/20 bg-rose-950/25 px-2 py-0.5 text-[11px] text-rose-200/90"
+                title={world.sceneThreat}
+              >
+                <Flame className="h-3 w-3 shrink-0 text-rose-400" />
+                <span className="truncate">{world.sceneThreat}</span>
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleOoc}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+              oocOpen
+                ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700'
+            }`}
+            title="Open Out-Of-Character party chat (hidden from the AI Game Master)"
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            OOC Chat
+            {oocCount > 0 && (
+              <span className="rounded-full bg-zinc-800 px-1.5 py-0.2 text-[10px] text-zinc-200">
+                {oocCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Bottom row (Round-Robin only): Turn Order Queue + Timer + Host Pacing Controls */}
+        {isRoundRobin && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-[11px] font-medium text-zinc-500">Turn Order:</span>
+              {roundState.turnOrder.map((acctId) => {
+                const p = participants[acctId];
+                const name = p?.name || 'Player';
+                const color = p?.color || '#38bdf8';
+                const acted = roundState.actedAccountIds.includes(acctId);
+                const isActive =
+                  roundState.phase === 'collecting' &&
+                  roundState.activeTurnAccountId === acctId;
+
+                return (
+                  <span
+                    key={acctId}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                      isActive
+                        ? 'border-amber-400/70 bg-amber-500/20 font-semibold text-amber-100 shadow-xs'
+                        : acted
+                          ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
+                          : 'border-zinc-800 bg-zinc-950/70 text-zinc-400'
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: color }}
+                    />
+                    <span>{name}</span>
+                    {acted && <Check className="h-3 w-3 text-emerald-400" />}
+                    {isActive && countdown && (
+                      <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-300">
+                        <Clock className="h-2.5 w-2.5" />
+                        {countdown}
+                      </span>
+                    )}
+                    {isActive && !countdown && (
+                      <span className="text-[10px] uppercase tracking-wide text-amber-300">
+                        Acting
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+
+              <span className="text-zinc-600">&rarr;</span>
+
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] ${
+                  roundState.phase === 'resolving' || aiBusy
+                    ? 'animate-pulse border-amber-400/60 bg-amber-500/20 font-semibold text-amber-200'
+                    : 'border-zinc-800 bg-zinc-950/70 text-zinc-500'
+                }`}
+              >
+                <Sparkles className="h-3 w-3" />
+                GM Resolution
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {isMyTurn && (
+                <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  Your Turn!
+                </span>
+              )}
+              {isHost && roundState.phase === 'collecting' && !aiBusy && (
+                <>
+                  {roundState.activeTurnAccountId && (
+                    <button
+                      type="button"
+                      onClick={() => skipActiveTurn('Turn skipped by Host.')}
+                      className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                      title="Skip the active player's turn"
+                    >
+                      <SkipForward className="h-3 w-3" />
+                      Skip
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={forceResolveRound}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+                    title="Resolve the round with the Game Master right now"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    Resolve Now
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

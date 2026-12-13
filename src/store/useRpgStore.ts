@@ -5,13 +5,23 @@ import {
   generateGmResponse,
   getActiveModelLabel,
 } from '../services/llm/client';
-import { buildRpgPrompt } from '../services/llm/promptBuilder';
+import { buildDigestPrompt, buildRpgPrompt } from '../services/llm/promptBuilder';
+import {
+  advanceTurnQueue,
+  createInitialRoundState,
+  roll2d6,
+  sanitizeGmOutput,
+  startNextRound,
+  syncRoundQueue,
+} from '../services/rpg/mechanics';
 import {
   deleteRoomRecord,
   loadAccounts,
   loadActiveAccountId,
   loadLlmSettings,
   loadRoomsMap,
+  normalizeParticipantsMap,
+  normalizeWorldConfig,
   parseImportedRoomJson,
   saveAccounts,
   saveActiveAccountId,
@@ -24,14 +34,15 @@ import type { WireMessage } from '../types/protocol';
 import type {
   AiJobStatus,
   CharacterProfile,
-  EntryKind,
   LlmSettings,
   LocalAccount,
   ModelOption,
   RelayHealth,
   Role,
   RoomRecord,
+  RoundState,
   StoryEntry,
+  SubmitEntryKind,
   WorldConfig,
 } from '../types/rpg';
 import { buildInviteUrl, generateRoomId } from '../utils/invite';
@@ -43,20 +54,16 @@ let activeAbortController: AbortController | null = null;
 let activeLocalJobId: string | null = null;
 let activeRemoteJobId: string | null = null;
 let relayPollTimer: number | null = null;
+let turnTimerInterval: number | null = null;
 const processedClientMsgIds = new Set<string>();
+const peerToAccountMap = new Map<string, string>();
+const kickedAccountIds = new Set<string>();
 
 function createId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function normalizeTriggerMode(mode: string | undefined): WorldConfig['triggerMode'] {
-  if (mode === 'manual' || mode === 'every_turn' || mode === 'all_acted') {
-    return mode;
-  }
-  return 'all_acted';
 }
 
 function makeRoomRecordFromState(state: RpgState): RoomRecord | null {
@@ -70,20 +77,24 @@ function makeRoomRecordFromState(state: RpgState): RoomRecord | null {
     participants: state.participants,
     entries: state.entries,
     lastSeq: state.lastSeq,
+    roundState: state.roundState,
   };
 }
 
 export interface TurnTrackerInfo {
-  actedPeerIds: string[];
-  waitingPeerNames: string[];
+  actedAccountIds: string[];
+  waitingNames: string[];
   totalPlayers: number;
 }
 
-export function computeTurnTracker(
+/**
+ * Used in Freeform mode when triggerMode === 'all_acted' to track which online players
+ * have acted since the last Game Master response.
+ */
+export function computeFreeformTurnTracker(
   entries: StoryEntry[],
   participants: Record<string, CharacterProfile>,
-  connectedPeerIds: string[],
-  selfPeerId: string
+  onlineAccountIds: string[]
 ): TurnTrackerInfo {
   let lastGmIndex = -1;
   for (let i = entries.length - 1; i >= 0; i -= 1) {
@@ -96,20 +107,21 @@ export function computeTurnTracker(
   const actedSet = new Set<string>();
   for (let i = lastGmIndex + 1; i < entries.length; i += 1) {
     const e = entries[i];
-    if (e.kind === 'action' || e.kind === 'dialogue') {
-      actedSet.add(e.authorPeerId);
+    if (e.kind === 'action' || e.kind === 'risky_action' || e.kind === 'dialogue' || e.kind === 'pass') {
+      const id = e.authorAccountId || e.authorPeerId;
+      actedSet.add(id);
     }
   }
 
-  const activeIds = new Set<string>([selfPeerId, ...connectedPeerIds]);
-  const activePlayers = Object.values(participants).filter((p) => activeIds.has(p.peerId));
-  const waitingPeerNames = activePlayers
-    .filter((p) => !actedSet.has(p.peerId))
+  const onlineSet = new Set(onlineAccountIds);
+  const activePlayers = Object.values(participants).filter((p) => onlineSet.has(p.accountId));
+  const waitingNames = activePlayers
+    .filter((p) => !actedSet.has(p.accountId))
     .map((p) => p.name);
 
   return {
-    actedPeerIds: Array.from(actedSet),
-    waitingPeerNames,
+    actedAccountIds: Array.from(actedSet),
+    waitingNames,
     totalPlayers: activePlayers.length,
   };
 }
@@ -174,14 +186,17 @@ interface RpgState {
   connectionState: 'disconnected' | 'connecting' | 'connected';
   synced: boolean;
   connectedPeerIds: string[];
+  onlineAccountIds: string[];
   relayHealth: RelayHealth;
   typingPeers: Record<string, string>;
   transportError: string | null;
+  noticeMessage: string | null;
   storageWarning: string | null;
 
-  // Canonical RPG state
+  // Canonical RPG state (participants keyed by accountId!)
   world: WorldConfig | null;
   participants: Record<string, CharacterProfile>;
+  roundState: RoundState;
   entries: StoryEntry[];
   lastSeq: number;
   aiStatus: AiJobStatus;
@@ -205,9 +220,17 @@ interface RpgState {
   deleteSavedRoom: (roomId: string) => void;
   importSavedRoom: (rawJson: string) => RoomRecord;
 
-  // In-room RPG actions
-  assignAiRunner: (peerId: string) => void;
-  submitEntry: (kind: Exclude<EntryKind, 'gm' | 'system'>, content: string) => void;
+  // In-room RPG & moderation actions
+  assignAiRunner: (accountId: string) => void;
+  kickParticipant: (accountId: string) => void;
+  updateCharacterSheet: (
+    accountId: string,
+    patch: Partial<Pick<CharacterProfile, 'hp' | 'maxHp' | 'condition' | 'inventory'>>
+  ) => void;
+  skipActiveTurn: (reason?: string) => void;
+  forceResolveRound: () => void;
+  summarizeStoryToMemory: () => Promise<void>;
+  submitEntry: (kind: SubmitEntryKind, content: string) => void;
   editEntry: (id: string, content: string) => void;
   rewindFromSeq: (fromSeq: number) => void;
   updateWorld: (patch: Partial<WorldConfig>) => void;
@@ -216,6 +239,7 @@ interface RpgState {
   cancelGmGeneration: () => void;
   setTyping: (isTyping: boolean) => void;
   clearTransportError: () => void;
+  clearNotice: () => void;
 }
 
 const initialAccounts = loadAccounts();
@@ -223,11 +247,25 @@ const storedActiveId = loadActiveAccountId();
 const initialActiveAccountId =
   storedActiveId && initialAccounts.some((a) => a.id === storedActiveId) ? storedActiveId : null;
 
+const EMPTY_ROUND: RoundState = {
+  roundNumber: 1,
+  phase: 'collecting',
+  turnOrder: [],
+  activeTurnAccountId: null,
+  actedAccountIds: [],
+  turnStartedAt: null,
+  turnDeadlineAt: null,
+};
+
 export const useRpgStore = create<RpgState>((set, get) => {
-  const stopRelayPolling = () => {
+  const stopTimers = () => {
     if (relayPollTimer !== null && typeof window !== 'undefined') {
       window.clearInterval(relayPollTimer);
       relayPollTimer = null;
+    }
+    if (turnTimerInterval !== null && typeof window !== 'undefined') {
+      window.clearInterval(turnTimerInterval);
+      turnTimerInterval = null;
     }
   };
 
@@ -257,17 +295,80 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
+  const setAndBroadcastRoundState = (roundState: RoundState) => {
+    set({ roundState });
+    persistCurrentRoom();
+    if (get().role === 'host') {
+      broadcast({ type: 'ROUND_STATE_UPDATE', roundState });
+    }
+  };
+
   const buildSelfCharacter = (peerId: string, role: Role): CharacterProfile => {
-    const acct = getActiveAccount(get());
+    const state = get();
+    const acct = getActiveAccount(state);
+    const accountId = acct?.id || peerId;
+    const existing = state.participants[accountId];
     return {
+      accountId,
       peerId,
-      accountId: acct?.id || peerId,
       handle: acct?.handle.trim() || (role === 'host' ? 'host' : 'player'),
       name: acct?.characterName.trim() || acct?.handle.trim() || 'Adventurer',
       persona: acct?.persona.trim() || '',
       role,
       color: acct?.color || PLAYER_COLORS[0],
+      hp: existing?.hp ?? 6,
+      maxHp: existing?.maxHp ?? 6,
+      condition: existing?.condition || 'Healthy',
+      inventory: existing?.inventory ?? [],
     };
+  };
+
+  const computeHostOnlineAccounts = (): string[] => {
+    const state = get();
+    const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+    const setIds = new Set<string>();
+    if (selfAccountId) setIds.add(selfAccountId);
+    for (const peerId of state.connectedPeerIds) {
+      const mapped = peerToAccountMap.get(peerId);
+      if (mapped && !kickedAccountIds.has(mapped)) {
+        setIds.add(mapped);
+      }
+    }
+    return Array.from(setIds);
+  };
+
+  const syncHostPresenceAndQueue = (autoResolveIfReady = true) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+
+    const onlineAccountIds = computeHostOnlineAccounts();
+    set({ onlineAccountIds });
+    broadcast({ type: 'PRESENCE_SYNC', onlineAccountIds });
+
+    if (state.world.gameMode === 'round_robin') {
+      const { roundState, roundReadyToResolve } = syncRoundQueue(
+        state.roundState,
+        onlineAccountIds,
+        state.world.turnTimerSec
+      );
+      setAndBroadcastRoundState(roundState);
+
+      if (
+        autoResolveIfReady &&
+        roundReadyToResolve &&
+        state.aiStatus.state !== 'queued' &&
+        state.aiStatus.state !== 'generating'
+      ) {
+        setAndBroadcastRoundState({
+          ...roundState,
+          phase: 'resolving',
+          activeTurnAccountId: null,
+          turnStartedAt: null,
+          turnDeadlineAt: null,
+        });
+        void get().triggerGm('respond');
+      }
+    }
   };
 
   const commitEntryAsHost = (entry: StoryEntry) => {
@@ -279,9 +380,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     broadcast({ type: 'ENTRY_COMMIT', entry });
   };
 
-  const maybeAutoTriggerGm = () => {
+  const maybeAutoTriggerFreeformGm = () => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
+    if (state.world.gameMode !== 'freeform') return;
     if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
 
     const mode = state.world.triggerMode;
@@ -293,28 +395,178 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     if (mode === 'all_acted') {
-      const tracker = computeTurnTracker(
+      const tracker = computeFreeformTurnTracker(
         state.entries,
         state.participants,
-        state.connectedPeerIds,
-        state.selfPeerId
+        state.onlineAccountIds
       );
-      if (tracker.totalPlayers >= 1 && tracker.waitingPeerNames.length === 0) {
+      if (tracker.totalPlayers >= 1 && tracker.waitingNames.length === 0) {
         void get().triggerGm('respond');
       }
     }
   };
 
   /**
-   * Single unified LLM execution pipeline used by whichever client is the active AI Runner
-   * (either the Room Host running locally, or a promoted Guest executing on behalf of the Host).
+   * Unified Host acceptance pipeline for both Host submissions and Guest ENTRY_SUBMIT packets.
+   * Enforces Round-Robin turn locks, character caps, and authoritative 2d6 rolls in one place.
+   */
+  const processSubmissionAsHost = (params: {
+    accountId: string;
+    peerId: string;
+    kind: SubmitEntryKind;
+    content: string;
+    clientMsgId?: string;
+    rejectPeerId?: string;
+  }) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+
+    const reject = (reason: string) => {
+      if (params.rejectPeerId && params.clientMsgId) {
+        broadcast(
+          { type: 'ENTRY_REJECTED', clientMsgId: params.clientMsgId, reason },
+          params.rejectPeerId
+        );
+      } else {
+        set({ noticeMessage: reason });
+      }
+    };
+
+    const isOoc = params.kind === 'ooc';
+    const isPass = params.kind === 'pass';
+    const rawClean = params.content.trim();
+    const clean = isPass ? rawClean || 'Holds position and observes.' : rawClean;
+
+    if (!clean) return;
+
+    // Enforce per-turn character limit on in-character turns (not OOC)
+    if (!isOoc && !isPass && state.world.maxTurnChars > 0 && clean.length > state.world.maxTurnChars) {
+      reject(`Turn exceeds the ${state.world.maxTurnChars}-character limit (${clean.length} chars).`);
+      return;
+    }
+
+    // Enforce Round-Robin turn ownership on in-character submissions
+    if (!isOoc && state.world.gameMode === 'round_robin') {
+      if (state.roundState.phase === 'resolving') {
+        reject('Wait for the Game Master to finish resolving this round.');
+        return;
+      }
+      if (
+        state.roundState.activeTurnAccountId &&
+        state.roundState.activeTurnAccountId !== params.accountId
+      ) {
+        const activeName =
+          state.participants[state.roundState.activeTurnAccountId]?.name || 'another player';
+        reject(`It is currently ${activeName}'s turn. Use OOC chat while waiting.`);
+        return;
+      }
+    }
+
+    const sender = state.participants[params.accountId];
+    const nextSeq = get().lastSeq + 1;
+    const roll = params.kind === 'risky_action' ? roll2d6() : undefined;
+
+    const entry: StoryEntry = {
+      id: createId(),
+      seq: nextSeq,
+      kind: params.kind,
+      authorPeerId: params.peerId,
+      authorAccountId: params.accountId,
+      authorHandle: sender?.handle,
+      authorName: sender?.name || 'Adventurer',
+      content: clean,
+      timestamp: Date.now(),
+      roundNumber:
+        state.world.gameMode === 'round_robin' && !isOoc
+          ? state.roundState.roundNumber
+          : undefined,
+      roll,
+    };
+
+    commitEntryAsHost(entry);
+
+    if (isOoc) return;
+
+    if (state.world.gameMode === 'round_robin') {
+      const fresh = get();
+      const { roundState, roundComplete } = advanceTurnQueue(
+        fresh.roundState,
+        params.accountId,
+        fresh.onlineAccountIds,
+        fresh.world!.turnTimerSec
+      );
+      setAndBroadcastRoundState(roundState);
+      if (roundComplete) {
+        void get().triggerGm('respond');
+      }
+    } else {
+      maybeAutoTriggerFreeformGm();
+    }
+  };
+
+  /**
+   * Commits a finished GM (or Digest) response on the Host, sanitizing small-model artifacts
+   * and advancing to the next Round-Robin round if applicable.
+   */
+  const finalizeAiOutputAsHost = (params: {
+    mode: 'respond' | 'continue' | 'digest';
+    rawText: string;
+    model: string;
+  }) => {
+    const fresh = get();
+    if (!fresh.roomId || !fresh.world) return;
+
+    if (params.mode === 'digest') {
+      const cleanedDigest = params.rawText.trim();
+      const normalizedBullets = cleanedDigest.startsWith('-')
+        ? cleanedDigest
+        : `- ${cleanedDigest}`;
+      get().updateWorld({ memoryNotes: normalizedBullets });
+      updateAndBroadcastAiStatus(IDLE_AI);
+      set({ noticeMessage: 'Story Memory updated with a compressed digest of earlier turns.' });
+      return;
+    }
+
+    const participantNames = Object.values(fresh.participants).map((p) => p.name);
+    const cleaned = sanitizeGmOutput(params.rawText, participantNames);
+    const nextSeq = fresh.lastSeq + 1;
+    const gmEntry: StoryEntry = {
+      id: createId(),
+      seq: nextSeq,
+      kind: 'gm',
+      authorPeerId: 'gm',
+      authorName: 'Game Master',
+      content: cleaned,
+      timestamp: Date.now(),
+      model: params.model,
+      roundNumber:
+        fresh.world.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
+    };
+
+    commitEntryAsHost(gmEntry);
+    updateAndBroadcastAiStatus(IDLE_AI);
+
+    if (fresh.world.gameMode === 'round_robin') {
+      const latest = get();
+      const nextRound = startNextRound(
+        latest.roundState,
+        latest.onlineAccountIds,
+        latest.world!.turnTimerSec
+      );
+      setAndBroadcastRoundState(nextRound);
+    }
+  };
+
+  /**
+   * Single unified LLM execution pipeline used by whichever client is the active AI Runner.
    */
   const executeLocalLlmJob = async (params: {
     jobId: string;
-    mode: 'respond' | 'continue';
+    mode: 'respond' | 'continue' | 'digest';
     world: WorldConfig;
     participants: Record<string, CharacterProfile>;
     entries: StoryEntry[];
+    roundState: RoundState;
     replyToHostPeerId?: string;
   }) => {
     if (activeAbortController) {
@@ -327,14 +579,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
     activeLocalJobId = params.jobId;
 
     const settings = get().llmSettings;
-    const built = buildRpgPrompt({
-      world: params.world,
-      participants: Object.values(params.participants),
-      entries: params.entries,
-      mode: params.mode,
-      maxContextLength: settings.maxContextLength,
-      maxLength: settings.maxLength,
-    });
+    const participantList = Object.values(params.participants);
+
+    let prompt: string;
+    let messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
+    let stopSequences: string[];
+
+    if (params.mode === 'digest') {
+      const digest = buildDigestPrompt(params.world, participantList, params.entries);
+      prompt = digest.prompt;
+      messages = digest.messages;
+      stopSequences = ['\n###', '\nCHRONICLE:'];
+    } else {
+      const built = buildRpgPrompt({
+        world: params.world,
+        participants: participantList,
+        entries: params.entries,
+        roundState: params.roundState,
+        mode: params.mode,
+        maxContextLength: settings.maxContextLength,
+        maxLength: settings.maxLength,
+      });
+      prompt = built.prompt;
+      messages = built.messages;
+      stopSequences = built.stopSequences;
+    }
 
     const reportStatus = (status: AiJobStatus) => {
       const enriched: AiJobStatus = { ...status, jobId: params.jobId };
@@ -351,9 +620,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     try {
       const result = await generateGmResponse({
-        prompt: built.prompt,
-        messages: built.messages,
-        stopSequences: built.stopSequences,
+        prompt,
+        messages,
+        stopSequences,
         settings,
         signal: abortController.signal,
         onStatus: reportStatus,
@@ -367,25 +636,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
           {
             type: 'AI_JOB_RESULT',
             jobId: params.jobId,
+            mode: params.mode,
             text: result.text,
             model: result.model,
           },
           params.replyToHostPeerId
         );
       } else {
-        const nextSeq = fresh.lastSeq + 1;
-        const gmEntry: StoryEntry = {
-          id: createId(),
-          seq: nextSeq,
-          kind: 'gm',
-          authorPeerId: 'gm',
-          authorName: 'Game Master',
-          content: result.text,
-          timestamp: Date.now(),
+        finalizeAiOutputAsHost({
+          mode: params.mode,
+          rawText: result.text,
           model: result.model,
-        };
-        commitEntryAsHost(gmEntry);
-        updateAndBroadcastAiStatus(IDLE_AI);
+        });
       }
     } catch (err) {
       const isAbort = err instanceof DOMException && err.name === 'AbortError';
@@ -436,23 +698,105 @@ export const useRpgStore = create<RpgState>((set, get) => {
     );
   };
 
+  const dispatchAiJobAsHost = async (mode: 'respond' | 'continue' | 'digest') => {
+    const state = get();
+    if (state.role !== 'host' || !state.roomId || !state.world) return;
+    if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
+
+    const runnerId = state.aiRunnerPeerId || state.selfPeerId;
+    const jobId = createId();
+
+    if (runnerId !== state.selfPeerId) {
+      if (!state.connectedPeerIds.includes(runnerId)) {
+        const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+        get().assignAiRunner(selfAccountId);
+      } else {
+        activeRemoteJobId = jobId;
+        const runnerAcct = peerToAccountMap.get(runnerId);
+        const runnerName = (runnerAcct && state.participants[runnerAcct]?.name) || 'AI Runner';
+        updateAndBroadcastAiStatus({
+          state: 'queued',
+          jobId,
+          model: state.world.activeModelLabel || `${runnerName}'s LLM`,
+        });
+        broadcast(
+          {
+            type: 'AI_JOB_START',
+            jobId,
+            mode,
+            world: state.world,
+            participants: state.participants,
+            entries: state.entries,
+            roundState: state.roundState,
+          },
+          runnerId
+        );
+        return;
+      }
+    }
+
+    await executeLocalLlmJob({
+      jobId,
+      mode,
+      world: state.world,
+      participants: state.participants,
+      entries: state.entries,
+      roundState: state.roundState,
+    });
+  };
+
   const handleIncomingMessage = (message: WireMessage, fromPeerId: string) => {
     const state = get();
 
     switch (message.type) {
       case 'HELLO': {
-        const incomingProfile: CharacterProfile = {
+        const accountId = message.profile.accountId || fromPeerId;
+
+        if (state.role === 'host' && state.world) {
+          if (kickedAccountIds.has(accountId)) {
+            broadcast(
+              { type: 'ROOM_REJECTED', reason: 'You were removed from this room by the Host.' },
+              fromPeerId
+            );
+            return;
+          }
+
+          const alreadySeated = Boolean(state.participants[accountId]);
+          if (state.world.roomLocked && !alreadySeated) {
+            broadcast(
+              {
+                type: 'ROOM_REJECTED',
+                reason: 'This room is locked by the Host and is not accepting new players.',
+              },
+              fromPeerId
+            );
+            return;
+          }
+        }
+
+        peerToAccountMap.set(fromPeerId, accountId);
+
+        const existing = state.participants[accountId];
+        const mergedProfile: CharacterProfile = {
           ...message.profile,
+          accountId,
           peerId: fromPeerId,
+          // Preserve Host-authoritative RPG stats when a player refreshes & reconnects
+          hp: existing?.hp ?? message.profile.hp ?? 6,
+          maxHp: existing?.maxHp ?? message.profile.maxHp ?? 6,
+          condition: existing?.condition ?? message.profile.condition ?? 'Healthy',
+          inventory: existing?.inventory ?? message.profile.inventory ?? [],
         };
+
         set((s) => ({
           participants: {
             ...s.participants,
-            [fromPeerId]: incomingProfile,
+            [accountId]: mergedProfile,
           },
         }));
 
         if (state.role === 'host' && state.world) {
+          syncHostPresenceAndQueue(false);
           persistCurrentRoom();
           const fresh = get();
           broadcast(
@@ -462,13 +806,25 @@ export const useRpgStore = create<RpgState>((set, get) => {
               aiRunnerPeerId: fresh.aiRunnerPeerId || fresh.selfPeerId,
               world: fresh.world!,
               participants: fresh.participants,
+              onlineAccountIds: fresh.onlineAccountIds,
+              roundState: fresh.roundState,
               entries: fresh.entries,
               lastSeq: fresh.lastSeq,
               aiStatus: fresh.aiStatus,
             },
             fromPeerId
           );
-          broadcast({ type: 'PROFILE_UPDATE', profile: incomingProfile });
+          broadcast({ type: 'PROFILE_UPDATE', profile: mergedProfile });
+        }
+        break;
+      }
+
+      case 'ROOM_REJECTED': {
+        if (state.role === 'guest') {
+          const reason = message.reason || 'Connection rejected by Host.';
+          void get().leaveRoom().then(() => {
+            set({ transportError: reason });
+          });
         }
         break;
       }
@@ -482,6 +838,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
               aiRunnerPeerId: state.aiRunnerPeerId || state.selfPeerId,
               world: state.world,
               participants: state.participants,
+              onlineAccountIds: state.onlineAccountIds,
+              roundState: state.roundState,
               entries: state.entries,
               lastSeq: state.lastSeq,
               aiStatus: state.aiStatus,
@@ -494,19 +852,23 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'SYNC_SNAPSHOT': {
         if (state.role === 'guest') {
+          const normalizedWorld = normalizeWorldConfig(message.world);
+          const normalizedParticipants = normalizeParticipantsMap(message.participants);
           set((s) => {
             const selfChar = buildSelfCharacter(s.selfPeerId, 'guest');
+            const serverSelf = normalizedParticipants[selfChar.accountId];
             return {
               hostPeerId: message.hostPeerId || fromPeerId,
               aiRunnerPeerId: message.aiRunnerPeerId || message.hostPeerId || fromPeerId,
-              world: {
-                ...message.world,
-                triggerMode: normalizeTriggerMode(message.world.triggerMode),
-              },
+              world: normalizedWorld,
               participants: {
-                ...message.participants,
-                [s.selfPeerId]: selfChar,
+                ...normalizedParticipants,
+                [selfChar.accountId]: serverSelf
+                  ? { ...serverSelf, peerId: s.selfPeerId }
+                  : selfChar,
               },
+              onlineAccountIds: message.onlineAccountIds || [],
+              roundState: message.roundState || EMPTY_ROUND,
               entries: message.entries,
               lastSeq: message.lastSeq,
               aiStatus: message.aiStatus,
@@ -520,9 +882,23 @@ export const useRpgStore = create<RpgState>((set, get) => {
         break;
       }
 
+      case 'PRESENCE_SYNC': {
+        if (state.role === 'guest') {
+          set({ onlineAccountIds: message.onlineAccountIds });
+        }
+        break;
+      }
+
+      case 'ROUND_STATE_UPDATE': {
+        if (state.role === 'guest') {
+          set({ roundState: message.roundState });
+          persistCurrentRoom();
+        }
+        break;
+      }
+
       case 'AI_RUNNER_ASSIGN': {
         if (state.role === 'guest') {
-          // If this guest was running a job and lost the role, abort locally
           if (
             state.aiRunnerPeerId === state.selfPeerId &&
             message.aiRunnerPeerId !== state.selfPeerId &&
@@ -551,16 +927,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       case 'AI_JOB_START': {
-        // Promoted Guest receives a generation job from the Room Host
         if (state.role !== 'guest') return;
         if (state.aiRunnerPeerId !== state.selfPeerId) return;
         const replyHost = state.hostPeerId || fromPeerId;
         void executeLocalLlmJob({
           jobId: message.jobId,
           mode: message.mode,
-          world: message.world,
-          participants: message.participants,
+          world: normalizeWorldConfig(message.world),
+          participants: normalizeParticipantsMap(message.participants),
           entries: message.entries,
+          roundState: message.roundState || state.roundState,
           replyToHostPeerId: replyHost,
         });
         break;
@@ -580,20 +956,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
         if (!activeRemoteJobId || message.jobId !== activeRemoteJobId) return;
 
         activeRemoteJobId = null;
-        const fresh = get();
-        const nextSeq = fresh.lastSeq + 1;
-        const gmEntry: StoryEntry = {
-          id: createId(),
-          seq: nextSeq,
-          kind: 'gm',
-          authorPeerId: 'gm',
-          authorName: 'Game Master',
-          content: message.text,
-          timestamp: Date.now(),
+        finalizeAiOutputAsHost({
+          mode: message.mode,
+          rawText: message.text,
           model: message.model,
-        };
-        commitEntryAsHost(gmEntry);
-        updateAndBroadcastAiStatus(IDLE_AI);
+        });
         break;
       }
 
@@ -606,7 +973,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         if (message.cancelled) {
           updateAndBroadcastAiStatus(IDLE_AI);
         } else {
-          const runnerName = state.participants[fromPeerId]?.name || 'AI Runner';
+          const acctId = peerToAccountMap.get(fromPeerId);
+          const runnerName = (acctId && state.participants[acctId]?.name) || 'AI Runner';
           updateAndBroadcastAiStatus({
             state: 'error',
             error: `[${runnerName}] ${message.error}`,
@@ -631,26 +999,23 @@ export const useRpgStore = create<RpgState>((set, get) => {
         if (processedClientMsgIds.has(message.clientMsgId)) return;
         processedClientMsgIds.add(message.clientMsgId);
 
-        const clean = message.content.trim();
-        if (!clean) return;
+        const accountId = peerToAccountMap.get(fromPeerId);
+        if (!accountId || kickedAccountIds.has(accountId)) return;
 
-        const sender = state.participants[fromPeerId];
-        const nextSeq = get().lastSeq + 1;
-        const entry: StoryEntry = {
-          id: createId(),
-          seq: nextSeq,
+        processSubmissionAsHost({
+          accountId,
+          peerId: fromPeerId,
           kind: message.kind,
-          authorPeerId: fromPeerId,
-          authorAccountId: sender?.accountId,
-          authorHandle: sender?.handle,
-          authorName: sender?.name || 'Guest',
-          content: clean,
-          timestamp: Date.now(),
-        };
+          content: message.content,
+          clientMsgId: message.clientMsgId,
+          rejectPeerId: fromPeerId,
+        });
+        break;
+      }
 
-        commitEntryAsHost(entry);
-        if (message.kind !== 'ooc') {
-          maybeAutoTriggerGm();
+      case 'ENTRY_REJECTED': {
+        if (state.role === 'guest') {
+          set({ noticeMessage: message.reason });
         }
         break;
       }
@@ -697,33 +1062,50 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'WORLD_UPDATE': {
         if (state.role === 'host') return;
-        set({
-          world: {
-            ...message.world,
-            triggerMode: normalizeTriggerMode(message.world.triggerMode),
-          },
-        });
+        set({ world: normalizeWorldConfig(message.world) });
         persistCurrentRoom();
         break;
       }
 
       case 'PROFILE_UPDATE': {
-        const updated: CharacterProfile = {
-          ...message.profile,
-          peerId: message.profile.peerId || fromPeerId,
-        };
+        const accountId = message.profile.accountId || fromPeerId;
+        const existing = state.participants[accountId];
+        // Guests preserve host-authoritative stats; Host preserves stats unless Host sent the update
+        const updated: CharacterProfile =
+          state.role === 'host'
+            ? {
+                ...message.profile,
+                accountId,
+                peerId: existing?.peerId || fromPeerId,
+                hp: existing?.hp ?? message.profile.hp ?? 6,
+                maxHp: existing?.maxHp ?? message.profile.maxHp ?? 6,
+                condition: existing?.condition ?? message.profile.condition ?? 'Healthy',
+                inventory: existing?.inventory ?? message.profile.inventory ?? [],
+              }
+            : {
+                ...message.profile,
+                accountId,
+              };
+
         set((s) => ({
           participants: {
             ...s.participants,
-            [updated.peerId]: updated,
+            [accountId]: updated,
           },
         }));
         persistCurrentRoom();
+        if (state.role === 'host') {
+          broadcast({ type: 'PROFILE_UPDATE', profile: updated });
+        }
         break;
       }
 
       case 'GM_REQUEST': {
         if (state.role === 'host') {
+          if (state.world?.gameMode === 'round_robin') {
+            // In Round-Robin, guests cannot prematurely force GM resolution
+            return;
+          }
           void get().triggerGm(message.mode);
         }
         break;
@@ -739,10 +1121,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
       case 'TYPING': {
         set((s) => {
           const next = { ...s.typingPeers };
+          const key = message.accountId || fromPeerId;
           if (message.isTyping) {
-            next[fromPeerId] = message.name;
+            next[key] = message.name;
           } else {
-            delete next[fromPeerId];
+            delete next[key];
           }
           return { typingPeers: next };
         });
@@ -752,11 +1135,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
   };
 
   const connectTransport = (roomId: string, passphrase: string, role: Role) => {
-    stopRelayPolling();
+    stopTimers();
     if (activeTransport) {
       void activeTransport.disconnect();
     }
     processedClientMsgIds.clear();
+    peerToAccountMap.clear();
+    kickedAccountIds.clear();
     activeRemoteJobId = null;
     activeLocalJobId = null;
 
@@ -764,6 +1149,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
     activeTransport = transport;
     const selfPeerId = transport.getSelfId();
     const selfChar = buildSelfCharacter(selfPeerId, role);
+    peerToAccountMap.set(selfPeerId, selfChar.accountId);
+
+    const existingWorld = get().world;
+    const existingRound = get().roundState;
+    const initialRound =
+      role === 'host'
+        ? existingRound.roundNumber > 1 || existingRound.actedAccountIds.length > 0
+          ? syncRoundQueue(
+              existingRound,
+              [selfChar.accountId],
+              existingWorld?.turnTimerSec ?? 90
+            ).roundState
+          : createInitialRoundState([selfChar.accountId], existingWorld?.turnTimerSec ?? 90)
+        : EMPTY_ROUND;
 
     set((s) => ({
       selfPeerId,
@@ -771,13 +1170,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
       aiRunnerPeerId: role === 'host' ? selfPeerId : null,
       participants: {
         ...s.participants,
-        [selfPeerId]: selfChar,
+        [selfChar.accountId]: selfChar,
       },
+      onlineAccountIds: role === 'host' ? [selfChar.accountId] : [],
+      roundState: initialRound,
       connectionState: role === 'host' ? 'connected' : 'connecting',
       connectedPeerIds: [],
       relayHealth: { connected: 0, total: 0 },
       typingPeers: {},
       transportError: null,
+      noticeMessage: null,
     }));
 
     transport.connect(
@@ -798,6 +1200,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         },
         onPeerLeave: (peerId) => {
           const prev = get();
+          const leftAccountId = peerToAccountMap.get(peerId);
+          peerToAccountMap.delete(peerId);
+
           const runnerDisconnected =
             role === 'host' && prev.aiRunnerPeerId === peerId && peerId !== prev.selfPeerId;
           const hadInFlightRemoteJob = runnerDisconnected && activeRemoteJobId !== null;
@@ -807,6 +1212,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
           set((s) => {
             const nextTyping = { ...s.typingPeers };
+            if (leftAccountId) delete nextTyping[leftAccountId];
             delete nextTyping[peerId];
             const remaining = s.connectedPeerIds.filter((id) => id !== peerId);
             return {
@@ -818,16 +1224,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
             };
           });
 
-          if (runnerDisconnected) {
-            const fresh = get();
-            const disconnectedName = prev.participants[peerId]?.name || 'AI Runner';
-            broadcast({ type: 'AI_RUNNER_ASSIGN', aiRunnerPeerId: fresh.selfPeerId });
-            get().updateWorld({ activeModelLabel: getActiveModelLabel(fresh.llmSettings) });
-            if (hadInFlightRemoteJob) {
-              updateAndBroadcastAiStatus({
-                state: 'error',
-                error: `${disconnectedName} disconnected mid-turn. AI Runner reverted back to Host.`,
-              });
+          if (role === 'host') {
+            syncHostPresenceAndQueue(true);
+            if (runnerDisconnected) {
+              const fresh = get();
+              const disconnectedName =
+                (leftAccountId && prev.participants[leftAccountId]?.name) || 'AI Runner';
+              broadcast({ type: 'AI_RUNNER_ASSIGN', aiRunnerPeerId: fresh.selfPeerId });
+              get().updateWorld({ activeModelLabel: getActiveModelLabel(fresh.llmSettings) });
+              if (hadInFlightRemoteJob) {
+                updateAndBroadcastAiStatus({
+                  state: 'error',
+                  error: `${disconnectedName} disconnected mid-turn. AI Runner reverted back to Host.`,
+                });
+              }
             }
           }
         },
@@ -853,6 +1263,27 @@ export const useRpgStore = create<RpgState>((set, get) => {
           set({ relayHealth: nextHealth });
         }
       }, 1500);
+
+      // Host authoritative turn timer for Round-Robin anti-AFK pacing
+      if (role === 'host') {
+        turnTimerInterval = window.setInterval(() => {
+          const cur = get();
+          if (
+            cur.role !== 'host' ||
+            !cur.world ||
+            cur.world.gameMode !== 'round_robin' ||
+            cur.world.turnTimerSec <= 0 ||
+            cur.roundState.phase !== 'collecting' ||
+            !cur.roundState.activeTurnAccountId ||
+            !cur.roundState.turnDeadlineAt
+          ) {
+            return;
+          }
+          if (Date.now() >= cur.roundState.turnDeadlineAt) {
+            get().skipActiveTurn('Turn timer expired — held position.');
+          }
+        }, 1000);
+      }
     }
   };
 
@@ -877,13 +1308,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     connectionState: 'disconnected',
     synced: false,
     connectedPeerIds: [],
+    onlineAccountIds: [],
     relayHealth: { connected: 0, total: 0 },
     typingPeers: {},
     transportError: null,
+    noticeMessage: null,
     storageWarning: null,
 
     world: null,
     participants: {},
+    roundState: EMPTY_ROUND,
     entries: [],
     lastSeq: 0,
     aiStatus: IDLE_AI,
@@ -932,7 +1366,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         set((s) => ({
           participants: {
             ...s.participants,
-            [fresh.selfPeerId]: updatedChar,
+            [updatedChar.accountId]: updatedChar,
           },
         }));
         persistCurrentRoom();
@@ -1008,11 +1442,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
               content: opening,
               timestamp: now,
               model: 'Opening Scene',
+              roundNumber: world.gameMode === 'round_robin' ? 1 : undefined,
             },
           ]
         : [];
 
-      const modelLabel = getActiveModelLabel(get().llmSettings);
+      const normalizedWorld = normalizeWorldConfig({
+        ...world,
+        gmInstructions: world.gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
+        activeModelLabel: getActiveModelLabel(get().llmSettings),
+      });
 
       set({
         roomId: finalRoomId,
@@ -1020,17 +1459,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
         role: 'host',
         roomCreatedAt: now,
         synced: true,
-        world: {
-          ...world,
-          triggerMode: normalizeTriggerMode(world.triggerMode),
-          gmInstructions: world.gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
-          activeModelLabel: modelLabel,
-        },
+        world: normalizedWorld,
         participants: {},
+        roundState: EMPTY_ROUND,
         entries: initialEntries,
         lastSeq: initialEntries.length,
         aiStatus: IDLE_AI,
         transportError: null,
+        noticeMessage: null,
       });
 
       connectTransport(finalRoomId, passphrase.trim(), 'host');
@@ -1047,16 +1483,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
         role: 'host',
         roomCreatedAt: record.createdAt,
         synced: true,
-        world: {
+        world: normalizeWorldConfig({
           ...record.world,
-          triggerMode: normalizeTriggerMode(record.world.triggerMode),
           activeModelLabel: getActiveModelLabel(get().llmSettings),
-        },
-        participants: record.participants || {},
+        }),
+        participants: normalizeParticipantsMap(record.participants),
+        roundState: record.roundState || EMPTY_ROUND,
         entries: record.entries || [],
         lastSeq: record.lastSeq || 0,
         aiStatus: IDLE_AI,
         transportError: null,
+        noticeMessage: null,
       });
 
       connectTransport(record.roomId, passphrase.trim(), 'host');
@@ -1068,11 +1505,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (!cleanId) return;
 
       const existing = get().savedRooms[cleanId];
-      const fallbackWorld: WorldConfig = existing?.world ?? {
-        ...WORLD_PRESETS[0].world,
-        title: 'Connecting to Host...',
-        triggerMode: 'all_acted',
-      };
+      const fallbackWorld = existing?.world
+        ? normalizeWorldConfig(existing.world)
+        : normalizeWorldConfig({
+            ...WORLD_PRESETS[0].world,
+            title: 'Connecting to Host...',
+            gameMode: 'round_robin',
+            triggerMode: 'all_acted',
+          });
 
       set({
         roomId: cleanId,
@@ -1080,15 +1520,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
         role: 'guest',
         roomCreatedAt: existing?.createdAt ?? Date.now(),
         synced: false,
-        world: {
-          ...fallbackWorld,
-          triggerMode: normalizeTriggerMode(fallbackWorld.triggerMode),
-        },
-        participants: existing?.participants ?? {},
+        world: fallbackWorld,
+        participants: normalizeParticipantsMap(existing?.participants),
+        roundState: existing?.roundState || EMPTY_ROUND,
         entries: existing?.entries ?? [],
         lastSeq: existing?.lastSeq ?? 0,
         aiStatus: IDLE_AI,
         transportError: null,
+        noticeMessage: null,
       });
 
       connectTransport(cleanId, passphrase.trim(), 'guest');
@@ -1096,7 +1535,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     leaveRoom: async () => {
       get().cancelGmGeneration();
-      stopRelayPolling();
+      stopTimers();
+      peerToAccountMap.clear();
+      kickedAccountIds.clear();
       if (activeTransport) {
         await activeTransport.disconnect();
         activeTransport = null;
@@ -1113,6 +1554,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         connectionState: 'disconnected',
         synced: false,
         connectedPeerIds: [],
+        onlineAccountIds: [],
+        roundState: EMPTY_ROUND,
         relayHealth: { connected: 0, total: 0 },
         typingPeers: {},
         world: null,
@@ -1121,6 +1564,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         lastSeq: 0,
         aiStatus: IDLE_AI,
         transportError: null,
+        noticeMessage: null,
       });
     },
 
@@ -1142,9 +1586,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return record;
     },
 
-    assignAiRunner: (targetPeerId) => {
+    assignAiRunner: (accountId) => {
       const state = get();
       if (state.role !== 'host' || !state.roomId) return;
+      const target = state.participants[accountId];
+      if (!target) return;
+
+      const targetPeerId = target.peerId;
       if (targetPeerId === state.aiRunnerPeerId) return;
 
       const isSelf = targetPeerId === state.selfPeerId;
@@ -1152,7 +1600,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
         return;
       }
 
-      // Cancel any in-flight generation before switching AI Runner
       get().cancelGmGeneration();
 
       set({ aiRunnerPeerId: targetPeerId });
@@ -1161,14 +1608,108 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (isSelf) {
         get().updateWorld({ activeModelLabel: getActiveModelLabel(state.llmSettings) });
       } else {
-        const runnerName = state.participants[targetPeerId]?.name || 'Guest';
-        get().updateWorld({ activeModelLabel: `Connecting to ${runnerName}'s LLM...` });
+        get().updateWorld({ activeModelLabel: `Connecting to ${target.name}'s LLM...` });
       }
+    },
+
+    kickParticipant: (accountId) => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId) return;
+      const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (accountId === selfAccountId) return;
+
+      const target = state.participants[accountId];
+      kickedAccountIds.add(accountId);
+
+      if (target?.peerId) {
+        broadcast(
+          { type: 'ROOM_REJECTED', reason: 'You were removed from this room by the Host.' },
+          target.peerId
+        );
+        if (state.aiRunnerPeerId === target.peerId) {
+          get().assignAiRunner(selfAccountId);
+        }
+        peerToAccountMap.delete(target.peerId);
+      }
+
+      set((s) => ({
+        connectedPeerIds: target?.peerId
+          ? s.connectedPeerIds.filter((id) => id !== target.peerId)
+          : s.connectedPeerIds,
+      }));
+      syncHostPresenceAndQueue(true);
+    },
+
+    updateCharacterSheet: (accountId, patch) => {
+      const state = get();
+      if (state.role !== 'host') return;
+      const existing = state.participants[accountId];
+      if (!existing) return;
+
+      const maxHp = patch.maxHp !== undefined ? Math.max(1, Math.min(99, patch.maxHp)) : existing.maxHp;
+      const hp =
+        patch.hp !== undefined
+          ? Math.max(0, Math.min(maxHp, patch.hp))
+          : Math.min(existing.hp, maxHp);
+
+      const updated: CharacterProfile = {
+        ...existing,
+        ...patch,
+        maxHp,
+        hp,
+      };
+
+      set((s) => ({
+        participants: {
+          ...s.participants,
+          [accountId]: updated,
+        },
+      }));
+      persistCurrentRoom();
+      broadcast({ type: 'PROFILE_UPDATE', profile: updated });
+    },
+
+    skipActiveTurn: (reason = 'Turn skipped by Host.') => {
+      const state = get();
+      if (state.role !== 'host' || !state.world || state.world.gameMode !== 'round_robin') return;
+      if (state.roundState.phase !== 'collecting' || !state.roundState.activeTurnAccountId) return;
+
+      const activeId = state.roundState.activeTurnAccountId;
+      const activeProfile = state.participants[activeId];
+      processSubmissionAsHost({
+        accountId: activeId,
+        peerId: activeProfile?.peerId || activeId,
+        kind: 'pass',
+        content: reason,
+      });
+    },
+
+    forceResolveRound: () => {
+      const state = get();
+      if (state.role !== 'host' || !state.world) return;
+      if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
+
+      if (state.world.gameMode === 'round_robin') {
+        setAndBroadcastRoundState({
+          ...state.roundState,
+          phase: 'resolving',
+          activeTurnAccountId: null,
+          turnStartedAt: null,
+          turnDeadlineAt: null,
+        });
+      }
+      void get().triggerGm('respond');
+    },
+
+    summarizeStoryToMemory: async () => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId || !state.world) return;
+      await dispatchAiJobAsHost('digest');
     },
 
     submitEntry: (kind, content) => {
       const clean = content.trim();
-      if (!clean) return;
+      if (kind !== 'pass' && !clean) return;
       const state = get();
       if (!state.roomId || !state.role) return;
 
@@ -1178,30 +1719,23 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       if (state.role === 'host') {
-        const selfChar = state.participants[state.selfPeerId];
-        const nextSeq = state.lastSeq + 1;
-        const entry: StoryEntry = {
-          id: createId(),
-          seq: nextSeq,
-          kind,
-          authorPeerId: state.selfPeerId,
-          authorAccountId: selfChar?.accountId,
-          authorHandle: selfChar?.handle,
-          authorName: selfChar?.name || 'Host',
-          content: clean,
-          timestamp: Date.now(),
-        };
-        commitEntryAsHost(entry);
-        if (kind !== 'ooc') {
-          maybeAutoTriggerGm();
-        }
-      } else {
-        broadcast({
-          type: 'ENTRY_SUBMIT',
-          clientMsgId: createId(),
+        const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+        processSubmissionAsHost({
+          accountId: selfAccountId,
+          peerId: state.selfPeerId,
           kind,
           content: clean,
         });
+      } else {
+        broadcast(
+          {
+            type: 'ENTRY_SUBMIT',
+            clientMsgId: createId(),
+            kind,
+            content: clean,
+          },
+          state.hostPeerId ?? undefined
+        );
       }
     },
 
@@ -1230,15 +1764,46 @@ export const useRpgStore = create<RpgState>((set, get) => {
       });
       persistCurrentRoom();
       broadcast({ type: 'ENTRY_DELETE_FROM', fromSeq });
+
+      // If rewinding during Round-Robin, reset current round cleanly to collecting
+      const fresh = get();
+      if (fresh.world?.gameMode === 'round_robin') {
+        const reset = createInitialRoundState(
+          fresh.onlineAccountIds,
+          fresh.world.turnTimerSec
+        );
+        setAndBroadcastRoundState({
+          ...reset,
+          roundNumber: fresh.roundState.roundNumber,
+          turnOrder: fresh.roundState.turnOrder.length > 0 ? fresh.roundState.turnOrder : reset.turnOrder,
+          activeTurnAccountId:
+            fresh.roundState.turnOrder.find((id) => fresh.onlineAccountIds.includes(id)) ??
+            reset.activeTurnAccountId,
+        });
+      }
     },
 
     updateWorld: (patch) => {
       const state = get();
       if (state.role !== 'host' || !state.world) return;
-      const updated: WorldConfig = { ...state.world, ...patch };
+      const updated = normalizeWorldConfig({ ...state.world, ...patch });
+      const modeSwitched = updated.gameMode !== state.world.gameMode;
+      const timerChanged = updated.turnTimerSec !== state.world.turnTimerSec;
+
       set({ world: updated });
       persistCurrentRoom();
       broadcast({ type: 'WORLD_UPDATE', world: updated });
+
+      if (updated.gameMode === 'round_robin' && (modeSwitched || timerChanged)) {
+        const base =
+          modeSwitched
+            ? createInitialRoundState(state.onlineAccountIds, updated.turnTimerSec)
+            : syncRoundQueue(state.roundState, state.onlineAccountIds, updated.turnTimerSec).roundState;
+        setAndBroadcastRoundState({
+          ...base,
+          roundNumber: Math.max(1, state.roundState.roundNumber),
+        });
+      }
     },
 
     triggerGm: async (mode = 'respond') => {
@@ -1246,53 +1811,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (!state.roomId || !state.role || !state.world) return;
 
       if (state.role === 'guest') {
+        if (state.world.gameMode === 'round_robin') {
+          set({ noticeMessage: 'In Round-Robin mode, the GM automatically resolves once all players finish their turns.' });
+          return;
+        }
         broadcast({ type: 'GM_REQUEST', mode }, state.hostPeerId ?? undefined);
         return;
       }
 
-      if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') {
-        return;
-      }
-
-      const runnerId = state.aiRunnerPeerId || state.selfPeerId;
-      const jobId = createId();
-
-      // Delegated remote AI Runner path
-      if (runnerId !== state.selfPeerId) {
-        if (!state.connectedPeerIds.includes(runnerId)) {
-          // Auto-reclaim to Host if runner vanished
-          get().assignAiRunner(state.selfPeerId);
-        } else {
-          activeRemoteJobId = jobId;
-          const runnerName = state.participants[runnerId]?.name || 'AI Runner';
-          updateAndBroadcastAiStatus({
-            state: 'queued',
-            jobId,
-            model: state.world.activeModelLabel || `${runnerName}'s LLM`,
-          });
-          broadcast(
-            {
-              type: 'AI_JOB_START',
-              jobId,
-              mode,
-              world: state.world,
-              participants: state.participants,
-              entries: state.entries,
-            },
-            runnerId
-          );
-          return;
-        }
-      }
-
-      // Host local execution path
-      await executeLocalLlmJob({
-        jobId,
-        mode,
-        world: state.world,
-        participants: state.participants,
-        entries: state.entries,
-      });
+      await dispatchAiJobAsHost(mode);
     },
 
     regenerateLastGm: async () => {
@@ -1301,6 +1828,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const last = state.entries[state.entries.length - 1];
       if (last.kind === 'gm') {
         get().rewindFromSeq(last.seq);
+      }
+      if (state.world?.gameMode === 'round_robin') {
+        setAndBroadcastRoundState({
+          ...get().roundState,
+          phase: 'resolving',
+          activeTurnAccountId: null,
+          turnStartedAt: null,
+          turnDeadlineAt: null,
+        });
       }
       await get().triggerGm('respond');
     },
@@ -1344,15 +1880,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
     setTyping: (isTyping) => {
       const state = get();
       if (!state.roomId || !state.selfPeerId) return;
-      const myName = state.participants[state.selfPeerId]?.name || 'Player';
+      const acctId = getActiveAccount(state)?.id || state.selfPeerId;
+      const myName = state.participants[acctId]?.name || 'Player';
       broadcast({
         type: 'TYPING',
-        peerId: state.selfPeerId,
+        accountId: acctId,
         name: myName,
         isTyping,
       });
     },
 
     clearTransportError: () => set({ transportError: null }),
+    clearNotice: () => set({ noticeMessage: null }),
   };
 });

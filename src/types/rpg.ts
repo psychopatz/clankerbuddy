@@ -1,10 +1,45 @@
 export type Role = 'host' | 'guest';
 
-export type EntryKind = 'action' | 'dialogue' | 'ooc' | 'gm' | 'system';
+export type GameMode = 'round_robin' | 'freeform';
+
+export type EntryKind =
+  | 'action'
+  | 'risky_action'
+  | 'dialogue'
+  | 'pass'
+  | 'ooc'
+  | 'gm'
+  | 'system';
+
+export type SubmitEntryKind = 'action' | 'risky_action' | 'dialogue' | 'pass' | 'ooc';
 
 export type GmTriggerMode = 'manual' | 'all_acted' | 'every_turn';
 
 export type LlmProviderKind = 'horde' | 'openai-compat';
+
+export type RollBand = 'miss' | 'mixed' | 'hit';
+
+export interface DiceRoll {
+  dice: [number, number];
+  total: number;
+  band: RollBand;
+  label: string;
+}
+
+export type RoundPhase = 'collecting' | 'resolving';
+
+export interface RoundState {
+  roundNumber: number;
+  phase: RoundPhase;
+  /** Ordered accountIds for Round-Robin turns. */
+  turnOrder: string[];
+  /** Currently active accountId when gameMode === 'round_robin' and phase === 'collecting'. */
+  activeTurnAccountId: string | null;
+  /** accountIds that already submitted an IC intent or passed in the current round. */
+  actedAccountIds: string[];
+  turnStartedAt: number | null;
+  turnDeadlineAt: number | null;
+}
 
 export interface LocalAccount {
   id: string;
@@ -16,13 +51,19 @@ export interface LocalAccount {
 }
 
 export interface CharacterProfile {
-  peerId: string;
+  /** Canonical stable player identity across reconnects/refreshes. */
   accountId: string;
+  /** Latest live transport peerId. */
+  peerId: string;
   handle: string;
   name: string;
   persona: string;
   role: Role;
   color: string;
+  hp: number;
+  maxHp: number;
+  condition: string;
+  inventory: string[];
 }
 
 export interface StoryEntry {
@@ -37,6 +78,8 @@ export interface StoryEntry {
   timestamp: number;
   editedAt?: number;
   model?: string;
+  roundNumber?: number;
+  roll?: DiceRoll;
 }
 
 export interface WorldConfig {
@@ -45,7 +88,13 @@ export interface WorldConfig {
   openingScene: string;
   gmInstructions: string;
   memoryNotes: string;
+  gameMode: GameMode;
   triggerMode: GmTriggerMode;
+  turnTimerSec: number;
+  maxTurnChars: number;
+  roomLocked: boolean;
+  location: string;
+  sceneThreat: string;
   activeModelLabel?: string;
 }
 
@@ -88,9 +137,11 @@ export interface RoomRecord {
   createdAt: number;
   updatedAt: number;
   world: WorldConfig;
+  /** Keyed by canonical accountId. */
   participants: Record<string, CharacterProfile>;
   entries: StoryEntry[];
   lastSeq: number;
+  roundState?: RoundState;
 }
 
 export interface RelayHealth {

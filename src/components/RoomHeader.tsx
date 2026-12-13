@@ -32,6 +32,7 @@ export function RoomHeader({
   const role = useRpgStore((s) => s.role);
   const aiRunnerPeerId = useRpgStore((s) => s.aiRunnerPeerId);
   const participants = useRpgStore((s) => s.participants);
+  const onlineAccountIds = useRpgStore((s) => s.onlineAccountIds);
   const world = useRpgStore((s) => s.world);
   const synced = useRpgStore((s) => s.synced);
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
@@ -43,8 +44,10 @@ export function RoomHeader({
 
   if (!roomId || !world) return null;
 
-  const peerCount = connectedPeerIds.length + 1;
-  const runnerProfile = aiRunnerPeerId ? participants[aiRunnerPeerId] : null;
+  const onlineCount = Math.max(1, onlineAccountIds.length || connectedPeerIds.length + 1);
+  const runnerProfile = aiRunnerPeerId
+    ? Object.values(participants).find((p) => p.peerId === aiRunnerPeerId) ?? null
+    : null;
 
   const copyText = async (text: string, mode: 'invite' | 'pass') => {
     try {
@@ -108,7 +111,7 @@ export function RoomHeader({
               />
               <Users className="h-3 w-3" />
               {connectedPeerIds.length > 0
-                ? `${peerCount} players online`
+                ? `${onlineCount} players online`
                 : role === 'host'
                   ? 'Waiting for players'
                   : synced

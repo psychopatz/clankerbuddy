@@ -14,10 +14,11 @@ export function GmStatusBanner() {
   if (aiStatus.state === 'idle') return null;
 
   const canControl = role === 'host' || isAiRunner;
-  const runnerName =
+  const runnerProfile =
     aiRunnerPeerId && aiRunnerPeerId !== selfPeerId
-      ? participants[aiRunnerPeerId]?.name
+      ? Object.values(participants).find((p) => p.peerId === aiRunnerPeerId)
       : null;
+  const runnerName = runnerProfile?.name ?? null;
 
   if (aiStatus.state === 'error') {
     return (

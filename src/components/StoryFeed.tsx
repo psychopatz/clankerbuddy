@@ -3,21 +3,44 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   Check,
+  Dices,
   Edit3,
   FastForward,
   Lock,
-  MessageSquareOff,
   Radio,
   RefreshCw,
   RotateCcw,
+  SkipForward,
   Sparkles,
   X,
 } from 'lucide-react';
 import { useRpgStore } from '../store/useRpgStore';
-import type { StoryEntry } from '../types/rpg';
+import type { DiceRoll, StoryEntry } from '../types/rpg';
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function RollBadge({ roll }: { roll: DiceRoll }) {
+  const palette =
+    roll.band === 'hit'
+      ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
+      : roll.band === 'mixed'
+        ? 'border-amber-500/40 bg-amber-950/50 text-amber-200'
+        : 'border-rose-500/40 bg-rose-950/50 text-rose-200';
+
+  const bandLabel =
+    roll.band === 'hit' ? 'STRONG HIT' : roll.band === 'mixed' ? 'MIXED' : 'MISS';
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${palette}`}
+      title={roll.label}
+    >
+      <Dices className="h-3 w-3" />
+      2d6 [{roll.dice[0]}+{roll.dice[1]}={roll.total}] · {bandLabel}
+    </span>
+  );
 }
 
 export function StoryFeed() {
@@ -39,12 +62,15 @@ export function StoryFeed() {
   const [editDraft, setEditDraft] = useState('');
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
+  // Story chronicle excludes OOC banter (OOC lives in the dedicated OOC drawer)
+  const storyEntries = entries.filter((e) => e.kind !== 'ooc');
+
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
-  const lastEntry = entries[entries.length - 1];
+  const lastEntry = storyEntries[storyEntries.length - 1];
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [entries.length, aiStatus.state]);
+  }, [storyEntries.length, aiStatus.state]);
 
   const startEdit = (entry: StoryEntry) => {
     setEditingId(entry.id);
@@ -71,7 +97,7 @@ export function StoryFeed() {
 
   const typingNames = Object.values(typingPeers);
 
-  if (role === 'guest' && !synced && entries.length === 0) {
+  if (role === 'guest' && !synced && storyEntries.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
         <div className="max-w-md space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6">
@@ -121,168 +147,194 @@ export function StoryFeed() {
   return (
     <div className="flex-1 overflow-y-auto px-4 py-5">
       <div className="mx-auto flex max-w-3xl flex-col gap-3.5">
-        {entries.length === 0 && (
+        {storyEntries.length === 0 && (
           <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-400">
-            The chronicle is blank. Write an action below or click{' '}
-            <strong className="text-amber-300">Ask GM</strong> to begin the adventure.
+            The chronicle is blank. Take your first turn below to begin the adventure.
           </div>
         )}
 
-        {entries.map((entry) => {
+        {storyEntries.map((entry, idx) => {
+          const prevEntry = idx > 0 ? storyEntries[idx - 1] : null;
+          const showRoundDivider =
+            entry.roundNumber !== undefined &&
+            entry.roundNumber !== prevEntry?.roundNumber &&
+            !(idx === 0 && entry.kind === 'gm');
+
           const isEditing = editingId === entry.id;
           const isGm = entry.kind === 'gm';
-          const isOoc = entry.kind === 'ooc';
+          const isPass = entry.kind === 'pass';
+          const isRisky = entry.kind === 'risky_action';
           const isLatestGm = isGm && lastEntry?.id === entry.id;
-          const authorProfile = participants[entry.authorPeerId];
+
+          const authorProfile = entry.authorAccountId
+            ? participants[entry.authorAccountId]
+            : Object.values(participants).find((p) => p.peerId === entry.authorPeerId);
           const accentColor = authorProfile?.color || '#38bdf8';
           const handleLabel = entry.authorHandle || authorProfile?.handle;
 
           return (
-            <article
-              key={entry.id}
-              className={`group relative rounded-xl border px-4 py-3.5 transition ${
-                isGm
-                  ? 'border-amber-500/25 bg-gradient-to-b from-amber-950/20 to-zinc-900/70'
-                  : isOoc
-                    ? 'border-zinc-800/80 bg-zinc-900/35'
-                    : 'border-zinc-800 bg-zinc-900/80'
-              }`}
-            >
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  {isGm ? (
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Game Master
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: accentColor }}
-                      />
-                      {entry.authorName}
-                      {handleLabel && (
-                        <span className="font-mono text-[11px] font-normal text-zinc-500">
-                          @{handleLabel}
-                        </span>
-                      )}
-                    </span>
-                  )}
+            <div key={entry.id} className="space-y-3">
+              {showRoundDivider && (
+                <div className="flex items-center gap-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-zinc-500">
+                  <div className="h-px flex-1 bg-zinc-800" />
+                  <span>Round {entry.roundNumber}</span>
+                  <div className="h-px flex-1 bg-zinc-800" />
+                </div>
+              )}
 
-                  {entry.kind === 'action' && (
-                    <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
-                      Action
-                    </span>
-                  )}
-                  {entry.kind === 'dialogue' && (
-                    <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-sky-300">
-                      Says
-                    </span>
-                  )}
-                  {isOoc && (
-                    <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
-                      <MessageSquareOff className="h-2.5 w-2.5" />
-                      OOC · Hidden from GM
-                    </span>
-                  )}
-                  {isGm && entry.model && (
-                    <span className="max-w-[220px] truncate rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-500">
-                      {entry.model}
-                    </span>
-                  )}
-                  <span className="text-[11px] text-zinc-500">{formatTime(entry.timestamp)}</span>
-                  {entry.editedAt && (
-                    <span className="text-[10px] italic text-zinc-500">(edited)</span>
+              <article
+                className={`group relative rounded-xl border px-4 py-3.5 transition ${
+                  isGm
+                    ? 'border-amber-500/25 bg-gradient-to-b from-amber-950/20 to-zinc-900/70'
+                    : isPass
+                      ? 'border-zinc-800/70 bg-zinc-900/40'
+                      : isRisky
+                        ? 'border-rose-500/25 bg-zinc-900/85'
+                        : 'border-zinc-800 bg-zinc-900/80'
+                }`}
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {isGm ? (
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Game Master
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: accentColor }}
+                        />
+                        {entry.authorName}
+                        {handleLabel && (
+                          <span className="font-mono text-[11px] font-normal text-zinc-500">
+                            @{handleLabel}
+                          </span>
+                        )}
+                      </span>
+                    )}
+
+                    {entry.kind === 'action' && (
+                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
+                        Action
+                      </span>
+                    )}
+                    {isRisky && !entry.roll && (
+                      <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-rose-300">
+                        Risky
+                      </span>
+                    )}
+                    {entry.roll && <RollBadge roll={entry.roll} />}
+                    {entry.kind === 'dialogue' && (
+                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-sky-300">
+                        Says
+                      </span>
+                    )}
+                    {isPass && (
+                      <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
+                        <SkipForward className="h-2.5 w-2.5" />
+                        Passed
+                      </span>
+                    )}
+                    {isGm && entry.model && (
+                      <span className="max-w-[220px] truncate rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-500">
+                        {entry.model}
+                      </span>
+                    )}
+                    <span className="text-[11px] text-zinc-500">{formatTime(entry.timestamp)}</span>
+                    {entry.editedAt && (
+                      <span className="text-[10px] italic text-zinc-500">(edited)</span>
+                    )}
+                  </div>
+
+                  {role === 'host' && !isEditing && (
+                    <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => startEdit(entry)}
+                        className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                        title="Edit entry"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRewind(entry)}
+                        className="rounded p-1 text-zinc-400 hover:bg-rose-950/60 hover:text-rose-300"
+                        title="Rewind story to before this entry"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
 
-                {role === 'host' && !isEditing && (
-                  <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                {isEditing ? (
+                  <div className="space-y-2">
+                    <textarea
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      rows={4}
+                      className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="inline-flex items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={commitEdit}
+                        className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Save & Sync
+                      </button>
+                    </div>
+                  </div>
+                ) : isGm ? (
+                  <div className="rpg-prose text-[15px] text-zinc-200">
+                    <Markdown remarkPlugins={[remarkGfm]}>{entry.content}</Markdown>
+                  </div>
+                ) : entry.kind === 'dialogue' ? (
+                  <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-zinc-100">
+                    &ldquo;{entry.content.replace(/^"|"$/g, '')}&rdquo;
+                  </p>
+                ) : isPass ? (
+                  <p className="text-xs italic text-zinc-500">{entry.content}</p>
+                ) : (
+                  <p className="whitespace-pre-wrap text-[15px] italic leading-relaxed text-zinc-200">
+                    {entry.content}
+                  </p>
+                )}
+
+                {isLatestGm && role === 'host' && !isEditing && !aiBusy && (
+                  <div className="mt-3 flex items-center gap-2 border-t border-amber-500/15 pt-2.5">
                     <button
                       type="button"
-                      onClick={() => startEdit(entry)}
-                      className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                      title="Edit entry"
+                      onClick={() => void regenerateLastGm()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
                     >
-                      <Edit3 className="h-3.5 w-3.5" />
+                      <RefreshCw className="h-3 w-3" />
+                      Regenerate
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleRewind(entry)}
-                      className="rounded p-1 text-zinc-400 hover:bg-rose-950/60 hover:text-rose-300"
-                      title="Rewind story to before this entry"
+                      onClick={() => void triggerGm('continue')}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
+                      <FastForward className="h-3 w-3" />
+                      Continue GM
                     </button>
                   </div>
                 )}
-              </div>
-
-              {isEditing ? (
-                <div className="space-y-2">
-                  <textarea
-                    value={editDraft}
-                    onChange={(e) => setEditDraft(e.target.value)}
-                    rows={4}
-                    className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingId(null)}
-                      className="inline-flex items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={commitEdit}
-                      className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      Save & Sync
-                    </button>
-                  </div>
-                </div>
-              ) : isGm ? (
-                <div className="rpg-prose text-[15px] text-zinc-200">
-                  <Markdown remarkPlugins={[remarkGfm]}>{entry.content}</Markdown>
-                </div>
-              ) : entry.kind === 'dialogue' ? (
-                <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-zinc-100">
-                  &ldquo;{entry.content.replace(/^"|"$/g, '')}&rdquo;
-                </p>
-              ) : isOoc ? (
-                <p className="whitespace-pre-wrap text-sm text-zinc-400">{entry.content}</p>
-              ) : (
-                <p className="whitespace-pre-wrap text-[15px] italic leading-relaxed text-zinc-200">
-                  {entry.content}
-                </p>
-              )}
-
-              {isLatestGm && role === 'host' && !isEditing && !aiBusy && (
-                <div className="mt-3 flex items-center gap-2 border-t border-amber-500/15 pt-2.5">
-                  <button
-                    type="button"
-                    onClick={() => void regenerateLastGm()}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    Regenerate
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void triggerGm('continue')}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                  >
-                    <FastForward className="h-3 w-3" />
-                    Continue GM
-                  </button>
-                </div>
-              )}
-            </article>
+              </article>
+            </div>
           );
         })}
 
