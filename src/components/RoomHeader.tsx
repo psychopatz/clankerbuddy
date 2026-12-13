@@ -111,9 +111,17 @@ export function RoomHeader({
 
   return (
     <header className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/75 bg-zinc-950/68 px-4 py-2.5 backdrop-blur-md">
-      {/* Left: Brand Logo + Campaign Title + Compact Metadata */}
+      {/* Left: Clickable Brand Logo (returns to Lobby with warning) + Campaign Title */}
       <div className="flex min-w-0 items-center gap-2.5">
-        <ClankerBuddyLogo size={32} className="hidden sm:block" />
+        <button
+          type="button"
+          onClick={() => void handleConfirmLeave()}
+          className="group shrink-0 rounded-xl p-0.5 transition hover:scale-105 hover:bg-amber-500/15 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+          title="Return to Landing / Lobby (warns before leaving)"
+          aria-label="Return to Lobby"
+        >
+          <ClankerBuddyLogo size={32} />
+        </button>
         <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="truncate text-base font-bold tracking-tight text-zinc-100">

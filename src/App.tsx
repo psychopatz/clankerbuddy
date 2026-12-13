@@ -26,6 +26,8 @@ export function App() {
   const activeAccount = useRpgStore(getActiveAccount);
   const savedRooms = useRpgStore((s) => s.savedRooms);
   const pendingInvite = useRpgStore((s) => s.pendingInvite);
+  const autoResumeRoomId = useRpgStore((s) => s.autoResumeRoomId);
+  const resumeSavedRoom = useRpgStore((s) => s.resumeSavedRoom);
   const dismissPendingInvite = useRpgStore((s) => s.dismissPendingInvite);
   const roomId = useRpgStore((s) => s.roomId);
   const world = useRpgStore((s) => s.world);
@@ -91,6 +93,14 @@ export function App() {
     imageStatus.state === 'queued' ||
     imageStatus.state === 'generating' ||
     lobbyHasActiveWork;
+
+  // Seamless auto-resume when refreshing a browser tab whose #room=... hash points to a locally hosted save
+  useEffect(() => {
+    if (!activeAccount || roomId || !autoResumeRoomId) return;
+    const saved = savedRooms[autoResumeRoomId];
+    if (!saved) return;
+    resumeSavedRoom(autoResumeRoomId, saved.passphrase || '');
+  }, [activeAccount, roomId, autoResumeRoomId, savedRooms, resumeSavedRoom]);
 
   // Dynamic context-aware browser tab title
   useEffect(() => {

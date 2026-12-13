@@ -376,6 +376,8 @@ export interface CharacterProfile {
   condition: string;
   stats?: CharacterStats;
   traits?: CharacterTrait[];
+  /** Explicit flag marking that this character has completed session setup (prevents false modal re-triggers on Resume). */
+  setupComplete?: boolean;
   /** Display names kept in sync with `gear` for backward compatibility. */
   inventory: string[];
   gear: GearItem[];
@@ -683,6 +685,8 @@ export interface DebugLlmExchange {
   };
   /** Verbatim raw output returned by the LLM before sanitization or stripping. */
   rawResponse?: string;
+  /** Extracted `<think>` / `reasoning_content` trace (if produced by a reasoning model). */
+  reasoning?: string;
   /** Parsed narrative & agentic director/choices schema produced from rawResponse. */
   parsedResult?: {
     valid: boolean;
@@ -776,6 +780,8 @@ export interface ToastItem {
 export interface RoomRecord {
   roomId: string;
   role: Role;
+  /** Stored strictly in local browser storage so page refresh can auto-resume encrypted rooms seamlessly. Stripped on JSON export. */
+  passphrase?: string;
   createdAt: number;
   updatedAt: number;
   world: WorldConfig;

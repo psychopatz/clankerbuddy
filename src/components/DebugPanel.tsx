@@ -77,9 +77,9 @@ export function DebugPanel() {
   );
   const [selectedExchangeId, setSelectedExchangeId] = useState<string | null>(null);
   const [selectedDecisionId, setSelectedDecisionId] = useState<string | null>(null);
-  const [payloadSubTab, setPayloadSubTab] = useState<'prompt' | 'messages' | 'response' | 'parsed'>(
-    'prompt'
-  );
+  const [payloadSubTab, setPayloadSubTab] = useState<
+    'prompt' | 'messages' | 'thinking' | 'response' | 'parsed'
+  >('prompt');
   const [copiedDump, setCopiedDump] = useState(false);
   const [copiedPayload, setCopiedPayload] = useState(false);
 
@@ -534,9 +534,11 @@ export function DebugPanel() {
                       null,
                       2
                     )
-                  : payloadSubTab === 'response'
-                    ? activeEx.rawResponse ?? activeEx.error ?? '(pending...)'
-                    : JSON.stringify(activeEx.parsedResult ?? null, null, 2);
+                  : payloadSubTab === 'thinking'
+                    ? activeEx.reasoning || '(No <think> / reasoning trace emitted by this model.)'
+                    : payloadSubTab === 'response'
+                      ? activeEx.rawResponse ?? activeEx.error ?? '(pending...)'
+                      : JSON.stringify(activeEx.parsedResult ?? null, null, 2);
             try {
               await navigator.clipboard.writeText(text);
               setCopiedPayload(true);
@@ -626,13 +628,14 @@ export function DebugPanel() {
                       </div>
 
                       {/* Sub-tabs */}
-                      <div className="grid grid-cols-4 gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[10px]">
+                      <div className="grid grid-cols-5 gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[10px]">
                         {(
                           [
-                            ['prompt', 'Raw Prompt'],
-                            ['messages', 'JSON Payload'],
-                            ['response', 'Raw Output'],
-                            ['parsed', 'Parsed Schema'],
+                            ['prompt', 'Prompt'],
+                            ['messages', 'JSON'],
+                            ['thinking', activeEx.reasoning ? 'Think ●' : 'Think'],
+                            ['response', 'Output'],
+                            ['parsed', 'Parsed'],
                           ] as const
                         ).map(([id, label]) => (
                           <button
@@ -641,7 +644,9 @@ export function DebugPanel() {
                             onClick={() => setPayloadSubTab(id)}
                             className={`rounded py-1 font-semibold transition ${
                               payloadSubTab === id
-                                ? 'bg-amber-500/20 text-amber-200'
+                                ? id === 'thinking'
+                                  ? 'bg-violet-500/25 text-violet-200'
+                                  : 'bg-amber-500/20 text-amber-200'
                                 : 'text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
@@ -669,13 +674,16 @@ export function DebugPanel() {
                                 null,
                                 2
                               )
-                            : payloadSubTab === 'response'
-                              ? activeEx.rawResponse ?? '(Waiting for LLM response...)'
-                              : JSON.stringify(
-                                  activeEx.parsedResult ?? { status: 'Not parsed yet' },
-                                  null,
-                                  2
-                                )}
+                            : payloadSubTab === 'thinking'
+                              ? activeEx.reasoning ||
+                                '(No <think> / reasoning_content trace emitted by this model.)'
+                              : payloadSubTab === 'response'
+                                ? activeEx.rawResponse ?? '(Waiting for LLM response...)'
+                                : JSON.stringify(
+                                    activeEx.parsedResult ?? { status: 'Not parsed yet' },
+                                    null,
+                                    2
+                                  )}
                       </pre>
                     </div>
                   )}

@@ -1,3 +1,4 @@
+import { extractReasoningAndContent } from '../llm/reasoning';
 import { parseGmResponseWithChoices, type ParsedGmResponse } from './mechanics';
 
 export interface GmValidationResult {
@@ -80,12 +81,15 @@ export function validateGmOutput(params: {
   minWords?: number;
 }): GmValidationResult {
   const { rawText, participantNames, fallbackContext, minWords = 18 } = params;
-  const trimmed = rawText.trim();
+  const extracted = extractReasoningAndContent(rawText);
+  const trimmed = extracted.content.trim();
 
   if (!trimmed) {
     return {
       valid: false,
-      reason: 'Model returned an empty response.',
+      reason: extracted.isThinkingOpen
+        ? 'Model ran out of tokens inside a <think> block without writing story prose.'
+        : 'Model returned an empty response.',
       parsed: { content: '', choices: [] },
     };
   }

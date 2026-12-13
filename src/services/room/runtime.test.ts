@@ -1,4 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { RoomRecord } from '../../types/rpg';
+import {
+  exportRoomToJson,
+  normalizeWorldConfig,
+  purgeImagesFromRoomRecord,
+} from '../storage/localStore';
+import { findAutoResumeRoomId } from './helpers';
 import { RoomSessionRuntime } from './runtime';
 
 describe('RoomSessionRuntime isolation', () => {
@@ -44,5 +51,63 @@ describe('RoomSessionRuntime isolation', () => {
     expect(rt.processedClientMsgIds.size).toBe(0);
     expect(rt.guestHadSynced).toBe(false);
     expect(rt.guestLostHost).toBe(false);
+  });
+
+  it('auto-resumes locally hosted #room=... URLs, strips passphrases on JSON export, and purges scene images cleanly', () => {
+    const world = normalizeWorldConfig({
+      title: 'The Receding Tide',
+      location: 'Blackrock Lighthouse',
+      sceneThreat: 'Void-leech beneath the gallery',
+    });
+    if (world.campaignMap) {
+      world.campaignMap.nodes[0].imageDataUrl = 'data:image/webp;base64,NODE_IMG_DATA';
+    }
+
+    const hostRoom: RoomRecord = {
+      roomId: 'velvet-relic-tuif',
+      role: 'host',
+      passphrase: 'secret-key',
+      createdAt: 1000,
+      updatedAt: 2000,
+      world,
+      participants: {},
+      entries: [
+        {
+          id: 'e1',
+          seq: 1,
+          kind: 'gm',
+          authorPeerId: 'gm',
+          authorName: 'Game Master',
+          content: 'Rain lashes the gallery glass.',
+          timestamp: 1500,
+          imageDataUrl: 'data:image/webp;base64,ENTRY_IMG_DATA',
+        },
+      ],
+      lastSeq: 1,
+    };
+
+    expect(
+      findAutoResumeRoomId(
+        { roomId: 'velvet-relic-tuif', passphrase: '', requiresPassphrase: true },
+        { 'velvet-relic-tuif': hostRoom }
+      )
+    ).toBe('velvet-relic-tuif');
+
+    expect(
+      findAutoResumeRoomId(
+        { roomId: 'other-room-1234', passphrase: '', requiresPassphrase: false },
+        { 'velvet-relic-tuif': hostRoom }
+      )
+    ).toBeNull();
+
+    const exported = exportRoomToJson(hostRoom);
+    expect(exported).not.toContain('secret-key');
+
+    const purged = purgeImagesFromRoomRecord(hostRoom);
+    expect(purged.purgedCount).toBe(2);
+    expect(purged.freedBytes).toBeGreaterThan(0);
+    expect(purged.record.entries[0].imageDataUrl).toBeUndefined();
+    expect(purged.record.entries[0].content).toBe('Rain lashes the gallery glass.');
+    expect(purged.record.world.campaignMap?.nodes[0].imageDataUrl).toBeUndefined();
   });
 });

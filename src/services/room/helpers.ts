@@ -90,6 +90,7 @@ export function stripHeavyMedia(
 
 export function makeRoomRecord(params: {
   roomId: string | null;
+  passphrase?: string;
   role: 'host' | 'guest' | null;
   world: WorldConfig | null;
   roomCreatedAt: number;
@@ -102,6 +103,7 @@ export function makeRoomRecord(params: {
   return {
     roomId: params.roomId,
     role: params.role,
+    ...(params.passphrase?.trim() ? { passphrase: params.passphrase.trim() } : {}),
     createdAt: params.roomCreatedAt || Date.now(),
     updatedAt: Date.now(),
     world: params.world,
@@ -110,6 +112,22 @@ export function makeRoomRecord(params: {
     lastSeq: params.lastSeq,
     roundState: params.roundState,
   };
+}
+
+/**
+ * Checks whether the current URL `#room=...` hash matches a locally saved hosted campaign
+ * so a browser refresh seamlessly auto-resumes the session instead of bouncing to the Lobby.
+ */
+export function findAutoResumeRoomId(
+  invite: ParsedInvite | null,
+  savedRooms: Record<string, RoomRecord>
+): string | null {
+  if (!invite) return null;
+  const existing = savedRooms[invite.roomId];
+  if (existing && existing.role === 'host') {
+    return existing.roomId;
+  }
+  return null;
 }
 
 /**

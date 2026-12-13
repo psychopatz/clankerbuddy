@@ -75,12 +75,15 @@ export function SessionCharacterModal() {
   const isSeatedInRoom = Boolean(
     roomId && world && role && accountId && (role === 'host' || selfPeerId)
   );
-  const needsSessionCharacter = Boolean(
-    isSeatedInRoom &&
-      existingProfile &&
-      existingProfile.gear.length === 0 &&
-      existingProfile.abilities.length === 0
+  const alreadyCompleted = Boolean(
+    existingProfile &&
+      (existingProfile.setupComplete ||
+        existingProfile.gear.length > 0 ||
+        existingProfile.abilities.length > 0 ||
+        Boolean(existingProfile.stats) ||
+        (existingProfile.name.trim().length > 0 && existingProfile.name.trim() !== 'Adventurer'))
   );
+  const needsSessionCharacter = Boolean(isSeatedInRoom && existingProfile && !alreadyCompleted);
 
   const ruleset = useMemo(
     () => (world ? resolveWorldRuleset(world) : null),

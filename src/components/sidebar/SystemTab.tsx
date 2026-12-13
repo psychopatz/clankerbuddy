@@ -1,5 +1,11 @@
-import { Brain, Download, HardDrive, Zap } from 'lucide-react';
-import { exportRoomToJson, getStorageUsageBytes } from '../../services/storage/localStore';
+import { Brain, Download, HardDrive, ImageOff, Trash2, Zap } from 'lucide-react';
+import {
+  exportRoomToJson,
+  getAllSavedImagesStats,
+  getRoomImageStats,
+  getStorageUsageBytes,
+} from '../../services/storage/localStore';
+import { confirmAction } from '../../store/useConfirmStore';
 import { useRpgStore } from '../../store/useRpgStore';
 import type { RoomRecord } from '../../types/rpg';
 
@@ -12,15 +18,23 @@ export function SystemTab() {
   const entries = useRpgStore((s) => s.entries);
   const lastSeq = useRpgStore((s) => s.lastSeq);
   const roomCreatedAt = useRpgStore((s) => s.roomCreatedAt);
+  const savedRooms = useRpgStore((s) => s.savedRooms);
   const computePolicy = useRpgStore((s) => s.computePolicy);
   const lastRagMeta = useRpgStore((s) => s.lastRagMeta);
   const setBalancingMode = useRpgStore((s) => s.setBalancingMode);
+  const purgeRoomImages = useRpgStore((s) => s.purgeRoomImages);
+  const purgeAllSavedImages = useRpgStore((s) => s.purgeAllSavedImages);
 
   if (!roomId || !world || !role) return null;
 
   const isHost = role === 'host';
   const storageKb = Math.round(getStorageUsageBytes() / 1024);
   const storagePct = Math.min(100, Math.round((storageKb / 5120) * 100));
+
+  const roomImgStats = getRoomImageStats({ entries, world });
+  const allImgStats = getAllSavedImagesStats(savedRooms);
+  const roomImgKb = Math.round(roomImgStats.bytes / 1024);
+  const allImgKb = Math.round(allImgStats.bytes / 1024);
 
   const handleExport = () => {
     const record: RoomRecord = {
@@ -41,6 +55,38 @@ export function SystemTab() {
     a.download = `clankerbuddy-${roomId}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handlePurgeRoomImages = async () => {
+    if (roomImgStats.imageCount === 0) return;
+    const ok = await confirmAction({
+      title: 'Purge Images in This Room?',
+      message: `Delete ${roomImgStats.imageCount} generated scene illustration${
+        roomImgStats.imageCount === 1 ? '' : 's'
+      } (~${roomImgKb} KB) from "${world.title}"?\n\nAll story text, character sheets, map progress, and avatars are kept intact.`,
+      confirmLabel: 'Purge Room Images',
+      cancelLabel: 'Keep Images',
+      tone: 'warning',
+    });
+    if (ok) {
+      purgeRoomImages();
+    }
+  };
+
+  const handlePurgeAllImages = async () => {
+    if (allImgStats.imageCount === 0) return;
+    const ok = await confirmAction({
+      title: 'Purge All Saved Scene Images?',
+      message: `Delete ${allImgStats.imageCount} generated scene illustration${
+        allImgStats.imageCount === 1 ? '' : 's'
+      } (~${allImgKb} KB) across ALL locally saved campaigns?\n\nEvery story chronicle, character sheet, and avatar remains untouched.`,
+      confirmLabel: 'Purge All Images',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (ok) {
+      purgeAllSavedImages();
+    }
   };
 
   return (
@@ -137,7 +183,7 @@ export function SystemTab() {
         )}
       </div>
 
-      {/* Storage & Backup */}
+      {/* Storage, Image Purge & Backup */}
       <div className="space-y-2.5 border-t border-zinc-800/80 pt-4">
         <div className="flex items-center justify-between text-xs text-zinc-400">
           <span className="inline-flex items-center gap-1.5">
@@ -152,14 +198,45 @@ export function SystemTab() {
             style={{ width: `${Math.max(2, storagePct)}%` }}
           />
         </div>
-        <button
-          type="button"
-          onClick={handleExport}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export Campaign JSON Backup
-        </button>
+
+        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+          <span>Scene Images Stored</span>
+          <span className="font-mono text-zinc-300">
+            Room: {roomImgKb} KB ({roomImgStats.imageCount}) · All: {allImgKb} KB (
+            {allImgStats.imageCount})
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-1.5">
+          <button
+            type="button"
+            disabled={roomImgStats.imageCount === 0}
+            onClick={() => void handlePurgeRoomImages()}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-950/25 px-3 py-2 text-xs font-medium text-amber-200 transition hover:bg-amber-950/45 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ImageOff className="h-3.5 w-3.5" />
+            Purge This Room&apos;s Images ({roomImgKb} KB)
+          </button>
+
+          <button
+            type="button"
+            disabled={allImgStats.imageCount === 0}
+            onClick={() => void handlePurgeAllImages()}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-950/25 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-950/45 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Purge All Saved Images ({allImgKb} KB)
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Campaign JSON Backup
+          </button>
+        </div>
       </div>
     </>
   );

@@ -457,7 +457,7 @@ export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   openaiModel: 'meta-llama/llama-3.3-70b-instruct:free',
   onnxModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
   onnxDtype: 'q4f16',
-  maxLength: 768,
+  maxLength: 1536,
   maxContextLength: 8192,
   temperature: 0.78,
   repPen: 1.08,

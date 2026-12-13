@@ -4,6 +4,7 @@ import { HORDE_API_BASE, HORDE_CLIENT_AGENT, normalizeHordeApiKey } from '../hor
 import { isOnnxModelCached } from '../storage/onnxCache';
 import { generateViaOnnxLlm } from './onnxClient';
 import type { ChatMessage } from './promptBuilder';
+import { extractReasoningAndContent } from './reasoning';
 
 const HORDE_OAI_BASE = 'https://oai.aihorde.net/v1';
 const POLL_INTERVAL_MS = 2500;
@@ -273,6 +274,7 @@ export interface GenerateGmParams {
 export interface GenerateGmResult {
   text: string;
   model: string;
+  reasoning?: string;
 }
 
 async function pollHordeTextJob(params: {
@@ -429,7 +431,7 @@ async function generateViaHordeOaiStream(params: {
     top_p: settings.topP,
     stream: true,
     horde: {
-      include_reasoning: false,
+      include_reasoning: true,
       allow_downgrade: allowDowngrade,
       trusted_workers: false,
       slow_workers: true,
@@ -482,6 +484,7 @@ async function generateViaHordeOaiStream(params: {
     const decoder = new TextDecoder();
     let sseBuffer = '';
     let accumulated = '';
+    let accumulatedReasoning = '';
     let resolvedModel = targetModels[0] || modelLabel || 'AI Horde';
     let chunkCount = 0;
     let firstTokenAt: number | null = null;
@@ -503,25 +506,42 @@ async function generateViaHordeOaiStream(params: {
           try {
             const parsed = JSON.parse(payloadStr) as {
               model?: string;
-              choices?: { delta?: { content?: string }; text?: string }[];
+              choices?: {
+                delta?: { content?: string; reasoning_content?: string; reasoning?: string };
+                text?: string;
+              }[];
             };
             if (parsed.model) resolvedModel = parsed.model;
-            const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.text ?? '';
-            if (delta) {
+            const deltaContent =
+              parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.text ?? '';
+            const deltaReasoning =
+              parsed.choices?.[0]?.delta?.reasoning_content ??
+              parsed.choices?.[0]?.delta?.reasoning ??
+              '';
+            if (deltaContent || deltaReasoning) {
               if (firstTokenAt === null) firstTokenAt = Date.now();
-              accumulated += delta;
+              if (deltaContent) accumulated += deltaContent;
+              if (deltaReasoning) accumulatedReasoning += deltaReasoning;
               chunkCount += 1;
               const now = Date.now();
               if (now - lastEmitAt >= 90) {
                 lastEmitAt = now;
                 const elapsedSec = Math.max(0.15, (now - firstTokenAt) / 1000);
-                const approxTokens = Math.max(chunkCount, Math.ceil(accumulated.length / 3.8));
+                const approxTokens = Math.max(
+                  chunkCount,
+                  Math.ceil((accumulated.length + accumulatedReasoning.length) / 3.8)
+                );
+                const split = extractReasoningAndContent(accumulated, accumulatedReasoning);
+                const activelyThinking =
+                  split.isThinkingOpen || (!split.content && split.reasoning.length > 0);
                 onStatus({
                   state: 'generating',
                   model: resolvedModel,
                   provider: 'horde',
-                  phaseLabel: `Streaming from AI Horde (${resolvedModel})...`,
-                  partialText: accumulated,
+                  phaseLabel: activelyThinking
+                    ? `Game Master is thinking (${resolvedModel})...`
+                    : `Streaming from AI Horde (${resolvedModel})...`,
+                  partialText: split.content,
                   tokensGenerated: approxTokens,
                   maxTokens: settings.maxLength,
                   tokensPerSec: Number((approxTokens / elapsedSec).toFixed(1)),
@@ -549,24 +569,42 @@ async function generateViaHordeOaiStream(params: {
       signal?.removeEventListener('abort', onExternalAbort);
     }
 
-    const finalText = accumulated.trim();
-    if (!finalText) {
-      throw new Error('AI Horde streaming returned an empty response.');
+    const split = extractReasoningAndContent(accumulated, accumulatedReasoning);
+    if (!split.content) {
+      throw new Error(
+        split.reasoning
+          ? 'AI Horde worker used all tokens thinking without finishing story prose.'
+          : 'AI Horde streaming returned an empty response.'
+      );
     }
-    return { text: finalText, model: resolvedModel };
+    return {
+      text: split.content,
+      model: resolvedModel,
+      ...(split.reasoning ? { reasoning: split.reasoning } : {}),
+    };
   }
 
   clearTimeout(timer);
   signal?.removeEventListener('abort', onExternalAbort);
   const data = (await res.json()) as {
     model?: string;
-    choices?: { message?: { content?: string }; text?: string }[];
+    choices?: {
+      message?: { content?: string; reasoning_content?: string; reasoning?: string };
+      text?: string;
+    }[];
   };
-  const text = (data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? '').trim();
-  if (!text) {
+  const rawMsg = data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? '';
+  const rawReason =
+    data.choices?.[0]?.message?.reasoning_content ?? data.choices?.[0]?.message?.reasoning ?? '';
+  const split = extractReasoningAndContent(rawMsg, rawReason);
+  if (!split.content) {
     throw new Error('AI Horde OAI returned an empty response.');
   }
-  return { text, model: data.model || targetModels[0] || 'AI Horde' };
+  return {
+    text: split.content,
+    model: data.model || targetModels[0] || 'AI Horde',
+    ...(split.reasoning ? { reasoning: split.reasoning } : {}),
+  };
 }
 
 async function generateViaHorde({
@@ -804,12 +842,13 @@ async function generateViaOpenAiCompat({
 
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
 
-  // Streaming SSE path
+  // Streaming SSE path (supports both standard content & <think>/reasoning_content models)
   if (contentType.includes('text/event-stream') && res.body) {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let sseBuffer = '';
     let accumulated = '';
+    let accumulatedReasoning = '';
     let resolvedModel = model;
     let chunkCount = 0;
     let firstTokenAt: number | null = null;
@@ -831,25 +870,42 @@ async function generateViaOpenAiCompat({
           try {
             const parsed = JSON.parse(payloadStr) as {
               model?: string;
-              choices?: { delta?: { content?: string }; text?: string }[];
+              choices?: {
+                delta?: { content?: string; reasoning_content?: string; reasoning?: string };
+                text?: string;
+              }[];
             };
             if (parsed.model) resolvedModel = parsed.model;
-            const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.text ?? '';
-            if (delta) {
+            const deltaContent =
+              parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.text ?? '';
+            const deltaReasoning =
+              parsed.choices?.[0]?.delta?.reasoning_content ??
+              parsed.choices?.[0]?.delta?.reasoning ??
+              '';
+            if (deltaContent || deltaReasoning) {
               if (firstTokenAt === null) firstTokenAt = Date.now();
-              accumulated += delta;
+              if (deltaContent) accumulated += deltaContent;
+              if (deltaReasoning) accumulatedReasoning += deltaReasoning;
               chunkCount += 1;
               const now = Date.now();
               if (now - lastEmitAt >= 90) {
                 lastEmitAt = now;
                 const elapsedSec = Math.max(0.15, (now - firstTokenAt) / 1000);
-                const approxTokens = Math.max(chunkCount, Math.ceil(accumulated.length / 3.8));
+                const approxTokens = Math.max(
+                  chunkCount,
+                  Math.ceil((accumulated.length + accumulatedReasoning.length) / 3.8)
+                );
+                const split = extractReasoningAndContent(accumulated, accumulatedReasoning);
+                const activelyThinking =
+                  split.isThinkingOpen || (!split.content && split.reasoning.length > 0);
                 onStatus({
                   state: 'generating',
                   model: resolvedModel,
                   provider: 'openai-compat',
-                  phaseLabel: `Streaming from ${hostLabel}...`,
-                  partialText: accumulated,
+                  phaseLabel: activelyThinking
+                    ? `Game Master is thinking (${hostLabel})...`
+                    : `Streaming from ${hostLabel}...`,
+                  partialText: split.content,
                   tokensGenerated: approxTokens,
                   maxTokens: settings.maxLength,
                   tokensPerSec: Number((approxTokens / elapsedSec).toFixed(1)),
@@ -879,11 +935,19 @@ async function generateViaOpenAiCompat({
       signal?.removeEventListener('abort', onExternalAbort);
     }
 
-    const finalText = accumulated.trim();
-    if (!finalText) {
-      throw new Error('The streaming LLM endpoint returned an empty response.');
+    const split = extractReasoningAndContent(accumulated, accumulatedReasoning);
+    if (!split.content) {
+      throw new Error(
+        split.reasoning
+          ? 'The reasoning model used all tokens thinking without producing story prose.'
+          : 'The streaming LLM endpoint returned an empty response.'
+      );
     }
-    return { text: finalText, model: resolvedModel };
+    return {
+      text: split.content,
+      model: resolvedModel,
+      ...(split.reasoning ? { reasoning: split.reasoning } : {}),
+    };
   }
 
   // Fallback non-streaming JSON path (for proxies that ignore stream: true)
@@ -892,18 +956,25 @@ async function generateViaOpenAiCompat({
 
   const data = (await res.json()) as {
     model?: string;
-    choices?: { message?: { content?: string }; text?: string }[];
+    choices?: {
+      message?: { content?: string; reasoning_content?: string; reasoning?: string };
+      text?: string;
+    }[];
   };
 
-  const text = (data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? '').trim();
+  const rawText = data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? '';
+  const rawReason =
+    data.choices?.[0]?.message?.reasoning_content ?? data.choices?.[0]?.message?.reasoning ?? '';
+  const split = extractReasoningAndContent(rawText, rawReason);
 
-  if (!text) {
+  if (!split.content) {
     throw new Error('The LLM endpoint returned an empty response.');
   }
 
   return {
-    text,
+    text: split.content,
     model: data.model || model,
+    ...(split.reasoning ? { reasoning: split.reasoning } : {}),
   };
 }
 
@@ -968,12 +1039,17 @@ export async function generateGmResponse(params: GenerateGmParams): Promise<Gene
           98,
           Math.max(2, Math.round((chunk.tokensGenerated / Math.max(1, chunk.maxTokens)) * 100))
         );
+        const split = extractReasoningAndContent(chunk.text);
+        const activelyThinking =
+          split.isThinkingOpen || (!split.content && split.reasoning.length > 0);
         params.onStatus({
           state: 'generating',
           model: `ONNX · ${shortName} (${chunk.backend.toUpperCase()} ${chunk.dtype})`,
           provider: 'onnx',
-          phaseLabel: `Streaming locally on ${chunk.backend.toUpperCase()}...`,
-          partialText: chunk.text,
+          phaseLabel: activelyThinking
+            ? `Thinking locally on ${chunk.backend.toUpperCase()}...`
+            : `Streaming locally on ${chunk.backend.toUpperCase()}...`,
+          partialText: split.content,
           tokensGenerated: chunk.tokensGenerated,
           maxTokens: chunk.maxTokens,
           tokensPerSec: chunk.tokensPerSec,
@@ -982,6 +1058,13 @@ export async function generateGmResponse(params: GenerateGmParams): Promise<Gene
           timeoutMs: 360_000,
         });
       },
+    }).then((res) => {
+      const split = extractReasoningAndContent(res.text);
+      return {
+        text: split.content || res.text,
+        model: res.model,
+        ...(split.reasoning ? { reasoning: split.reasoning } : {}),
+      };
     });
   }
   if (params.settings.provider === 'openai-compat') {

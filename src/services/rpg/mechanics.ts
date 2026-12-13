@@ -14,6 +14,7 @@ import type {
   SuggestedChoice,
   WorldRuleset,
 } from '../../types/rpg';
+import { extractReasoningAndContent } from '../llm/reasoning';
 import { isBrokenChoiceText, trimAtWordBoundary } from './validator';
 
 export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
@@ -788,7 +789,8 @@ export function startNextRound(
 }
 
 export function sanitizeGmOutput(rawText: string, participantNames: string[]): string {
-  const trimmed = rawText.trim();
+  const { content: strippedThinking } = extractReasoningAndContent(rawText);
+  const trimmed = strippedThinking.trim();
   if (!trimmed) return '';
 
   let text = trimmed.replace(/^(?:\*{0,2}(?:GM|Game Master|Narrator)\*{0,2}\s*:\s*)+/i, '');

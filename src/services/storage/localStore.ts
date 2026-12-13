@@ -185,6 +185,16 @@ export function normalizeParticipantsMap(
         )
       : undefined;
 
+    const derivedSetupComplete =
+      typeof item.setupComplete === 'boolean'
+        ? item.setupComplete
+        : gear.length > 0 ||
+          abilities.length > 0 ||
+          Boolean(stats) ||
+          (typeof item.name === 'string' &&
+            item.name.trim().length > 0 &&
+            item.name.trim() !== 'Adventurer');
+
     normalized[accountId] = {
       accountId,
       peerId: typeof item.peerId === 'string' ? item.peerId : key,
@@ -208,6 +218,7 @@ export function normalizeParticipantsMap(
         typeof item.condition === 'string' && item.condition.trim() ? item.condition : 'Healthy',
       ...(stats ? { stats } : {}),
       ...(traits && traits.length > 0 ? { traits } : {}),
+      setupComplete: derivedSetupComplete,
       inventory: gear.length > 0 ? gear.map((g) => g.name) : legacyInv,
       gear,
       abilities,
@@ -724,12 +735,122 @@ export function getStorageBreakdown(): { key: string; bytes: number }[] {
   });
 }
 
+export function getRoomImageStats(room: {
+  entries: { imageDataUrl?: string }[];
+  world?: { campaignMap?: { nodes: { imageDataUrl?: string }[] } } | null;
+}): { imageCount: number; bytes: number } {
+  const uniqueUrls = new Set<string>();
+  let bytes = 0;
+  for (const e of room.entries) {
+    if (e.imageDataUrl) {
+      bytes += e.imageDataUrl.length * 2;
+      uniqueUrls.add(e.imageDataUrl);
+    }
+  }
+  for (const n of room.world?.campaignMap?.nodes ?? []) {
+    if (n.imageDataUrl) {
+      bytes += n.imageDataUrl.length * 2;
+      uniqueUrls.add(n.imageDataUrl);
+    }
+  }
+  return { imageCount: uniqueUrls.size, bytes };
+}
+
+export function getAllSavedImagesStats(rooms: Record<string, RoomRecord>): {
+  imageCount: number;
+  bytes: number;
+} {
+  let imageCount = 0;
+  let bytes = 0;
+  for (const room of Object.values(rooms)) {
+    const st = getRoomImageStats(room);
+    imageCount += st.imageCount;
+    bytes += st.bytes;
+  }
+  return { imageCount, bytes };
+}
+
+export function purgeImagesFromRoomRecord(room: RoomRecord): {
+  record: RoomRecord;
+  purgedCount: number;
+  freedBytes: number;
+} {
+  const stats = getRoomImageStats(room);
+  if (stats.imageCount === 0) {
+    return { record: room, purgedCount: 0, freedBytes: 0 };
+  }
+
+  const entries = room.entries.map((e) => {
+    if (!e.imageDataUrl) return e;
+    const { imageDataUrl: _omit, ...rest } = e;
+    void _omit;
+    return rest;
+  });
+
+  const campaignMap = room.world.campaignMap
+    ? {
+        ...room.world.campaignMap,
+        nodes: room.world.campaignMap.nodes.map((n) => {
+          if (!n.imageDataUrl) return n;
+          const { imageDataUrl: _omit, ...rest } = n;
+          void _omit;
+          return rest;
+        }),
+      }
+    : undefined;
+
+  return {
+    record: {
+      ...room,
+      updatedAt: Date.now(),
+      world: {
+        ...room.world,
+        ...(campaignMap ? { campaignMap } : {}),
+      },
+      entries,
+    },
+    purgedCount: stats.imageCount,
+    freedBytes: stats.bytes,
+  };
+}
+
+export function purgeAllSavedImagesFromStorage(): {
+  rooms: Record<string, RoomRecord>;
+  purgedCount: number;
+  freedBytes: number;
+} {
+  const rooms = loadRoomsMap();
+  const next: Record<string, RoomRecord> = {};
+  let purgedCount = 0;
+  let freedBytes = 0;
+
+  for (const [id, rec] of Object.entries(rooms)) {
+    const cleaned = purgeImagesFromRoomRecord(rec);
+    next[id] = cleaned.record;
+    purgedCount += cleaned.purgedCount;
+    freedBytes += cleaned.freedBytes;
+  }
+
+  if (hasLocalStorage() && purgedCount > 0) {
+    try {
+      window.localStorage.setItem(KEYS.rooms, JSON.stringify(next));
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  return { rooms: next, purgedCount, freedBytes };
+}
+
 export function exportRoomToJson(room: RoomRecord): string {
+  // Never leak local encryption passphrase in exported backup files
+  const { passphrase: _omitPass, ...safeRoom } = room;
+  void _omitPass;
   return JSON.stringify(
     {
       schema: 'clankerbuddy-room-v1',
       exportedAt: new Date().toISOString(),
-      room,
+      room: safeRoom,
     },
     null,
     2

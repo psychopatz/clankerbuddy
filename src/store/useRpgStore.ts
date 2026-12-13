@@ -84,6 +84,8 @@ import {
   normalizeParticipantsMap,
   normalizeWorldConfig,
   parseImportedRoomJson,
+  purgeAllSavedImagesFromStorage,
+  purgeImagesFromRoomRecord,
   saveAccounts,
   saveActiveAccountId,
   saveDecisionSettings,
@@ -150,10 +152,12 @@ import { clearUrlHash, roomRuntime } from '../services/room/runtime';
 import {
   computeFreeformTurnTracker,
   createId,
+  findAutoResumeRoomId,
   makeRoomRecord,
   sanitizeInitialInvite,
   stripHeavyMedia,
 } from '../services/room/helpers';
+import { extractReasoningAndContent } from '../services/llm/reasoning';
 import {
   buildInviteUrl,
   generateRoomId,
@@ -253,6 +257,7 @@ interface RpgState {
   accounts: LocalAccount[];
   activeAccountId: string | null;
   pendingInvite: ParsedInvite | null;
+  autoResumeRoomId: string | null;
 
   // Audio, UI Appearance & notifications
   soundEnabled: boolean;
@@ -368,6 +373,8 @@ interface RpgState {
   leaveRoom: () => Promise<void>;
   deleteSavedRoom: (roomId: string) => void;
   importSavedRoom: (rawJson: string) => RoomRecord;
+  purgeRoomImages: () => void;
+  purgeAllSavedImages: () => void;
 
   // In-room RPG, Image & moderation actions
   kickParticipant: (accountId: string) => void;
@@ -431,11 +438,10 @@ const initialActiveAccountId =
 const initialSavedRooms = loadRoomsMap();
 const rawUrlInvite =
   typeof window !== 'undefined' ? parseInviteFromHash(window.location.hash) : null;
-const initialPendingInvite = sanitizeInitialInvite(rawUrlInvite, initialSavedRooms);
-if (rawUrlInvite && !initialPendingInvite) {
-  // Stale hash belonged to one of our own locally hosted rooms — strip it cleanly
-  clearUrlHash();
-}
+const initialAutoResumeRoomId = findAutoResumeRoomId(rawUrlInvite, initialSavedRooms);
+const initialPendingInvite = initialAutoResumeRoomId
+  ? null
+  : sanitizeInitialInvite(rawUrlInvite, initialSavedRooms);
 
 const EMPTY_ROUND: RoundState = {
   roundNumber: 1,
@@ -714,6 +720,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       condition: existing?.condition || 'Healthy',
       stats: existing?.stats,
       traits: existing?.traits,
+      setupComplete: existing?.setupComplete,
       inventory: gear.length > 0 ? gear.map((g) => g.name) : existing?.inventory ?? [],
       gear,
       abilities,
@@ -1256,6 +1263,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     jobId?: string;
     mode: 'respond' | 'continue' | 'digest';
     rawText: string;
+    reasoning?: string;
     model: string;
     runnerAccountId?: string;
     skipValidation?: boolean;
@@ -1295,6 +1303,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     const participantNames = Object.values(fresh.participants).map((p) => p.name);
+    const extractedThink = extractReasoningAndContent(params.rawText, params.reasoning || '');
+    const combinedReasoning = extractedThink.reasoning || params.reasoning || undefined;
     const validation = validateGmOutput({
       rawText: params.rawText,
       participantNames,
@@ -1310,6 +1320,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         patchLlmExchange(params.jobId, {
           model: params.model,
           rawResponse: params.rawText,
+          ...(combinedReasoning ? { reasoning: combinedReasoning } : {}),
           durationMs,
           parsedResult: {
             valid: false,
@@ -1619,6 +1630,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       patchLlmExchange(params.jobId, {
         model: params.model,
         rawResponse: params.rawText,
+        ...(combinedReasoning ? { reasoning: combinedReasoning } : {}),
         durationMs,
         parsedResult: {
           valid: true,
@@ -2030,7 +2042,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
       : {
           ...settings,
-          maxLength: Math.max(768, settings.maxLength),
+          maxLength: Math.max(1536, settings.maxLength),
         };
 
     const participantList = Object.values(params.participants);
@@ -2160,6 +2172,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         patchLlmExchange(params.jobId, {
           model: result.model,
           rawResponse: result.text,
+          ...(result.reasoning ? { reasoning: result.reasoning } : {}),
           durationMs: Date.now() - jobStartedAt,
         });
         broadcast(
@@ -2177,6 +2190,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           jobId: params.jobId,
           mode: params.mode,
           rawText: result.text,
+          reasoning: result.reasoning,
           model: result.model,
           runnerAccountId: params.runnerAccountId,
         });
@@ -3664,6 +3678,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     accounts: initialAccounts,
     activeAccountId: initialActiveAccountId,
     pendingInvite: initialPendingInvite,
+    autoResumeRoomId: initialAutoResumeRoomId,
 
     soundEnabled: loadSoundEnabled(),
     uiSettings: loadUiSettings(),
@@ -3843,7 +3858,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     signOutLocalAccount: () => {
       saveActiveAccountId(null);
       clearUrlHash();
-      set({ activeAccountId: null, pendingInvite: null });
+      set({ activeAccountId: null, pendingInvite: null, autoResumeRoomId: null });
     },
 
     dismissPendingInvite: () => {
@@ -3879,6 +3894,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         condition: existing?.condition || 'Healthy',
         stats: safeStats,
         traits,
+        setupComplete: true,
         inventory: gear.map((g) => g.name),
         gear,
         abilities,
@@ -4238,6 +4254,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         passphrase: passphrase.trim(),
         role: 'host',
         pendingInvite: null,
+        autoResumeRoomId: null,
         roomCreatedAt: now,
         synced: true,
         world: normalizedWorld,
@@ -4319,13 +4336,54 @@ export const useRpgStore = create<RpgState>((set, get) => {
     },
 
     resumeSavedRoom: (roomId, passphrase = '') => {
-      const record = get().savedRooms[roomId];
+      const stateBefore = get();
+      const record = stateBefore.savedRooms[roomId];
       if (!record) return;
 
+      const resolvedPassphrase = passphrase.trim() || record.passphrase?.trim() || '';
       const normalizedWorld = normalizeWorldConfig({
         ...record.world,
-        activeModelLabel: getActiveModelLabel(get().llmSettings),
+        activeModelLabel: getActiveModelLabel(stateBefore.llmSettings),
       });
+      const normalizedParticipants = normalizeParticipantsMap(
+        record.participants,
+        normalizedWorld.ruleset
+      );
+
+      // Reconcile the active local account with their saved host character so Resume NEVER falsely re-opens SessionCharacterModal
+      const activeAcct = getActiveAccount(stateBefore);
+      if (activeAcct && !normalizedParticipants[activeAcct.id]) {
+        const handleLower = activeAcct.handle.trim().toLowerCase();
+        const matchedSaved =
+          Object.values(normalizedParticipants).find(
+            (p) => p.handle.trim().toLowerCase() === handleLower
+          ) ??
+          Object.values(normalizedParticipants).find((p) => p.role === 'host');
+
+        if (matchedSaved) {
+          delete normalizedParticipants[matchedSaved.accountId];
+          normalizedParticipants[activeAcct.id] = {
+            ...matchedSaved,
+            accountId: activeAcct.id,
+            handle: activeAcct.handle,
+            setupComplete: true,
+          };
+        }
+      } else if (activeAcct && normalizedParticipants[activeAcct.id]) {
+        const curHost = normalizedParticipants[activeAcct.id];
+        if (
+          curHost.gear.length > 0 ||
+          curHost.abilities.length > 0 ||
+          Boolean(curHost.stats) ||
+          (curHost.name.trim() && curHost.name.trim() !== 'Adventurer')
+        ) {
+          normalizedParticipants[activeAcct.id] = {
+            ...curHost,
+            setupComplete: true,
+          };
+        }
+      }
+
       const pending = getPendingJobsForRoom(record.roomId);
       let recoveredLlm = pending.llm;
       const recoveredImage = pending.image;
@@ -4341,8 +4399,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
           roomId: record.roomId,
           kind: 'llm',
           mode: 'respond',
-          provider: get().llmSettings.provider,
-          model: getActiveModelLabel(get().llmSettings),
+          provider: stateBefore.llmSettings.provider,
+          model: getActiveModelLabel(stateBefore.llmSettings),
           roundNumber: record.roundState.roundNumber,
           startedAt: record.updatedAt || Date.now(),
           interruptedAt: Date.now(),
@@ -4352,13 +4410,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       set({
         roomId: record.roomId,
-        passphrase: passphrase.trim(),
+        passphrase: resolvedPassphrase,
         role: 'host',
         pendingInvite: null,
+        autoResumeRoomId: null,
         roomCreatedAt: record.createdAt,
         synced: true,
         world: normalizedWorld,
-        participants: normalizeParticipantsMap(record.participants),
+        participants: normalizedParticipants,
         roundState: record.roundState || EMPTY_ROUND,
         entries: record.entries || [],
         lastSeq: record.lastSeq || 0,
@@ -4370,7 +4429,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         transportError: null,
       });
 
-      connectTransport(record.roomId, passphrase.trim(), 'host');
+      connectTransport(record.roomId, resolvedPassphrase, 'host');
       persistCurrentRoom();
 
       // If an AI Horde text job was in flight within the last 15 min, try resuming it live!
@@ -4469,6 +4528,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         passphrase: passphrase.trim(),
         role: 'guest',
         pendingInvite: null,
+        autoResumeRoomId: null,
         roomCreatedAt: existing?.createdAt ?? Date.now(),
         synced: false,
         world: fallbackWorld,
@@ -4495,6 +4555,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         passphrase: '',
         role: null,
         pendingInvite: null,
+        autoResumeRoomId: null,
         hostPeerId: null,
         aiRunnerPeerId: null,
         connectionState: 'disconnected',
@@ -4544,6 +4605,72 @@ export const useRpgStore = create<RpgState>((set, get) => {
         description: `"${record.world.title}" added to your saved rooms.`,
       });
       return record;
+    },
+
+    purgeRoomImages: () => {
+      const state = get();
+      const record = makeRoomRecordFromState(state);
+      if (!record || !state.world) return;
+      const { record: cleaned, purgedCount, freedBytes } = purgeImagesFromRoomRecord(record);
+      if (purgedCount === 0) return;
+
+      set({
+        world: cleaned.world,
+        entries: cleaned.entries,
+      });
+      persistCurrentRoom();
+      if (state.role === 'host') {
+        broadcast({ type: 'WORLD_UPDATE', world: cleaned.world });
+      }
+      const freedKb = Math.max(1, Math.round(freedBytes / 1024));
+      get().pushToast({
+        variant: 'success',
+        title: `Purged ${purgedCount} room image${purgedCount === 1 ? '' : 's'}`,
+        description: `Freed ~${freedKb} KB while keeping all story prose, sheets, and map progress.`,
+        durationMs: 4000,
+      });
+    },
+
+    purgeAllSavedImages: () => {
+      const state = get();
+      const { rooms, purgedCount, freedBytes } = purgeAllSavedImagesFromStorage();
+      let totalPurged = purgedCount;
+      let totalFreed = freedBytes;
+
+      // Also strip from live in-memory room state if currently inside a room
+      const liveRecord = makeRoomRecordFromState(state);
+      if (liveRecord && state.world) {
+        const cleanedLive = purgeImagesFromRoomRecord(liveRecord);
+        if (cleanedLive.purgedCount > 0) {
+          if (totalPurged === 0) {
+            totalPurged = cleanedLive.purgedCount;
+            totalFreed = cleanedLive.freedBytes;
+          }
+          set({
+            world: cleanedLive.record.world,
+            entries: cleanedLive.record.entries,
+            savedRooms: { ...rooms, [cleanedLive.record.roomId]: cleanedLive.record },
+          });
+          saveRoomRecord(cleanedLive.record);
+          if (state.role === 'host') {
+            broadcast({ type: 'WORLD_UPDATE', world: cleanedLive.record.world });
+          }
+        } else {
+          set({ savedRooms: rooms });
+        }
+      } else {
+        set({ savedRooms: rooms });
+      }
+
+      if (totalPurged > 0) {
+        const freedKb = Math.max(1, Math.round(totalFreed / 1024));
+        get().pushToast({
+          variant: 'success',
+          title: `Purged ${totalPurged} saved scene image${totalPurged === 1 ? '' : 's'}`,
+          description: `Freed ~${freedKb} KB across localStorage. All text chronicles remain intact.`,
+          durationMs: 4200,
+        });
+      }
     },
 
     kickParticipant: (accountId) => {
