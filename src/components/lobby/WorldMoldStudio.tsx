@@ -1,0 +1,1332 @@
+import { useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CloudRain,
+  Code2,
+  Coins,
+  Copy,
+  Download,
+  Gauge,
+  Map as MapIcon,
+  Palette,
+  Play,
+  Plus,
+  Save,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { createHealthyBody } from '../../services/sim/body';
+import { createInitialNeeds } from '../../services/sim/physiology';
+import {
+  buildExternalAiPromptKit,
+  evaluateWorldRules,
+  formatRuleActionDsl,
+  formatRuleConditionDsl,
+  formatWorldRuleDsl,
+  mergeWorldSchemaPatch,
+  parseAndLintSchemaPaste,
+  parseWorldRuleDsl,
+} from '../../services/sim/rules';
+import { sanitizeInlineSvg } from '../../services/sim/svgSanitize';
+import {
+  ensureCharacterMeters,
+  guessMeterStyleLocal,
+  slugifyMeterId,
+} from '../../services/sim/worldSchema';
+import type {
+  GearItem,
+  MeterBoundaryBehavior,
+  ScenarioMeterDef,
+  ScenarioWeatherDef,
+  WorldConfig,
+  WorldSchema,
+} from '../../types/rpg';
+import { SchemaIcon } from '../SchemaIcon';
+
+type MoldSubTab = 'kit' | 'meters' | 'rules' | 'map' | 'weather';
+
+interface WorldMoldStudioProps {
+  schema: WorldSchema;
+  worldTitle: string;
+  worldSetting: string;
+  onChange: (next: WorldSchema) => void;
+  onApplyWorldTextPatch?: (
+    patch: Partial<
+      Pick<WorldConfig, 'title' | 'location' | 'sceneThreat' | 'setting' | 'openingScene' | 'memoryNotes'>
+    >
+  ) => void;
+  onSaveAsCustomPreset?: () => void;
+}
+
+const BOUNDARY_OPTIONS: { value: MeterBoundaryBehavior; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: 'terminal', label: 'Terminal (Death / End)' },
+  { value: 'incapacitate', label: 'Incapacitate' },
+  { value: 'peak_reset', label: 'Peak Reset' },
+  { value: 'inflict_wound', label: 'Inflict Wound' },
+  { value: 'spawn_enemy', label: 'Spawn Encounter' },
+];
+
+export function WorldMoldStudio({
+  schema,
+  worldTitle,
+  worldSetting,
+  onChange,
+  onApplyWorldTextPatch,
+  onSaveAsCustomPreset,
+}: WorldMoldStudioProps) {
+  const [open, setOpen] = useState(false);
+  const [subTab, setSubTab] = useState<MoldSubTab>('meters');
+
+  // External AI Copy/Paste state
+  const [pasteInput, setPasteInput] = useState('');
+  const [pasteFeedback, setPasteFeedback] = useState<{
+    ok: boolean;
+    message: string;
+    repairs: string[];
+    warnings: string[];
+  } | null>(null);
+  const [copiedBadge, setCopiedBadge] = useState<string | null>(null);
+
+  // Quick-add inputs
+  const [newMeterName, setNewMeterName] = useState('');
+  const [dslInput, setDslInput] = useState('');
+  const [dryRunResult, setDryRunResult] = useState<string | null>(null);
+  const [heartInput, setHeartInput] = useState(() =>
+    schema.uiTheme.heartIcon?.kind === 'emoji'
+      ? schema.uiTheme.heartIcon.value
+      : schema.uiTheme.heartIcon?.kind === 'svg'
+        ? schema.uiTheme.heartIcon.svg
+        : ''
+  );
+  const [newWeatherName, setNewWeatherName] = useState('');
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemMeterId, setNewItemMeterId] = useState('');
+  const [newItemMeterDelta, setNewItemMeterDelta] = useState('25');
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedBadge(label);
+      setTimeout(() => setCopiedBadge(null), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleSmartPaste = (mode: 'merge' | 'replace') => {
+    const res = parseAndLintSchemaPaste(pasteInput, schema);
+    if (!res.ok) {
+      setPasteFeedback({
+        ok: false,
+        message: res.error || 'Import failed.',
+        repairs: res.repairs,
+        warnings: res.warnings,
+      });
+      return;
+    }
+    const nextSchema = mergeWorldSchemaPatch(schema, res.schemaPatch, mode);
+    onChange(nextSchema);
+    if (res.worldTextPatch && onApplyWorldTextPatch) {
+      onApplyWorldTextPatch(res.worldTextPatch);
+    }
+    setPasteFeedback({
+      ok: true,
+      message:
+        mode === 'replace'
+          ? 'Replaced World Mold from pasted recipe!'
+          : 'Merged pasted recipe into current World Mold!',
+      repairs: res.repairs,
+      warnings: res.warnings,
+    });
+    setPasteInput('');
+  };
+
+  const handleAddMeter = () => {
+    const clean = newMeterName.trim();
+    if (!clean || schema.meters.length >= 6) return;
+    const guessed = guessMeterStyleLocal(clean);
+    if (schema.meters.some((m) => m.id === guessed.id)) return;
+    onChange({ ...schema, meters: [...schema.meters, guessed] });
+    setNewMeterName('');
+  };
+
+  const updateMeter = (id: string, patch: Partial<ScenarioMeterDef>) => {
+    onChange({
+      ...schema,
+      meters: schema.meters.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+    });
+  };
+
+  const handleApplyHeartInput = (raw: string) => {
+    setHeartInput(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      const nextTheme = { ...schema.uiTheme };
+      delete nextTheme.heartIcon;
+      onChange({ ...schema, uiTheme: nextTheme });
+      return;
+    }
+    if (trimmed.startsWith('<svg')) {
+      const safe = sanitizeInlineSvg(trimmed);
+      if (safe) {
+        onChange({
+          ...schema,
+          uiTheme: { ...schema.uiTheme, heartIcon: { kind: 'svg', svg: safe } },
+        });
+      }
+      return;
+    }
+    onChange({
+      ...schema,
+      uiTheme: { ...schema.uiTheme, heartIcon: { kind: 'emoji', value: trimmed.slice(0, 8) } },
+    });
+  };
+
+  const handleParseDslRules = () => {
+    const parsed = parseWorldRuleDsl(dslInput);
+    if (parsed.rules.length === 0) {
+      setDryRunResult(
+        parsed.warnings.join(' ') || 'No valid RULE: lines found. Use: RULE: Name | ON: on_tick | IF: ... | DO: ...'
+      );
+      return;
+    }
+    const merged = mergeWorldSchemaPatch(schema, { rules: parsed.rules }, 'merge');
+    onChange(merged);
+    setDslInput('');
+    setDryRunResult(
+      `Added ${parsed.rules.length} rule block${parsed.rules.length === 1 ? '' : 's'}${
+        parsed.warnings.length > 0 ? ` (${parsed.warnings.length} warnings)` : ''
+      }.`
+    );
+  };
+
+  const handleDryRunRules = () => {
+    const mockMeters = ensureCharacterMeters(undefined, schema);
+    // Simulate a stressed dark-room state so creators immediately see which rules fire
+    for (const m of schema.meters) {
+      mockMeters[m.id] = m.polarity === 'higher_good' ? m.min : m.max;
+    }
+    const mockActor = {
+      accountId: 'dry-run',
+      peerId: 'dry-run',
+      handle: 'tester',
+      name: 'Test Survivor',
+      persona: 'Dry-run simulation',
+      role: 'host' as const,
+      color: '#38bdf8',
+      hp: 100,
+      maxHp: 100,
+      energy: 100,
+      maxEnergy: 100,
+      condition: 'Healthy',
+      body: createHealthyBody(),
+      needs: createInitialNeeds(),
+      bodyTempC: 37.0,
+      customMeters: mockMeters,
+      inventory: [],
+      gear: [],
+      abilities: [],
+    };
+    const res = evaluateWorldRules({
+      trigger: 'on_tick',
+      actor: mockActor,
+      schema,
+      room: {
+        id: 'mock-room',
+        layer: 1,
+        lane: 0,
+        nextNodeIds: [],
+        kind: 'incident',
+        title: 'Dark Room',
+        summary: '',
+        objectiveLabel: '',
+        threatLabel: '',
+        entities: [],
+        progressMax: 2,
+        visited: true,
+        cleared: false,
+        indoor: false,
+        lightLevel: 'dark',
+      },
+      clock: { totalMinutes: 1380, day: 1, hour: 23, minute: 0 },
+      weather: schema.weathers[0]
+        ? {
+            kind: 'overcast',
+            customId: schema.weathers[0].id,
+            customLabel: schema.weathers[0].label,
+            baseTempC: 10,
+            ambientTempC: 10 + schema.weathers[0].tempOffsetC,
+            wind: schema.weathers[0].wind,
+          }
+        : undefined,
+      aloneInRoom: true,
+      isDarkRoom: true,
+      minutesElapsed: 60,
+    });
+    if (res.firedRuleNames.length === 0) {
+      setDryRunResult('Dry-run (night, dark outdoors, alone, extreme meters): 0 on_tick rules fired.');
+    } else {
+      setDryRunResult(
+        `Dry-run fired ${res.firedRuleNames.length}: ${res.firedRuleNames.join(', ')} -> ${res.events.join(' | ') || 'mutated meters'}`
+      );
+    }
+  };
+
+  const handleAddWeather = () => {
+    const label = newWeatherName.trim();
+    if (!label || schema.weathers.length >= 8) return;
+    const id = slugifyMeterId(label);
+    if (!id || schema.weathers.some((w) => w.id === id)) return;
+    const created: ScenarioWeatherDef = {
+      id,
+      label: label.slice(0, 32),
+      description: `${label} conditions outdoors.`,
+      accentHex: '#38bdf8',
+      icon: { kind: 'emoji', value: '🌩️' },
+      tempOffsetC: -4,
+      wind: 35,
+      wetnessPerHour: 15,
+      ambienceStyle: 'wind',
+    };
+    onChange({ ...schema, weathers: [...schema.weathers, created] });
+    setNewWeatherName('');
+  };
+
+  const handleAddCustomItem = () => {
+    const name = newItemName.trim();
+    if (!name || schema.customItems.length >= 32) return;
+    const deltaNum = Number(newItemMeterDelta);
+    const created: GearItem = {
+      id: `cust-${slugifyMeterId(name)}-${Date.now().toString(36).slice(-3)}`,
+      name: name.slice(0, 36),
+      kind: 'consumable',
+      effect: 'utility',
+      uses: 2,
+      weightKg: 0.3,
+      ...(newItemMeterId && Number.isFinite(deltaNum) && deltaNum !== 0
+        ? { meterDeltas: { [newItemMeterId]: deltaNum } }
+        : {}),
+      tags: name
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3)
+        .slice(0, 4),
+    };
+    onChange({ ...schema, customItems: [...schema.customItems, created] });
+    setNewItemName('');
+  };
+
+  const summaryBits = [
+    `${schema.meters.length} meter${schema.meters.length === 1 ? '' : 's'}`,
+    `${schema.rules.length} rule${schema.rules.length === 1 ? '' : 's'}`,
+    `${schema.geography.mapRoomCount}R ${schema.geography.mapMode}`,
+    schema.weathers.length > 0 ? `${schema.weathers.length} weather` : '',
+  ].filter(Boolean);
+
+  const previewWeather = schema.weathers[0];
+  const previewMeter = schema.meters[0];
+
+  return (
+    <section className="rounded-2xl border border-violet-500/35 bg-gradient-to-br from-violet-950/20 via-zinc-900/60 to-zinc-950 p-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="inline-flex items-center gap-2 text-left"
+        >
+          {open ? (
+            <ChevronDown className="h-4 w-4 text-violet-300" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-violet-300" />
+          )}
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-200">
+              <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+              World Mold Studio (Meters · Rules · UI · Geography · Copy/Paste AI Kit)
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
+              {summaryBits.join(' · ')}
+              {schema.geography.regionAnchor ? ` · ${schema.geography.regionAnchor.slice(0, 32)}` : ''}
+            </div>
+          </div>
+        </button>
+
+        <div className="flex items-center gap-1.5">
+          {onSaveAsCustomPreset && (
+            <button
+              type="button"
+              onClick={onSaveAsCustomPreset}
+              className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
+              title="Save this full campaign + World Mold as a reusable Quick Preset"
+            >
+              <Save className="h-3 w-3" />
+              Save Mold Preset
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Compact Live UI Preview Strip (always visible when open) */}
+      {open && (
+        <div className="mt-3 space-y-3 border-t border-zinc-800/80 pt-3">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-3 py-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              Live UI Preview:
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-zinc-100">
+              <SchemaIcon
+                icon={schema.uiTheme.heartIcon ?? { kind: 'emoji', value: '❤️' }}
+                sizePx={15}
+              />
+              {schema.uiTheme.primaryBarLabel || 'Overall Health'}
+            </span>
+            {previewMeter && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold text-zinc-100"
+                style={{
+                  borderColor: `${previewMeter.colorHex}80`,
+                  backgroundColor: `${previewMeter.colorHex}20`,
+                }}
+              >
+                {previewMeter.icon && <SchemaIcon icon={previewMeter.icon} sizePx={13} />}
+                {previewMeter.label} {previewMeter.initial}/{previewMeter.max}
+              </span>
+            )}
+            {previewWeather && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                style={{
+                  borderColor: `${previewWeather.accentHex}70`,
+                  color: previewWeather.accentHex,
+                }}
+              >
+                {previewWeather.icon && <SchemaIcon icon={previewWeather.icon} sizePx={13} />}
+                {previewWeather.label}
+              </span>
+            )}
+            <span className="ml-auto font-mono text-[10px] text-amber-300">
+              {schema.currency.barterOnly
+                ? 'Barter Only'
+                : `${schema.currency.symbol}${schema.currency.startingBalance} ${schema.currency.name}`}
+            </span>
+          </div>
+
+          {/* Sub-Tab Bar */}
+          <div className="grid grid-cols-5 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
+            {(
+              [
+                ['kit', 'AI Kit', Upload],
+                ['meters', 'Meters & UI', Palette],
+                ['rules', `Rules (${schema.rules.length})`, Code2],
+                ['map', 'Map & Odds', MapIcon],
+                ['weather', 'Weather & Loot', CloudRain],
+              ] as const
+            ).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSubTab(id)}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
+                  subTab === id
+                    ? 'bg-violet-500/25 text-violet-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Icon className="h-3 w-3 shrink-0" />
+                <span className="truncate">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* TAB 1: EXTERNAL AI COPY/PASTE RECIPE KIT */}
+          {subTab === 'kit' && (
+            <div className="space-y-2.5">
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Copy the prompt kit below, paste it into <strong>Gemini, ChatGPT, or Claude</strong>{' '}
+                with your scenario idea, then paste their JSON or <code className="text-amber-300">RULE:</code>{' '}
+                output right back here. Missing meters are auto-created and all inline SVGs are sanitized.
+              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyText(
+                      buildExternalAiPromptKit({
+                        scope: 'full',
+                        worldTitle,
+                        worldSetting,
+                        existingSchema: schema,
+                      }),
+                      'full'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                >
+                  {copiedBadge === 'full' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {copiedBadge === 'full' ? 'Copied Full Kit!' : 'Copy Full AI Prompt Kit'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyText(
+                      buildExternalAiPromptKit({
+                        scope: 'rules',
+                        worldTitle,
+                        worldSetting,
+                        existingSchema: schema,
+                      }),
+                      'rules'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                >
+                  {copiedBadge === 'rules' ? <Check className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
+                  {copiedBadge === 'rules' ? 'Copied Rule Kit!' : 'Copy Rule Forge Prompt'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyText(
+                      JSON.stringify({ title: worldTitle, setting: worldSetting, schema }, null, 2),
+                      'json'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-violet-400"
+                >
+                  {copiedBadge === 'json' ? <Check className="h-3 w-3" /> : <Download className="h-3 w-3" />}
+                  {copiedBadge === 'json' ? 'Copied JSON!' : 'Copy Current Mold JSON'}
+                </button>
+              </div>
+
+              <textarea
+                rows={5}
+                value={pasteInput}
+                onChange={(e) => setPasteInput(e.target.value)}
+                placeholder='Paste JSON recipe (full or partial) OR plain RULE: lines from Gemini / ChatGPT / Claude here...'
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!pasteInput.trim()}
+                  onClick={() => handleSmartPaste('merge')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Merge Into Current Mold
+                </button>
+                <button
+                  type="button"
+                  disabled={!pasteInput.trim()}
+                  onClick={() => handleSmartPaste('replace')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                >
+                  Replace Entire Mold
+                </button>
+              </div>
+
+              {pasteFeedback && (
+                <div
+                  className={`space-y-1 rounded-lg border p-2.5 text-[11px] ${
+                    pasteFeedback.ok
+                      ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                      : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+                  }`}
+                >
+                  <div className="font-semibold">{pasteFeedback.message}</div>
+                  {pasteFeedback.repairs.map((r, i) => (
+                    <div key={`rep-${i}`} className="text-[10px] text-amber-200">
+                      Auto-repair: {r}
+                    </div>
+                  ))}
+                  {pasteFeedback.warnings.map((w, i) => (
+                    <div key={`warn-${i}`} className="text-[10px] text-zinc-300">
+                      Note: {w}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: CUSTOM METERS, CORE NEEDS & UI THEME */}
+          {subTab === 'meters' && (
+            <div className="space-y-3">
+              {/* Core Survival Toggles */}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Core Survival Rules
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['hunger', 'Hunger'],
+                      ['thirst', 'Thirst'],
+                      ['fatigue', 'Fatigue'],
+                      ['boredom', 'Boredom'],
+                      ['temperature', 'Temp / Wet'],
+                      ['lethalMode', 'Lethal Permadeath'],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = schema.coreNeeds[key];
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...schema,
+                            coreNeeds: { ...schema.coreNeeds, [key]: !active },
+                          })
+                        }
+                        className={`rounded-lg border px-2.5 py-1 text-[10px] font-semibold transition ${
+                          active
+                            ? key === 'lethalMode'
+                              ? 'border-rose-500/50 bg-rose-500/20 text-rose-200'
+                              : 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-500 hover:text-zinc-300'
+                        }`}
+                      >
+                        {active ? '✓ ' : ''}
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Editable UI Theme & Primary Bar / Heart Override */}
+              <div className="grid grid-cols-1 gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">
+                    Primary Body Bar Name
+                  </label>
+                  <input
+                    type="text"
+                    value={schema.uiTheme.primaryBarLabel || ''}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        uiTheme: { ...schema.uiTheme, primaryBarLabel: e.target.value || undefined },
+                      })
+                    }
+                    placeholder="Overall Health (or Vitality, Composure...)"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">
+                    Heart Icon (Emoji or &lt;svg&gt;...&lt;/svg&gt;)
+                  </label>
+                  <input
+                    type="text"
+                    value={heartInput}
+                    onChange={(e) => handleApplyHeartInput(e.target.value)}
+                    placeholder="❤️  ☢️  💦  or paste 24x24 <svg>"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">
+                    Incapacitated Label
+                  </label>
+                  <input
+                    type="text"
+                    value={schema.uiTheme.incapacitatedLabel || ''}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        uiTheme: {
+                          ...schema.uiTheme,
+                          incapacitatedLabel: e.target.value || undefined,
+                        },
+                      })
+                    }
+                    placeholder="Incapacitated (or Exhausted, Spent...)"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">
+                    Terminal / Death Label
+                  </label>
+                  <input
+                    type="text"
+                    value={schema.uiTheme.terminalLabel || ''}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        uiTheme: { ...schema.uiTheme, terminalLabel: e.target.value || undefined },
+                      })
+                    }
+                    placeholder="Deceased (or Passed Out, Overwhelmed...)"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Dynamic Custom Meters */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newMeterName}
+                    onChange={(e) => setNewMeterName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddMeter();
+                      }
+                    }}
+                    placeholder="Add custom meter (e.g. Mana, Rizz, Fame, Radiation, Light)..."
+                    className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newMeterName.trim() || schema.meters.length >= 6}
+                    onClick={handleAddMeter}
+                    className="inline-flex items-center gap-1 rounded-lg bg-violet-500 px-2.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Auto-Style
+                  </button>
+                </div>
+
+                {schema.meters.map((m) => (
+                  <div
+                    key={m.id}
+                    className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="color"
+                        value={m.colorHex}
+                        onChange={(e) => updateMeter(m.id, { colorHex: e.target.value })}
+                        className="h-6 w-6 cursor-pointer rounded border border-zinc-700 bg-transparent"
+                        title="Bar Color"
+                      />
+                      <input
+                        type="text"
+                        value={m.icon?.kind === 'emoji' ? m.icon.value : ''}
+                        onChange={(e) =>
+                          updateMeter(m.id, {
+                            icon: e.target.value.trim()
+                              ? { kind: 'emoji', value: e.target.value.trim().slice(0, 6) }
+                              : undefined,
+                          })
+                        }
+                        placeholder="✨"
+                        className="w-10 rounded border border-zinc-800 bg-zinc-900 px-1 py-0.5 text-center text-xs"
+                        title="Meter Emoji"
+                      />
+                      <input
+                        type="text"
+                        value={m.label}
+                        onChange={(e) => updateMeter(m.id, { label: e.target.value })}
+                        className="min-w-[100px] flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-xs font-semibold text-zinc-100"
+                      />
+                      <span className="font-mono text-[10px] text-zinc-500">id: {m.id}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...schema,
+                            meters: schema.meters.filter((x) => x.id !== m.id),
+                          })
+                        }
+                        className="rounded p-1 text-zinc-500 hover:text-rose-300"
+                        title="Delete meter"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-4">
+                      <label className="space-y-0.5">
+                        <span className="text-zinc-500">Start / Max</span>
+                        <input
+                          type="number"
+                          value={m.initial}
+                          onChange={(e) => updateMeter(m.id, { initial: Number(e.target.value) })}
+                          className="w-full rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-200"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-zinc-500">Drift / hr</span>
+                        <input
+                          type="number"
+                          value={m.driftPerHour}
+                          onChange={(e) =>
+                            updateMeter(m.id, { driftPerHour: Number(e.target.value) })
+                          }
+                          className="w-full rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-200"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-zinc-500">When 0 (Min)</span>
+                        <select
+                          value={m.onZero || 'none'}
+                          onChange={(e) =>
+                            updateMeter(m.id, {
+                              onZero: e.target.value as MeterBoundaryBehavior,
+                            })
+                          }
+                          className="w-full rounded border border-zinc-800 bg-zinc-900 px-1 py-0.5 text-zinc-200"
+                        >
+                          {BOUNDARY_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-zinc-500">When Max</span>
+                        <select
+                          value={m.onMax || 'none'}
+                          onChange={(e) =>
+                            updateMeter(m.id, {
+                              onMax: e.target.value as MeterBoundaryBehavior,
+                            })
+                          }
+                          className="w-full rounded border border-zinc-800 bg-zinc-900 px-1 py-0.5 text-zinc-200"
+                        >
+                          {BOUNDARY_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: DECLARATIVE CODEBLOCKS RULE FORGE */}
+          {subTab === 'rules' && (
+            <div className="space-y-2.5">
+              <div className="space-y-1.5">
+                {schema.rules.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-zinc-800 p-3 text-center text-[11px] text-zinc-500">
+                    No logic blocks yet. Write a <code className="text-amber-300">RULE:</code> line
+                    below or paste AI-generated rules from the AI Kit tab.
+                  </div>
+                ) : (
+                  schema.rules.map((r) => (
+                    <div
+                      key={r.id}
+                      className="space-y-1 rounded-xl border border-zinc-800/90 bg-zinc-950/80 p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
+                          <input
+                            type="checkbox"
+                            checked={r.enabled}
+                            onChange={() =>
+                              onChange({
+                                ...schema,
+                                rules: schema.rules.map((x) =>
+                                  x.id === r.id ? { ...x, enabled: !x.enabled } : x
+                                ),
+                              })
+                            }
+                            className="accent-violet-500"
+                          />
+                          {r.name}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...schema,
+                              rules: schema.rules.filter((x) => x.id !== r.id),
+                            })
+                          }
+                          className="text-zinc-500 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-200">
+                          ON: {r.trigger}
+                        </span>
+                        {r.conditions.length > 0 && (
+                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
+                            IF: {r.conditions.map(formatRuleConditionDsl).join(` ${r.logic} `)}
+                          </span>
+                        )}
+                        <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-rose-200">
+                          DO: {r.actions.map(formatRuleActionDsl).join(', ')}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <textarea
+                rows={3}
+                value={dslInput}
+                onChange={(e) => setDslInput(e.target.value)}
+                placeholder='RULE: Pitch-Black Death | ON: on_tick | IF: meter.light <= 0 AND room.dark | DO: trigger_terminal("Swallowed by darkness", lethal)'
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!dslInput.trim()}
+                  onClick={handleParseDslRules}
+                  className="inline-flex items-center gap-1 rounded-lg bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Rule Block
+                </button>
+                <button
+                  type="button"
+                  disabled={schema.rules.length === 0}
+                  onClick={handleDryRunRules}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                >
+                  <Play className="h-3 w-3" />
+                  Dry-Run Test
+                </button>
+                {schema.rules.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void copyText(formatWorldRuleDsl(schema.rules), 'dsl')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:border-amber-400"
+                  >
+                    <Copy className="h-3 w-3" />
+                    {copiedBadge === 'dsl' ? 'Copied DSL!' : 'Copy DSL'}
+                  </button>
+                )}
+              </div>
+
+              {dryRunResult && (
+                <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-[10px] text-emerald-200">
+                  {dryRunResult}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: GEOGRAPHY, MAP SIZE (5-24), CURRENCY & EDITABLE ODDS */}
+          {subTab === 'map' && (
+            <div className="space-y-3">
+              {/* Anti-Drift Geography */}
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                  Anti-Drift Geography &amp; Map Size
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] text-zinc-400">
+                      Region Anchor (strict biome boundary)
+                    </label>
+                    <input
+                      type="text"
+                      value={schema.geography.regionAnchor}
+                      onChange={(e) =>
+                        onChange({
+                          ...schema,
+                          geography: { ...schema.geography, regionAnchor: e.target.value },
+                        })
+                      }
+                      placeholder="e.g. San Francisco — Foggy Coastal City"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-zinc-400">
+                      Map Mode &amp; Room Count ({schema.geography.mapRoomCount} rooms)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={schema.geography.mapMode}
+                        onChange={(e) =>
+                          onChange({
+                            ...schema,
+                            geography: {
+                              ...schema.geography,
+                              mapMode: e.target.value === 'sandbox' ? 'sandbox' : 'expedition',
+                            },
+                          })
+                        }
+                        className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-100"
+                      >
+                        <option value="expedition">Expedition (Goal)</option>
+                        <option value="sandbox">Open Living Sandbox</option>
+                      </select>
+                      <input
+                        type="range"
+                        min={5}
+                        max={24}
+                        step={1}
+                        value={schema.geography.mapRoomCount}
+                        onChange={(e) =>
+                          onChange({
+                            ...schema,
+                            geography: {
+                              ...schema.geography,
+                              mapRoomCount: Number(e.target.value),
+                            },
+                          })
+                        }
+                        className="flex-1 accent-amber-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] text-zinc-400">
+                      Allowed Place Types (comma-separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={schema.geography.allowedPlaceTypes.join(', ')}
+                      onChange={(e) =>
+                        onChange({
+                          ...schema,
+                          geography: {
+                            ...schema.geography,
+                            allowedPlaceTypes: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          },
+                        })
+                      }
+                      placeholder="BART tunnels, Chinatown alleys, corner bodegas..."
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-zinc-400">
+                      Forbidden Motifs (prevent drift)
+                    </label>
+                    <input
+                      type="text"
+                      value={schema.geography.forbiddenMotifs.join(', ')}
+                      onChange={(e) =>
+                        onChange({
+                          ...schema,
+                          geography: {
+                            ...schema.geography,
+                            forbiddenMotifs: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          },
+                        })
+                      }
+                      placeholder="No Mt. Everest, no deserts, no dungeons..."
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* World Currency */}
+              <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5 sm:grid-cols-4">
+                <div>
+                  <label className="mb-1 flex items-center gap-1 text-[10px] text-zinc-400">
+                    <Coins className="h-3 w-3 text-amber-400" />
+                    Currency Name
+                  </label>
+                  <input
+                    type="text"
+                    value={schema.currency.name}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        currency: { ...schema.currency, name: e.target.value },
+                      })
+                    }
+                    className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Symbol</label>
+                  <input
+                    type="text"
+                    value={schema.currency.symbol}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        currency: { ...schema.currency, symbol: e.target.value.slice(0, 4) },
+                      })
+                    }
+                    className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-100"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Start Wallet</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={schema.currency.startingBalance}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        currency: {
+                          ...schema.currency,
+                          startingBalance: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      })
+                    }
+                    className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-100"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...schema,
+                        currency: {
+                          ...schema.currency,
+                          barterOnly: !schema.currency.barterOnly,
+                        },
+                      })
+                    }
+                    className={`w-full rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+                      schema.currency.barterOnly
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400'
+                    }`}
+                  >
+                    {schema.currency.barterOnly ? 'Barter Only ON' : 'Use Money'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Editable Simulation Odds Sliders */}
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <Sliders className="h-3 w-3 text-sky-400" />
+                  Simulation Odds &amp; Difficulty Scaling
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {[
+                    {
+                      label: `Needs Pace (${schema.odds.needsPace.toFixed(2)}×)`,
+                      min: 0.25,
+                      max: 2.5,
+                      step: 0.25,
+                      val: schema.odds.needsPace,
+                      set: (v: number) => onChange({ ...schema, odds: { ...schema.odds, needsPace: v } }),
+                    },
+                    {
+                      label: `Scavenge Find Chance (${schema.odds.scavengeFindChance}%)`,
+                      min: 10,
+                      max: 95,
+                      step: 5,
+                      val: schema.odds.scavengeFindChance,
+                      set: (v: number) =>
+                        onChange({ ...schema, odds: { ...schema.odds, scavengeFindChance: v } }),
+                    },
+                    {
+                      label: `Scavenge Wound Risk (${schema.odds.scavengeWoundChance}%)`,
+                      min: 0,
+                      max: 100,
+                      step: 5,
+                      val: schema.odds.scavengeWoundChance,
+                      set: (v: number) =>
+                        onChange({ ...schema, odds: { ...schema.odds, scavengeWoundChance: v } }),
+                    },
+                    {
+                      label: `Random Encounter Odds (${schema.odds.encounterChance}%)`,
+                      min: 0,
+                      max: 100,
+                      step: 5,
+                      val: schema.odds.encounterChance,
+                      set: (v: number) =>
+                        onChange({ ...schema, odds: { ...schema.odds, encounterChance: v } }),
+                    },
+                  ].map((s) => (
+                    <label key={s.label} className="space-y-0.5 text-[10px] text-zinc-300">
+                      <div className="flex justify-between">{s.label}</div>
+                      <input
+                        type="range"
+                        min={s.min}
+                        max={s.max}
+                        step={s.step}
+                        value={s.val}
+                        onChange={(e) => s.set(Number(e.target.value))}
+                        className="w-full accent-sky-500"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: CUSTOM WEATHER & CUSTOM LOOT ITEMS */}
+          {subTab === 'weather' && (
+            <div className="space-y-3">
+              {/* Custom Weather */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newWeatherName}
+                    onChange={(e) => setNewWeatherName(e.target.value)}
+                    placeholder="Add weather (e.g. Nuclear Winter, Mana Drain Fog, Acid Rain)..."
+                    className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newWeatherName.trim()}
+                    onClick={handleAddWeather}
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-2.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-sky-400 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Weather
+                  </button>
+                </div>
+
+                {schema.weathers.map((w) => (
+                  <div
+                    key={w.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={w.accentHex}
+                        onChange={(e) =>
+                          onChange({
+                            ...schema,
+                            weathers: schema.weathers.map((x) =>
+                              x.id === w.id ? { ...x, accentHex: e.target.value } : x
+                            ),
+                          })
+                        }
+                        className="h-5 w-5 cursor-pointer rounded border border-zinc-700 bg-transparent"
+                      />
+                      <span className="font-semibold text-zinc-100">{w.label}</span>
+                      <span className="font-mono text-[10px] text-zinc-400">
+                        {w.tempOffsetC >= 0 ? `+${w.tempOffsetC}` : w.tempOffsetC}°C · Wet {w.wetnessPerHour}/h
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...schema,
+                          weathers: schema.weathers.filter((x) => x.id !== w.id),
+                        })
+                      }
+                      className="text-zinc-500 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Custom Scenario Scavenge/Shop Items */}
+              <div className="space-y-1.5 border-t border-zinc-800/80 pt-2.5">
+                <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <Gauge className="h-3 w-3 text-amber-400" />
+                  Custom Scavenge &amp; Trader Items ({schema.customItems.length})
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newItemName}
+                    onChange={(e) => setNewItemName(e.target.value)}
+                    placeholder="Item name (e.g. Mana Tonic, Rad-Away)..."
+                    className="min-w-[140px] flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100"
+                  />
+                  {schema.meters.length > 0 && (
+                    <>
+                      <select
+                        value={newItemMeterId}
+                        onChange={(e) => setNewItemMeterId(e.target.value)}
+                        className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+                      >
+                        <option value="">No meter effect</option>
+                        {schema.meters.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      {newItemMeterId && (
+                        <input
+                          type="number"
+                          value={newItemMeterDelta}
+                          onChange={(e) => setNewItemMeterDelta(e.target.value)}
+                          className="w-16 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-100"
+                          title="Meter change on use"
+                        />
+                      )}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!newItemName.trim()}
+                    onClick={handleAddCustomItem}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Item
+                  </button>
+                </div>
+
+                {schema.customItems.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {schema.customItems.map((it) => (
+                      <span
+                        key={it.id}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[10px] text-zinc-200"
+                      >
+                        <span>{it.name}</span>
+                        {it.meterDeltas && (
+                          <span className="font-mono text-[9px] text-amber-300">
+                            (
+                            {Object.entries(it.meterDeltas)
+                              .map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${k}`)
+                              .join(', ')}
+                            )
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...schema,
+                              customItems: schema.customItems.filter((x) => x.id !== it.id),
+                            })
+                          }
+                          className="text-zinc-500 hover:text-rose-300"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

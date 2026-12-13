@@ -21,20 +21,20 @@ export interface GeneratedScenario {
 }
 
 const SURPRISE_SEEDS = [
-  'Skyship smugglers caught inside an electrical storm above a floating brass casino',
-  'Two cursed debt-collectors hired to exorcise a sunken subway station in neo-Tokyo',
+  'San Francisco blackout survival across foggy Chinatown alleys, BART tunnels, and Fisherman\'s Wharf piers (no mountains)',
+  'Hardcore pitch-black bunker expedition where running out of Lantern Light in the dark is instant death',
+  'Nuclear winter scavengers trading iodine tabs and fur coats across a frozen coastal highway',
+  'Skyship smugglers caught inside a Mana Drain storm above a floating brass casino',
+  'Cyberpunk street fixers juggling Fame, Rizz, and Wanted Heat across neon night-market alleys',
   'Survivors stranded inside a Victorian lighthouse as the ocean drains away overnight',
-  'Goblin street-food chefs competing in a rigged royal banquet where the judges are vampires',
   'Deep-sea trench divers discovering a warm medieval cathedral glowing on the seabed',
-  'Outlaw train robbers who just hijacked a locomotive carrying a sleeping mechanical dragon',
-  'Time-looping academy detectives trapped in the last ten minutes before a moonfall',
-  'Post-apocalyptic radio repair crew answering a distress call from an orbital hotel',
-  'Disgraced alchemists breaking into a floating plague-quarantine library before dawn',
-  'Mecha junkyard salvagers waking up an ancient war-machine that thinks it is a royal butler',
+  'Velvet Penthouse after-hours comedy-drama where Rizz, Composure, and shameless charm decide who wins the VIP suite (18+ spicy sandbox)',
+  'Post-apocalyptic radio repair crew answering a distress call from an orbital hotel with failing Oxygen',
+  'Disgraced alchemists breaking into a plague-quarantine library before dawn while Blight creeps up',
   'Border-town couriers smuggling a talking cursed mirror across a frozen salt desert',
   'Undercover bards infiltrating a monster auction beneath a flooded Venetian opera house',
   'Starship janitors accidentally left in command after the bridge crew vanishes in hyperspace',
-  'Monster-hunting park rangers tracking an invisible beast through an abandoned mountain resort',
+  'Monster-hunting park rangers tracking an invisible beast through an abandoned winter resort',
 ];
 
 export function pickRandomScenarioIdea(exclude?: string): string {

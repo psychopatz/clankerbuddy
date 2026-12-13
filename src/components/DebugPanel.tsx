@@ -28,6 +28,7 @@ import {
   subscribeLlmExchanges,
   subscribeWireEvents,
 } from '../services/debug/debugMode';
+import { clearRuleTraceLog, getRuleTraceLog } from '../services/sim/rules';
 import { getStorageBreakdown } from '../services/storage/localStore';
 import {
   getActiveAccount,
@@ -65,9 +66,10 @@ function formatClock(ts: number): string {
 export function DebugPanel() {
   const [enabled, setEnabled] = useState<boolean>(() => isDebugModeEnabled());
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'payload' | 'decisions' | 'network' | 'wire'>(
+  const [tab, setTab] = useState<'overview' | 'payload' | 'decisions' | 'rules' | 'network' | 'wire'>(
     'overview'
   );
+  const [ruleTraces, setRuleTraces] = useState(() => getRuleTraceLog());
   const [relays, setRelays] = useState<RelaySocketDetail[]>([]);
   const [peerStats, setPeerStats] = useState<PeerNetworkStats[]>([]);
   const [wireEvents, setWireEvents] = useState<DebugWireEvent[]>(() => getWireEvents());
@@ -129,6 +131,7 @@ export function DebugPanel() {
       if (!cancelled) {
         setRelays(snap.relays);
         setPeerStats(snap.peers);
+        setRuleTraces(getRuleTraceLog());
       }
     };
 
@@ -287,6 +290,21 @@ export function DebugPanel() {
         >
           <Gauge className="h-3 w-3" />
           Decisions ({decisionExchanges.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setRuleTraces(getRuleTraceLog());
+            setTab('rules');
+          }}
+          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+            tab === 'rules'
+              ? 'bg-violet-500/20 text-violet-200'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Brain className="h-3 w-3" />
+          Rules ({ruleTraces.length})
         </button>
         <button
           type="button"
@@ -996,6 +1014,49 @@ export function DebugPanel() {
                     <div className="flex shrink-0 items-center gap-2 text-zinc-500">
                       <span className="max-w-[90px] truncate">{ev.peerId || '-'}</span>
                       <span className="text-zinc-300">{formatBytes(ev.bytes)}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'rules' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] uppercase tracking-wider text-violet-300">
+                WorldSchema Rule Block Trace (Newest First)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  clearRuleTraceLog();
+                  setRuleTraces([]);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400 hover:text-rose-300"
+              >
+                <Trash2 className="h-2.5 w-2.5" />
+                Clear
+              </button>
+            </div>
+            <div className="space-y-1 rounded-lg border border-zinc-800 bg-zinc-900/50 p-2">
+              {ruleTraces.length === 0 ? (
+                <div className="py-4 text-center text-zinc-500">No WorldRuleBlocks fired yet.</div>
+              ) : (
+                [...ruleTraces].reverse().map((rt, idx) => (
+                  <div
+                    key={`${rt.ruleId}-${rt.timestamp}-${idx}`}
+                    className="space-y-0.5 rounded bg-zinc-950/80 px-2 py-1.5 text-[10px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-violet-200">{rt.ruleName}</span>
+                      <span className="text-zinc-500">
+                        {formatClock(rt.timestamp)} · {rt.trigger}
+                      </span>
+                    </div>
+                    <div className="text-zinc-300">
+                      <span className="text-amber-300">{rt.actorName}:</span> {rt.summary}
                     </div>
                   </div>
                 ))

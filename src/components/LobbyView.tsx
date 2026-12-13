@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_GM_INSTRUCTIONS, WORLD_PRESETS, type WorldPreset } from '../data/presets';
 import { generateScenarioFromIdea, pickRandomScenarioIdea } from '../services/llm/autoFill';
+import { createDefaultWorldSchema, ensureWorldSchema } from '../services/sim/worldSchema';
 import {
   deleteCustomPreset,
   loadCustomPresets,
@@ -22,7 +23,7 @@ import {
 } from '../services/storage/localStore';
 import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import type { AiJobStatus, DicePresetId, GameMode, GmTriggerMode } from '../types/rpg';
+import type { AiJobStatus, DicePresetId, GameMode, GmTriggerMode, WorldSchema } from '../types/rpg';
 import { generatePassphrase, generateRoomId } from '../utils/invite';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
@@ -31,6 +32,7 @@ import { JobProgressCard } from './JobProgressCard';
 import { HostSetupPanel } from './lobby/HostSetupPanel';
 import { JoinRoomPanel } from './lobby/JoinRoomPanel';
 import { SavedCampaignsPanel } from './lobby/SavedCampaignsPanel';
+import { WorldMoldStudio } from './lobby/WorldMoldStudio';
 import type { SettingsTabId } from './SettingsModal';
 
 interface LobbyViewProps {
@@ -92,6 +94,9 @@ export function LobbyView({
   const [openingScene, setOpeningScene] = useState(WORLD_PRESETS[0].world.openingScene);
   const [memoryNotes, setMemoryNotes] = useState(WORLD_PRESETS[0].world.memoryNotes);
   const [gmInstructions, setGmInstructions] = useState(WORLD_PRESETS[0].world.gmInstructions);
+  const [worldSchema, setWorldSchema] = useState<WorldSchema>(() =>
+    ensureWorldSchema(WORLD_PRESETS[0].world.schema)
+  );
   const [hostRoomId, setHostRoomId] = useState(() => generateRoomId());
   const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
 
@@ -140,6 +145,7 @@ export function LobbyView({
     setOpeningScene(preset.world.openingScene);
     setMemoryNotes(preset.world.memoryNotes);
     setGmInstructions(preset.world.gmInstructions);
+    setWorldSchema(ensureWorldSchema(preset.world.schema));
   };
 
   const handleSwitchLobbyTab = async (nextTab: LobbyTab) => {
@@ -245,6 +251,15 @@ export function LobbyView({
           gmInstructions: gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
           memoryNotes: generated.memoryNotes,
           ruleset: generated.ruleset,
+          schema: createDefaultWorldSchema({
+            geography: {
+              regionAnchor: generated.location,
+              allowedPlaceTypes: [],
+              forbiddenMotifs: [],
+              mapRoomCount: 10,
+              mapMode: 'expedition',
+            },
+          }),
         },
         openingChoices: generated.openingChoices,
       };
@@ -259,6 +274,7 @@ export function LobbyView({
       setSetting(generated.setting);
       setOpeningScene(generated.openingScene);
       setMemoryNotes(generated.memoryNotes);
+      setWorldSchema(ensureWorldSchema(newPreset.world.schema));
       setAiOpeningChoices(generated.openingChoices);
       setScenarioGenCount(nextTake);
       setScenarioGenStatus({ state: 'idle' });
@@ -282,6 +298,51 @@ export function LobbyView({
     }
   };
 
+  const handleSaveMoldAsPreset = () => {
+    const cleanTitle = title.trim() || 'Custom World Mold';
+    const slug =
+      cleanTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || 'mold';
+    const existingCustom = customPresets.find((p) => p.id === selectedPresetId);
+    const preset: WorldPreset = {
+      id: existingCustom ? existingCustom.id : `custom-${slug}-${Date.now().toString(36)}`,
+      label: cleanTitle,
+      tagline: sceneThreat.trim() || setting.trim().slice(0, 80) || 'Custom World Mold',
+      isCustom: true,
+      idea: scenarioIdea.trim() || undefined,
+      createdAt: existingCustom?.createdAt ?? Date.now(),
+      world: {
+        title: cleanTitle,
+        location: location.trim() || 'Starting Area',
+        sceneThreat: sceneThreat.trim() || 'Open exploration',
+        setting: setting.trim(),
+        openingScene: openingScene.trim(),
+        gmInstructions: gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
+        memoryNotes: memoryNotes.trim(),
+        schema: ensureWorldSchema(worldSchema),
+      },
+      openingChoices: aiOpeningChoices ?? {
+        concrete: [
+          'Inspect the immediate surroundings for hidden routes, clues, and supplies',
+          'Approach the nearest person or landmark to size up the situation',
+        ],
+        openEndedHint: 'Or describe any custom action, dialogue, or crafting attempt',
+      },
+    };
+    const updated = upsertCustomPreset(preset);
+    setCustomPresets(updated);
+    setSelectedPresetId(preset.id);
+    setIsCampaignDirty(false);
+    pushToast({
+      variant: 'success',
+      title: `Saved "${cleanTitle}" Mold Preset`,
+      description: 'Saved with all custom meters, rules, UI icons, weather & geography.',
+    });
+  };
+
   const handleHostStart = () => {
     const preset = allPresets.find((p) => p.id === selectedPresetId);
     createRoom({
@@ -297,6 +358,7 @@ export function LobbyView({
         gmInstructions: gmInstructions.trim(),
         memoryNotes: memoryNotes.trim(),
         ...(preset?.world.ruleset ? { ruleset: preset.world.ruleset } : {}),
+        schema: ensureWorldSchema(worldSchema),
         gameMode,
         dicePreset,
         triggerMode,
@@ -697,6 +759,26 @@ export function LobbyView({
                   )}
                 </div>
               </section>
+
+              <WorldMoldStudio
+                schema={worldSchema}
+                worldTitle={title}
+                worldSetting={setting}
+                onChange={(next) => {
+                  setWorldSchema(next);
+                  setIsCampaignDirty(true);
+                }}
+                onApplyWorldTextPatch={(patch) => {
+                  if (patch.title) setTitle(patch.title);
+                  if (patch.location) setLocation(patch.location);
+                  if (patch.sceneThreat) setSceneThreat(patch.sceneThreat);
+                  if (patch.setting) setSetting(patch.setting);
+                  if (patch.openingScene) setOpeningScene(patch.openingScene);
+                  if (patch.memoryNotes) setMemoryNotes(patch.memoryNotes);
+                  setIsCampaignDirty(true);
+                }}
+                onSaveAsCustomPreset={handleSaveMoldAsPreset}
+              />
             </div>
 
             <HostSetupPanel
