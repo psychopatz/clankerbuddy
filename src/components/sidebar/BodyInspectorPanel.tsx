@@ -5,6 +5,7 @@ import {
   Bandage,
   Droplets,
   Flame,
+  Hammer,
   Package,
   Scissors,
   Shield,
@@ -18,6 +19,7 @@ import {
   ensureBodyState,
   resolveBodyPartOverlaySprites,
 } from '../../services/sim/body';
+import { listCraftableRecipes } from '../../services/sim/crafting';
 import {
   getCarryCapacityKg,
   getPartClothingProtection,
@@ -26,6 +28,7 @@ import {
 } from '../../services/sim/equipment';
 import { ensurePhysiologyNeeds } from '../../services/sim/physiology';
 import { ensureCharacterSkills, SKILL_CATALOG, SKILL_ORDER } from '../../services/sim/skills';
+import { getPlayerNode } from '../../services/sim/worldGraph';
 import { getActiveAccount, useRpgStore } from '../../store/useRpgStore';
 import type { BodyPartId, GearItem, MedicalActionKind } from '../../types/rpg';
 import { MoodleStrip } from '../MoodleStrip';
@@ -43,7 +46,7 @@ const CANVAS_W = 166;
 const CANVAS_H = 304;
 const BODY_W = 123;
 
-type InspectorMode = 'health' | 'thermal' | 'gear';
+type InspectorMode = 'health' | 'thermal' | 'gear' | 'craft';
 type ThermalSubMode = 'temp' | 'insulation' | 'wetness';
 
 function tempToRgb(tempC: number): [number, number, number] {
@@ -129,6 +132,7 @@ export function BodyInspectorPanel() {
   const toggleEquipItemAction = useRpgStore((s) => s.toggleEquipItemAction);
   const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
   const tearClothingAction = useRpgStore((s) => s.tearClothingAction);
+  const craftRecipeAction = useRpgStore((s) => s.craftRecipeAction);
   const respawnNewSurvivorAction = useRpgStore((s) => s.respawnNewSurvivorAction);
 
   const myAccountId = activeAccount?.id || selfPeerId;
@@ -442,8 +446,8 @@ export function BodyInspectorPanel() {
         </div>
       )}
 
-      {/* 3-Mode PZ Body Switcher: Health | Temperature | Gear & Skills */}
-      <div className="grid grid-cols-3 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
+      {/* 4-Mode PZ Body Switcher: Health | Temp | Gear | Craft */}
+      <div className="grid grid-cols-4 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
         <button
           type="button"
           onClick={() => setMode('health')}
@@ -479,6 +483,18 @@ export function BodyInspectorPanel() {
         >
           <Shield className="h-3 w-3" />
           Gear
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('craft')}
+          className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
+            mode === 'craft'
+              ? 'bg-amber-500/25 text-amber-200'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Hammer className="h-3 w-3" />
+          Craft
         </button>
       </div>
 
@@ -516,7 +532,8 @@ export function BodyInspectorPanel() {
         </div>
       )}
 
-      {/* Interactive PZ 17-Part Silhouette + Status Readout */}
+      {/* Interactive PZ 17-Part Silhouette + Status Readout (shown in Health, Temp & Gear modes) */}
+      {mode !== 'craft' && (
       <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
         <div className="flex items-start gap-3">
           <div className="relative shrink-0 rounded-lg border border-zinc-800/80 bg-zinc-950/90 p-1.5">
@@ -693,6 +710,7 @@ export function BodyInspectorPanel() {
           )}
         </div>
       </div>
+      )}
 
       {/* Pack, Clothing & Consume Controls (Gear Mode or quick access) */}
       {mode === 'gear' && (
@@ -814,6 +832,59 @@ export function BodyInspectorPanel() {
           </div>
         </div>
       )}
+      {/* Grounded Crafting Bench (uses real owned items + room heat source) */}
+      {mode === 'craft' && (() => {
+        const myNode = getPlayerNode(world?.campaignMap, myProfile);
+        const recipes = listCraftableRecipes(actorGear, myProfile?.skills, myNode);
+        return (
+          <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
+                <Hammer className="h-3.5 w-3.5 text-amber-400" />
+                Field Crafting
+              </span>
+              <span className="font-mono text-[9px] text-zinc-400">
+                {myNode?.heatSource ? 'Heat Source Available' : 'No Heat Here'}
+              </span>
+            </div>
+            <p className="text-[10px] leading-snug text-zinc-400">
+              Craft grounded supplies from real pack items, or describe improvised crafting in chat.
+            </p>
+            <div className="space-y-1.5">
+              {recipes.map((ev) => (
+                <div
+                  key={ev.recipe.id}
+                  className={`rounded-lg border p-2 text-[11px] ${
+                    ev.canCraft
+                      ? 'border-emerald-500/35 bg-emerald-950/20'
+                      : 'border-zinc-800/80 bg-zinc-950/70'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-zinc-100">{ev.recipe.name}</div>
+                      <div className="text-[10px] text-zinc-400">{ev.recipe.description}</div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!ev.canCraft || Boolean(myProfile?.body?.deceased)}
+                      onClick={() => craftRecipeAction(ev.recipe.id)}
+                      className="shrink-0 rounded-md border border-amber-500/45 bg-amber-500/20 px-2 py-1 text-[10px] font-bold text-amber-200 transition hover:bg-amber-500/35 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      Craft ({ev.recipe.minutesSpent}m)
+                    </button>
+                  </div>
+                  {ev.missingReasons.length > 0 && (
+                    <div className="mt-1 font-mono text-[9px] text-zinc-500">
+                      {ev.missingReasons.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

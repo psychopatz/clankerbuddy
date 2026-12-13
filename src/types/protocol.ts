@@ -196,6 +196,10 @@ export type WireMessage =
       type: 'RESPAWN_SURVIVOR_REQUEST';
     }
   | {
+      type: 'CRAFT_RECIPE_REQUEST';
+      recipeId: string;
+    }
+  | {
       type: 'PROFILE_UPDATE';
       profile: CharacterProfile;
     }

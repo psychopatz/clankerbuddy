@@ -180,12 +180,14 @@ import {
   parseActionDurationMinutes,
   tickCharacterSimulation,
 } from '../services/sim/clock';
+import { executeCraftRecipe } from '../services/sim/crafting';
 import {
   damageClothingOnPart,
   getPartClothingProtection,
   tearClothingToRags,
   toggleEquipItem,
 } from '../services/sim/equipment';
+import { compileAndExecuteTextIntents } from '../services/sim/intentCompiler';
 import {
   consumeNutritionItem,
   createInitialNeeds,
@@ -482,6 +484,7 @@ interface RpgState {
   toggleEquipItemAction: (itemId: string) => void;
   consumeItemAction: (itemId: string) => void;
   tearClothingAction: (itemId: string) => void;
+  craftRecipeAction: (recipeId: string) => void;
   inspectRoomAction: (featureId?: string) => void;
   scavengeRoomAction: () => void;
   unlockExitAction: (toNodeId: string, keyItemId?: string) => void;
@@ -1476,6 +1479,115 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  /** Host-authoritative grounded crafting execution (consumes real pack ingredients, advances clock & awards XP). */
+  const applyCraftRecipeAsHost = (actorAccountId: string, recipeId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+
+    const myNode = getPlayerNode(state.world.campaignMap, actor);
+    const res = executeCraftRecipe({
+      recipeId,
+      gear: actor.gear,
+      skills: actor.skills,
+      room: myNode,
+    });
+    if (!res.ok) {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Cannot craft item',
+        description: res.error || 'Missing required ingredients or conditions.',
+        durationMs: 3800,
+      });
+      return;
+    }
+
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      res.minutesSpent
+    );
+    const xpRes = awardSkillXp(
+      ensureCharacterSkills(actor.skills, actor.occupation),
+      res.xpSkill,
+      res.xpGained
+    );
+    const baseActor: CharacterProfile = {
+      ...actor,
+      gear: res.gear,
+      inventory: res.gear.map((g) => g.name),
+      skills: xpRes.skills,
+    };
+    const ticked = tickCharacterSimulation({
+      profile: baseActor,
+      minutes: res.minutesSpent,
+      thermal: {
+        ambientTempC: nextWeather.ambientTempC,
+        weather: nextWeather.kind,
+        wind: nextWeather.wind,
+        indoor: myNode?.indoor ?? true,
+        heatSource: myNode?.heatSource,
+        activity: 'light',
+      },
+    });
+    let finalActor = ticked.profile;
+    let nextMap = state.world.campaignMap
+      ? regenWorldGraphOverMinutes(state.world.campaignMap, res.minutesSpent)
+      : state.world.campaignMap;
+
+    const deathCheck = handleCharacterDeathIfNeeded(
+      actor,
+      finalActor,
+      nextMap,
+      nextClock.totalMinutes
+    );
+    finalActor = deathCheck.actor;
+    nextMap = deathCheck.map;
+
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      clock: nextClock,
+      weather: nextWeather,
+      ...(nextMap ? { campaignMap: nextMap } : {}),
+    };
+
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [finalActor.accountId]: finalActor },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: finalActor });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name}: ${res.summary} (+${res.minutesSpent}m)`,
+      timestamp: Date.now(),
+      deltas: [
+        {
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: res.summary,
+          ...(res.craftedItem ? { itemGained: res.craftedItem.name } : {}),
+        },
+      ],
+    });
+
+    if (xpRes.leveledUp) {
+      get().pushToast({
+        variant: 'success',
+        title: `${actor.name} · ${SKILL_CATALOG[res.xpSkill].label} Lv ${xpRes.newLevel}!`,
+        description: 'Field crafting sharpened your practical skill.',
+      });
+    }
+  };
+
   /** Helper: if a character transitions to Deceased, drop their corpse + gear in their room atomically. */
   const handleCharacterDeathIfNeeded = (
     prevActor: CharacterProfile,
@@ -2170,13 +2282,34 @@ export const useRpgStore = create<RpgState>((set, get) => {
       });
     }
 
+    // Unified Natural-Language Intent Compiler (runs BEFORE narration so typed actions
+    // like "I give Bob my apple", "I bandage Bob's hand", "I eat rations", "I wear fur jacket",
+    // "I craft a splint", "I inspect the desk" mutate canonical engine state atomically!)
+    const compiledIntent =
+      !isOoc && !isPass && sender
+        ? compileAndExecuteTextIntents({
+            text: clean,
+            kind: params.kind,
+            actor: sender,
+            participants: state.participants,
+            world: state.world,
+          })
+        : null;
+
+    const effectiveActorForTurn = compiledIntent ? compiledIntent.actor : sender;
+    const effectiveWorldForTurn = compiledIntent ? compiledIntent.world : state.world;
+    const effectiveTargetForTurn =
+      targetActor && compiledIntent?.updatedPeers[targetActor.accountId]
+        ? compiledIntent.updatedPeers[targetActor.accountId]
+        : targetActor;
+
     // Deterministic Engine-First Consequence Resolution (HP, Energy, Conditions, Items, Clocks)
     const consequence =
-      !isOoc && sender
+      !isOoc && effectiveActorForTurn
         ? resolveTurnConsequences({
-            actor: sender,
-            targetActor,
-            world: state.world,
+            actor: effectiveActorForTurn,
+            targetActor: effectiveTargetForTurn,
+            world: effectiveWorldForTurn,
             actionContent: clean,
             roll,
             missConsequence: params.missConsequence,
@@ -2184,6 +2317,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
             isPass,
           })
         : null;
+
+    const combinedDeltas: MechanicalDelta[] = [
+      ...(compiledIntent?.deltas ?? []),
+      ...(consequence?.deltas ?? []),
+    ];
 
     const entry: StoryEntry = {
       id: createId(),
@@ -2211,19 +2349,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
         : {}),
       ...(params.targetLabel ? { targetLabel: params.targetLabel } : {}),
       ...(params.targetAccountId ? { targetAccountId: params.targetAccountId } : {}),
-      ...(consequence && consequence.deltas.length > 0 ? { deltas: consequence.deltas } : {}),
+      ...(combinedDeltas.length > 0 ? { deltas: combinedDeltas } : {}),
     };
 
     const applyConsequencesAndCommit = () => {
       if (!get().roomId) return;
 
+      if (compiledIntent && compiledIntent.warnings.length > 0) {
+        for (const w of compiledIntent.warnings.slice(0, 2)) {
+          get().pushToast({
+            variant: 'warning',
+            title: 'Action Constraint',
+            description: w,
+            durationMs: 4200,
+          });
+        }
+      }
+
       if (consequence && get().world) {
-        const curWorld = get().world!;
+        const curWorld = compiledIntent?.mutated ? compiledIntent.world : get().world!;
         const actTime = parseActionDurationMinutes(clean, params.kind, curWorld.clock);
+        const totalMinutesSpent = Math.max(actTime.minutes, compiledIntent?.extraMinutes ?? 0);
         const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
           curWorld.clock,
           curWorld.weather,
-          actTime.minutes
+          totalMinutesSpent
         );
 
         // Apply grounded 17-part wound when a risky roll deals physical damage
@@ -2299,7 +2449,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
         const ticked = tickCharacterSimulation({
           profile: simActor,
-          minutes: actTime.minutes,
+          minutes: totalMinutesSpent,
           thermal: {
             ambientTempC: nextWeather.ambientTempC,
             weather: nextWeather.kind,
@@ -2321,7 +2471,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
         let updatedMap = consequence.updatedMap ?? curWorld.campaignMap;
         if (updatedMap) {
-          updatedMap = regenWorldGraphOverMinutes(updatedMap, actTime.minutes);
+          updatedMap = regenWorldGraphOverMinutes(updatedMap, totalMinutesSpent);
           const deathCheck = handleCharacterDeathIfNeeded(
             consequence.updatedActor,
             simActor,
@@ -2339,20 +2489,26 @@ export const useRpgStore = create<RpgState>((set, get) => {
           scene: consequence.updatedScene,
           ...(updatedMap ? { campaignMap: updatedMap } : {}),
         };
+        const mergedPeerUpdates: Record<string, CharacterProfile> = {
+          ...(compiledIntent?.updatedPeers ?? {}),
+          ...(consequence.updatedTargetActor
+            ? { [consequence.updatedTargetActor.accountId]: consequence.updatedTargetActor }
+            : {}),
+        };
         set((s) => ({
           world: nextWorld,
           participants: {
             ...s.participants,
+            ...mergedPeerUpdates,
             [simActor.accountId]: simActor,
-            ...(consequence.updatedTargetActor
-              ? { [consequence.updatedTargetActor.accountId]: consequence.updatedTargetActor }
-              : {}),
           },
         }));
         broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
         broadcast({ type: 'PROFILE_UPDATE', profile: simActor });
-        if (consequence.updatedTargetActor) {
-          broadcast({ type: 'PROFILE_UPDATE', profile: consequence.updatedTargetActor });
+        for (const updatedPeer of Object.values(mergedPeerUpdates)) {
+          if (updatedPeer.accountId !== simActor.accountId) {
+            broadcast({ type: 'PROFILE_UPDATE', profile: updatedPeer });
+          }
         }
       }
 
@@ -4848,6 +5004,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
         break;
       }
 
+      case 'CRAFT_RECIPE_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyCraftRecipeAsHost(actorId, message.recipeId);
+          }
+        }
+        break;
+      }
+
       case 'PROFILE_UPDATE': {
         const accountId = message.profile.accountId || fromPeerId;
         const existing = state.participants[accountId];
@@ -6732,6 +6898,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
       if (!myAcctId) return;
       applyTearClothingAsHost(myAcctId, itemId);
+    },
+
+    craftRecipeAction: (recipeId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'CRAFT_RECIPE_REQUEST', recipeId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyCraftRecipeAsHost(myAcctId, recipeId);
     },
 
     inspectRoomAction: (featureId) => {

@@ -1,0 +1,523 @@
+import type {
+  BodyPartId,
+  CampaignMap,
+  CharacterProfile,
+  GearItem,
+  MechanicalDelta,
+  MedicalActionKind,
+  WorldConfig,
+} from '../../types/rpg';
+import {
+  BODY_PART_CATALOG,
+  BODY_PART_ORDER,
+  ensureBodyState,
+  treatBodyWound,
+} from './body';
+import { CRAFT_RECIPES, executeCraftRecipe } from './crafting';
+import { tearClothingToRags, toggleEquipItem } from './equipment';
+import { consumeNutritionItem, ensurePhysiologyNeeds } from './physiology';
+import { awardSkillXp, ensureCharacterSkills } from './skills';
+import {
+  ensureWorldGraph,
+  getPlayerNode,
+  getPlayerNodeId,
+  inspectRoomFeature,
+  unlockRoomExit,
+} from './worldGraph';
+
+function escapeRx(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Matches a natural-language teammate mention (e.g., "give Bob my apple", "heal Sarah")
+ * against room participants, checking room proximity strictly.
+ */
+function resolveMentionedAlly(
+  text: string,
+  actor: CharacterProfile,
+  participants: Record<string, CharacterProfile>,
+  map?: CampaignMap
+): { ally: CharacterProfile | null; outOfRoomName?: string } {
+  const actorNode = getPlayerNodeId(map, actor);
+  const candidates = Object.values(participants)
+    .filter((p) => p.accountId !== actor.accountId)
+    .sort((a, b) => b.name.length - a.name.length);
+
+  for (const p of candidates) {
+    const cleanName = p.name.trim();
+    if (cleanName.length < 2) continue;
+    const rx = new RegExp(`\\b${escapeRx(cleanName)}(?:'s)?\\b`, 'i');
+    if (rx.test(text)) {
+      const targetNode = getPlayerNodeId(map, p);
+      if (targetNode !== actorNode) {
+        return { ally: null, outOfRoomName: p.name };
+      }
+      return { ally: p };
+    }
+  }
+  return { ally: null };
+}
+
+function matchOwnedItemInText(
+  text: string,
+  gear: GearItem[],
+  filter?: (item: GearItem) => boolean
+): GearItem | null {
+  const lower = text.toLowerCase();
+  const pool = filter ? gear.filter(filter) : gear;
+  // 1. Exact item name substring match first (longest name wins)
+  const byLen = [...pool].sort((a, b) => b.name.length - a.name.length);
+  for (const item of byLen) {
+    if (lower.includes(item.name.toLowerCase())) return item;
+  }
+  // 2. Distinctive token or tag match (e.g., "apple" -> "Fresh Apple", "fur jacket" -> "Heavy Fur Jacket")
+  for (const item of byLen) {
+    const words = item.name
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !/^(clean|heavy|dry|field|hand|duty|steel|wool|canvas|leather|worn|fresh)$/.test(w));
+    if (words.some((w) => new RegExp(`\\b${escapeRx(w)}s?\\b`, 'i').test(lower))) {
+      return item;
+    }
+  }
+  return null;
+}
+
+function resolveBodyPartInText(text: string, target: CharacterProfile): BodyPartId | null {
+  const lower = text.toLowerCase();
+  const body = ensureBodyState(target.body);
+
+  // Explicit side + limb match
+  const isLeft = /\bleft\b/.test(lower);
+  const isRight = /\bright\b/.test(lower);
+
+  const pickWoundedOrDefault = (a: BodyPartId, b?: BodyPartId): BodyPartId => {
+    if (b && isRight) return b;
+    if (isLeft) return a;
+    if (b && body.parts[b].wounds.length > body.parts[a].wounds.length) return b;
+    return a;
+  };
+
+  if (/\b(head|skull|temple|face)\b/.test(lower)) return 'Head';
+  if (/\b(neck|throat)\b/.test(lower)) return 'Neck';
+  if (/\b(chest|rib|upper torso|shoulder)\b/.test(lower)) return 'Torso_Upper';
+  if (/\b(stomach|abdomen|belly|gut|lower torso)\b/.test(lower)) return 'Torso_Lower';
+  if (/\b(groin|hip|pelvis)\b/.test(lower)) return 'Groin';
+  if (/\b(hand|palm|finger|wrist)\b/.test(lower)) return pickWoundedOrDefault('Hand_L', 'Hand_R');
+  if (/\b(forearm|lower arm)\b/.test(lower)) return pickWoundedOrDefault('ForeArm_L', 'ForeArm_R');
+  if (/\b(upper arm|bicep|arm)\b/.test(lower)) return pickWoundedOrDefault('ForeArm_L', 'ForeArm_R');
+  if (/\b(thigh|upper leg)\b/.test(lower)) return pickWoundedOrDefault('UpperLeg_L', 'UpperLeg_R');
+  if (/\b(shin|calf|lower leg|knee|leg)\b/.test(lower)) return pickWoundedOrDefault('LowerLeg_L', 'LowerLeg_R');
+  if (/\b(foot|ankle|toe)\b/.test(lower)) return pickWoundedOrDefault('Foot_L', 'Foot_R');
+
+  // Auto-select most urgent wounded body part on target
+  let bestPart: BodyPartId | null = null;
+  let bestUrgency = -1;
+  for (const partId of BODY_PART_ORDER) {
+    const p = body.parts[partId];
+    if (p.wounds.length === 0) continue;
+    const urgency = p.wounds.reduce(
+      (sum, w) => sum + (w.bandaged ? (w.bandageDirty ? 30 : 5) : 50 + w.bleedingRate * 4),
+      0
+    );
+    if (urgency > bestUrgency) {
+      bestUrgency = urgency;
+      bestPart = partId;
+    }
+  }
+  return bestPart;
+}
+
+export interface CompiledIntentResult {
+  actor: CharacterProfile;
+  updatedPeers: Record<string, CharacterProfile>;
+  world: WorldConfig;
+  deltas: MechanicalDelta[];
+  /** Extra minutes spent by executed emergent intents (merged with turn duration). */
+  extraMinutes: number;
+  /** True when the player's text triggered at least one concrete engine mutation. */
+  mutated: boolean;
+  /** Optional proximity or missing-supply warning to show cleanly. */
+  warnings: string[];
+}
+
+/**
+ * Unified Natural-Language Intent Compiler (Single-Pipeline Engine Law):
+ * Parses grounded emergent actions ("I give Bob my apple", "I bandage Bob's arm",
+ * "I eat dry rations", "I put on the fur jacket", "I craft a splint", "I inspect the desk",
+ * "I unlock the door") and executes them atomically against canonical engine state so
+ * typed text and UI buttons run through the EXACT same simulation truth!
+ */
+export function compileAndExecuteTextIntents(params: {
+  text: string;
+  kind: 'action' | 'dialogue' | 'pass' | 'ooc';
+  actor: CharacterProfile;
+  participants: Record<string, CharacterProfile>;
+  world: WorldConfig;
+}): CompiledIntentResult {
+  const { text, kind } = params;
+  let actor: CharacterProfile = { ...params.actor, gear: params.actor.gear.map((g) => ({ ...g })) };
+  let world: WorldConfig = { ...params.world };
+  const updatedPeers: Record<string, CharacterProfile> = {};
+  const deltas: MechanicalDelta[] = [];
+  const warnings: string[] = [];
+  let extraMinutes = 0;
+  let mutated = false;
+
+  if (kind !== 'action' || actor.body?.deceased) {
+    return { actor, updatedPeers, world, deltas, extraMinutes, mutated, warnings };
+  }
+
+  const lower = text.toLowerCase();
+
+  // 1. GIVE / PASS / HAND ITEM TO ALLY ("I give Bob my apple")
+  if (/\b(give|hand|pass|toss|share|offer)\b/.test(lower)) {
+    const { ally, outOfRoomName } = resolveMentionedAlly(
+      text,
+      actor,
+      params.participants,
+      world.campaignMap
+    );
+    if (outOfRoomName) {
+      warnings.push(`${outOfRoomName} is in another room — you must be in the same room to trade items.`);
+    } else if (ally) {
+      const item = matchOwnedItemInText(text, actor.gear, (g) => !(g.clothing && g.equipped));
+      if (item) {
+        const idx = actor.gear.findIndex((g) => g.id === item.id);
+        if (idx >= 0) {
+          const transferred = actor.gear[idx];
+          actor.gear.splice(idx, 1);
+          actor.inventory = actor.gear.map((g) => g.name);
+
+          const peerBase = updatedPeers[ally.accountId] ?? ally;
+          const nextPeerGear = [...peerBase.gear, { ...transferred, equipped: false }];
+          updatedPeers[ally.accountId] = {
+            ...peerBase,
+            gear: nextPeerGear,
+            inventory: nextPeerGear.map((g) => g.name),
+          };
+          mutated = true;
+          extraMinutes += 2;
+          deltas.push({
+            actorAccountId: actor.accountId,
+            actorName: actor.name,
+            summary: `Gave ${transferred.name} to ${ally.name}`,
+            itemUsed: transferred.name,
+          });
+          deltas.push({
+            actorAccountId: ally.accountId,
+            actorName: ally.name,
+            summary: `Received ${transferred.name} from ${actor.name}`,
+            itemGained: transferred.name,
+          });
+        }
+      }
+    }
+  }
+
+  // 2. MEDICAL CARE ON SELF OR ALLY ("I bandage Bob's left arm", "I heal Bob", "disinfect my hand")
+  const medVerbRx =
+    /\b(bandage|wrap|dress|patch up|heal|treat|triage|stabilize|disinfect|cleanse|stitch|suture|splint|extract|pull out|remove glass|remove bullet|take painkiller)\b/i;
+  if (medVerbRx.test(lower)) {
+    const { ally, outOfRoomName } = resolveMentionedAlly(
+      text,
+      actor,
+      params.participants,
+      world.campaignMap
+    );
+    if (outOfRoomName) {
+      warnings.push(`${outOfRoomName} is in another room — travel to their room to treat their wounds.`);
+    } else {
+      const patient = ally ? updatedPeers[ally.accountId] ?? ally : actor;
+      const partId = resolveBodyPartInText(text, patient);
+      if (partId && ensureBodyState(patient.body).parts[partId].wounds.length > 0) {
+        const action: MedicalActionKind = /\b(extract|pull out|tweezer|remove glass|remove bullet)\b/.test(lower)
+          ? 'extract'
+          : /\b(disinfect|antiseptic|alcohol|cleanse)\b/.test(lower)
+            ? 'disinfect'
+            : /\b(stitch|suture|sew)\b/.test(lower)
+              ? 'stitch'
+              : /\b(splint|immobilize)\b/.test(lower)
+                ? 'splint'
+                : /\b(painkiller|pills|ibuprofen)\b/.test(lower)
+                  ? 'painkiller'
+                  : 'bandage';
+
+        const supply = actor.gear.find((g) => {
+          if (g.uses !== undefined && g.uses <= 0) return false;
+          if (g.medicalAction === action) return true;
+          const hay = `${g.name} ${g.tags.join(' ')}`.toLowerCase();
+          if (action === 'bandage') return /\b(bandage|rag|sheet|gauze|dressing)\b/.test(hay);
+          if (action === 'disinfect') return /\b(alcohol|antiseptic|wipe|disinfect)\b/.test(hay);
+          if (action === 'extract') return /\b(tweezer|plier|knife|blade)\b/.test(hay);
+          if (action === 'stitch') return /\b(suture|needle|stitch)\b/.test(hay);
+          if (action === 'splint') return /\b(splint|plank|brace)\b/.test(hay);
+          if (action === 'painkiller') return /\b(painkiller|pill)\b/.test(hay);
+          return false;
+        });
+
+        if (supply) {
+          const skills = ensureCharacterSkills(actor.skills, actor.occupation);
+          const treated = treatBodyWound({
+            body: ensureBodyState(patient.body),
+            partId,
+            action,
+            item: supply,
+            firstAidLevel: skills.firstAid.level,
+          });
+          if (treated.ok) {
+            // Consume 1 charge if consumable
+            if (supply.uses !== undefined) {
+              actor.gear = actor.gear
+                .map((g) => (g.id === supply.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
+                .filter((g) => g.uses === undefined || g.uses > 0);
+              actor.inventory = actor.gear.map((g) => g.name);
+            }
+            const xpRes = awardSkillXp(skills, 'firstAid', 20);
+            actor.skills = xpRes.skills;
+
+            const updatedPatient: CharacterProfile = {
+              ...(ally ? patient : actor),
+              body: treated.body,
+              hp: Math.round(treated.body.overallHealth),
+              maxHp: 100,
+              condition: treated.body.deceased
+                ? 'Deceased'
+                : treated.body.incapacitated
+                  ? 'Downed'
+                  : treated.body.bleedingRate > 0
+                    ? 'Bleeding'
+                    : treated.body.openWoundCount > 0 || treated.body.bandagedWoundCount > 0
+                      ? 'Injured'
+                      : 'Healthy',
+            };
+
+            if (ally) {
+              updatedPeers[ally.accountId] = updatedPatient;
+            } else {
+              actor = updatedPatient;
+            }
+
+            mutated = true;
+            extraMinutes += treated.minutesSpent;
+            deltas.push({
+              actorAccountId: patient.accountId,
+              actorName: patient.name,
+              summary: ally
+                ? `${actor.name} treated ${ally.name}'s ${BODY_PART_CATALOG[partId].label}: ${treated.summary}`
+                : treated.summary,
+              itemUsed: supply.name,
+            });
+          }
+        } else {
+          warnings.push(`No ${action} supply in your pack to treat ${BODY_PART_CATALOG[partId].label}.`);
+        }
+      }
+    }
+  }
+
+  // 3. EAT / DRINK CONSUMABLES ("I eat the apple", "drink water")
+  if (/\b(eat|bite into|chew|snack on|consume|drink|sip|gulp|hydrate)\b/.test(lower)) {
+    const wantsDrink = /\b(drink|sip|gulp|hydrate|water|canteen|bottle)\b/.test(lower);
+    const wantsEat = /\b(eat|bite into|chew|snack|rations|apple|beans|jerky|food)\b/.test(lower);
+    const consumable =
+      matchOwnedItemInText(
+        text,
+        actor.gear,
+        (g) => (g.kind === 'food' || g.kind === 'water') && (g.uses === undefined || g.uses > 0)
+      ) ??
+      (wantsDrink
+        ? actor.gear.find((g) => g.kind === 'water' && (g.uses === undefined || g.uses > 0)) ?? null
+        : wantsEat
+          ? actor.gear.find((g) => g.kind === 'food' && (g.uses === undefined || g.uses > 0)) ?? null
+          : null);
+
+    if (consumable) {
+      const res = consumeNutritionItem(ensurePhysiologyNeeds(actor.needs), consumable);
+      actor.needs = res.needs;
+      actor.gear = actor.gear
+        .map((g) => (g.id === consumable.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
+        .filter((g) => g.uses === undefined || g.uses > 0);
+      actor.inventory = actor.gear.map((g) => g.name);
+      mutated = true;
+      extraMinutes += 5;
+      deltas.push({
+        actorAccountId: actor.accountId,
+        actorName: actor.name,
+        summary: res.summary,
+        itemUsed: consumable.name,
+      });
+    }
+  }
+
+  // 4. WEAR / REMOVE CLOTHING OR TOGGLE FLASHLIGHT ("I put on the fur jacket", "switch on flashlight")
+  const wantsWear = /\b(put on|wear|equip|don|zip up|pull on|turn on|switch on|flick on|light my)\b/.test(lower);
+  const wantsRemove = /\b(take off|remove|unequip|shed|strip off|turn off|switch off|extinguish)\b/.test(lower);
+  if (wantsWear || wantsRemove) {
+    const targetItem = matchOwnedItemInText(
+      text,
+      actor.gear,
+      (g) => Boolean(g.clothing) || g.kind === 'light'
+    );
+    if (targetItem) {
+      const shouldToggle =
+        (wantsWear && !targetItem.equipped) || (wantsRemove && Boolean(targetItem.equipped));
+      if (shouldToggle) {
+        const res = toggleEquipItem(actor.gear, targetItem.id);
+        if (res.toggledItem) {
+          actor.gear = res.gear;
+          actor.inventory = res.gear.map((g) => g.name);
+          mutated = true;
+          extraMinutes += 2;
+          deltas.push({
+            actorAccountId: actor.accountId,
+            actorName: actor.name,
+            summary: `${res.nowEquipped ? 'Equipped' : 'Removed'} ${res.toggledItem.name}`,
+          });
+        }
+      }
+    }
+  }
+
+  // 5. TEAR CLOTHING INTO RAGS ("I tear my hoodie into bandages")
+  if (/\b(tear|rip|shred)\b/.test(lower) && /\b(rag|sheet|bandage|strip|cloth)\b/.test(lower)) {
+    const garment = matchOwnedItemInText(
+      text,
+      actor.gear,
+      (g) => Boolean(g.clothing && g.clothing.slot !== 'feet' && g.clothing.slot !== 'back')
+    );
+    if (garment) {
+      const torn = tearClothingToRags(actor.gear, garment.id);
+      if (torn.createdItem) {
+        actor.gear = torn.gear;
+        actor.inventory = torn.gear.map((g) => g.name);
+        mutated = true;
+        extraMinutes += 5;
+        deltas.push({
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: `Tore ${garment.name} into Ripped Sheets`,
+          itemUsed: garment.name,
+          itemGained: 'Ripped Sheets',
+        });
+      }
+    }
+  }
+
+  // 6. CRAFT RECIPE ("I craft a splint", "make sterilized bandage", "boil water", "patch jacket")
+  if (/\b(craft|make|build|fashion|assemble|sterilize|boil|patch|repair)\b/.test(lower)) {
+    const matchedRecipe = CRAFT_RECIPES.find((r) => {
+      if (lower.includes(r.name.toLowerCase())) return true;
+      if (r.id === 'sterilized-bandage' && /\b(steril|alcohol)\b/.test(lower) && /\b(bandage|rag|sheet)\b/.test(lower)) return true;
+      if (r.id === 'makeshift-splint' && /\bsplint\b/.test(lower)) return true;
+      if (r.id === 'improvised-prybar' && /\b(prybar|crowbar)\b/.test(lower)) return true;
+      if (r.id === 'improvised-torch' && /\btorch\b/.test(lower)) return true;
+      if (r.id === 'clean-boiled-water' && /\bboil\b/.test(lower) && /\bwater\b/.test(lower)) return true;
+      if (r.id === 'patch-clothing' && /\b(patch|repair|mend)\b/.test(lower) && /\b(jacket|coat|hoodie|jeans|pants|cloth|glove)\b/.test(lower)) return true;
+      return false;
+    });
+
+    if (matchedRecipe) {
+      const node = getPlayerNode(world.campaignMap, actor);
+      const res = executeCraftRecipe({
+        recipeId: matchedRecipe.id,
+        gear: actor.gear,
+        skills: actor.skills,
+        room: node,
+      });
+      if (res.ok) {
+        actor.gear = res.gear;
+        actor.inventory = res.gear.map((g) => g.name);
+        const xpRes = awardSkillXp(
+          ensureCharacterSkills(actor.skills, actor.occupation),
+          res.xpSkill,
+          res.xpGained
+        );
+        actor.skills = xpRes.skills;
+        mutated = true;
+        extraMinutes += res.minutesSpent;
+        deltas.push({
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: res.summary,
+          ...(res.craftedItem ? { itemGained: res.craftedItem.name } : {}),
+        });
+      } else if (res.error) {
+        warnings.push(`Could not craft ${matchedRecipe.name}: ${res.error}`);
+      }
+    }
+  }
+
+  // 7. INSPECT ROOM / UNCOVER EXITS & PLANTED KEYS ("I inspect the desk", "search for exits")
+  if (
+    world.campaignMap &&
+    /\b(inspect|examine|check the|look around|search the room|search for exits|look for a way out|investigate)\b/.test(
+      lower
+    )
+  ) {
+    const map = ensureWorldGraph(world.campaignMap, world);
+    const node = getPlayerNode(map, actor);
+    const features = node?.features ?? [];
+    const specific = features.find(
+      (f) =>
+        !f.inspected &&
+        f.name
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .some((w) => w.length >= 4 && lower.includes(w))
+    );
+    const hasUnchecked = features.some((f) => !f.inspected);
+    if (specific || hasUnchecked) {
+      const res = inspectRoomFeature({ map, actor, featureId: specific?.id });
+      world = { ...world, campaignMap: res.map };
+      actor = res.actor;
+      const xpRes = awardSkillXp(
+        ensureCharacterSkills(actor.skills, actor.occupation),
+        'perception',
+        res.xpGained
+      );
+      actor.skills = xpRes.skills;
+      mutated = true;
+      extraMinutes += res.minutesSpent;
+      deltas.push({
+        actorAccountId: actor.accountId,
+        actorName: actor.name,
+        summary: res.summary,
+        ...(res.foundKey ? { itemGained: res.foundKey.name } : {}),
+      });
+    }
+  }
+
+  // 8. UNLOCK SEALED DOOR / EXIT WITH PLANTED KEY ("I unlock the door with the key")
+  if (world.campaignMap && /\b(unlock|open the sealed|use .*key|use .*keycard|override the door)\b/.test(lower)) {
+    const map = ensureWorldGraph(world.campaignMap, world);
+    const node = getPlayerNode(map, actor);
+    const lockedExit = (node?.exits ?? []).find((e) => e.discovered && e.locked && !e.unlocked);
+    if (lockedExit) {
+      const res = unlockRoomExit({ map, actor, toNodeId: lockedExit.toNodeId });
+      if (res.ok) {
+        world = { ...world, campaignMap: res.map };
+        mutated = true;
+        extraMinutes += res.minutesSpent;
+        deltas.push({
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: res.summary,
+        });
+      } else if (res.error) {
+        warnings.push(res.error);
+      }
+    }
+  }
+
+  return {
+    actor,
+    updatedPeers,
+    world,
+    deltas,
+    extraMinutes,
+    mutated,
+    warnings,
+  };
+}
