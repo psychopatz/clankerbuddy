@@ -1,6 +1,7 @@
 import {
   Check,
   Crown,
+  EyeOff,
   Flame,
   HelpCircle,
   Loader2,
@@ -82,7 +83,13 @@ export function getNodeKindStyle(kind: MapNodeKind): {
   }
 }
 
-export function NodeKindIcon({ kind, className = 'h-3.5 w-3.5' }: { kind: MapNodeKind; className?: string }) {
+export function NodeKindIcon({
+  kind,
+  className = 'h-3.5 w-3.5',
+}: {
+  kind: MapNodeKind;
+  className?: string;
+}) {
   switch (kind) {
     case 'monster':
       return <Skull className={className} />;
@@ -109,14 +116,41 @@ function getNodePos(node: CampaignMapNode): { x: number; y: number } {
 }
 
 /**
- * Interactive FTL / Binding of Isaac sector graph showing all 4 campaign layers,
- * visited trail, active room pulse, and clickable unlocked branching rooms.
+ * Computes Fog-of-War visibility for the FTL Sector Map:
+ * Only explored (`visited`) nodes and the active node's immediate `nextNodeIds` are revealed.
+ * Deeper future rooms stay hidden until you reach their adjacent predecessor.
+ */
+export function getVisibleMapNodeIds(map: CampaignMap): Set<string> {
+  const visible = new Set<string>();
+  const active = getActiveMapNode(map);
+  for (const node of map.nodes) {
+    if (node.visited) {
+      visible.add(node.id);
+    }
+  }
+  if (active) {
+    visible.add(active.id);
+    for (const nextId of active.nextNodeIds) {
+      visible.add(nextId);
+    }
+  }
+  return visible;
+}
+
+/**
+ * Interactive FTL / Binding of Isaac sector graph with Fog of War:
+ * reveals only explored rooms and immediate next connected paths while shrouding
+ * unexplored future layers until you advance.
  */
 export function SectorMapView({ map, onTravel, disabled = false }: SectorMapViewProps) {
   const active = getActiveMapNode(map);
   const availableNext = getAvailableNextNodes(map);
   const availableIds = new Set(availableNext.map((n) => n.id));
+  const visibleIds = getVisibleMapNodeIds(map);
   const nodeById = new Map(map.nodes.map((n) => [n.id, n]));
+
+  const visibleNodes = map.nodes.filter((n) => visibleIds.has(n.id));
+  const hiddenCount = map.nodes.length - visibleNodes.length;
 
   return (
     <div className="space-y-2 rounded-xl border border-zinc-800/85 bg-zinc-950/75 p-2.5">
@@ -134,6 +168,14 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
           <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
             GOAL REACHED
           </span>
+        ) : hiddenCount > 0 ? (
+          <span
+            className="inline-flex items-center gap-1 font-mono text-[9px] text-zinc-400"
+            title="Deeper rooms stay hidden in Fog of War until you reach an adjacent node"
+          >
+            <EyeOff className="h-2.5 w-2.5 text-zinc-500" />
+            {hiddenCount} uncharted
+          </span>
         ) : (
           <span className="font-mono text-[9px] text-zinc-500">
             {map.source === 'ai' ? 'AI Charted' : 'Procedural'}
@@ -141,19 +183,34 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
         )}
       </div>
 
-      {/* SVG Node Graph */}
+      {/* Fog-of-War SVG Node Graph */}
       <div className="relative overflow-hidden rounded-lg border border-zinc-800/70 bg-zinc-950/90">
         <svg viewBox="0 0 318 172" className="block h-[142px] w-full select-none">
-          {/* Connecting Edges */}
-          {map.nodes.map((from) => {
+          {/* Subtle fog gradient over unexplored right-hand stages */}
+          {hiddenCount > 0 && (
+            <defs>
+              <linearGradient id="cb-fog-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#09090b" stopOpacity="0" />
+                <stop offset="60%" stopColor="#09090b" stopOpacity="0.15" />
+                <stop offset="100%" stopColor="#09090b" stopOpacity="0.72" />
+              </linearGradient>
+            </defs>
+          )}
+
+          {/* Connecting Edges — strictly between visible nodes only (never leaks hidden nodes) */}
+          {visibleNodes.map((from) => {
             const p1 = getNodePos(from);
             return from.nextNodeIds.map((toId) => {
+              if (!visibleIds.has(toId)) return null;
               const to = nodeById.get(toId);
               if (!to) return null;
-              const p2 = getNodePos(to);
+              // Only show edges walked in the past OR leading out of the current node
               const isWalked = from.visited && to.visited;
-              const isUnlockedEdge =
-                from.id === active?.id && availableIds.has(to.id);
+              const isFromActive = from.id === active?.id;
+              if (!isWalked && !isFromActive) return null;
+
+              const p2 = getNodePos(to);
+              const isUnlockedEdge = isFromActive && availableIds.has(to.id);
               const mx = (p1.x + p2.x) / 2;
 
               return (
@@ -166,21 +223,22 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
                       ? '#fbbf24'
                       : isWalked
                         ? '#34d399'
-                        : 'rgba(113, 113, 122, 0.35)'
+                        : 'rgba(161, 161, 170, 0.4)'
                   }
-                  strokeWidth={isUnlockedEdge ? 2.4 : isWalked ? 2 : 1.3}
-                  strokeDasharray={isUnlockedEdge ? '4 3' : undefined}
+                  strokeWidth={isUnlockedEdge ? 2.4 : isWalked ? 2 : 1.4}
+                  strokeDasharray={isFromActive ? '4 3' : undefined}
                 />
               );
             });
           })}
 
-          {/* Nodes */}
-          {map.nodes.map((node) => {
+          {/* Visible Nodes Only (Explored + Immediate Next Nodes) */}
+          {visibleNodes.map((node) => {
             const { x, y } = getNodePos(node);
             const style = getNodeKindStyle(node.kind);
             const isCurrent = node.id === active?.id;
             const isAvailable = availableIds.has(node.id);
+            const isFrontierLocked = !node.visited && !isAvailable;
             const canClick = Boolean(isAvailable && onTravel && !disabled);
 
             return (
@@ -192,7 +250,9 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
                 className={canClick ? 'cursor-pointer' : 'cursor-default'}
               >
                 <title>
-                  {`${node.title} (${style.label})\n${node.summary}\nThreat: ${node.threatLabel}`}
+                  {isFrontierLocked
+                    ? `${node.title} (${style.label}) — Next path ahead. Clear the current room to unlock.`
+                    : `${node.title} (${style.label})\n${node.summary}\nThreat: ${node.threatLabel}`}
                 </title>
 
                 {/* Active or Unlocked Halo */}
@@ -204,7 +264,7 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
                     fill="none"
                     stroke={isCurrent ? '#fbbf24' : style.ring}
                     strokeWidth={isCurrent ? 2 : 1.5}
-                    strokeOpacity={isCurrent ? 0.9 : 0.65}
+                    strokeOpacity={isCurrent ? 0.9 : 0.7}
                     strokeDasharray={isAvailable ? '3 2' : undefined}
                   />
                 )}
@@ -221,10 +281,10 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
                         ? '#34d399'
                         : isAvailable
                           ? style.ring
-                          : 'rgba(161, 161, 170, 0.45)'
+                          : 'rgba(161, 161, 170, 0.55)'
                   }
                   strokeWidth={isCurrent ? 2.4 : 1.6}
-                  opacity={node.visited || isAvailable || node.kind === 'boss' ? 1 : 0.55}
+                  opacity={isFrontierLocked ? 0.72 : 1}
                 />
 
                 <text
@@ -257,7 +317,7 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
                   x={x}
                   y={y + 24}
                   textAnchor="middle"
-                  fill={isCurrent ? '#fde68a' : isAvailable ? '#e4e4e7' : '#71717a'}
+                  fill={isCurrent ? '#fde68a' : isAvailable ? '#e4e4e7' : '#a1a1aa'}
                   fontSize="7.5"
                   fontWeight={isCurrent || isAvailable ? '700' : '500'}
                 >
@@ -266,6 +326,22 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
               </g>
             );
           })}
+
+          {hiddenCount > 0 && (
+            <>
+              <rect x="0" y="0" width="318" height="172" fill="url(#cb-fog-grad)" pointerEvents="none" />
+              <text
+                x="298"
+                y="90"
+                textAnchor="end"
+                fill="rgba(161, 161, 170, 0.45)"
+                fontSize="8"
+                fontFamily="ui-monospace, monospace"
+              >
+                FOG OF WAR
+              </text>
+            </>
+          )}
         </svg>
       </div>
 
@@ -286,7 +362,9 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
                   onClick={() => onTravel(next.id)}
                   className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-zinc-900/90 px-2.5 py-1.5 text-left text-[11px] transition hover:border-amber-400 hover:bg-amber-950/25 disabled:opacity-45"
                 >
-                  <span className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}>
+                  <span
+                    className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
+                  >
                     <NodeKindIcon kind={next.kind} className="h-2.5 w-2.5" />
                     {st.label}
                   </span>

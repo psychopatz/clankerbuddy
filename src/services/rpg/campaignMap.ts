@@ -42,17 +42,17 @@ export function defaultProgressMaxForKind(kind: MapNodeKind): number {
   switch (kind) {
     case 'camp':
       return 1;
+    case 'start':
     case 'loot':
-      return 2;
     case 'incident':
     case 'mystery':
+      return 2;
+    case 'monster':
       return 3;
     case 'boss':
-      return 5;
-    case 'start':
-    case 'monster':
-    default:
       return 4;
+    default:
+      return 2;
   }
 }
 
@@ -643,6 +643,7 @@ export function syncSceneFromMapNode(
     lastEvent: null,
     phase,
     phaseNote: node.summary,
+    turnsInRoom: 0,
     pendingTransition: false,
   };
 }

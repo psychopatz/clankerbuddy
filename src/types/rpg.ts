@@ -320,6 +320,8 @@ export interface SceneState {
   phase?: SceneBeatPhase;
   /** Short 1-line spotlight banner describing why this special beat is happening. */
   phaseNote?: string | null;
+  /** Rounds spent in the current map node (used for organic environmental pacing nudges). */
+  turnsInRoom?: number;
   /** True on the round immediately following a scene clear so the GM shifts location/objective/targets cleanly. */
   pendingTransition?: boolean;
 }

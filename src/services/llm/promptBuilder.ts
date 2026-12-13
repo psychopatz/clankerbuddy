@@ -340,16 +340,25 @@ export function buildRpgPrompt({
       ? ` React to all active players (${partyNames.join(', ')}) and end with a concrete shared pressure.`
       : '';
 
+  const turnsInRoom = world.scene?.turnsInRoom ?? 0;
+  const activeNode = getActiveMapNode(world.campaignMap);
+  const roomNeedsOrganicPush =
+    Boolean(world.scene && activeNode && !activeNode.cleared && turnsInRoom >= 2);
+
   const sceneShiftHint = world.scene?.pendingTransition
     ? ' The previous Scene Objective was cleared — transition cleanly into a new beat (consider PHASE: loot_round or breather) and include LOCATION:, OBJECTIVE:, THREAT:, and TARGETS: (3 comma-separated objects/hazards) inside DIRECTOR:.'
-    : world.scene && world.scene.objectiveProgress >= world.scene.objectiveMax - 1
-      ? ' The Objective is 1 step from completion — raise tension (consider PHASE: climax) and point the prose directly at the decisive moment.'
-      : world.scene && world.scene.threatProgress >= 4
-        ? ' Threat is high — escalate pressure visibly (consider PHASE: ambush or climax) without breaking location continuity.'
-        : ' Keep strong narrative direction toward the Objective; use PHASE: loot_round, bonus_round, breather, ambush, or climax inside DIRECTOR: whenever the story earns a special beat.';
+    : activeNode?.cleared
+      ? ' This room is now CLEARED — narrate the clean breakthrough and spotlight the visible routes forward (do NOT keep stalling in old hazards).'
+      : roomNeedsOrganicPush
+        ? ` The party has already spent ${turnsInRoom} rounds in "${world.location}" — push the scene decisively toward resolution through in-world consequences (crumbling cover, forced opening, enemy faltering, or unlocked exit) without lecturing the players; emit PROGRESS: +1 or ROOM_CLEARED: yes inside DIRECTOR: if their moves overcome or bypass the room.`
+        : world.scene && world.scene.objectiveProgress >= world.scene.objectiveMax - 1
+          ? ' The room Objective is 1 step from completion — bring the encounter to a crisp climax and emit ROOM_CLEARED: yes inside DIRECTOR: if the party breaks through.'
+          : world.scene && world.scene.threatProgress >= 4
+            ? ' Threat is high — escalate pressure visibly (consider PHASE: ambush or climax) without breaking location continuity.'
+            : ' Keep strong narrative momentum toward the room Objective; emit PROGRESS: +1 inside DIRECTOR: when clever non-combat roleplay meaningfully advances the goal, or ROOM_CLEARED: yes once the room is overcome.';
 
   const schemaReminder =
-    ' End with a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional NOTE:/REWARD:/LOCATION:/OBJECTIVE:/THREAT:/TARGETS:) followed by CHOICES: listing 2 concrete moves tagged [ROLL: Nd6|Category] where N=1..6 is the difficulty gauge (1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]) and 1 "[SAFE] Open-ended:" custom hook.';
+    ' End with a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional PROGRESS: +1, ROOM_CLEARED: yes, NOTE:, REWARD:, LOCATION:, OBJECTIVE:, THREAT:, TARGETS:) followed by CHOICES: listing 2 concrete moves tagged [ROLL: Nd6|Category] where N=1..6 is the difficulty gauge (1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]) and 1 "[SAFE] Open-ended:" custom hook.';
 
   const roundDirective =
     mode === 'continue'

@@ -174,6 +174,8 @@ describe('Scene Director, Ruleset & Owned Loadout Harness', () => {
 
 DIRECTOR:
 PHASE: loot_round
+PROGRESS: +1
+ROOM_CLEARED: yes
 NOTE: Unlocked pharmacy supply cache — grab what you can before the upstairs footsteps descend!
 REWARD: Sealed Trauma Kit
 TARGETS: Supply Cache, Creaking Stairwell, Back Alley Door`;
@@ -181,9 +183,21 @@ TARGETS: Supply Cache, Creaking Stairwell, Back Alley Door`;
     const evo = extractGmSceneUpdate(rawGm);
     expect(evo.cleanedProse).not.toContain('DIRECTOR:');
     expect(evo.phase).toBe('loot_round');
+    expect(evo.progressDelta).toBe(1);
+    expect(evo.roomCleared).toBe(true);
     expect(evo.phaseNote).toContain('Unlocked pharmacy supply cache');
     expect(evo.rewardItem).toBe('Sealed Trauma Kit');
     expect(evo.entities).toHaveLength(3);
+
+    // Non-roll meaningful roleplay move also nudges objective progress so rooms don't stall
+    const safeMove = resolveTurnConsequences({
+      actor: player,
+      targetActor: null,
+      world,
+      actionContent: 'I inspect the dead generator switch and trace the cable to the hatch',
+      inspection: { status: 'ok', warning: null, linkedItem: null, linkedAbility: null, rollModifier: 0 },
+    });
+    expect(safeMove.updatedScene.objectiveProgress).toBe(1);
 
     // During loot_round, a Mixed roll awards gear with 0 Threat increase, and a Miss takes 0 HP damage!
     const lootWorld: WorldConfig = {

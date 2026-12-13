@@ -121,7 +121,7 @@ export function createInitialSceneState(
     sceneNumber: 1,
     objectiveLabel,
     objectiveProgress: 0,
-    objectiveMax: 4,
+    objectiveMax: 2,
     threatLabel: cleanThreat,
     threatProgress: 0,
     threatMax: 6,
@@ -129,6 +129,7 @@ export function createInitialSceneState(
     lastEvent: null,
     phase: 'standard',
     phaseNote: null,
+    turnsInRoom: 0,
     pendingTransition: false,
   };
 }
@@ -474,6 +475,21 @@ export function resolveTurnConsequences(params: {
         summaryParts.push(`CRIT! Objective -> ${scene.objectiveProgress}/${scene.objectiveMax}`);
       }
     }
+  } else if (
+    !isPass &&
+    inspection.status !== 'no_magic' &&
+    inspection.status !== 'unowned_improvised' &&
+    actionContent.trim().length >= 8
+  ) {
+    // Meaningful non-roll roleplay / tactical / utility turns also advance the room objective
+    // so players aren't forced to spam combat rolls just to progress out of a room!
+    if (scene.objectiveProgress < scene.objectiveMax) {
+      scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + 1);
+      objectiveDelta += 1;
+      summaryParts.push(
+        `advanced Objective (${scene.objectiveProgress}/${scene.objectiveMax})`
+      );
+    }
   }
 
   // 6. Context-Grounded Threshold Scene Events (Threat 3/6 Escalation or 6/6 Crisis Climax)
@@ -483,6 +499,11 @@ export function resolveTurnConsequences(params: {
     sceneEvent = buildProceduralThresholdEvent('crisis', scene, world.location);
     scene.lastEvent = sceneEvent;
     scene.threatProgress = 2;
+    // Crisis creates a desperate opening/breakthrough (+1 Objective) so bad luck streaks never soft-lock a room
+    if (scene.objectiveProgress < scene.objectiveMax) {
+      scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + 1);
+      objectiveDelta += 1;
+    }
   } else if (scene.threatProgress >= 3 && oldThreat < 3) {
     sceneEvent = buildProceduralThresholdEvent('escalation', scene, world.location);
     scene.lastEvent = sceneEvent;
@@ -586,6 +607,8 @@ export interface ParsedSceneEvolution {
   cleanedProse: string;
   phase?: SceneBeatPhase;
   phaseNote?: string;
+  progressDelta?: number;
+  roomCleared?: boolean;
   rewardItem?: string;
   location?: string;
   objectiveLabel?: string;
@@ -627,6 +650,8 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
 
   let phase: SceneBeatPhase | undefined;
   let phaseNote: string | undefined;
+  let progressDelta: number | undefined;
+  let roomCleared: boolean | undefined;
   let rewardItem: string | undefined;
   let location: string | undefined;
   let objectiveLabel: string | undefined;
@@ -635,7 +660,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
 
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
-    const m = /^(PHASE|BEAT|NOTE|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?)\s*:\s*(.+)$/i.exec(
+    const m = /^(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?)\s*:\s*(.+)$/i.exec(
       line
     );
     if (!m) continue;
@@ -643,7 +668,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     const val = m[2].trim();
     if (
       !val ||
-      val.length < 2 ||
+      val.length < 1 ||
       /^<[^>]+>$/.test(val) ||
       /^(?:none|n\/a|null|unchanged|same|-)$/i.test(val)
     ) {
@@ -655,6 +680,15 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
       if (norm) phase = norm;
     } else if (key === 'NOTE') {
       phaseNote = trimAtWordBoundary(val, 110);
+    } else if (key === 'PROGRESS') {
+      const parsedNum = Number(val.replace(/[^0-9+-]/g, ''));
+      if (Number.isFinite(parsedNum) && parsedNum > 0) {
+        progressDelta = Math.min(1, Math.round(parsedNum));
+      }
+    } else if (key === 'ROOM_CLEARED' || key === 'CLEARED') {
+      if (/^(?:yes|true|1|cleared)$/i.test(val)) {
+        roomCleared = true;
+      }
     } else if (key === 'REWARD' || key === 'LOOT') {
       rewardItem = trimAtWordBoundary(val, 36);
     } else if (key === 'LOCATION') {
@@ -684,6 +718,8 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     cleanedProse,
     ...(phase ? { phase } : {}),
     ...(phaseNote ? { phaseNote } : {}),
+    ...(progressDelta ? { progressDelta } : {}),
+    ...(roomCleared ? { roomCleared } : {}),
     ...(rewardItem ? { rewardItem } : {}),
     ...(location ? { location } : {}),
     ...(objectiveLabel ? { objectiveLabel } : {}),

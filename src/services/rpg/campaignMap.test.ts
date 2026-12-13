@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getVisibleMapNodeIds } from '../../components/sidebar/SectorMapView';
 import type { WorldConfig } from '../../types/rpg';
 import {
   attachImageToActiveNode,
@@ -54,12 +55,18 @@ describe('FTL / Isaac Branching Campaign Map', () => {
       }
     }
 
+    // Fog of War: at Stage 1, ONLY node-start and its immediate next nodes (node-1a, node-1b) are visible!
+    const stage1Visible = getVisibleMapNodeIds(map);
+    expect(Array.from(stage1Visible).sort()).toEqual(['node-1a', 'node-1b', 'node-start']);
+    expect(stage1Visible.has('node-2a')).toBe(false);
+    expect(stage1Visible.has('node-boss')).toBe(false);
+
     // Cannot travel while Start node is not cleared yet
     expect(getAvailableNextNodes(map)).toEqual([]);
     expect(travelToCampaignNode(world, 'node-1a')).toBeNull();
   });
 
-  it('unlocks branching paths when cleared, updates world/scene on travel, and binds art per room', () => {
+  it('unlocks branching paths when cleared, reveals deeper fog on travel, and binds art per room', () => {
     const world = makeWorld();
     world.campaignMap = attachImageToActiveNode(world.campaignMap, 'data:image/webp;base64,START_ART');
     expect(getActiveMapNode(world.campaignMap)?.imageDataUrl).toBe('data:image/webp;base64,START_ART');
@@ -74,6 +81,15 @@ describe('FTL / Isaac Branching Campaign Map', () => {
     expect(moved!.enteredNode.id).toBe('node-1b');
     expect(moved!.world.location).toBe(moved!.enteredNode.title);
     expect(moved!.world.scene?.phase).toBe('loot_round');
+    // Fog of War now reveals node-start (visited), node-1b (current), and node-2b/node-2c (immediate next) — still hides node-1a, node-2a, and node-boss!
+    const stage2Visible = getVisibleMapNodeIds(moved!.world.campaignMap!);
+    expect(Array.from(stage2Visible).sort()).toEqual([
+      'node-1b',
+      'node-2b',
+      'node-2c',
+      'node-start',
+    ]);
+    expect(stage2Visible.has('node-boss')).toBe(false);
     // New room has NO leaked artwork from node-start!
     expect(getActiveMapNode(moved!.world.campaignMap)?.imageDataUrl).toBeUndefined();
   });

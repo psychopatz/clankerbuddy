@@ -785,6 +785,126 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  /**
+   * Emits color-coded player-mutation toasts (positive=success/emerald, negative=error/rose,
+   * warning=amber, neutral=info/sky) on both Host and Guests whenever a committed entry mutates
+   * HP, Resource, Conditions, Gear/Items, or Room Progress.
+   */
+  const notifyMechanicalDeltas = (entry: StoryEntry) => {
+    const deltas = entry.deltas;
+    if (!deltas || deltas.length === 0) return;
+    const state = get();
+    const resLabel = state.world ? resolveWorldRuleset(state.world).resourceLabel : 'Energy';
+
+    for (const d of deltas) {
+      const negatives: string[] = [];
+      const warnings: string[] = [];
+      const positives: string[] = [];
+
+      if (typeof d.hpDelta === 'number' && d.hpDelta < 0) {
+        negatives.push(`${d.hpDelta} HP`);
+      } else if (typeof d.hpDelta === 'number' && d.hpDelta > 0) {
+        positives.push(`+${d.hpDelta} HP`);
+      }
+
+      if (typeof d.energyDelta === 'number' && d.energyDelta < 0) {
+        warnings.push(`${d.energyDelta} ${resLabel}`);
+      } else if (typeof d.energyDelta === 'number' && d.energyDelta > 0) {
+        positives.push(`+${d.energyDelta} ${resLabel}`);
+      }
+
+      if (d.conditionSet) {
+        const condLow = d.conditionSet.toLowerCase();
+        if (condLow === 'healthy') {
+          positives.push('Recovered (Healthy)');
+        } else if (condLow === 'downed') {
+          negatives.push('DOWNED (0 HP)');
+        } else if (condLow === 'exposed') {
+          warnings.push('Exposed');
+        } else {
+          negatives.push(d.conditionSet);
+        }
+      }
+
+      if (d.itemUsed) {
+        warnings.push(`Used ${d.itemUsed}`);
+      }
+      if (d.abilityUsed) {
+        warnings.push(`Cast ${d.abilityUsed}`);
+      }
+      if (d.itemGained) {
+        positives.push(`Gained ${d.itemGained}`);
+      }
+
+      if (typeof d.threatDelta === 'number' && d.threatDelta > 0) {
+        warnings.push(`+${d.threatDelta} Threat`);
+      } else if (typeof d.threatDelta === 'number' && d.threatDelta < 0) {
+        positives.push(`${d.threatDelta} Threat`);
+      }
+
+      if (d.capabilityStatus === 'no_magic' || d.capabilityStatus === 'unowned_improvised') {
+        warnings.push(
+          d.capabilityStatus === 'no_magic' ? 'Magic blocked' : 'Improvised (unowned gear)'
+        );
+      }
+
+      const actor = d.actorName || 'Party';
+      const hasClearedRoom = Boolean(
+        d.sceneEvent && /room cleared|campaign complete|objective cleared/i.test(d.sceneEvent)
+      );
+
+      // Emit crisp, color-coded toast(s) without spamming duplicates
+      if (negatives.length > 0) {
+        get().pushToast({
+          variant: 'error',
+          title: `${actor} · ${negatives.join(' · ')}`,
+          description: [...warnings, ...positives].join(' · ') || d.summary,
+          durationMs: 4400,
+        });
+      } else if (positives.length > 0 && warnings.length === 0) {
+        get().pushToast({
+          variant: 'success',
+          title: `${actor} · ${positives.join(' · ')}`,
+          description: d.summary,
+          durationMs: 3800,
+        });
+      } else if (warnings.length > 0 && positives.length === 0) {
+        get().pushToast({
+          variant: 'warning',
+          title: `${actor} · ${warnings.join(' · ')}`,
+          description: d.summary,
+          durationMs: 3800,
+        });
+      } else if (positives.length > 0 && warnings.length > 0) {
+        // Mixed mutation (e.g., consumed a bandage to heal +2 HP): highlight positive result with usage detail
+        const healedOrLooted =
+          (typeof d.hpDelta === 'number' && d.hpDelta > 0) || Boolean(d.itemGained);
+        get().pushToast({
+          variant: healedOrLooted ? 'success' : 'warning',
+          title: `${actor} · ${(healedOrLooted ? positives : warnings).join(' · ')}`,
+          description: (healedOrLooted ? warnings : positives).join(' · '),
+          durationMs: 4000,
+        });
+      }
+
+      if (hasClearedRoom && d.sceneEvent) {
+        get().pushToast({
+          variant: 'success',
+          title: /campaign complete/i.test(d.sceneEvent) ? 'Campaign Complete!' : 'Room Cleared!',
+          description: d.sceneEvent,
+          durationMs: 5200,
+        });
+      } else if (d.sceneEvent && /crisis|escalation/i.test(d.sceneEvent)) {
+        get().pushToast({
+          variant: /crisis/i.test(d.sceneEvent) ? 'error' : 'warning',
+          title: /crisis/i.test(d.sceneEvent) ? 'Scene Crisis!' : 'Threat Escalation',
+          description: d.sceneEvent,
+          durationMs: 4800,
+        });
+      }
+    }
+  };
+
   const commitEntryAsHost = (entry: StoryEntry) => {
     set((s) => {
       const nextTyping = { ...s.typingPeers };
@@ -799,6 +919,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     persistCurrentRoom();
     broadcast({ type: 'ENTRY_COMMIT', entry });
     notifyOocMessageIfFromOther(entry);
+    notifyMechanicalDeltas(entry);
   };
 
   const maybeAutoTriggerFreeformGm = () => {
@@ -1278,46 +1399,67 @@ export const useRpgStore = create<RpgState>((set, get) => {
           sceneThreat: fresh.world.sceneThreat,
         });
 
-    // Apply optional dynamic DIRECTOR: / SCENE_UPDATE: block from GM
-    // (lets the LLM agentically trigger loot_round, bonus_round, breather, ambush, climax, rewards & scene transitions)
+    // Apply optional dynamic DIRECTOR: / SCENE_UPDATE: block from GM + increment turnsInRoom pacing tracker
     const sceneEvo = extractGmSceneUpdate(rawParsed.content);
     let activeWorld = fresh.world;
-    const hasDirectorChange = Boolean(
-      sceneEvo.phase ||
-        sceneEvo.phaseNote ||
-        sceneEvo.location ||
-        sceneEvo.objectiveLabel ||
-        sceneEvo.threatLabel ||
-        sceneEvo.entities ||
-        activeWorld.scene?.pendingTransition
-    );
+    const currentNodeBefore = getActiveMapNode(activeWorld.campaignMap);
 
-    if (hasDirectorChange) {
-      const nextScene = activeWorld.scene
-        ? {
-            ...activeWorld.scene,
-            ...(sceneEvo.phase ? { phase: sceneEvo.phase } : {}),
-            ...(sceneEvo.phaseNote !== undefined
-              ? { phaseNote: sceneEvo.phaseNote }
-              : sceneEvo.phase === 'standard'
-                ? { phaseNote: null }
-                : {}),
-            ...(sceneEvo.objectiveLabel ? { objectiveLabel: sceneEvo.objectiveLabel } : {}),
-            ...(sceneEvo.threatLabel ? { threatLabel: sceneEvo.threatLabel } : {}),
-            ...(sceneEvo.entities ? { entities: sceneEvo.entities } : {}),
-            pendingTransition: false,
-          }
-        : undefined;
+    if (activeWorld.scene) {
+      const nextTurnsInRoom = (activeWorld.scene.turnsInRoom ?? 0) + 1;
+      const objGain = sceneEvo.progressDelta ?? 0;
+      const nextObjProgress = sceneEvo.roomCleared
+        ? activeWorld.scene.objectiveMax
+        : Math.min(activeWorld.scene.objectiveMax, activeWorld.scene.objectiveProgress + objGain);
+
+      let nextMap = activeWorld.campaignMap;
+      let justClearedByDirector = false;
+      if (
+        nextMap &&
+        currentNodeBefore &&
+        !currentNodeBefore.cleared &&
+        (sceneEvo.roomCleared || nextObjProgress >= activeWorld.scene.objectiveMax)
+      ) {
+        nextMap = markActiveNodeCleared(nextMap);
+        justClearedByDirector = true;
+      }
+
+      const nextScene = {
+        ...activeWorld.scene,
+        turnsInRoom: nextTurnsInRoom,
+        objectiveProgress: nextObjProgress,
+        ...(sceneEvo.phase ? { phase: sceneEvo.phase } : {}),
+        ...(sceneEvo.phaseNote !== undefined
+          ? { phaseNote: sceneEvo.phaseNote }
+          : sceneEvo.phase === 'standard'
+            ? { phaseNote: null }
+            : {}),
+        ...(sceneEvo.objectiveLabel ? { objectiveLabel: sceneEvo.objectiveLabel } : {}),
+        ...(sceneEvo.threatLabel ? { threatLabel: sceneEvo.threatLabel } : {}),
+        ...(sceneEvo.entities ? { entities: sceneEvo.entities } : {}),
+        pendingTransition: false,
+      };
+
       activeWorld = {
         ...activeWorld,
         ...(sceneEvo.location ? { location: sceneEvo.location } : {}),
         ...(sceneEvo.threatLabel ? { sceneThreat: sceneEvo.threatLabel } : {}),
-        ...(nextScene ? { scene: nextScene } : {}),
+        scene: nextScene,
+        ...(nextMap ? { campaignMap: nextMap } : {}),
       };
       set({ world: activeWorld });
       broadcast({ type: 'WORLD_UPDATE', world: activeWorld });
 
-      if (sceneEvo.phase && sceneEvo.phase !== 'standard') {
+      if (justClearedByDirector && currentNodeBefore) {
+        const isBoss = currentNodeBefore.kind === 'boss' || currentNodeBefore.nextNodeIds.length === 0;
+        get().pushToast({
+          variant: 'success',
+          title: isBoss ? 'Campaign Complete!' : `Room Cleared: ${currentNodeBefore.title}`,
+          description: isBoss
+            ? 'Final campaign goal achieved!'
+            : 'New paths unlocked on the Sector Route — choose your next room!',
+          durationMs: 5200,
+        });
+      } else if (sceneEvo.phase && sceneEvo.phase !== 'standard') {
         get().pushToast({
           variant: 'info',
           title: `Special Beat: ${sceneEvo.phase.replace('_', ' ').toUpperCase()}`,
@@ -1327,6 +1469,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
         });
       }
     }
+
+    const hasDirectorChange = Boolean(
+      sceneEvo.phase ||
+        sceneEvo.phaseNote ||
+        sceneEvo.progressDelta ||
+        sceneEvo.roomCleared ||
+        sceneEvo.location ||
+        sceneEvo.objectiveLabel ||
+        sceneEvo.threatLabel ||
+        sceneEvo.entities
+    );
 
     // Apply Engine-Law-capped REWARD item from DIRECTOR: (if any, max 6 items per character)
     let directorRewardSummary: string | null = null;
@@ -1411,12 +1564,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
           }
 
           const curNode = getActiveMapNode(worldPatched.campaignMap);
+          const turnsHere = worldPatched.scene!.turnsInRoom ?? 0;
           if (
             postCheck.nodeCleared &&
             worldPatched.campaignMap &&
             curNode &&
             !curNode.cleared &&
-            worldPatched.scene!.objectiveProgress >= Math.max(1, worldPatched.scene!.objectiveMax - 1)
+            (turnsHere >= 1 ||
+              worldPatched.scene!.objectiveProgress >=
+                Math.max(1, worldPatched.scene!.objectiveMax - 1))
           ) {
             worldPatched = {
               ...worldPatched,
@@ -1427,6 +1583,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
               campaignMap: markActiveNodeCleared(worldPatched.campaignMap),
             };
             changed = true;
+            get().pushToast({
+              variant: 'success',
+              title: `Room Cleared: ${curNode.title}`,
+              description: 'Path unlocked on the Sector Route — choose your next room!',
+              durationMs: 4800,
+            });
           }
 
           if (changed) {
@@ -3068,6 +3230,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           playSoundEffect('image_ready', get().soundEnabled);
         }
         notifyOocMessageIfFromOther(message.entry);
+        notifyMechanicalDeltas(message.entry);
         persistCurrentRoom();
         break;
       }
