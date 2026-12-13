@@ -6,8 +6,17 @@ import type {
   StoryEntry,
   WorldConfig,
 } from '../../types/rpg';
-import { getActiveMapNode, getAvailableNextNodes } from '../rpg/campaignMap';
+import { getActiveMapNode } from '../rpg/campaignMap';
 import { resolveWorldRuleset } from '../rpg/ruleset';
+import { formatWorldClock, getDaylightPhase } from '../sim/clock';
+import { formatExceptionOnlyStatus } from '../sim/physiology';
+import { SKILL_CATALOG, SKILL_ORDER } from '../sim/skills';
+import {
+  getPlayerNode,
+  getPlayerNodeId,
+  getPlayerVisibleExits,
+  hasActiveLightInRoom,
+} from '../sim/worldGraph';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -98,14 +107,24 @@ function formatRollPromptTag(roll: NonNullable<StoryEntry['roll']>): string {
 
 export function formatEntryForPrompt(
   entry: StoryEntry,
-  speakerMap: Map<string, string>
+  speakerMap: Map<string, string>,
+  compressOlderGm = false
 ): string {
-  const body = entry.content.trim();
+  let body = entry.content.trim();
   const speaker = resolveEntrySpeaker(entry, speakerMap);
 
   switch (entry.kind) {
-    case 'gm':
-      return body ? `GM: ${body}` : '';
+    case 'gm': {
+      if (!body) return '';
+      if (compressOlderGm && body.length > 260) {
+        const sentences = body.split(/(?<=[.!?])\s+/);
+        body =
+          sentences.length > 2
+            ? `${sentences[0]} [...] ${sentences[sentences.length - 1]}`.slice(0, 260)
+            : body.slice(0, 250) + '…';
+      }
+      return `GM: ${body}`;
+    }
     case 'dialogue': {
       if (!body) return '';
       const quoted = body.startsWith('"') && body.endsWith('"') ? body : `"${body}"`;
@@ -131,14 +150,98 @@ export function formatEntryForPrompt(
   }
 }
 
-export function buildSystemContext(
+/**
+ * Formats one player's sheet using Exception-Only serialization (~35-55 tokens instead of ~300):
+ * Healthy body parts, mild needs, and Lv0 skills are omitted completely so the LLM focuses only
+ * on real injuries, active moodles, worn clothing, carried items, and trained skills.
+ */
+function formatExceptionOnlyCharacterLine(
+  p: CharacterProfile,
+  speakerMap: Map<string, string>
+): string {
+  const label =
+    (p.accountId && speakerMap.get(`acct:${p.accountId}`)) ||
+    speakerMap.get(p.peerId) ||
+    p.name.trim() ||
+    'Adventurer';
+  const genderTag = p.gender === 'female' ? 'F' : p.gender === 'male' ? 'M' : '';
+  const roleTag = [genderTag, p.occupation].filter(Boolean).join(', ');
+  const header = roleTag ? `${label} (${roleTag})` : label;
+
+  const chunks: string[] = [];
+
+  if (p.body) {
+    const exceptionText = formatExceptionOnlyStatus({
+      body: p.body,
+      needs: p.needs,
+      bodyTempC: p.bodyTempC,
+      gear: p.gear,
+      skills: p.skills,
+    });
+    if (exceptionText) {
+      chunks.push(exceptionText);
+    } else if (p.condition.trim().toLowerCase() !== 'healthy') {
+      chunks.push(p.condition.trim());
+    }
+  } else {
+    // Fallback for lightweight/test profiles without initialized 17-part body
+    const baseParts = [`HP ${p.hp}/${p.maxHp}`];
+    if (p.condition.trim() && p.condition.trim().toLowerCase() !== 'healthy') {
+      baseParts.push(p.condition.trim());
+    }
+    chunks.push(baseParts.join(' | '));
+  }
+
+  // Carried pack items (non-worn, compact comma list with stack counts & empty/broken tags only)
+  const carried =
+    p.gear && p.gear.length > 0
+      ? p.gear
+          .filter((g) => !(g.equipped && g.clothing))
+          .map((g) => {
+            const qty = g.uses !== undefined && g.uses > 1 ? `×${g.uses}` : '';
+            const stateTag =
+              g.kind === 'light' && g.equipped
+                ? '[ON]'
+                : g.kind === 'light' && g.lightMinutes === 0
+                  ? '[dead]'
+                  : typeof g.condition === 'number' && g.condition < 40
+                    ? '[worn]'
+                    : '';
+            return `${g.name}${qty}${stateTag ? ` ${stateTag}` : ''}`;
+          })
+      : p.inventory;
+  if (carried.length > 0) {
+    chunks.push(`Pack: ${carried.join(', ')}`);
+  }
+
+  // Only list trained skills (Lv >= 1)
+  if (p.skills) {
+    const trained = SKILL_ORDER.filter((id) => (p.skills?.[id]?.level ?? 0) > 0).map(
+      (id) => `${SKILL_CATALOG[id].shortLabel} ${p.skills![id].level}`
+    );
+    if (trained.length > 0) {
+      chunks.push(`Skills: ${trained.join(', ')}`);
+    }
+  }
+
+  if (p.traits && p.traits.length > 0) {
+    chunks.push(
+      `Traits: ${p.traits.map((t) => `${t.kind === 'strength' ? '+' : '-'}${t.name}`).join(', ')}`
+    );
+  }
+
+  const bio = p.persona.trim() ? ` — ${p.persona.trim().slice(0, 90)}` : '';
+  return `- ${header}${chunks.length > 0 ? ` | ${chunks.join(' | ')}` : ''}${bio}`;
+}
+
+/**
+ * Tier 1 — STATIC KV-CACHEABLE SYSTEM PROMPT (Top of prompt).
+ * Contains only campaign-static rules, setting, and pinned lore so inference engines
+ * (AI Horde koboldcpp, OpenRouter, local ONNX) reuse the KV cache across turns!
+ */
+export function buildStaticSystemContext(
   world: WorldConfig,
-  participants: CharacterProfile[],
-  speakerMap: Map<string, string>,
-  roundState?: RoundState,
-  recalledMemories?: RecalledMemory[],
-  compactMode = false,
-  recentDeltas: MechanicalDelta[] = []
+  compactMode = false
 ): string {
   const ruleset = resolveWorldRuleset(world);
   const parts: string[] = [
@@ -150,126 +253,8 @@ export function buildSystemContext(
     `Setting: ${world.setting.trim()}`,
   ];
 
-  const activeNode = getActiveMapNode(world.campaignMap);
-  const unlockedExits = getAvailableNextNodes(world.campaignMap);
-
-  const sceneLines: string[] = [];
-  if (world.gameMode === 'round_robin' && roundState) {
-    sceneLines.push(`Round ${roundState.roundNumber} resolution`);
-  }
-  if (activeNode) {
-    sceneLines.push(
-      `Active Map Room [Stage ${activeNode.layer + 1}/4 · ${activeNode.kind.toUpperCase()}]: ${activeNode.title} — ${activeNode.summary}`
-    );
-    if (world.campaignMap?.goalSummary) {
-      sceneLines.push(`Campaign Final Goal: ${world.campaignMap.goalSummary}`);
-    }
-    if (unlockedExits.length > 0) {
-      sceneLines.push(
-        `Unlocked paths ahead (room cleared): ${unlockedExits
-          .map((n) => `[${n.kind.toUpperCase()}] ${n.title}`)
-          .join(' OR ')}`
-      );
-    }
-  } else if (world.campaignMap?.goalSummary) {
-    sceneLines.push(`Campaign Final Goal: ${world.campaignMap.goalSummary}`);
-  }
-  if (world.npcs && world.npcs.length > 0) {
-    const npcList = world.npcs
-      .slice(0, 5)
-      .map(
-        (n) =>
-          `${n.name} (${n.role}, ${n.alive ? n.stance.toUpperCase() : 'DECEASED'}${
-            n.note ? ` — ${n.note}` : ''
-          })`
-      )
-      .join('; ');
-    sceneLines.push(`Recurring NPCs & Factions: ${npcList}`);
-  }
-  if (world.location.trim()) {
-    sceneLines.push(`Location: ${world.location.trim()}`);
-  }
-  if (world.scene) {
-    const phase = world.scene.phase || 'standard';
-    sceneLines.push(
-      `Objective (Scene ${world.scene.sceneNumber}): ${world.scene.objectiveLabel} (${world.scene.objectiveProgress}/${world.scene.objectiveMax})`
-    );
-    sceneLines.push(
-      `Threat: ${world.scene.threatLabel} (${world.scene.threatProgress}/${world.scene.threatMax})`
-    );
-    if (phase !== 'standard') {
-      sceneLines.push(
-        `Active round beat: ${phase.toUpperCase()}${world.scene.phaseNote ? ` — ${world.scene.phaseNote}` : ''}`
-      );
-    }
-    if (world.scene.entities.length > 0) {
-      sceneLines.push(
-        `Visible objects & targets: ${world.scene.entities.map((e) => e.name).join(', ')}`
-      );
-    }
-  } else if (world.sceneThreat.trim()) {
-    sceneLines.push(`Active threat: ${world.sceneThreat.trim()}`);
-  }
-  if (sceneLines.length > 0) {
-    parts.push('', 'Scene state:', ...sceneLines.map((l) => `- ${l}`));
-  }
-
-  if (participants.length > 0) {
-    parts.push(
-      '',
-      `Party roster (${participants.length} human player${participants.length === 1 ? '' : 's'}):`
-    );
-    for (const p of participants) {
-      const label =
-        (p.accountId && speakerMap.get(`acct:${p.accountId}`)) ||
-        speakerMap.get(p.peerId) ||
-        p.name.trim() ||
-        'Adventurer';
-      const handleNote =
-        p.handle.trim() && !label.includes(`@${p.handle.trim()}`)
-          ? ` [@${p.handle.trim()}]`
-          : '';
-      const statusParts = [
-        `HP ${p.hp}/${p.maxHp}`,
-        `${ruleset.resourceLabel} ${p.energy ?? 4}/${p.maxEnergy ?? 4}`,
-      ];
-      if (p.stats) {
-        statusParts.push(
-          `${ruleset.statLabels.body} ${p.stats.body >= 0 ? `+${p.stats.body}` : p.stats.body}, ${ruleset.statLabels.mind} ${p.stats.mind >= 0 ? `+${p.stats.mind}` : p.stats.mind}, ${ruleset.statLabels.craft} ${p.stats.craft >= 0 ? `+${p.stats.craft}` : p.stats.craft}`
-        );
-      }
-      if (p.condition.trim() && p.condition.trim().toLowerCase() !== 'healthy') {
-        statusParts.push(p.condition.trim());
-      }
-      if (p.traits && p.traits.length > 0) {
-        statusParts.push(
-          `Traits: ${p.traits.map((t) => `${t.kind === 'strength' ? '+' : '-'}${t.name}`).join(', ')}`
-        );
-      }
-      const gearNames =
-        p.gear && p.gear.length > 0
-          ? p.gear.map((g) => (g.uses !== undefined ? `${g.name} (${g.uses})` : g.name))
-          : p.inventory;
-      if (gearNames.length > 0) {
-        statusParts.push(`Items: ${gearNames.join(', ')}`);
-      }
-      if (p.abilities && p.abilities.length > 0) {
-        statusParts.push(`Skills: ${p.abilities.map((a) => a.name).join(', ')}`);
-      }
-      const bio = p.persona.trim() ? ` — ${p.persona.trim()}` : '';
-      parts.push(`- ${label}${handleNote} (${statusParts.join(' | ')})${bio}`);
-    }
-  }
-
-  // Canonical Pre-Adjudicated Outcome Ledger (already decided by Host engine!)
-  if (recentDeltas.length > 0) {
-    parts.push('', 'Resolved outcomes (already decided — narrate these exact facts):');
-    for (const d of recentDeltas) {
-      parts.push(`- ${d.actorName}: ${d.summary}`);
-      if (d.sceneEvent) {
-        parts.push(`- Triggered scene event: ${d.sceneEvent}`);
-      }
-    }
+  if (world.campaignMap?.goalSummary) {
+    parts.push(`Campaign Goal: ${world.campaignMap.goalSummary}`);
   }
 
   if (world.memoryNotes.trim()) {
@@ -279,25 +264,211 @@ export function buildSystemContext(
     parts.push('', 'Story memory:', notes);
   }
 
-  // Tier 3: Compact RAG Recalled Past Beats (only relevant older memories!)
-  if (recalledMemories && recalledMemories.length > 0) {
-    const limitedMems = compactMode ? recalledMemories.slice(0, 2) : recalledMemories;
-    parts.push('', 'Recalled earlier events:');
-    for (const mem of limitedMems) {
-      const roundTag = mem.roundNumber !== undefined ? `[Round ${mem.roundNumber}] ` : '[Earlier] ';
-      const compactText = mem.text
-        .replace(/\n+/g, ' | ')
-        .slice(0, compactMode ? 240 : 460);
-      parts.push(`- ${roundTag}${compactText}`);
-    }
-  }
-
   parts.push(
     '',
-    'Rules: Bracketed player entries are attempted actions only. Characters may ONLY use the items, skills, and visible objects listed above — never invent unowned weapons, gadgets, or magic. Stay grounded in the current location, honor every resolved outcome, address every active player by name, and never repeat these headers or meta notes.'
+    'Rules: Bracketed player entries are attempted actions only. Characters may ONLY use the items, worn gear, skills, and discovered features listed in LIVE WORLD TRUTH — never invent unowned weapons, magic, or undiscovered exits. Honor every settled mechanical outcome, address every occupied room and active player by name, and never repeat headers or meta notes.'
   );
 
   return parts.join('\n');
+}
+
+/**
+ * Tier 3 — DYNAMIC LIVE WORLD TRUTH & SETTLED LEDGER (Bottom of prompt for recency focus + KV cache hits).
+ * Groups split-party players by occupied room, hides undiscovered exits/keys strictly,
+ * and serializes only abnormal physical/survival states.
+ */
+export function buildLiveWorldTruthBlock(params: {
+  world: WorldConfig;
+  participants: CharacterProfile[];
+  speakerMap: Map<string, string>;
+  roundState?: RoundState;
+  recalledMemories?: RecalledMemory[];
+  recentDeltas: MechanicalDelta[];
+  newSurvivorArrivalNote?: string | null;
+  compactMode?: boolean;
+}): string {
+  const {
+    world,
+    participants,
+    speakerMap,
+    roundState,
+    recalledMemories,
+    recentDeltas,
+    newSurvivorArrivalNote,
+    compactMode = false,
+  } = params;
+
+  const lines: string[] = ['LIVE WORLD TRUTH:'];
+  const daylight = getDaylightPhase(world.clock);
+  const weather = world.weather;
+  const clockStr = formatWorldClock(world.clock);
+  const weatherStr = weather
+    ? `${weather.kind} (${weather.ambientTempC.toFixed(0)}°C, wind ${weather.wind}%)`
+    : 'overcast';
+
+  lines.push(
+    `- Clock & Climate: ${clockStr} (${daylight}) | Weather: ${weatherStr}${
+      world.gameMode === 'round_robin' && roundState ? ` | Round ${roundState.roundNumber}` : ''
+    }`
+  );
+
+  // Split-party room grouping: ONLY serialize rooms that currently have at least one player!
+  const map = world.campaignMap;
+  const partMap: Record<string, CharacterProfile> = {};
+  for (const p of participants) partMap[p.accountId] = p;
+
+  if (map && map.nodes.length > 0 && participants.length > 0) {
+    const byNode = new Map<string, CharacterProfile[]>();
+    for (const p of participants) {
+      const nid = getPlayerNodeId(map, p);
+      const list = byNode.get(nid) ?? [];
+      list.push(p);
+      byNode.set(nid, list);
+    }
+
+    const isSplitParty = byNode.size > 1;
+    if (isSplitParty) {
+      lines.push(
+        `- SPLIT PARTY (${byNode.size} separate rooms — narrate one brief paragraph per occupied room; players in different rooms cannot hand items or hear whispers directly)`
+      );
+    }
+
+    for (const [nodeId, roomPlayers] of byNode.entries()) {
+      const node = map.nodes.find((n) => n.id === nodeId);
+      if (!node) continue;
+      const light = hasActiveLightInRoom(partMap, node, daylight);
+      const envTags = [
+        node.indoor ? 'INDOOR' : 'OUTDOOR',
+        node.heatSource ? 'HEATED' : '',
+        light.isDark ? (light.hasLight ? 'DARK (lit by torch/flashlight)' : 'PITCH DARK (needs light)') : '',
+        (node.noiseLevel ?? 0) >= 25 ? `NOISE ${node.noiseLevel}%` : '',
+      ].filter(Boolean);
+
+      lines.push(
+        `- ROOM [${node.title}${envTags.length ? ` · ${envTags.join(', ')}` : ''}]: ${node.summary}`
+      );
+
+      // Strictly ONLY discovered exits & visited backtracks (NEVER spoil hidden exits!)
+      const visibleExits = getPlayerVisibleExits(map, node.id);
+      if (visibleExits.length > 0) {
+        const exitList = visibleExits
+          .map((ex) => {
+            const lockTag =
+              ex.locked && !ex.unlocked
+                ? ` [LOCKED: needs ${ex.requiredKeyName || 'key'}]`
+                : ex.isBacktrack
+                  ? ' [visited]'
+                  : '';
+            return `${ex.targetNode.title}${lockTag}`;
+          })
+          .join(', ');
+        lines.push(`  Known exits: ${exitList}`);
+      }
+
+      const uncheckedCount = (node.features ?? []).filter((f) => !f.inspected).length;
+      if (uncheckedCount > 0) {
+        lines.push(
+          `  Unsearched features (${uncheckedCount}): ${(node.features ?? [])
+            .filter((f) => !f.inspected)
+            .map((f) => f.name)
+            .join(', ')} (do NOT reveal hidden exits or planted keys until inspected)`
+        );
+      }
+
+      const activeEnemies = (node.enemies ?? []).filter((e) => !e.defeated);
+      if (activeEnemies.length > 0) {
+        lines.push(
+          `  Active hostiles: ${activeEnemies.map((e) => `${e.name} (Vit ${e.vitality}/${e.maxVitality})`).join(', ')}`
+        );
+      }
+
+      const corpses = (node.corpses ?? []).filter((c) => c.loot.length > 0);
+      if (corpses.length > 0) {
+        lines.push(
+          `  Fallen survivors here: ${corpses.map((c) => `${c.characterName} (${c.loot.length} items)`).join(', ')}`
+        );
+      }
+
+      if (roomPlayers.length >= 2) {
+        lines.push(`  Co-op presence: ${roomPlayers.map((p) => p.name).join(' & ')} are together here.`);
+      }
+    }
+  } else if (world.location.trim()) {
+    lines.push(`- Location: ${world.location.trim()}`);
+    if (world.sceneThreat.trim()) {
+      lines.push(`- Threat: ${world.sceneThreat.trim()}`);
+    }
+  }
+
+  if (world.npcs && world.npcs.length > 0) {
+    const npcList = world.npcs
+      .slice(0, 5)
+      .map(
+        (n) =>
+          `${n.name} (${n.alive ? n.stance.toUpperCase() : 'DECEASED'}${n.note ? ` — ${n.note}` : ''})`
+      )
+      .join('; ');
+    lines.push(`- Known NPCs: ${npcList}`);
+  }
+
+  if (participants.length > 0) {
+    lines.push(
+      `Party roster (${participants.length} human player${participants.length === 1 ? '' : 's'}):`
+    );
+    for (const p of participants) {
+      lines.push(formatExceptionOnlyCharacterLine(p, speakerMap));
+    }
+  }
+
+  if (newSurvivorArrivalNote) {
+    lines.push(`- NEW SURVIVOR ARRIVAL: ${newSurvivorArrivalNote}`);
+  }
+
+  if (recalledMemories && recalledMemories.length > 0) {
+    const limited = compactMode ? recalledMemories.slice(0, 2) : recalledMemories.slice(0, 3);
+    lines.push('Recalled earlier events:');
+    for (const mem of limited) {
+      const tag = mem.roundNumber !== undefined ? `[R${mem.roundNumber}] ` : '[Earlier] ';
+      lines.push(`- ${tag}${mem.text.replace(/\n+/g, ' ').slice(0, compactMode ? 180 : 280)}`);
+    }
+  }
+
+  if (recentDeltas.length > 0) {
+    lines.push('SETTLED THIS TURN (already resolved by engine — narrate these exact facts):');
+    for (const d of recentDeltas) {
+      lines.push(`- ${d.actorName}: ${d.summary}`);
+      if (d.sceneEvent) {
+        lines.push(`- Scene Event: ${d.sceneEvent}`);
+      }
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Backward-compatible helper returning combined static + dynamic context for inspections & tests.
+ */
+export function buildSystemContext(
+  world: WorldConfig,
+  participants: CharacterProfile[],
+  speakerMap: Map<string, string>,
+  roundState?: RoundState,
+  recalledMemories?: RecalledMemory[],
+  compactMode = false,
+  recentDeltas: MechanicalDelta[] = []
+): string {
+  const staticTop = buildStaticSystemContext(world, compactMode);
+  const liveTruth = buildLiveWorldTruthBlock({
+    world,
+    participants,
+    speakerMap,
+    roundState,
+    recalledMemories,
+    recentDeltas,
+    compactMode,
+  });
+  return `${staticTop}\n\n${liveTruth}`;
 }
 
 export function buildRpgPrompt({
@@ -314,7 +485,7 @@ export function buildRpgPrompt({
 }: BuildPromptInput): BuiltPrompt {
   const speakerMap = buildSpeakerMap(participants);
 
-  // Collect deterministic deltas since the last GM message so the LLM narrates settled facts
+  // Collect deterministic deltas & any new-survivor arrival events since the last GM message
   let lastGmIdx = -1;
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     if (entries[i].kind === 'gm') {
@@ -323,23 +494,31 @@ export function buildRpgPrompt({
     }
   }
   const recentDeltas: MechanicalDelta[] = [];
+  let newSurvivorArrivalNote: string | null = null;
   for (let i = lastGmIdx + 1; i < entries.length; i += 1) {
-    const entryDeltas = entries[i].deltas;
-    if (entryDeltas && entryDeltas.length > 0) {
-      recentDeltas.push(...entryDeltas);
+    const entry = entries[i];
+    if (entry.deltas && entry.deltas.length > 0) {
+      recentDeltas.push(...entry.deltas);
+    }
+    if (entry.kind === 'system' && /NEW SURVIVOR ARRIVAL/i.test(entry.content)) {
+      newSurvivorArrivalNote = entry.content;
     }
   }
 
-  const systemContext = buildSystemContext(
+  // KV-Cache-Friendly Layout:
+  // Static rules + campaign setting stay at the top (`system`), while rapidly changing
+  // clock/wounds/rooms/settled ledger sit right at the bottom for both cache reuse & recency focus!
+  const staticSystemContext = buildStaticSystemContext(world, compactMode);
+  const liveWorldTruth = buildLiveWorldTruthBlock({
     world,
     participants,
     speakerMap,
     roundState,
     recalledMemories,
+    recentDeltas,
+    newSurvivorArrivalNote,
     compactMode,
-    recentDeltas
-  );
-  const header = `${systemContext}\n\nRecent story:\n`;
+  });
 
   const partyNames = participants
     .map(
@@ -351,28 +530,24 @@ export function buildRpgPrompt({
     .filter(Boolean);
   const multiActorNote =
     partyNames.length > 1
-      ? ` React to all active players (${partyNames.join(', ')}) and end with a concrete shared pressure.`
+      ? ` React to all active players (${partyNames.join(', ')}) in their respective rooms.`
       : '';
 
-  const turnsInRoom = world.scene?.turnsInRoom ?? 0;
-  const activeNode = getActiveMapNode(world.campaignMap);
-  const roomNeedsOrganicPush =
-    Boolean(world.scene && activeNode && !activeNode.cleared && turnsInRoom >= 2);
+  const hasNewWound = recentDeltas.some((d) => /wound|bleed|laceration|embedded|fracture|burn|bite/i.test(d.summary));
+  const woundFlavorHint = hasNewWound
+    ? ' A fresh wound landed this turn — include WOUND_DETAIL: PartId | Vivid Clinical Name | lodged object or none inside DIRECTOR:.'
+    : '';
 
-  const sceneShiftHint = world.scene?.pendingTransition
-    ? ' The previous Scene Objective was cleared — transition cleanly into a new beat (consider PHASE: loot_round or breather) and include LOCATION:, OBJECTIVE:, THREAT:, and TARGETS: (3 comma-separated objects/hazards) inside DIRECTOR:.'
-    : activeNode?.cleared
-      ? ' This room is now CLEARED — narrate the clean breakthrough and spotlight the visible routes forward (do NOT keep stalling in old hazards).'
-      : roomNeedsOrganicPush
-        ? ` The party has already spent ${turnsInRoom} rounds in "${world.location}" — push the scene decisively toward resolution through in-world consequences (crumbling cover, forced opening, enemy faltering, or unlocked exit) without lecturing the players; emit PROGRESS: +1 or ROOM_CLEARED: yes inside DIRECTOR: if their moves overcome or bypass the room.`
-        : world.scene && world.scene.objectiveProgress >= world.scene.objectiveMax - 1
-          ? ' The room Objective is 1 step from completion — bring the encounter to a crisp climax and emit ROOM_CLEARED: yes inside DIRECTOR: if the party breaks through.'
-          : world.scene && world.scene.threatProgress >= 4
-            ? ' Threat is high — escalate pressure visibly (consider PHASE: ambush or climax) without breaking location continuity.'
-            : ' Keep strong narrative momentum toward the room Objective; emit PROGRESS: +1 inside DIRECTOR: when clever non-combat roleplay meaningfully advances the goal, or ROOM_CLEARED: yes once the room is overcome.';
+  const activeNode = getPlayerNode(world.campaignMap, participants[0]) ?? getActiveMapNode(world.campaignMap);
+  const turnsInRoom = world.scene?.turnsInRoom ?? 0;
+  const pacingHint = activeNode?.cleared
+    ? ' This room is clear — spotlight the discovered routes forward.'
+    : turnsInRoom >= 2
+      ? ` The party has spent ${turnsInRoom} turns in "${activeNode?.title || world.location}" — escalate concrete environmental consequences (weather, darkness, noise, or enemy movement) without lecturing.`
+      : ' Keep physical continuity tight (light, temperature, injuries, and real items).';
 
   const schemaReminder =
-    ' Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: listing 2 concrete moves tagged [ROLL: Nd6|Category] (N=1..6 difficulty gauge: 1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]) and 1 "[SAFE] Open-ended:" hook, followed by a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional PROGRESS: +1, ROOM_CLEARED: yes, NPC_STANCE: Name|hostile/wary/neutral/allied|note, NOTE:, REWARD:).';
+    ' Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: with 2 concrete moves tagged [ROLL: Nd6|Category] (or [SAFE]) and 1 "[SAFE] Open-ended:" hook. Only emit a compact DIRECTOR: block if state changed (optional: WOUND_DETAIL:, CRAFT:, TIME_MINS:, NPC_STANCE:, PHASE: standard|breather|ambush|climax, PROGRESS: +1, ROOM_CLEARED: yes).';
 
   const latestInChar = entries
     .filter((e) => e.kind !== 'ooc' && e.content.trim().length > 0)
@@ -384,16 +559,17 @@ export function buildRpgPrompt({
 
   const roundDirective =
     mode === 'continue' && lastGmTail
-      ? `The previous GM narration cut off at: "...${lastGmTail}". Continue seamlessly from those exact words WITHOUT repeating earlier sentences. Finish the scene concisely in 1 short paragraph, then output CHOICES: and DIRECTOR:.${sceneShiftHint}${schemaReminder}`
+      ? `The previous GM narration cut off at: "...${lastGmTail}". Continue seamlessly from those exact words WITHOUT repeating earlier sentences. Finish concisely, then output CHOICES: and any needed DIRECTOR: lines.${woundFlavorHint}${schemaReminder}`
       : mode === 'continue'
-        ? `Continue narrating the scene directly in-world as GM in 2 concise paragraphs without acting for any player.${multiActorNote}${sceneShiftHint}${schemaReminder}`
+        ? `Continue narrating the scene directly in-world as GM in 2 concise paragraphs without acting for any player.${multiActorNote}${pacingHint}${woundFlavorHint}${schemaReminder}`
         : world.gameMode === 'round_robin' && roundState
-          ? `Resolve Round ${roundState.roundNumber} in 2 concise, vivid in-world paragraphs honoring every dice roll result, then set up the immediate situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${sceneShiftHint}${schemaReminder}`
-          : `Respond directly in-world in 2 concise, vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${sceneShiftHint}${schemaReminder}`;
+          ? `Resolve Round ${roundState.roundNumber} in 2 concise, vivid in-world paragraphs honoring every settled fact and dice roll result, then set up the immediate physical situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${pacingHint}${woundFlavorHint}${schemaReminder}`
+          : `Respond directly in-world in 2 concise, vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${pacingHint}${woundFlavorHint}${schemaReminder}`;
 
-  const footer = `\n[${roundDirective}]\nGM:`;
+  const header = `${staticSystemContext}\n\nRecent story:\n`;
+  const footer = `\n\n${liveWorldTruth}\n\n[${roundDirective}]\nGM:`;
 
-  // Compact mode keeps context small (~1150 tokens) so <7B Fast Mode & small local ONNX stay focused
+  // Compact mode keeps context small (~1250 tokens) so <7B Fast Mode & small local ONNX stay focused
   const effectiveContextCap = compactMode
     ? Math.min(maxContextLength, 1250)
     : recentWindowEntries && recentWindowEntries > 0
@@ -406,25 +582,34 @@ export function buildRpgPrompt({
 
   const promptTokenBudget = Math.max(420, effectiveContextCap - maxLength - 180);
   const maxPromptChars = Math.floor(promptTokenBudget * CHARS_PER_TOKEN);
-  const historyBudgetChars = Math.max(500, maxPromptChars - header.length - footer.length);
+  const historyBudgetChars = Math.max(420, maxPromptChars - header.length - footer.length);
 
   // Exclude OOC banter so player strategy chat never contaminates narration
   const inCharacterAll = entries.filter(
     (e) => e.kind !== 'ooc' && (e.kind === 'pass' || e.content.trim().length > 0)
   );
 
-  // If a sliding window is configured, only verbatim-include the newest N turns (older ones are covered by RAG!)
   const inCharacterWindow =
     effectiveWindow && effectiveWindow > 0 && inCharacterAll.length > effectiveWindow
       ? inCharacterAll.slice(-effectiveWindow)
       : inCharacterAll;
 
-  const formattedPairs = inCharacterWindow
-    .map((entry) => ({
-      entry,
-      line: formatEntryForPrompt(entry, speakerMap),
-    }))
-    .filter((item) => item.line.length > 0);
+  // Asymmetric History Compression: keep the newest 2 GM replies verbatim, compress older GM replies
+  let gmSeenFromEnd = 0;
+  const formattedReversed: { entry: StoryEntry; line: string }[] = [];
+  for (let i = inCharacterWindow.length - 1; i >= 0; i -= 1) {
+    const entry = inCharacterWindow[i];
+    let compressGm = false;
+    if (entry.kind === 'gm') {
+      gmSeenFromEnd += 1;
+      compressGm = gmSeenFromEnd > 2;
+    }
+    const line = formatEntryForPrompt(entry, speakerMap, compressGm);
+    if (line.length > 0) {
+      formattedReversed.push({ entry, line });
+    }
+  }
+  const formattedPairs = formattedReversed.reverse();
 
   const selected: { entry: StoryEntry; line: string }[] = [];
   let usedChars = 0;
@@ -441,11 +626,12 @@ export function buildRpgPrompt({
 
   selected.reverse();
 
-  // 1. Plain-text prompt (AI Horde raw completion)
+  // 1. Plain-text prompt (AI Horde raw completion fallback)
   const prompt = `${header}${selected.map((s) => s.line).join('\n\n')}${footer}`;
 
-  // 2. Structured Chat Messages (OpenAI-compatible /chat/completions)
-  const messages: ChatMessage[] = [{ role: 'system', content: systemContext }];
+  // 2. Structured Chat Messages (OpenAI-compatible / AI Horde OAI SSE / Local ONNX)
+  // Static `system` stays cacheable across turns; `liveWorldTruth` sits in the final `user` turn!
+  const messages: ChatMessage[] = [{ role: 'system', content: staticSystemContext }];
   let pendingUserLines: string[] = [];
 
   const flushUserLines = () => {
@@ -465,20 +651,22 @@ export function buildRpgPrompt({
   }
   flushUserLines();
 
+  const finalTurnPayload = `${liveWorldTruth}\n\n${roundDirective}`;
+
   if (mode === 'continue') {
     messages.push({
       role: 'user',
-      content: roundDirective,
+      content: finalTurnPayload,
     });
   } else if (messages[messages.length - 1]?.role === 'user') {
     messages[messages.length - 1] = {
       role: 'user',
-      content: `${messages[messages.length - 1].content}\n\n${roundDirective}`,
+      content: `${messages[messages.length - 1].content}\n\n${finalTurnPayload}`,
     };
   } else {
     messages.push({
       role: 'user',
-      content: roundDirective,
+      content: finalTurnPayload,
     });
   }
 
@@ -487,7 +675,7 @@ export function buildRpgPrompt({
     '\nPlayer:',
     '\nUser:',
     '\n[Attempted Action',
-    '\nScene state:',
+    '\nLIVE WORLD TRUTH:',
     '\nParty roster',
     '\nStory memory:',
   ]);
@@ -502,7 +690,7 @@ export function buildRpgPrompt({
   return {
     prompt,
     messages,
-    stopSequences: Array.from(stopSet).slice(0, 10),
+    stopSequences: Array.from(stopSet).slice(0, 12),
     estimatedTokens: estimateTokens(prompt),
     includedEntries: selected.length,
     recalledCount: recalledMemories.length,
@@ -515,20 +703,25 @@ export function buildDigestPrompt(
   entries: StoryEntry[]
 ): { prompt: string; messages: ChatMessage[] } {
   const speakerMap = buildSpeakerMap(participants);
-  const recentLines = entries
+  const ic = entries
     .filter((e) => e.kind !== 'ooc')
-    .slice(-40)
+    .slice(-28)
     .map((e) => formatEntryForPrompt(e, speakerMap))
     .filter(Boolean)
     .join('\n');
 
   const system =
-    'You are a tabletop RPG archivist. Compress the existing memory notes and story log into 5 to 8 concise bullet points covering: current location, active quests/threats, key NPCs met, important items acquired/lost, and major consequences. Output ONLY plain bullet points starting with "- ".';
+    'You are an RPG archivist. Compress the existing memory notes and recent story chronicle into 5 to 8 concise bullet points capturing concrete physical facts, discovered keys/routes, injuries, NPC stances, and survival goals. Return ONLY the bullet points starting with "- ".';
 
-  const user = `EXISTING MEMORY:\n${world.memoryNotes.trim() || '(none)'}\n\nCHRONICLE EXCERPT:\n${recentLines || '(empty)'}\n\nUPDATED STORY MEMORY BULLETS:`;
+  const user = `Campaign: ${world.title}
+Existing Memory:
+${world.memoryNotes.trim() || '(none)'}
+
+Recent Chronicle:
+${ic || '(no entries yet)'}`;
 
   return {
-    prompt: `${system}\n\n${user}\n- `,
+    prompt: `${system}\n\n${user}\n\nUpdated Memory Bullets:\n- `,
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: user },

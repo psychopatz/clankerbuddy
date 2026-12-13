@@ -168,6 +168,7 @@ import {
 } from '../services/room/helpers';
 import { extractReasoningAndContent } from '../services/llm/reasoning';
 import {
+  applyWoundFlavor,
   createHealthyBody,
   ensureBodyState,
   inflictWound,
@@ -180,7 +181,7 @@ import {
   parseActionDurationMinutes,
   tickCharacterSimulation,
 } from '../services/sim/clock';
-import { executeCraftRecipe } from '../services/sim/crafting';
+import { applyImprovisedCraft, executeCraftRecipe } from '../services/sim/crafting';
 import {
   damageClothingOnPart,
   getPartClothingProtection,
@@ -2782,16 +2783,99 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
       }
 
+      // Apply clamped LLM TIME_MINS adjustment if emitted for ambiguous custom turns
+      let nextClock = activeWorld.clock;
+      let nextWeather = activeWorld.weather;
+      if (sceneEvo.timeMinutes && sceneEvo.timeMinutes >= 2) {
+        const adv = advanceWorldClock(nextClock, nextWeather, sceneEvo.timeMinutes);
+        nextClock = adv.clock;
+        nextWeather = adv.weather;
+        if (nextMap) {
+          nextMap = regenWorldGraphOverMinutes(nextMap, sceneEvo.timeMinutes);
+        }
+      }
+
       activeWorld = {
         ...activeWorld,
         ...(sceneEvo.location ? { location: sceneEvo.location } : {}),
         ...(sceneEvo.threatLabel ? { sceneThreat: sceneEvo.threatLabel } : {}),
+        ...(nextClock ? { clock: nextClock } : {}),
+        ...(nextWeather ? { weather: nextWeather } : {}),
         scene: nextScene,
         ...(nextMap ? { campaignMap: nextMap } : {}),
         ...(updatedNpcs ? { npcs: updatedNpcs } : {}),
       };
       set({ world: activeWorld });
       broadcast({ type: 'WORLD_UPDATE', world: activeWorld });
+
+      // Apply LLM-authored WOUND_DETAIL flavor onto matching active wounds (engine keeps severity/bleeding authority)
+      if (sceneEvo.woundDetails && sceneEvo.woundDetails.length > 0) {
+        const curState = get();
+        const patchedParticipants = { ...curState.participants };
+        const changedIds = new Set<string>();
+        for (const wd of sceneEvo.woundDetails) {
+          for (const acctId of curState.onlineAccountIds) {
+            const p = patchedParticipants[acctId];
+            if (!p?.body) continue;
+            const part = p.body.parts[wd.partId];
+            if (part && part.wounds.length > 0) {
+              patchedParticipants[acctId] = {
+                ...p,
+                body: applyWoundFlavor(p.body, wd.partId, wd.displayName, wd.lodgedObject),
+              };
+              changedIds.add(acctId);
+              break;
+            }
+          }
+        }
+        if (changedIds.size > 0) {
+          set({ participants: patchedParticipants });
+          for (const id of changedIds) {
+            broadcast({ type: 'PROFILE_UPDATE', profile: patchedParticipants[id] });
+          }
+        }
+      }
+
+      // Apply Engine-Law-verified improvised CRAFT requests (only succeeds if ingredients truly exist in pack!)
+      if (sceneEvo.craftRequests && sceneEvo.craftRequests.length > 0) {
+        const curState = get();
+        const actorId =
+          curState.roundState.actedAccountIds[curState.roundState.actedAccountIds.length - 1] ||
+          curState.onlineAccountIds[0];
+        const crafter = actorId ? curState.participants[actorId] : undefined;
+        if (crafter) {
+          let gearNow = crafter.gear;
+          const craftedNotes: string[] = [];
+          for (const cr of sceneEvo.craftRequests) {
+            const res = applyImprovisedCraft({
+              gear: gearNow,
+              outputName: cr.outputName,
+              ingredientNames: cr.ingredientNames,
+            });
+            if (res.ok && res.craftedItem) {
+              gearNow = res.gear;
+              craftedNotes.push(res.summary);
+            }
+          }
+          if (craftedNotes.length > 0) {
+            const updatedCrafter: CharacterProfile = {
+              ...crafter,
+              gear: gearNow,
+              inventory: gearNow.map((g) => g.name),
+            };
+            set((s) => ({
+              participants: { ...s.participants, [crafter.accountId]: updatedCrafter },
+            }));
+            broadcast({ type: 'PROFILE_UPDATE', profile: updatedCrafter });
+            get().pushToast({
+              variant: 'success',
+              title: `${crafter.name} · Improvised Craft`,
+              description: craftedNotes.join(' · '),
+              durationMs: 4200,
+            });
+          }
+        }
+      }
 
       if (justClearedByDirector && currentNodeBefore) {
         const isBoss = currentNodeBefore.kind === 'boss' || currentNodeBefore.nextNodeIds.length === 0;
@@ -5632,6 +5716,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         broadcast({ type: 'PROFILE_UPDATE', profile });
         syncHostPresenceAndQueue(false);
         if (wishSummary) {
+          const isMidCampaignRespawn = state.entries.length > 2;
+          const startTitle =
+            state.world?.campaignMap?.nodes[0]?.title || state.world?.location || 'the starting area';
           commitEntryAsHost({
             id: createId(),
             seq: get().lastSeq + 1,
@@ -5640,7 +5727,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
             authorAccountId: accountId,
             authorHandle: profile.handle,
             authorName: profile.name,
-            content: `${profile.name} entered the session — ${wishSummary}`,
+            content: isMidCampaignRespawn
+              ? `NEW SURVIVOR ARRIVAL at ${startTitle}: ${profile.name} (${profile.occupation || 'survivor'}) just arrived here — weave a grounded 2-sentence entrance explaining why they are passing through or taking shelter here. (${wishSummary})`
+              : `${profile.name} entered the session — ${wishSummary}`,
             timestamp: Date.now(),
           });
         }

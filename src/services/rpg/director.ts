@@ -1,4 +1,5 @@
 import type {
+  BodyPartId,
   CampaignMap,
   CampaignMapNode,
   CampaignNpc,
@@ -15,6 +16,7 @@ import type {
   SuggestedChoice,
   WorldConfig,
 } from '../../types/rpg';
+import { BODY_PART_ORDER } from '../sim/body';
 import { inferDefaultMissConsequence } from '../decision/client';
 import { getActiveMapNode, markActiveNodeCleared } from './campaignMap';
 import type { CapabilityInspection } from './loadout';
@@ -619,6 +621,17 @@ export interface ParsedNpcUpdate {
   note?: string;
 }
 
+export interface ParsedWoundDetail {
+  partId: BodyPartId;
+  displayName: string;
+  lodgedObject?: string | null;
+}
+
+export interface ParsedCraftRequest {
+  outputName: string;
+  ingredientNames: string[];
+}
+
 export interface ParsedSceneEvolution {
   cleanedProse: string;
   phase?: SceneBeatPhase;
@@ -631,6 +644,9 @@ export interface ParsedSceneEvolution {
   threatLabel?: string;
   entities?: SceneEntity[];
   npcUpdates?: ParsedNpcUpdate[];
+  woundDetails?: ParsedWoundDetail[];
+  craftRequests?: ParsedCraftRequest[];
+  timeMinutes?: number;
 }
 
 export function upsertCampaignNpc(
@@ -683,9 +699,9 @@ function normalizePhaseToken(raw: string): SceneBeatPhase | undefined {
 export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   const explicitRx =
     /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
-  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE:
+  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / WOUND_DETAIL: / CRAFT: / TIME_MINS:
   const headerlessRx =
-    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
+    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC|WOUND_DETAIL|CRAFT|TIME_MINS)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
 
   let block = '';
   let cleanedProse = rawProse;
@@ -722,11 +738,17 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   let threatLabel: string | undefined;
   let entities: SceneEntity[] | undefined;
   const npcUpdates: ParsedNpcUpdate[] = [];
+  const woundDetails: ParsedWoundDetail[] = [];
+  const craftRequests: ParsedCraftRequest[] = [];
+  let timeMinutes: number | undefined;
+  const bodyPartByLower = new Map<string, BodyPartId>(
+    BODY_PART_ORDER.map((id) => [id.toLowerCase(), id])
+  );
 
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
     const m =
-      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
+      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC|WOUND_DETAIL|CRAFT|TIME_MINS)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
         line
       );
     if (!m) continue;
@@ -763,6 +785,37 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
       objectiveLabel = trimAtWordBoundary(val, 64);
     } else if (key === 'THREAT') {
       threatLabel = trimAtWordBoundary(val, 84);
+    } else if (key === 'TIME_MINS') {
+      const parsedMins = Number(val.replace(/[^0-9.]/g, ''));
+      if (Number.isFinite(parsedMins) && parsedMins >= 2) {
+        timeMinutes = Math.max(2, Math.min(120, Math.round(parsedMins)));
+      }
+    } else if (key === 'WOUND_DETAIL') {
+      const parts = val.split('|').map((p) => p.trim());
+      const rawPart = (parts[0] || '').toLowerCase().replace(/\s+/g, '_');
+      const matchedPart = bodyPartByLower.get(rawPart);
+      const displayName = trimAtWordBoundary(parts[1] || '', 48);
+      if (matchedPart && displayName.length >= 3) {
+        const rawLodged = parts[2] ? trimAtWordBoundary(parts[2], 36) : '';
+        const lodgedObject =
+          rawLodged && !/^(?:none|no|n\/a|null|-)$/i.test(rawLodged) ? rawLodged : null;
+        woundDetails.push({
+          partId: matchedPart,
+          displayName,
+          ...(lodgedObject !== null ? { lodgedObject } : {}),
+        });
+      }
+    } else if (key === 'CRAFT') {
+      const parts = val.split('|').map((p) => p.trim());
+      const outputName = trimAtWordBoundary(parts[0] || '', 38);
+      const ingredientNames = (parts[1] || '')
+        .split(/[+,]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2)
+        .slice(0, 3);
+      if (outputName.length >= 3 && ingredientNames.length > 0) {
+        craftRequests.push({ outputName, ingredientNames });
+      }
     } else if (key === 'NPC_STANCE' || key === 'NPC') {
       const parts = val.split('|').map((p) => p.trim());
       const npcName = trimAtWordBoundary(parts[0] || '', 34);
@@ -816,6 +869,9 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     ...(threatLabel ? { threatLabel } : {}),
     ...(entities ? { entities } : {}),
     ...(npcUpdates.length > 0 ? { npcUpdates } : {}),
+    ...(woundDetails.length > 0 ? { woundDetails } : {}),
+    ...(craftRequests.length > 0 ? { craftRequests } : {}),
+    ...(timeMinutes !== undefined ? { timeMinutes } : {}),
   };
 }
 

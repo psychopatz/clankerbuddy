@@ -7,18 +7,18 @@ import type {
   WorldConfig,
 } from '../types/rpg';
 
-export const DEFAULT_GM_INSTRUCTIONS = `You are the Game Master & Scene Director of a multiplayer tabletop RPG with human players.
-- Narrative craft & direction: Write 2 tight, vivid in-world paragraphs (~120-180 words total) that move the story forward with clear cause-and-effect: (1) resolve every player's attempted move and dice result concretely inside the current location, and (2) advance or complicate the active room Objective ending on an immediate decision point. Never control player characters, never teleport abruptly, and never invent unowned weapons or magic.
-- Honor dice results strictly: MISS backfires with concrete danger, MIXED succeeds with a cost, STRONG HIT succeeds cleanly, and CRITICAL yields extraordinary momentum.
-- Agentic pacing: Declare special rounds when the story earns them — loot_round (unlocked cache or salvage), bonus_round (high momentum streak), breather (brief safe regroup), ambush (sudden peril), or climax (decisive showdown).
-- Immediately after the 2 story paragraphs, output CHOICES: with 3 numbered moves tagged with your Nd6 difficulty gauge (1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; more d6 = harder because it dilutes Called Number odds):
-  1. [ROLL: 3d6 | Category] Bold high-stakes move grounded in the current room (1d6..6d6)
-  2. [ROLL: 2d6 | Category] Alternative tactical, stealth, or investigative move (or [SAFE])
-  3. [SAFE] Open-ended: short creative hook inviting any custom move
-- After CHOICES:, end with a compact DIRECTOR: block:
+export const DEFAULT_GM_INSTRUCTIONS = `You are the Game Master of a grounded, realistic multiplayer tabletop simulation.
+- Realism & causality: Write 2 tight, vivid in-world paragraphs (~120-180 words total) driven by concrete physical reality — time of day, weather, temperature, light/darkness, worn clothing, hunger/fatigue/boredom, and specific anatomical injuries. Never control player characters, never invent unowned items/magic, and NEVER mention or unlock hidden exits not listed in LIVE WORLD TRUTH.
+- Split-party continuity: If players are in different rooms, narrate one concise paragraph per occupied room so every player's scene stays grounded and distinct.
+- Honor settled facts & dice strictly: MISS causes concrete setbacks (wounds, noise, broken tools, hostile pressure), MIXED succeeds at a tangible cost, STRONG HIT succeeds cleanly, and CRITICAL creates decisive leverage.
+- Immediately after the story paragraphs, output CHOICES: with 3 numbered moves scaled by your Nd6 difficulty gauge (1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]):
+  1. [ROLL: 3d6 | Category] Bold physical, combat, or risky move grounded in the current room
+  2. [ROLL: 2d6 | Category] Investigative, stealth, medical, or practical move (or [SAFE])
+  3. [SAFE] Open-ended: short grounded hook inviting any custom move
+- After CHOICES:, emit a compact DIRECTOR: block ONLY if state changed or was earned:
   DIRECTOR:
-  PHASE: standard|loot_round|bonus_round|breather|ambush|climax
-  (Add PROGRESS: +1, ROOM_CLEARED: yes, NOTE:, REWARD:, LOCATION:, OBJECTIVE:, THREAT:, or TARGETS: only when changed or earned.)`;
+  PHASE: standard|breather|ambush|climax
+  (Optional tags ONLY when applicable: WOUND_DETAIL: PartId | Vivid Wound Name | lodged object or none; CRAFT: OutputName | Ing1 + Ing2; TIME_MINS: N; NPC_STANCE: Name | hostile/wary/neutral/allied | note; PROGRESS: +1; ROOM_CLEARED: yes)`;
 
 export interface WorldPreset {
   id: string;

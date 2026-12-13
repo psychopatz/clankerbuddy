@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { CharacterProfile, RoundState, StoryEntry, WorldConfig } from '../../types/rpg';
+import { buildProceduralCampaignMap } from '../rpg/campaignMap';
+import { createHealthyBody, inflictWound } from '../sim/body';
+import { createInitialClock, inferInitialWeather } from '../sim/clock';
+import { createInitialNeeds } from '../sim/physiology';
+import { createInitialSkills } from '../sim/skills';
+import { ensureWorldGraph } from '../sim/worldGraph';
 import { buildRpgPrompt } from './promptBuilder';
 
 const sampleWorld: WorldConfig = {
@@ -157,7 +163,7 @@ describe('buildRpgPrompt', () => {
 
     expect(built.prompt).toContain('Party roster (3 human players):');
     expect(built.prompt).toContain('Location: Helix Tower Loading Bay');
-    expect(built.prompt).toContain('HP 4/6 | Charge 3/4 | Bruised | Items: Medkit');
+    expect(built.prompt).toContain('HP 4/6 | Bruised | Pack: Medkit');
     expect(built.prompt).toContain('2d6 Roll: 5 (2+3) = MISS');
     expect(built.prompt).toContain('Kael (@psychopatz)');
     expect(built.prompt).toContain('[Speech by Mira]: "Keep it quiet, two guards just walked past."');
@@ -167,14 +173,16 @@ describe('buildRpgPrompt', () => {
     expect(built.prompt).not.toContain('brb grabbing water lol');
     expect(built.includedEntries).toBe(4);
 
-    // Structured messages for OpenAI-compatible /chat/completions
+    // Structured messages keep static system top KV-cacheable and put LIVE WORLD TRUTH at bottom
     expect(built.messages[0].role).toBe('system');
+    expect(built.messages[0].content).not.toContain('LIVE WORLD TRUTH:');
     expect(built.messages[1]).toEqual({
       role: 'assistant',
       content: 'The loading bay door slides open.',
     });
     expect(built.messages[2].role).toBe('user');
     expect(built.messages[2].content).toContain('2d6 Roll: 5 (2+3) = MISS');
+    expect(built.messages[2].content).toContain('LIVE WORLD TRUTH:');
   });
 
   it('truncates oldest turns when context budget is tight', () => {
@@ -202,5 +210,87 @@ describe('buildRpgPrompt', () => {
     expect(built.includedEntries).toBeLessThan(entries.length);
     expect(built.prompt).toContain('Turn 40');
     expect(built.prompt).not.toContain('Turn 1 ');
+  });
+
+  it('groups split-party players by occupied room, hides undiscovered exits, and serializes exception-only wounds/moodles', () => {
+    const map = ensureWorldGraph(
+      buildProceduralCampaignMap({
+        title: 'Winter Outpost',
+        setting: 'Snowbound coast.',
+        location: 'Shuttered Pharmacy',
+        sceneThreat: 'Stalkers',
+        memoryNotes: '- Goal: Reach the beacon',
+      })
+    );
+    const worldWithGraph: WorldConfig = {
+      ...sampleWorld,
+      title: 'Winter Outpost',
+      location: 'Shuttered Pharmacy',
+      clock: createInitialClock(22, 15),
+      weather: inferInitialWeather({
+        title: 'Winter Outpost',
+        setting: 'Snowbound blizzard',
+        location: 'Shuttered Pharmacy',
+        sceneThreat: 'Stalkers',
+      }),
+      campaignMap: map,
+    };
+
+    const woundedBody = inflictWound({
+      body: createHealthyBody(),
+      partId: 'Hand_R',
+      baseType: 'embedded',
+      severity: 2,
+      cause: 'Broken glass',
+      displayName: 'Shattered Vial Cut',
+      lodgedObject: 'amber glass shard',
+      rng: () => 0.9,
+    }).body;
+
+    const splitPlayers: CharacterProfile[] = [
+      {
+        ...participants[0],
+        name: 'Alice',
+        gender: 'female',
+        occupation: 'paramedic',
+        currentNodeId: 'node-start',
+        body: woundedBody,
+        needs: { ...createInitialNeeds(), hunger: 70 },
+        bodyTempC: 35.4,
+        skills: createInitialSkills('paramedic'),
+      },
+      {
+        ...participants[1],
+        name: 'Bob',
+        gender: 'male',
+        occupation: 'ranger',
+        currentNodeId: 'node-1a',
+        body: createHealthyBody(),
+        needs: createInitialNeeds(),
+        bodyTempC: 37.0,
+        skills: createInitialSkills('ranger'),
+      },
+    ];
+
+    const built = buildRpgPrompt({
+      world: worldWithGraph,
+      participants: splitPlayers,
+      entries: [],
+      mode: 'respond',
+      maxContextLength: 4096,
+      maxLength: 512,
+    });
+
+    // Split-party awareness & occupied rooms only
+    expect(built.prompt).toContain('SPLIT PARTY (2 separate rooms');
+    expect(built.prompt).toContain('ROOM [Shuttered Pharmacy');
+    expect(built.prompt).toContain('Day 1 · 22:15 (night)');
+    // Exception-only serialization: mentions wounded Hand_R, omits healthy Foot_L / Head
+    expect(built.prompt).toContain('Hand_R(Shattered Vial Cut');
+    expect(built.prompt).toContain('lodged:amber glass shard');
+    expect(built.prompt).not.toContain('Foot_L');
+    // Unsearched exits from node-start stay strictly hidden from the LLM!
+    expect(built.prompt).toContain('do NOT reveal hidden exits');
+    expect(built.prompt).not.toContain('Known exits: Flooded Underpass');
   });
 });

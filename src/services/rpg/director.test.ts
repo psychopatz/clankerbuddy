@@ -280,4 +280,26 @@ NPC_STANCE: Dr. Vance | allied | Agreed to share the rooftop keycode`;
     expect(list2[0].stance).toBe('hostile');
     expect(list2[0].lastSeenNodeId).toBe('node-2a');
   });
+
+  it('parses and strips WOUND_DETAIL, CRAFT, and clamped TIME_MINS from DIRECTOR blocks', () => {
+    const raw = `Glass shatters across the wet counter as you lash the steel pipe with torn cloth.
+
+DIRECTOR:
+PHASE: ambush
+WOUND_DETAIL: Hand_R | Shattered Vial Gash | amber glass shard
+CRAFT: Muffled Pipe Club | Scrap Metal Pipe + Ripped Sheets
+TIME_MINS: 45`;
+
+    const evo = extractGmSceneUpdate(raw);
+    expect(evo.cleanedProse).not.toContain('WOUND_DETAIL');
+    expect(evo.cleanedProse).not.toContain('CRAFT:');
+    expect(evo.cleanedProse).not.toContain('TIME_MINS');
+    expect(evo.woundDetails).toEqual([
+      { partId: 'Hand_R', displayName: 'Shattered Vial Gash', lodgedObject: 'amber glass shard' },
+    ]);
+    expect(evo.craftRequests).toEqual([
+      { outputName: 'Muffled Pipe Club', ingredientNames: ['Scrap Metal Pipe', 'Ripped Sheets'] },
+    ]);
+    expect(evo.timeMinutes).toBe(45);
+  });
 });
