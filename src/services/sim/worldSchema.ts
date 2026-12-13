@@ -91,6 +91,7 @@ export function slugifyMeterId(raw: string): string {
 
 const VALID_BOUNDARIES = new Set<MeterBoundaryBehavior>([
   'none',
+  'drain_hp',
   'terminal',
   'incapacitate',
   'inflict_wound',
@@ -164,6 +165,9 @@ export function sanitizeMeterDef(raw: Partial<ScenarioMeterDef>): ScenarioMeterD
     ...(onMax && onMax !== 'none' ? { onMax } : {}),
     ...(typeof raw.onMaxLabel === 'string' && raw.onMaxLabel.trim()
       ? { onMaxLabel: raw.onMaxLabel.trim().slice(0, 60) }
+      : {}),
+    ...(typeof raw.hpDrainPerHour === 'number' && Number.isFinite(raw.hpDrainPerHour)
+      ? { hpDrainPerHour: clamp(Math.round(raw.hpDrainPerHour), 1, 50) }
       : {}),
     ...(typeof raw.resetTo === 'number' && Number.isFinite(raw.resetTo)
       ? { resetTo: clamp(Math.round(raw.resetTo), min, max) }
@@ -699,14 +703,23 @@ export function tickCharacterMetersOverMinutes(params: {
 }): {
   meters: Record<string, number>;
   boundaryEvents: MeterBoundaryEvent[];
+  hpDrainTotal: number;
+  hpDrainReasons: string[];
 } {
   if (!params.schema || params.schema.meters.length === 0 || params.minutes <= 0) {
-    return { meters: ensureCharacterMeters(params.meters, params.schema), boundaryEvents: [] };
+    return {
+      meters: ensureCharacterMeters(params.meters, params.schema),
+      boundaryEvents: [],
+      hpDrainTotal: 0,
+      hpDrainReasons: [],
+    };
   }
 
   const hours = (params.minutes / 60) * params.schema.odds.needsPace;
   let current = ensureCharacterMeters(params.meters, params.schema);
   const boundaryEvents: MeterBoundaryEvent[] = [];
+  let hpDrainTotal = 0;
+  const hpDrainReasons: string[] = [];
 
   const activeWeather = resolveActiveWeatherDef(params.weather, params.schema);
   const weatherDeltas = new Map<string, number>();
@@ -718,20 +731,35 @@ export function tickCharacterMetersOverMinutes(params: {
 
   for (const def of params.schema.meters) {
     const totalPerHr = def.driftPerHour + (weatherDeltas.get(def.id) ?? 0);
-    if (Math.abs(totalPerHr) < 0.001) continue;
-    const res = adjustCharacterMeter({
-      meters: current,
-      schema: params.schema,
-      meterId: def.id,
-      delta: totalPerHr * hours,
-    });
-    current = res.meters;
-    if (res.boundaryEvent) {
-      boundaryEvents.push(res.boundaryEvent);
+    if (Math.abs(totalPerHr) >= 0.001) {
+      const res = adjustCharacterMeter({
+        meters: current,
+        schema: params.schema,
+        meterId: def.id,
+        delta: totalPerHr * hours,
+      });
+      current = res.meters;
+      if (res.boundaryEvent) {
+        boundaryEvents.push(res.boundaryEvent);
+      }
+    }
+
+    // HP Buffer Primitive: `drain_hp` modules drain base HP over time instead of instant-killing!
+    const val = current[def.id] ?? def.initial;
+    const atZeroDrain = val <= def.min && def.onZero === 'drain_hp';
+    const atMaxDrain = val >= def.max && def.onMax === 'drain_hp';
+    if (atZeroDrain || atMaxDrain) {
+      const rate = def.hpDrainPerHour ?? 16;
+      const drain = Math.max(1, Math.round(rate * hours));
+      hpDrainTotal += drain;
+      const reason = atZeroDrain
+        ? def.onZeroLabel || `${def.label} depleted`
+        : def.onMaxLabel || `${def.label} critical`;
+      hpDrainReasons.push(`${reason} (-${drain} HP)`);
     }
   }
 
-  return { meters: current, boundaryEvents };
+  return { meters: current, boundaryEvents, hpDrainTotal, hpDrainReasons };
 }
 
 /**
@@ -779,7 +807,8 @@ export function resolveTerminalLabels(schema?: WorldSchema | null): {
   lethalMode: boolean;
 } {
   return {
-    primaryBarLabel: schema?.uiTheme?.primaryBarLabel || 'Overall Health',
+    // Health (HP) is a non-overridable base primitive; all other stats act as modules buffering into HP
+    primaryBarLabel: 'Overall Health',
     incapacitatedLabel: schema?.uiTheme?.incapacitatedLabel || 'Incapacitated',
     terminalLabel: schema?.uiTheme?.terminalLabel || (schema?.coreNeeds?.lethalMode === false ? 'Spent' : 'Deceased'),
     lethalMode: schema?.coreNeeds?.lethalMode ?? true,

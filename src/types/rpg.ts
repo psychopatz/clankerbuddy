@@ -525,6 +525,7 @@ export interface WorldWeather {
 
 export type MeterBoundaryBehavior =
   | 'none'
+  | 'drain_hp'
   | 'terminal'
   | 'incapacitate'
   | 'inflict_wound'
@@ -550,12 +551,14 @@ export interface ScenarioMeterDef {
   /** Passive change per simulated hour (e.g., +8 Mana/hr, -4 Light/hr). */
   driftPerHour: number;
   thresholds: ScenarioMeterThreshold[];
-  /** Action triggered when reaching `min` (e.g., 'terminal' for hardcore 0 = death). */
+  /** Action triggered when reaching `min` (e.g., 'drain_hp' drains the base HP buffer over time). */
   onZero?: MeterBoundaryBehavior;
   onZeroLabel?: string;
-  /** Action triggered when reaching `max` (e.g., 'terminal' or 'peak_reset'). */
+  /** Action triggered when reaching `max` (e.g., 'drain_hp' or 'peak_reset'). */
   onMax?: MeterBoundaryBehavior;
   onMaxLabel?: string;
+  /** HP drained per simulated hour when sitting at a `drain_hp` boundary (default 18). */
+  hpDrainPerHour?: number;
   /** Reset value used when `peak_reset` fires (defaults to `min`). */
   resetTo?: number;
 }

@@ -80,6 +80,10 @@ import {
   inferCombatActionKind,
   resolveCombatTurn,
 } from '../services/sim/combat';
+import {
+  collectWorldTransitionToasts,
+  evaluateWorldMicroEvent,
+} from '../services/sim/eventDirector';
 import { hydrateRoomMediaFromStorage } from '../services/storage/mediaDb';
 import {
   clearPendingJob,
@@ -2171,6 +2175,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
       playSoundEffect('combat_start', get().soundEnabled);
     }
 
+    for (const t of collectWorldTransitionToasts({
+      prevWorld: state.world,
+      nextWorld,
+      prevActor: actor,
+      nextActor: finalActor,
+    })) {
+      get().pushToast(t);
+    }
+
     set((s) => ({
       world: nextWorld,
       participants: { ...s.participants, [finalActor.accountId]: finalActor },
@@ -2913,6 +2926,36 @@ export const useRpgStore = create<RpgState>((set, get) => {
             }
           }
         }
+        // World Event Director: grounded, shelter-aware stat micro-events so World Mold modules come alive!
+        if (!isPass && activeNode) {
+          const micro = evaluateWorldMicroEvent({
+            world: nextWorld,
+            actor: simActor,
+            node: activeNode,
+            rollBand: roll?.band,
+            turnsInRoom: nextWorld.scene?.turnsInRoom ?? 0,
+          });
+          if (micro.triggered) {
+            simActor = micro.actor;
+            if (micro.delta) {
+              entry.deltas = [...(entry.deltas ?? []), micro.delta];
+            }
+            if (micro.toast) {
+              get().pushToast(micro.toast);
+            }
+          }
+        }
+
+        // Centralized World Transition Toast Hooks (Weather shift, Daylight/New Day, Encounter, Module thresholds)
+        for (const t of collectWorldTransitionToasts({
+          prevWorld: curWorld,
+          nextWorld,
+          prevActor: consequence.updatedActor,
+          nextActor: simActor,
+        })) {
+          get().pushToast(t);
+        }
+
         const mergedPeerUpdates: Record<string, CharacterProfile> = {
           ...(compiledIntent?.updatedPeers ?? {}),
           ...(consequence.updatedTargetActor

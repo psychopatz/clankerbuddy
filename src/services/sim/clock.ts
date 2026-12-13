@@ -454,7 +454,49 @@ export function tickCharacterSimulation(params: {
     let nextMeters = meterTick.meters;
     let shouldInterrupt = false;
 
+    // 4B. Base HP Buffer Primitive: depleted vital modules & extreme core survival needs drain HP instead of instant-killing!
+    const stepHours = (step / 60) * (schema?.odds?.needsPace ?? 1.0);
+    let totalHpDrain = meterTick.hpDrainTotal;
+    const drainNotes = [...meterTick.hpDrainReasons];
+
+    if (core.hunger && gatedNeeds.hunger >= 95) {
+      const d = Math.max(1, Math.round(10 * stepHours));
+      totalHpDrain += d;
+      drainNotes.push(`Starvation (-${d} HP)`);
+    }
+    if (core.thirst && gatedNeeds.thirst >= 95) {
+      const d = Math.max(1, Math.round(14 * stepHours));
+      totalHpDrain += d;
+      drainNotes.push(`Dehydration (-${d} HP)`);
+    }
+    if (core.temperature && gatedTempC <= 34.0) {
+      const d = Math.max(1, Math.round(14 * stepHours));
+      totalHpDrain += d;
+      drainNotes.push(`Severe Hypothermia (-${d} HP)`);
+    }
+
+    if (totalHpDrain > 0) {
+      const nextHealth = Math.max(0, stepBody.overallHealth - totalHpDrain);
+      stepBody = {
+        ...stepBody,
+        overallHealth: nextHealth,
+        ...(nextHealth <= 0
+          ? {
+              incapacitated: true,
+              deceased: terms.lethalMode,
+              deathCause: drainNotes[0] || 'HP depleted by critical vital failure',
+            }
+          : {}),
+      };
+      events.push(`HP Buffer Draining: ${drainNotes.join(', ')} (HP ${Math.round(nextHealth)}/100)`);
+      shouldInterrupt = true;
+    }
+
     for (const bev of meterTick.boundaryEvents) {
+      if (bev.behavior === 'drain_hp') {
+        // Routed cleanly through the HP Buffer Primitive above!
+        continue;
+      }
       events.push(bev.message);
       if (bev.behavior === 'terminal') {
         stepBody = {

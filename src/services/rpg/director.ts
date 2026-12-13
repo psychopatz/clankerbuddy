@@ -446,11 +446,13 @@ export function resolveTurnConsequences(params: {
       const objGain = ability?.effect === 'progress' || isBonusRound || isClimax ? 2 : 1;
       scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + objGain);
       objectiveDelta += objGain;
-      if (isBonusRound && actor.energy < actor.maxEnergy) {
+      // Strong Hit restores +1 momentum/energy with ZERO Threat added (distinctly better than Mixed!)
+      if (actor.energy < actor.maxEnergy) {
         actor.energy = Math.min(actor.maxEnergy, actor.energy + 1);
         energyDelta += 1;
       }
-      if (isLootRound && actor.gear.length < 6) {
+      const nonClothingCount = actor.gear.filter((g) => !(g.equipped && g.clothing)).length;
+      if (isLootRound && nonClothingCount < 8) {
         const loot = drawSceneRewardItem(ruleset, scene.sceneNumber + roll.total, world.location);
         actor.gear.push(loot);
         actor.inventory = actor.gear.map((g) => g.name);
@@ -464,8 +466,8 @@ export function resolveTurnConsequences(params: {
         );
       } else {
         summaryParts.push(
-          `advanced Objective (${scene.objectiveProgress}/${scene.objectiveMax})${
-            isBonusRound ? ` + Bonus momentum` : ''
+          `clean Strong Hit — Objective (${scene.objectiveProgress}/${scene.objectiveMax})${
+            energyDelta > 0 ? `, +${energyDelta} ${ruleset.resourceLabel}` : ''
           }`
         );
       }
@@ -477,16 +479,28 @@ export function resolveTurnConsequences(params: {
         scene.threatProgress = Math.max(0, scene.threatProgress - 1);
         threatDelta -= 1;
       }
-      if (actor.gear.length < 6) {
+      if (actor.energy < actor.maxEnergy) {
+        actor.energy = Math.min(actor.maxEnergy, actor.energy + 1);
+        energyDelta += 1;
+      }
+      // Context-appropriate Crit payoff: only spawn loot on Scavenge/Loot actions (never out of thin air on Social/Combat!)
+      const isScavengeCrit =
+        isLootRound || /scavenge|loot|search|forage|cache|supply/i.test(`${roll.category || ''} ${actionContent}`);
+      const nonClothingCount = actor.gear.filter((g) => !(g.equipped && g.clothing)).length;
+      if (isScavengeCrit && nonClothingCount < 8) {
         const loot = drawSceneRewardItem(ruleset, scene.sceneNumber + roll.total, world.location);
         actor.gear.push(loot);
         actor.inventory = actor.gear.map((g) => g.name);
         itemGained = loot.name;
         summaryParts.push(
-          `CRIT! Objective -> ${scene.objectiveProgress}/${scene.objectiveMax}, found ${loot.name}`
+          `CRIT! Objective -> ${scene.objectiveProgress}/${scene.objectiveMax}, salvaged ${loot.name}`
         );
       } else {
-        summaryParts.push(`CRIT! Objective -> ${scene.objectiveProgress}/${scene.objectiveMax}`);
+        summaryParts.push(
+          `CRIT! Decisive mastery — Objective -> ${scene.objectiveProgress}/${scene.objectiveMax}${
+            threatDelta < 0 ? `, Threat eased (${scene.threatProgress}/${scene.threatMax})` : ''
+          }`
+        );
       }
     }
   } else if (

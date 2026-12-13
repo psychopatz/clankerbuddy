@@ -313,27 +313,11 @@ export function evaluateDiceOutcome(params: {
   const minRaw = count;
   const maxRaw = count * 6;
   const rawTotal = params.dice.reduce((sum, v) => sum + v, 0);
-  const modifiers = params.modifiers ?? [];
-  const modifierTotal = modifiers.reduce((sum, m) => sum + m.value, 0);
-  const total = rawTotal + modifierTotal;
+  const baseModifiers = [...(params.modifiers ?? [])];
 
-  // Difficulty-scaled Nd6 outcome bands:
-  // More dice narrows the central bell curve AND dilutes Called Number odds, making
-  // high-difficulty 3d6-6d6 checks genuinely harder without stats/traits/precision!
-  let band: RollBand;
-  if (count === 1) {
-    band = total >= 6 ? 'crit' : total <= 2 ? 'miss' : total <= 4 ? 'mixed' : 'hit';
-  } else if (count === 2) {
-    band = total >= 12 ? 'crit' : total <= 6 ? 'miss' : total <= 9 ? 'mixed' : 'hit';
-  } else {
-    const pct = (total - minRaw) / Math.max(1, maxRaw - minRaw);
-    // Higher dice count raises the bar slightly on top of natural bell-curve dilution
-    const missCut = Math.min(0.56, 0.44 + (count - 2) * 0.03);
-    const hitCut = Math.min(0.78, 0.72 + (count - 2) * 0.015);
-    band = pct >= 0.93 ? 'crit' : pct < missCut ? 'miss' : pct < hitCut ? 'mixed' : 'hit';
-  }
-
-  // Called Number compares against the raw natural dice total (so players call the physical roll!)
+  // Called Number ("Call Your Shot") compares against raw natural dice total and grants a balanced tactical bonus:
+  // Exact Call = +2 Bonus, Close Call (±1) = +1 Bonus — so calling safe 7 upgrades Mixed -> Hit,
+  // calling bold 10/11 can reach 12+ for a genuine Critical Call, and snake eyes NEVER becomes a free Crit!
   let cleanCalled: number | undefined;
   let callMatch: CallMatchKind | undefined;
   if (typeof params.calledNumber === 'number' && Number.isFinite(params.calledNumber)) {
@@ -341,15 +325,35 @@ export function evaluateDiceOutcome(params: {
     const diff = Math.abs(rawTotal - cleanCalled);
     if (diff === 0) {
       callMatch = 'exact';
-      band = 'crit';
+      baseModifiers.push({ label: `Exact Call #${cleanCalled}`, value: 2 });
     } else if (diff === 1) {
       callMatch = 'close';
-      if (band === 'miss') {
-        band = 'mixed';
-      }
+      baseModifiers.push({ label: `Close Call #${cleanCalled}`, value: 1 });
     } else {
       callMatch = 'none';
     }
+  }
+
+  const modifiers = baseModifiers;
+  const modifierTotal = modifiers.reduce((sum, m) => sum + m.value, 0);
+  const total = rawTotal + modifierTotal;
+
+  // Difficulty-scaled Nd6 outcome bands evaluated AFTER stats, traits, precision, and Call Your Shot bonus:
+  let band: RollBand;
+  if (count === 1) {
+    band = total >= 6 ? 'crit' : total <= 2 ? 'miss' : total <= 4 ? 'mixed' : 'hit';
+  } else if (count === 2) {
+    // Snake eyes (rawTotal === 2) is always a genuine Miss/Fumble regardless of modifiers
+    if (rawTotal === 2) {
+      band = 'miss';
+    } else {
+      band = total >= 12 ? 'crit' : total <= 6 ? 'miss' : total <= 9 ? 'mixed' : 'hit';
+    }
+  } else {
+    const pct = (total - minRaw) / Math.max(1, maxRaw - minRaw);
+    const missCut = Math.min(0.56, 0.44 + (count - 2) * 0.03);
+    const hitCut = Math.min(0.78, 0.72 + (count - 2) * 0.015);
+    band = rawTotal === minRaw ? 'miss' : pct >= 0.92 ? 'crit' : pct < missCut ? 'miss' : pct < hitCut ? 'mixed' : 'hit';
   }
 
   const modSummary =
@@ -363,19 +367,21 @@ export function evaluateDiceOutcome(params: {
     label = callMatch === 'exact' ? 'Critical Call!' : 'Critical Hit!';
     explanation =
       callMatch === 'exact'
-        ? `Exact match on your called ${cleanCalled}${modSummary}! Extraordinary stroke of luck & bonus momentum.`
+        ? `Bold Exact Call #${cleanCalled} (+2)${modSummary} pushed your roll into Critical mastery!`
         : `Extraordinary critical success${modSummary} with maximum impact and advantage.`;
   } else if (band === 'hit') {
     label = 'Strong Hit';
     explanation =
-      callMatch === 'close'
-        ? `Clean success with a Lucky Edge (called ${cleanCalled}, off by 1)${modSummary}.`
-        : `Clean success${modSummary} — you pull it off cleanly with momentum.`;
+      callMatch === 'exact'
+        ? `Exact Call #${cleanCalled} (+2)${modSummary} — clean Strong Hit with momentum.`
+        : callMatch === 'close'
+          ? `Clean success with a Close Call (+1)${modSummary}.`
+          : `Clean success${modSummary} — you pull it off cleanly with momentum.`;
   } else if (band === 'mixed') {
     label = 'Mixed Success';
     explanation =
-      callMatch === 'close'
-        ? `Saved from failure by a Close Call (called ${cleanCalled})${modSummary} — succeeds with a tradeoff.`
+      callMatch === 'close' || callMatch === 'exact'
+        ? `Call bonus${modSummary} steadied the roll — succeeds, but with a tangible cost or tradeoff.`
         : `Partial success${modSummary} — you succeed, but with a cost, noise, or new complication.`;
   } else {
     label = 'Miss';

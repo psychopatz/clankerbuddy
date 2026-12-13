@@ -128,31 +128,47 @@ describe('3D dice physics, player throw influence & modifiers', () => {
     expect(evaluated.precisionBonus).toBe(true);
   });
 
-  it('upgrades Exact Call to Critical Call and softens Close Call (±1) on a Miss', () => {
-    const exact = rollDiceWithCall({
+  it('grants +2 Exact Call and +1 Close Call bonuses without turning snake eyes into a free Crit', () => {
+    const snakeEyes = rollDiceWithCall({
       diceId: '2d6',
       category: 'Athletics',
       calledNumber: 2,
       rng: () => 0.0,
     });
-    expect(exact).toMatchObject({
-      total: 2,
-      band: 'crit',
+    expect(snakeEyes).toMatchObject({
+      rawTotal: 2,
+      total: 4,
+      band: 'miss',
       callMatch: 'exact',
       calledNumber: 2,
+    });
+
+    const boldExact = rollDiceWithCall({
+      diceId: '2d6',
+      category: 'Athletics',
+      calledNumber: 10,
+      rng: () => 0.82, // rolls 5+5 = 10 -> +2 Exact Call = 12 Crit!
+    });
+    expect(boldExact).toMatchObject({
+      rawTotal: 10,
+      total: 12,
+      band: 'crit',
+      callMatch: 'exact',
+      calledNumber: 10,
     });
 
     const close = rollDiceWithCall({
       diceId: '2d6',
       category: 'Athletics',
-      calledNumber: 3,
-      rng: () => 0.0,
+      calledNumber: 7,
+      rng: () => 0.45, // rolls 3+3 = 6 -> +1 Close Call = 7 Mixed!
     });
     expect(close).toMatchObject({
-      total: 2,
+      rawTotal: 6,
+      total: 7,
       band: 'mixed',
       callMatch: 'close',
-      calledNumber: 3,
+      calledNumber: 7,
     });
 
     const brutal4d6 = rollDiceWithCall({
@@ -162,7 +178,7 @@ describe('3D dice physics, player throw influence & modifiers', () => {
       rng: () => 0.99,
     });
     expect(brutal4d6.dice).toEqual([6, 6, 6, 6]);
-    expect(brutal4d6.total).toBe(24);
+    expect(brutal4d6.total).toBe(26);
     expect(brutal4d6.band).toBe('crit');
     expect(brutal4d6.callMatch).toBe('exact');
   });

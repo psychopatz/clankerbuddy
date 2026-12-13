@@ -355,8 +355,9 @@ export function DiceRollModal() {
           {isThrower && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               <p className="text-[11px] text-zinc-400">
-                <strong className="text-emerald-300">Sweet Spot</strong> = +1 Precision ·{' '}
-                <strong className="text-violet-300">Exact Call</strong> = Critical Call!
+                <strong className="text-violet-300">Exact Call</strong> = +2 Bonus ·{' '}
+                <strong className="text-sky-300">Close (±1)</strong> = +1 ·{' '}
+                <strong className="text-emerald-300">Sweet Spot</strong> = +1 Precision
               </p>
               <div className="flex items-center gap-2">
                 <button

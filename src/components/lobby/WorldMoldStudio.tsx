@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
+  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
@@ -9,6 +10,7 @@ import {
   Copy,
   Download,
   Gauge,
+  Heart,
   Map as MapIcon,
   Palette,
   Play,
@@ -47,12 +49,14 @@ import type {
 } from '../../types/rpg';
 import { SchemaIcon } from '../SchemaIcon';
 
-type MoldSubTab = 'kit' | 'meters' | 'rules' | 'map' | 'weather';
+type MoldSubTab = 'story' | 'meters' | 'rules' | 'map' | 'weather' | 'kit';
 
 interface WorldMoldStudioProps {
   schema: WorldSchema;
   worldTitle: string;
   worldSetting: string;
+  /** When provided, unifies Campaign Story & World Mold into one seamless non-fragmented Scenario Studio. */
+  storyTabContent?: ReactNode;
   onChange: (next: WorldSchema) => void;
   onApplyWorldTextPatch?: (
     patch: Partial<
@@ -63,24 +67,26 @@ interface WorldMoldStudioProps {
 }
 
 const BOUNDARY_OPTIONS: { value: MeterBoundaryBehavior; label: string }[] = [
-  { value: 'none', label: 'None' },
-  { value: 'terminal', label: 'Terminal (Death / End)' },
+  { value: 'drain_hp', label: 'Drain HP Buffer (-16/hr)' },
+  { value: 'none', label: 'None (Visual Only)' },
   { value: 'incapacitate', label: 'Incapacitate' },
-  { value: 'peak_reset', label: 'Peak Reset' },
   { value: 'inflict_wound', label: 'Inflict Wound' },
   { value: 'spawn_enemy', label: 'Spawn Encounter' },
+  { value: 'peak_reset', label: 'Peak Reset' },
 ];
 
 export function WorldMoldStudio({
   schema,
   worldTitle,
   worldSetting,
+  storyTabContent,
   onChange,
   onApplyWorldTextPatch,
   onSaveAsCustomPreset,
 }: WorldMoldStudioProps) {
-  const [open, setOpen] = useState(false);
-  const [subTab, setSubTab] = useState<MoldSubTab>('meters');
+  const isUnified = Boolean(storyTabContent);
+  const [open, setOpen] = useState(isUnified);
+  const [subTab, setSubTab] = useState<MoldSubTab>(isUnified ? 'story' : 'meters');
 
   // External AI Copy/Paste state
   const [pasteInput, setPasteInput] = useState('');
@@ -332,29 +338,42 @@ export function WorldMoldStudio({
   const previewMeter = schema.meters[0];
 
   return (
-    <section className="rounded-2xl border border-violet-500/35 bg-gradient-to-br from-violet-950/20 via-zinc-900/60 to-zinc-950 p-4 text-xs">
+    <section className="rounded-2xl border border-zinc-800/90 bg-zinc-900/55 p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          className="inline-flex items-center gap-2 text-left"
-        >
-          {open ? (
-            <ChevronDown className="h-4 w-4 text-violet-300" />
-          ) : (
-            <ChevronRight className="h-4 w-4 text-violet-300" />
-          )}
+        {isUnified ? (
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-200">
-              <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-              World Mold Studio (Meters · Rules · UI · Geography · Copy/Paste AI Kit)
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-200">
+              <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+              Unified Scenario Studio
             </div>
             <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
               {summaryBits.join(' · ')}
               {schema.geography.regionAnchor ? ` · ${schema.geography.regionAnchor.slice(0, 32)}` : ''}
             </div>
           </div>
-        </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className="inline-flex items-center gap-2 text-left"
+          >
+            {open ? (
+              <ChevronDown className="h-4 w-4 text-violet-300" />
+            ) : (
+              <ChevronRight className="h-4 w-4 text-violet-300" />
+            )}
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-200">
+                <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+                World Mold Studio
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
+                {summaryBits.join(' · ')}
+                {schema.geography.regionAnchor ? ` · ${schema.geography.regionAnchor.slice(0, 32)}` : ''}
+              </div>
+            </div>
+          </button>
+        )}
 
         <div className="flex items-center gap-1.5">
           {onSaveAsCustomPreset && (
@@ -362,7 +381,7 @@ export function WorldMoldStudio({
               type="button"
               onClick={onSaveAsCustomPreset}
               className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
-              title="Save this full campaign + World Mold as a reusable Quick Preset"
+              title="Save this full campaign + Stat Modules as a reusable Quick Preset"
             >
               <Save className="h-3 w-3" />
               Save Mold Preset
@@ -371,19 +390,19 @@ export function WorldMoldStudio({
         </div>
       </div>
 
-      {/* Compact Live UI Preview Strip (always visible when open) */}
-      {open && (
+      {/* Compact Live UI Preview Strip (always visible in unified mode or when open) */}
+      {(isUnified || open) && (
         <div className="mt-3 space-y-3 border-t border-zinc-800/80 pt-3">
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-3 py-2">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-              Live UI Preview:
+              Live Preview:
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-zinc-100">
-              <SchemaIcon
-                icon={schema.uiTheme.heartIcon ?? { kind: 'emoji', value: '❤️' }}
-                sizePx={15}
-              />
-              {schema.uiTheme.primaryBarLabel || 'Overall Health'}
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/45 bg-rose-950/50 px-2 py-0.5 text-[11px] font-semibold text-rose-100"
+              title="Base HP Primitive (non-overridable life buffer for all vital modules)"
+            >
+              <Heart className="h-3 w-3 text-rose-400" />
+              HP Base (0–100)
             </span>
             {previewMeter && (
               <span
@@ -416,15 +435,16 @@ export function WorldMoldStudio({
             </span>
           </div>
 
-          {/* Sub-Tab Bar */}
-          <div className="grid grid-cols-5 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
+          {/* Unified Sub-Tab Bar */}
+          <div className={`grid gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px] ${isUnified ? 'grid-cols-3 sm:grid-cols-6' : 'grid-cols-5'}`}>
             {(
               [
-                ['kit', 'AI Kit', Upload],
-                ['meters', 'Meters & UI', Palette],
+                ...(isUnified ? ([['story', 'Story & Lore', BookOpen]] as const) : []),
+                ['meters', 'Stat Modules', Palette],
                 ['rules', `Rules (${schema.rules.length})`, Code2],
                 ['map', 'Map & Odds', MapIcon],
                 ['weather', 'Weather & Loot', CloudRain],
+                ['kit', 'AI Kit', Upload],
               ] as const
             ).map(([id, label, Icon]) => (
               <button
@@ -433,7 +453,7 @@ export function WorldMoldStudio({
                 onClick={() => setSubTab(id)}
                 className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
                   subTab === id
-                    ? 'bg-violet-500/25 text-violet-100'
+                    ? 'bg-amber-500/20 text-amber-100'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -443,13 +463,19 @@ export function WorldMoldStudio({
             ))}
           </div>
 
-          {/* TAB 1: EXTERNAL AI COPY/PASTE RECIPE KIT */}
+          {/* TAB 0: UNIFIED STORY & LORE */}
+          {isUnified && subTab === 'story' && (
+            <div className="space-y-3">{storyTabContent}</div>
+          )}
+
+          {/* TAB 1: EXTERNAL AI COPY/PASTE GUIDED ARCHITECT KIT */}
           {subTab === 'kit' && (
             <div className="space-y-2.5">
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Copy the prompt kit below, paste it into <strong>Gemini, ChatGPT, or Claude</strong>{' '}
-                with your scenario idea, then paste their JSON or <code className="text-amber-300">RULE:</code>{' '}
-                output right back here. Missing meters are auto-created and all inline SVGs are sanitized.
+                Copy the <strong>Guided Co-Designer Prompt</strong> into{' '}
+                <strong>ChatGPT, Gemini, or Claude</strong> — it will interview you with 4–5 quick
+                questions first so you aren&apos;t hit with raw JSON, then generate a clean recipe to
+                paste right back here.
               </p>
 
               <div className="flex flex-wrap gap-1.5">
@@ -459,6 +485,26 @@ export function WorldMoldStudio({
                     void copyText(
                       buildExternalAiPromptKit({
                         scope: 'full',
+                        mode: 'guided',
+                        worldTitle,
+                        worldSetting,
+                        existingSchema: schema,
+                      }),
+                      'guided'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/55 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30"
+                >
+                  {copiedBadge === 'guided' ? <Check className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
+                  {copiedBadge === 'guided' ? 'Copied Guided Prompt!' : 'Copy Guided Co-Designer Prompt'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyText(
+                      buildExternalAiPromptKit({
+                        scope: 'full',
+                        mode: 'instant',
                         worldTitle,
                         worldSetting,
                         existingSchema: schema,
@@ -466,10 +512,10 @@ export function WorldMoldStudio({
                       'full'
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-amber-400"
                 >
                   {copiedBadge === 'full' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                  {copiedBadge === 'full' ? 'Copied Full Kit!' : 'Copy Full AI Prompt Kit'}
+                  {copiedBadge === 'full' ? 'Copied Instant Kit!' : 'Copy Instant JSON Prompt'}
                 </button>
                 <button
                   type="button"
@@ -602,24 +648,16 @@ export function WorldMoldStudio({
                 </div>
               </div>
 
-              {/* Editable UI Theme & Primary Bar / Heart Override */}
+              {/* Locked Base HP Primitive + Theme Icon */}
               <div className="grid grid-cols-1 gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[10px] text-zinc-400">
-                    Primary Body Bar Name
-                  </label>
-                  <input
-                    type="text"
-                    value={schema.uiTheme.primaryBarLabel || ''}
-                    onChange={(e) =>
-                      onChange({
-                        ...schema,
-                        uiTheme: { ...schema.uiTheme, primaryBarLabel: e.target.value || undefined },
-                      })
-                    }
-                    placeholder="Overall Health (or Vitality, Composure...)"
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
-                  />
+                <div className="rounded-lg border border-rose-500/35 bg-rose-950/25 px-2.5 py-1.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-200">
+                    <Heart className="h-3 w-3 text-rose-400" />
+                    Base Primitive: Overall Health (HP)
+                  </div>
+                  <p className="mt-0.5 text-[10px] leading-snug text-zinc-400">
+                    Locked as your core life buffer (0–100). Empty lethal modules drain HP over time instead of replacing it.
+                  </p>
                 </div>
                 <div>
                   <label className="mb-1 block text-[10px] text-zinc-400">

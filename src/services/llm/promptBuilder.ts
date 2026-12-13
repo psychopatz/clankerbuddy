@@ -204,6 +204,15 @@ function formatExceptionOnlyCharacterLine(
     chunks.push(baseParts.join(' | '));
   }
 
+  // Always-visible Active Custom Stat Modules (so the LLM ALWAYS sees live module values & exact IDs!)
+  if (world?.schema?.meters && world.schema.meters.length > 0) {
+    const modBits = world.schema.meters.map((m) => {
+      const val = Math.round(p.customMeters?.[m.id] ?? m.initial);
+      return `${m.label}[${m.id}]=${val}/${m.max}`;
+    });
+    chunks.push(`Modules: ${modBits.join(', ')}`);
+  }
+
   // Carried pack items (non-worn, compact comma list with stack counts & empty/broken tags only)
   const carried =
     p.gear && p.gear.length > 0
@@ -639,8 +648,11 @@ export function buildRpgPrompt({
 
   const hasCustomMeters = Boolean(world.schema?.meters && world.schema.meters.length > 0);
   const hasCustomWeathers = Boolean(world.schema?.weathers && world.schema.weathers.length > 0);
+  const meterIdsHint = hasCustomMeters
+    ? `METER: Actor|${world.schema!.meters.map((m) => m.id).slice(0, 4).join('/')}|-15..+15|reason`
+    : '';
   const extraDirectorTags = [
-    hasCustomMeters ? 'METER:' : '',
+    meterIdsHint,
     hasCustomWeathers ? 'WEATHER:' : '',
   ]
     .filter(Boolean)

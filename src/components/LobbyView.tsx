@@ -627,143 +627,132 @@ export function LobbyView({
                 </div>
               </section>
 
-              <section className="space-y-3.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/45 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    Campaign Details (Editable)
-                  </h2>
-                  {customPresets.some((p) => p.id === selectedPresetId) && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
-                      <Sparkles className="h-2.5 w-2.5" />
-                      Saved Custom Preset
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs text-zinc-400">Campaign Title</label>
-                    <input
-                      type="text"
-                      value={title}
-                      onChange={(e) => {
-                        setTitle(e.target.value);
-                        setIsCampaignDirty(true);
-                      }}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs text-zinc-400">Starting Location</label>
-                    <input
-                      type="text"
-                      value={location}
-                      onChange={(e) => {
-                        setLocation(e.target.value);
-                        setIsCampaignDirty(true);
-                      }}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs text-zinc-400">
-                    Immediate Threat / Stakes
-                  </label>
-                  <AutoTextarea
-                    minRows={1}
-                    maxHeightPx={120}
-                    value={sceneThreat}
-                    onChange={(e) => {
-                      setSceneThreat(e.target.value);
-                      setIsCampaignDirty(true);
-                    }}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs text-zinc-400">World Setting</label>
-                  <AutoTextarea
-                    minRows={2}
-                    maxHeightPx={260}
-                    value={setting}
-                    onChange={(e) => {
-                      setSetting(e.target.value);
-                      setIsCampaignDirty(true);
-                    }}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs text-zinc-400">Opening Scene</label>
-                  <AutoTextarea
-                    minRows={3}
-                    maxHeightPx={320}
-                    value={openingScene}
-                    onChange={(e) => {
-                      setOpeningScene(e.target.value);
-                      setIsCampaignDirty(true);
-                    }}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                <div className="border-t border-zinc-800/80 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAdvancedStory((v) => !v)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200"
-                  >
-                    {showAdvancedStory ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    )}
-                    Advanced Lorebook &amp; GM Rules
-                  </button>
-
-                  {showAdvancedStory && (
-                    <div className="mt-3 space-y-3">
-                      <div>
-                        <label className="mb-1 block text-xs text-zinc-400">
-                          Starting Story Memory (Lorebook Bullets)
-                        </label>
-                        <textarea
-                          value={memoryNotes}
-                          onChange={(e) => {
-                            setMemoryNotes(e.target.value);
-                            setIsCampaignDirty(true);
-                          }}
-                          rows={3}
-                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-zinc-400">
-                          GM System Instructions
-                        </label>
-                        <textarea
-                          value={gmInstructions}
-                          onChange={(e) => {
-                            setGmInstructions(e.target.value);
-                            setIsCampaignDirty(true);
-                          }}
-                          rows={4}
-                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-
               <WorldMoldStudio
                 schema={worldSchema}
                 worldTitle={title}
                 worldSetting={setting}
+                storyTabContent={
+                  <>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs text-zinc-400">Campaign Title</label>
+                        <input
+                          type="text"
+                          value={title}
+                          onChange={(e) => {
+                            setTitle(e.target.value);
+                            setIsCampaignDirty(true);
+                          }}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-zinc-400">Starting Location</label>
+                        <input
+                          type="text"
+                          value={location}
+                          onChange={(e) => {
+                            setLocation(e.target.value);
+                            setIsCampaignDirty(true);
+                          }}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs text-zinc-400">
+                        Immediate Threat / Stakes
+                      </label>
+                      <AutoTextarea
+                        minRows={1}
+                        maxHeightPx={120}
+                        value={sceneThreat}
+                        onChange={(e) => {
+                          setSceneThreat(e.target.value);
+                          setIsCampaignDirty(true);
+                        }}
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs text-zinc-400">World Setting</label>
+                      <AutoTextarea
+                        minRows={2}
+                        maxHeightPx={260}
+                        value={setting}
+                        onChange={(e) => {
+                          setSetting(e.target.value);
+                          setIsCampaignDirty(true);
+                        }}
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs text-zinc-400">Opening Scene</label>
+                      <AutoTextarea
+                        minRows={3}
+                        maxHeightPx={320}
+                        value={openingScene}
+                        onChange={(e) => {
+                          setOpeningScene(e.target.value);
+                          setIsCampaignDirty(true);
+                        }}
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="border-t border-zinc-800/80 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedStory((v) => !v)}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200"
+                      >
+                        {showAdvancedStory ? (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        )}
+                        Advanced Lorebook &amp; GM Rules
+                      </button>
+
+                      {showAdvancedStory && (
+                        <div className="mt-3 space-y-3">
+                          <div>
+                            <label className="mb-1 block text-xs text-zinc-400">
+                              Starting Story Memory (Lorebook Bullets)
+                            </label>
+                            <textarea
+                              value={memoryNotes}
+                              onChange={(e) => {
+                                setMemoryNotes(e.target.value);
+                                setIsCampaignDirty(true);
+                              }}
+                              rows={3}
+                              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs text-zinc-400">
+                              GM System Instructions
+                            </label>
+                            <textarea
+                              value={gmInstructions}
+                              onChange={(e) => {
+                                setGmInstructions(e.target.value);
+                                setIsCampaignDirty(true);
+                              }}
+                              rows={4}
+                              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                }
                 onChange={(next) => {
                   setWorldSchema(next);
                   setIsCampaignDirty(true);

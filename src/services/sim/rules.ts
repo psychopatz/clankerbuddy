@@ -899,6 +899,8 @@ export type PromptKitScope = 'full' | 'rules' | 'meters' | 'weather' | 'items';
 
 export function buildExternalAiPromptKit(params: {
   scope: PromptKitScope;
+  /** 'guided' (default) instructs ChatGPT/Claude to interview & guide the user first before outputting JSON. */
+  mode?: 'guided' | 'instant';
   worldTitle?: string;
   worldSetting?: string;
   existingSchema?: WorldSchema;
@@ -907,13 +909,14 @@ export function buildExternalAiPromptKit(params: {
     ? `Current World: "${params.worldTitle}"\nSetting: ${params.worldSetting || '(custom)'}\n`
     : '';
   const existingMeters = params.existingSchema?.meters?.length
-    ? `Existing meters: ${params.existingSchema.meters.map((m) => `${m.id} (${m.label})`).join(', ')}\n`
+    ? `Existing stat modules: ${params.existingSchema.meters.map((m) => `${m.id} (${m.label})`).join(', ')}\n`
     : '';
 
   if (params.scope === 'rules') {
     return `You are designing declarative World Logic Blocks for ClankerBuddy RPG.
 ${ctxHeader}${existingMeters}
-Output ONLY valid \`RULE:\` lines (or a fenced \`\`\`json\`\`\` block with {"rules":[...]}).
+First, ask me 2 quick questions about the house rules I want (or generate immediately if I already pasted my idea below).
+When ready, output ONLY valid \`RULE:\` lines (or a fenced \`\`\`json\`\`\` block with {"rules":[...]}).
 Valid ON triggers: on_tick, on_turn_end, on_roll_miss, on_roll_crit, on_enter_room, on_scavenge, on_item_used
 Valid IF conditions (join with AND or OR, prefix NOT):
   meter.<id> <op> <num>, body.health <op> <num>, body.tempC <op> <num>, needs.hunger/thirst/fatigue/boredom <op> <num>,
@@ -923,19 +926,45 @@ Valid DO actions:
   adjust_meter(<id>, +/-N/hr), set_meter(<id>, N), trigger_terminal("cause", lethal|nonlethal),
   incapacitate("reason"), inflict_wound(scratch|laceration|deep_wound|bite|fracture|burn|embedded|projectile|blunt, 1..4, "Label"),
   roll_difficulty_mod(-1|+1, "Category"), spawn_enemy("Name", 2), shift_weather(<weatherId>),
-  adjust_money(+/-N), set_ui_icon(heart, "💦" or "svg:<svg viewBox='0 0 24 24'>...</svg>"), set_accent(#hex), log_event("msg")
+  adjust_money(+/-N), set_ui_icon(heart, "❤️" or "svg:<svg viewBox='0 0 24 24'>...</svg>"), set_accent(#hex), log_event("msg")
 
 Example:
-RULE: Pitch-Black Death | ON: on_tick | IF: meter.light <= 0 AND room.dark | DO: trigger_terminal("Swallowed by the dark", lethal)
+RULE: Pitch-Black Terror | ON: on_tick | IF: meter.light <= 0 AND room.dark | DO: adjust_meter(sanity, -15/hr), log_event("Darkness closes in!")
 
-Now generate 3-6 creative rules for my idea below:
 IDEA: `;
   }
 
-  return `You are a World Mold Architect for ClankerBuddy RPG.
+  const isGuided = params.mode !== 'instant';
+  const headerInstructions = isGuided
+    ? `You are a friendly, interactive World Co-Designer for ClankerBuddy RPG.
+${ctxHeader}${existingMeters}
+IMPORTANT INTERACTION WORKFLOW (DO NOT SKIP):
+1. **DO NOT output JSON on your first reply** (unless the user explicitly says "skip questions" or already pasted a complete spec).
+2. First, greet the user warmly and ask **4–5 short, easy, numbered questions** with quick example choices to guide them:
+   - Q1: World genre, vibe & starting room (e.g. Arctic survival, dark fantasy dungeon, cyberpunk heist, cozy mystery)
+   - Q2: Which Stat Modules to enable? (Explain that **Overall Health / HP is always the fixed base life buffer**, and empty critical modules like Hunger, Thirst, Freezing, Oxygen, Radiation, or Lantern Fuel drain HP over time instead of sudden instant-kill!)
+   - Q3: Difficulty & tone (relaxed story vs. gritty survival, magic enabled or grounded?)
+   - Q4: Map style & region anchor (5–24 rooms, linear Expedition to a Final Goal vs. Open Living Sandbox)
+   - Q5: Any signature custom weather, items, or special house rules?
+3. After the user answers, summarize the world in 4–5 plain-English bullets and ask: *"Want to tweak anything, or should I generate your ClankerBuddy JSON now?"*
+4. Once confirmed, output **ONLY** a single fenced \`\`\`json\`\`\` block matching the exact contract below so the user can 1-click paste it into ClankerBuddy!
+
+SCHEMA RULES TO FOLLOW WHEN GENERATING JSON:
+- **Overall Health (HP, 0-100)** is a non-overridable base primitive (never rename or replace it).
+- For lethal/critical stat modules (Oxygen, Radiation, Lantern Fuel, etc.), use \`"onZero": "drain_hp"\` (or \`"onMax": "drain_hp"\`) with \`"hpDrainPerHour": 15..25\` so empty modules drain HP as a real life buffer.
+- You may include emoji (\`{"kind":"emoji","value":"☢️"}\`) or compact safe 24x24 inline SVGs for icons.`
+    : `You are a World Mold Architect for ClankerBuddy RPG.
 ${ctxHeader}${existingMeters}
 Generate a single fenced \`\`\`json\`\`\` block matching this exact WorldSchema contract (respond with ONLY the JSON block, no extra prose).
-You may include emoji (\`{"kind":"emoji","value":"☢️"}\`) or compact safe 24x24 inline SVGs (\`{"kind":"svg","svg":"<svg viewBox=\\"0 0 24 24\\"><path .../></svg>"}\`, no scripts/handlers) for uiTheme.heartIcon, meters[].icon, weathers[].icon, and uiTheme.moodleOverrides.
+- **Overall Health (HP, 0-100)** is a non-overridable base primitive (never rename or replace it).
+- For lethal/critical stat modules, use \`"onZero": "drain_hp"\` (or \`"onMax": "drain_hp"\`) with \`"hpDrainPerHour": 15..25\` so empty modules drain HP as a real life buffer.
+- You may include emoji (\`{"kind":"emoji","value":"☢️"}\`) or compact safe 24x24 inline SVGs for icons.`;
+
+  const closingCta = isGuided
+    ? `Now greet me warmly and ask your 4–5 quick design questions to guide me! (Do NOT output JSON yet.)`
+    : `Now build a complete, cohesive World Mold for my idea below:\nIDEA: `;
+
+  return `${headerInstructions}
 
 Schema structure (include any or all keys):
 \`\`\`json
@@ -951,8 +980,6 @@ Schema structure (include any or all keys):
     "odds": { "needsPace": 1.0, "scavengeFindChance": 65, "scavengeWoundChance": 55, "encounterChance": 45, "clothingProtectionScale": 1.0, "weatherShiftChance": 35 },
     "uiTheme": {
       "accentHex": "#f59e0b",
-      "primaryBarLabel": "Overall Health",
-      "primaryBarPolarity": "drain_to_zero",
       "heartIcon": { "kind": "emoji", "value": "❤️" },
       "incapacitatedLabel": "Incapacitated",
       "terminalLabel": "Deceased"
@@ -977,7 +1004,7 @@ Schema structure (include any or all keys):
         "polarity": "higher_good",
         "driftPerHour": 8,
         "thresholds": [{ "at": 20, "label": "Low Mana", "rollMod": -1 }],
-        "onZero": "none", "onMax": "none"
+        "onZero": "drain_hp", "hpDrainPerHour": 15, "onMax": "none"
       }
     ],
     "weathers": [
@@ -1010,8 +1037,7 @@ Schema structure (include any or all keys):
 }
 \`\`\`
 
-Now build a complete, cohesive World Mold for my idea below:
-IDEA: `;
+${closingCta}`;
 }
 
 export interface SmartPasteResult {
