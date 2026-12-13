@@ -17,6 +17,8 @@ export type GmTriggerMode = 'manual' | 'all_acted' | 'every_turn';
 
 export type LlmProviderKind = 'horde' | 'openai-compat';
 
+export type ImageProviderKind = 'horde' | 'openai-compat';
+
 export type RollBand = 'miss' | 'mixed' | 'hit';
 
 export interface DiceRoll {
@@ -62,6 +64,7 @@ export interface LocalAccount {
   characterName: string;
   persona: string;
   color: string;
+  avatarDataUrl?: string;
   createdAt: number;
 }
 
@@ -75,6 +78,7 @@ export interface CharacterProfile {
   persona: string;
   role: Role;
   color: string;
+  avatarDataUrl?: string;
   hp: number;
   maxHp: number;
   condition: string;
@@ -96,6 +100,9 @@ export interface StoryEntry {
   roundNumber?: number;
   roll?: DiceRoll;
   choices?: SuggestedChoice[];
+  imageDataUrl?: string;
+  imagePrompt?: string;
+  imageModel?: string;
 }
 
 export interface WorldConfig {
@@ -131,6 +138,17 @@ export interface LlmSettings {
   topP: number;
 }
 
+export interface ImageSettings {
+  provider: ImageProviderKind;
+  // AI Horde Image v2 settings (uses llmSettings.hordeApiKey)
+  hordeModel: string;
+  hordeSteps: number;
+  // OpenAI-compatible /images/generations endpoint
+  openaiBaseUrl: string;
+  openaiApiKey: string;
+  openaiModel: string;
+}
+
 export interface ModelOption {
   id: string;
   label: string;
@@ -145,6 +163,35 @@ export interface AiJobStatus {
   waitTime?: number;
   model?: string;
   error?: string;
+}
+
+export interface ImageJobStatus {
+  state: 'idle' | 'queued' | 'generating' | 'error';
+  jobId?: string;
+  targetEntryId?: string;
+  queuePosition?: number;
+  waitTime?: number;
+  model?: string;
+  error?: string;
+}
+
+export type PeerEventKind = 'connected' | 'reconnected' | 'disconnected';
+
+export type ToastVariant =
+  | 'connected'
+  | 'reconnected'
+  | 'disconnected'
+  | 'success'
+  | 'info'
+  | 'warning'
+  | 'error';
+
+export interface ToastItem {
+  id: string;
+  variant: ToastVariant;
+  title: string;
+  description?: string;
+  createdAt: number;
 }
 
 export interface RoomRecord {

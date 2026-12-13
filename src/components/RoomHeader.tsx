@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Cpu,
+  ImagePlus,
   KeyRound,
   Lock,
   LogOut,
@@ -11,6 +12,8 @@ import {
   ShieldAlert,
   Sliders,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { isLocalAiRunner, useRpgStore } from '../store/useRpgStore';
 import { buildInviteUrl } from '../utils/invite';
@@ -20,12 +23,14 @@ interface RoomHeaderProps {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   onOpenLlmSettings: () => void;
+  onOpenImageModal: () => void;
 }
 
 export function RoomHeader({
   sidebarOpen,
   onToggleSidebar,
   onOpenLlmSettings,
+  onOpenImageModal,
 }: RoomHeaderProps) {
   const roomId = useRpgStore((s) => s.roomId);
   const passphrase = useRpgStore((s) => s.passphrase);
@@ -37,6 +42,10 @@ export function RoomHeader({
   const synced = useRpgStore((s) => s.synced);
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
   const relayHealth = useRpgStore((s) => s.relayHealth);
+  const soundEnabled = useRpgStore((s) => s.soundEnabled);
+  const imageStatus = useRpgStore((s) => s.imageStatus);
+  const toggleSound = useRpgStore((s) => s.toggleSound);
+  const pushToast = useRpgStore((s) => s.pushToast);
   const leaveRoom = useRpgStore((s) => s.leaveRoom);
   const isAiRunner = useRpgStore(isLocalAiRunner);
 
@@ -48,11 +57,21 @@ export function RoomHeader({
   const runnerProfile = aiRunnerPeerId
     ? Object.values(participants).find((p) => p.peerId === aiRunnerPeerId) ?? null
     : null;
+  const imageBusy = imageStatus.state === 'queued' || imageStatus.state === 'generating';
 
   const copyText = async (text: string, mode: 'invite' | 'pass') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedMode(mode);
+      pushToast({
+        variant: 'success',
+        title: mode === 'invite' ? 'Invite link copied' : 'Passphrase copied',
+        description:
+          mode === 'invite'
+            ? 'Send this link to your friends to connect directly.'
+            : 'Room encryption key copied to clipboard.',
+        durationMs: 2600,
+      });
       setTimeout(() => setCopiedMode(null), 2000);
     } catch {
       window.prompt('Copy:', text);
@@ -134,6 +153,30 @@ export function RoomHeader({
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
+          onClick={toggleSound}
+          className={`inline-flex items-center justify-center rounded-lg border p-1.5 text-xs transition ${
+            soundEnabled
+              ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-amber-500/40 hover:text-amber-200'
+              : 'border-zinc-800 bg-zinc-900/50 text-zinc-500 hover:text-zinc-300'
+          }`}
+          title={soundEnabled ? 'Mute connection/turn sounds' : 'Unmute connection/turn sounds'}
+        >
+          {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+        </button>
+
+        <button
+          type="button"
+          disabled={imageBusy}
+          onClick={onOpenImageModal}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200 disabled:opacity-40"
+          title="Generate a scene illustration and post it to the chronicle"
+        >
+          <ImagePlus className="h-3.5 w-3.5 text-amber-400" />
+          Make Image
+        </button>
+
+        <button
+          type="button"
           onClick={() => void copyText(buildInviteUrl(roomId, passphrase, true), 'invite')}
           className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-950/65"
           title={
@@ -159,15 +202,15 @@ export function RoomHeader({
               type="button"
               onClick={onOpenLlmSettings}
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
-              title="Configure AI Horde or OpenAI-compatible API backend"
+              title="Configure AI Horde, OpenAI-compatible Text LLM, or Image Gen backend"
             >
               <Sliders className="h-3.5 w-3.5" />
-              LLM Backend
+              AI Backend
             </button>
           </>
         ) : (
           <span
-            className="inline-flex max-w-[240px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-[11px] font-mono text-zinc-400"
+            className="inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-[11px] font-mono text-zinc-400"
             title="Active AI Runner and GM model"
           >
             <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-400/80" />
@@ -188,7 +231,7 @@ export function RoomHeader({
           }`}
         >
           <BookOpen className="h-3.5 w-3.5" />
-          World & Party
+          World &amp; Party
         </button>
 
         <button

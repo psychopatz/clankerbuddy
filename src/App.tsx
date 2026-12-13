@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, Info, X } from 'lucide-react';
+import { AlertCircle, X } from 'lucide-react';
 import { AccountGate } from './components/AccountGate';
 import { Composer } from './components/Composer';
 import { GmStatusBanner } from './components/GmStatusBanner';
+import { ImagePromptModal } from './components/ImagePromptModal';
 import { LlmDrawer } from './components/LlmDrawer';
 import { LobbyView } from './components/LobbyView';
 import { OocDrawer } from './components/OocDrawer';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
 import { StoryFeed } from './components/StoryFeed';
+import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar } from './components/WorldSidebar';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
 import { parseInviteFromHash } from './utils/invite';
@@ -18,14 +20,13 @@ export function App() {
   const roomId = useRpgStore((s) => s.roomId);
   const entries = useRpgStore((s) => s.entries);
   const transportError = useRpgStore((s) => s.transportError);
-  const noticeMessage = useRpgStore((s) => s.noticeMessage);
   const storageWarning = useRpgStore((s) => s.storageWarning);
   const clearTransportError = useRpgStore((s) => s.clearTransportError);
-  const clearNotice = useRpgStore((s) => s.clearNotice);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [oocOpen, setOocOpen] = useState(false);
   const [llmOpen, setLlmOpen] = useState(false);
+  const [imageModalOpen, setImageModalOpen] = useState(false);
   const [initialInvite] = useState(() =>
     typeof window !== 'undefined' ? parseInviteFromHash(window.location.hash) : null
   );
@@ -39,16 +40,13 @@ export function App() {
     }
   }, []);
 
-  // Auto-dismiss transient gameplay notices after 6 seconds
-  useEffect(() => {
-    if (!noticeMessage) return;
-    const t = window.setTimeout(() => clearNotice(), 6000);
-    return () => window.clearTimeout(t);
-  }, [noticeMessage, clearNotice]);
-
-  // Mandatory local-only player account gate before hosting or joining
   if (!activeAccount) {
-    return <AccountGate pendingInvite={initialInvite} />;
+    return (
+      <>
+        <AccountGate pendingInvite={initialInvite} />
+        <ToastContainer />
+      </>
+    );
   }
 
   if (!roomId) {
@@ -61,6 +59,7 @@ export function App() {
           onOpenLlmSettings={() => setLlmOpen(true)}
         />
         <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
+        <ToastContainer />
       </>
     );
   }
@@ -77,6 +76,7 @@ export function App() {
           });
         }}
         onOpenLlmSettings={() => setLlmOpen(true)}
+        onOpenImageModal={() => setImageModalOpen(true)}
       />
 
       {transportError && (
@@ -89,22 +89,6 @@ export function App() {
             type="button"
             onClick={clearTransportError}
             className="rounded p-1 hover:bg-rose-500/20"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {noticeMessage && (
-        <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-950/40 px-4 py-1.5 text-xs text-amber-200">
-          <span className="flex items-center gap-2">
-            <Info className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            {noticeMessage}
-          </span>
-          <button
-            type="button"
-            onClick={clearNotice}
-            className="rounded p-1 hover:bg-amber-500/20"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -155,6 +139,8 @@ export function App() {
       </div>
 
       <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
+      <ImagePromptModal open={imageModalOpen} onClose={() => setImageModalOpen(false)} />
+      <ToastContainer />
     </div>
   );
 }

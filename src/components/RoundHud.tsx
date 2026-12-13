@@ -10,6 +10,7 @@ import {
   Swords,
 } from 'lucide-react';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
+import { AvatarBadge } from './AvatarBadge';
 
 interface RoundHudProps {
   oocOpen: boolean;
@@ -146,9 +147,11 @@ export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
                           : 'border-zinc-800 bg-zinc-950/70 text-zinc-400'
                     }`}
                   >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: color }}
+                    <AvatarBadge
+                      name={name}
+                      color={color}
+                      avatarDataUrl={p?.avatarDataUrl}
+                      size="xs"
                     />
                     <span>{name}</span>
                     {acted && <Check className="h-3 w-3 text-emerald-400" />}

@@ -1,4 +1,4 @@
-import type { LlmSettings, WorldConfig } from '../types/rpg';
+import type { ImageSettings, LlmSettings, WorldConfig } from '../types/rpg';
 
 export const DEFAULT_GM_INSTRUCTIONS = `You are the Game Master (GM) of a multiplayer tabletop RPG with two or more human players.
 - Write strictly in-world narrative prose (2 to 3 vivid, concise paragraphs). Never output meta-commentary, rules explanations, or "(Note: ...)" disclaimers.
@@ -217,6 +217,15 @@ export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   temperature: 0.78,
   repPen: 1.08,
   topP: 0.92,
+};
+
+export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
+  provider: 'horde',
+  hordeModel: '',
+  hordeSteps: 20,
+  openaiBaseUrl: 'https://api.openai.com/v1',
+  openaiApiKey: '',
+  openaiModel: 'gpt-image-1',
 };
 
 export const PLAYER_COLORS = [

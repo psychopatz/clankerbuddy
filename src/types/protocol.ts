@@ -1,6 +1,8 @@
 import type {
   AiJobStatus,
   CharacterProfile,
+  ImageJobStatus,
+  PeerEventKind,
   RoundState,
   StoryEntry,
   SubmitEntryKind,
@@ -28,6 +30,7 @@ export type WireMessage =
       entries: StoryEntry[];
       lastSeq: number;
       aiStatus: AiJobStatus;
+      imageStatus?: ImageJobStatus;
     }
   | {
       type: 'ROOM_REJECTED';
@@ -36,6 +39,13 @@ export type WireMessage =
   | {
       type: 'PRESENCE_SYNC';
       onlineAccountIds: string[];
+    }
+  | {
+      type: 'PEER_EVENT';
+      event: PeerEventKind;
+      accountId: string;
+      name: string;
+      handle?: string;
     }
   | {
       type: 'ROUND_STATE_UPDATE';
@@ -62,6 +72,13 @@ export type WireMessage =
       id: string;
       content: string;
       editedAt: number;
+    }
+  | {
+      type: 'ENTRY_IMAGE_UPDATE';
+      id: string;
+      imageDataUrl: string;
+      imagePrompt: string;
+      imageModel: string;
     }
   | {
       type: 'ENTRY_DELETE_FROM';
@@ -120,6 +137,44 @@ export type WireMessage =
     }
   | {
       type: 'AI_JOB_CANCEL';
+      jobId: string;
+    }
+  | {
+      type: 'IMAGE_REQUEST';
+      prompt: string;
+      targetEntryId?: string;
+    }
+  | {
+      type: 'IMAGE_STATUS';
+      status: ImageJobStatus;
+    }
+  | {
+      type: 'IMAGE_JOB_START';
+      jobId: string;
+      prompt: string;
+      targetEntryId?: string;
+    }
+  | {
+      type: 'IMAGE_JOB_STATUS';
+      jobId: string;
+      status: ImageJobStatus;
+    }
+  | {
+      type: 'IMAGE_JOB_RESULT';
+      jobId: string;
+      targetEntryId?: string;
+      imageDataUrl: string;
+      imagePrompt: string;
+      model: string;
+    }
+  | {
+      type: 'IMAGE_JOB_ERROR';
+      jobId: string;
+      error: string;
+      cancelled?: boolean;
+    }
+  | {
+      type: 'IMAGE_JOB_CANCEL';
       jobId: string;
     }
   | {

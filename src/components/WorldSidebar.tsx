@@ -19,6 +19,8 @@ import { PLAYER_COLORS } from '../data/presets';
 import { exportRoomToJson, getStorageUsageBytes } from '../services/storage/localStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { GameMode, GmTriggerMode, RoomRecord } from '../types/rpg';
+import { AvatarBadge } from './AvatarBadge';
+import { AvatarGeneratorControl } from './AvatarGeneratorControl';
 
 export function WorldSidebar() {
   const roomId = useRpgStore((s) => s.roomId);
@@ -127,10 +129,12 @@ export function WorldSidebar() {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-1.5 font-semibold text-zinc-100">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: p.color }}
+                  <span className="flex min-w-0 items-center gap-2 font-semibold text-zinc-100">
+                    <AvatarBadge
+                      name={p.name}
+                      color={p.color}
+                      avatarDataUrl={p.avatarDataUrl}
+                      size="sm"
                     />
                     <span className="truncate">{p.name}</span>
                     {p.handle && (
@@ -310,6 +314,14 @@ export function WorldSidebar() {
               rows={2}
               placeholder="Short bio, class, traits (read by AI GM)"
               className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+            />
+            <AvatarGeneratorControl
+              name={activeAccount.characterName}
+              persona={activeAccount.persona}
+              color={activeAccount.color}
+              avatarDataUrl={activeAccount.avatarDataUrl}
+              onChange={(avatarDataUrl) => updateActiveAccount({ avatarDataUrl })}
+              compact
             />
             <div className="flex items-center gap-1.5">
               {PLAYER_COLORS.map((color) => (

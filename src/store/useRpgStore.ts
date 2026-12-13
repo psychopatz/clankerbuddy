@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import { DEFAULT_GM_INSTRUCTIONS, PLAYER_COLORS, WORLD_PRESETS } from '../data/presets';
+import { playSoundEffect, primeAudioContext } from '../services/audio/sfx';
+import {
+  buildSceneImagePrompt,
+  fetchAvailableImageModels,
+  generateImage,
+} from '../services/image/client';
 import {
   fetchAvailableModels,
   generateGmResponse,
@@ -21,15 +27,19 @@ import {
   deleteRoomRecord,
   loadAccounts,
   loadActiveAccountId,
+  loadImageSettings,
   loadLlmSettings,
   loadRoomsMap,
+  loadSoundEnabled,
   normalizeParticipantsMap,
   normalizeWorldConfig,
   parseImportedRoomJson,
   saveAccounts,
   saveActiveAccountId,
+  saveImageSettings,
   saveLlmSettings,
   saveRoomRecord,
+  saveSoundEnabled,
 } from '../services/storage/localStore';
 import type { TransportAdapter } from '../services/transport/adapter';
 import { TrysteroAdapter } from '../services/transport/trysteroAdapter';
@@ -37,30 +47,45 @@ import type { WireMessage } from '../types/protocol';
 import type {
   AiJobStatus,
   CharacterProfile,
+  ImageJobStatus,
+  ImageSettings,
   LlmSettings,
   LocalAccount,
   ModelOption,
+  PeerEventKind,
   RelayHealth,
   Role,
   RoomRecord,
   RoundState,
   StoryEntry,
   SubmitEntryKind,
+  ToastItem,
+  ToastVariant,
   WorldConfig,
 } from '../types/rpg';
 import { buildInviteUrl, generateRoomId } from '../utils/invite';
 
 const IDLE_AI: AiJobStatus = { state: 'idle' };
+const IDLE_IMAGE: ImageJobStatus = { state: 'idle' };
 
 let activeTransport: TransportAdapter | null = null;
 let activeAbortController: AbortController | null = null;
 let activeLocalJobId: string | null = null;
 let activeRemoteJobId: string | null = null;
+
+let activeImageAbortController: AbortController | null = null;
+let activeLocalImageJobId: string | null = null;
+let activeRemoteImageJobId: string | null = null;
+
 let relayPollTimer: number | null = null;
 let turnTimerInterval: number | null = null;
+let guestHadSynced = false;
+let guestLostHost = false;
+
 const processedClientMsgIds = new Set<string>();
 const peerToAccountMap = new Map<string, string>();
 const kickedAccountIds = new Set<string>();
+const toastTimers = new Map<string, number>();
 
 function createId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -90,10 +115,6 @@ export interface TurnTrackerInfo {
   totalPlayers: number;
 }
 
-/**
- * Used in Freeform mode when triggerMode === 'all_acted' to track which online players
- * have acted since the last Game Master response.
- */
 export function computeFreeformTurnTracker(
   entries: StoryEntry[],
   participants: Record<string, CharacterProfile>,
@@ -110,7 +131,12 @@ export function computeFreeformTurnTracker(
   const actedSet = new Set<string>();
   for (let i = lastGmIndex + 1; i < entries.length; i += 1) {
     const e = entries[i];
-    if (e.kind === 'action' || e.kind === 'risky_action' || e.kind === 'dialogue' || e.kind === 'pass') {
+    if (
+      e.kind === 'action' ||
+      e.kind === 'risky_action' ||
+      e.kind === 'dialogue' ||
+      e.kind === 'pass'
+    ) {
       const id = e.authorAccountId || e.authorPeerId;
       actedSet.add(id);
     }
@@ -151,6 +177,7 @@ interface CreateAccountInput {
   characterName: string;
   persona: string;
   color: string;
+  avatarDataUrl?: string;
 }
 
 interface CreateRoomParams {
@@ -168,16 +195,32 @@ interface JoinRoomParams {
   passphrase?: string;
 }
 
+interface PushToastInput {
+  variant: ToastVariant;
+  title: string;
+  description?: string;
+  durationMs?: number;
+}
+
 interface RpgState {
   // Local-only client accounts (strictly localStorage)
   accounts: LocalAccount[];
   activeAccountId: string | null;
 
-  // Local LLM backend settings + fetched model cache (used whenever this client is AI Runner)
+  // Audio & UI notifications
+  soundEnabled: boolean;
+  toasts: ToastItem[];
+
+  // Local LLM & Image backend settings + fetched model caches
   llmSettings: LlmSettings;
   availableModels: ModelOption[];
   loadingModels: boolean;
   modelLoadError: string | null;
+
+  imageSettings: ImageSettings;
+  availableImageModels: ModelOption[];
+  loadingImageModels: boolean;
+  imageModelLoadError: string | null;
 
   // Persisted campaigns
   savedRooms: Record<string, RoomRecord>;
@@ -197,7 +240,6 @@ interface RpgState {
   relayHealth: RelayHealth;
   typingPeers: Record<string, string>;
   transportError: string | null;
-  noticeMessage: string | null;
   storageWarning: string | null;
 
   // Canonical RPG state (participants keyed by accountId!)
@@ -207,6 +249,12 @@ interface RpgState {
   entries: StoryEntry[];
   lastSeq: number;
   aiStatus: AiJobStatus;
+  imageStatus: ImageJobStatus;
+
+  // Audio & Toast actions
+  toggleSound: () => void;
+  pushToast: (input: PushToastInput) => void;
+  dismissToast: (id: string) => void;
 
   // Local account actions
   createLocalAccount: (input: CreateAccountInput) => LocalAccount;
@@ -215,9 +263,11 @@ interface RpgState {
   deleteLocalAccount: (accountId: string) => void;
   signOutLocalAccount: () => void;
 
-  // LLM backend & model picker actions
+  // LLM & Image backend actions
   updateLlmSettings: (patch: Partial<LlmSettings>) => void;
   refreshModels: () => Promise<void>;
+  updateImageSettings: (patch: Partial<ImageSettings>) => void;
+  refreshImageModels: () => Promise<void>;
 
   // Room lifecycle actions
   createRoom: (params: CreateRoomParams) => void;
@@ -227,7 +277,7 @@ interface RpgState {
   deleteSavedRoom: (roomId: string) => void;
   importSavedRoom: (rawJson: string) => RoomRecord;
 
-  // In-room RPG & moderation actions
+  // In-room RPG, Image & moderation actions
   assignAiRunner: (accountId: string) => void;
   kickParticipant: (accountId: string) => void;
   updateCharacterSheet: (
@@ -244,9 +294,11 @@ interface RpgState {
   triggerGm: (mode?: 'respond' | 'continue') => Promise<void>;
   regenerateLastGm: () => Promise<void>;
   cancelGmGeneration: () => void;
+  requestSceneImage: (customPrompt: string, targetEntryId?: string) => Promise<void>;
+  illustrateEntry: (entryId: string) => Promise<void>;
+  cancelImageGeneration: () => void;
   setTyping: (isTyping: boolean) => void;
   clearTransportError: () => void;
-  clearNotice: () => void;
 }
 
 const initialAccounts = loadAccounts();
@@ -264,6 +316,8 @@ const EMPTY_ROUND: RoundState = {
   turnDeadlineAt: null,
 };
 
+primeAudioContext();
+
 export const useRpgStore = create<RpgState>((set, get) => {
   const stopTimers = () => {
     if (relayPollTimer !== null && typeof window !== 'undefined') {
@@ -273,6 +327,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (turnTimerInterval !== null && typeof window !== 'undefined') {
       window.clearInterval(turnTimerInterval);
       turnTimerInterval = null;
+    }
+  };
+
+  const notifyPeerEvent = (event: PeerEventKind, name: string, handle?: string) => {
+    const label = handle ? `${name} (@${handle})` : name;
+    playSoundEffect(event, get().soundEnabled);
+
+    if (event === 'connected') {
+      get().pushToast({
+        variant: 'connected',
+        title: `${name} connected`,
+        description: `${label} joined the party.`,
+      });
+    } else if (event === 'reconnected') {
+      get().pushToast({
+        variant: 'reconnected',
+        title: `${name} reconnected`,
+        description: `${label} is back online and synced.`,
+      });
+    } else {
+      get().pushToast({
+        variant: 'disconnected',
+        title: `${name} disconnected`,
+        description: `${label} left or lost connection.`,
+      });
     }
   };
 
@@ -302,11 +381,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
+  const updateAndBroadcastImageStatus = (status: ImageJobStatus) => {
+    set({ imageStatus: status });
+    if (get().role === 'host') {
+      broadcast({ type: 'IMAGE_STATUS', status });
+    }
+  };
+
   const setAndBroadcastRoundState = (roundState: RoundState) => {
+    const prevActive = get().roundState.activeTurnAccountId;
+    const myAccountId = getActiveAccount(get())?.id;
     set({ roundState });
     persistCurrentRoom();
     if (get().role === 'host') {
       broadcast({ type: 'ROUND_STATE_UPDATE', roundState });
+    }
+    if (
+      roundState.phase === 'collecting' &&
+      roundState.activeTurnAccountId &&
+      roundState.activeTurnAccountId === myAccountId &&
+      prevActive !== myAccountId &&
+      roundState.turnOrder.length > 1
+    ) {
+      playSoundEffect('turn', get().soundEnabled);
     }
   };
 
@@ -323,6 +420,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       persona: acct?.persona.trim() || '',
       role,
       color: acct?.color || PLAYER_COLORS[0],
+      avatarDataUrl: acct?.avatarDataUrl,
       hp: existing?.hp ?? 6,
       maxHp: existing?.maxHp ?? 6,
       condition: existing?.condition || 'Healthy',
@@ -413,10 +511,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
-  /**
-   * Unified Host acceptance pipeline for both Host submissions and Guest ENTRY_SUBMIT packets.
-   * Enforces Round-Robin turn locks, character caps, and authoritative 2d6 rolls in one place.
-   */
   const processSubmissionAsHost = (params: {
     accountId: string;
     peerId: string;
@@ -436,7 +530,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           params.rejectPeerId
         );
       } else {
-        set({ noticeMessage: reason });
+        get().pushToast({ variant: 'warning', title: 'Action blocked', description: reason });
       }
     };
 
@@ -447,13 +541,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     if (!clean) return;
 
-    // Enforce per-turn character limit on in-character turns (not OOC)
-    if (!isOoc && !isPass && state.world.maxTurnChars > 0 && clean.length > state.world.maxTurnChars) {
+    if (
+      !isOoc &&
+      !isPass &&
+      state.world.maxTurnChars > 0 &&
+      clean.length > state.world.maxTurnChars
+    ) {
       reject(`Turn exceeds the ${state.world.maxTurnChars}-character limit (${clean.length} chars).`);
       return;
     }
 
-    // Enforce Round-Robin turn ownership on in-character submissions
     if (!isOoc && state.world.gameMode === 'round_robin') {
       if (state.roundState.phase === 'resolving') {
         reject('Wait for the Game Master to finish resolving this round.');
@@ -513,10 +610,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
-  /**
-   * Commits a finished GM (or Digest) response on the Host, sanitizing small-model artifacts,
-   * extracting the 3 recommended choices (2 concrete + 3rd open-ended), and advancing the round.
-   */
   const finalizeAiOutputAsHost = (params: {
     mode: 'respond' | 'continue' | 'digest';
     rawText: string;
@@ -532,7 +625,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
         : `- ${cleanedDigest}`;
       get().updateWorld({ memoryNotes: normalizedBullets });
       updateAndBroadcastAiStatus(IDLE_AI);
-      set({ noticeMessage: 'Story Memory updated with a compressed digest of earlier turns.' });
+      get().pushToast({
+        variant: 'success',
+        title: 'Story Memory updated',
+        description: 'Compressed earlier rounds into pinned lorebook bullets.',
+      });
       return;
     }
 
@@ -570,9 +667,65 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
-  /**
-   * Single unified LLM execution pipeline used by whichever client is the active AI Runner.
-   */
+  const finalizeImageOutputAsHost = (params: {
+    targetEntryId?: string;
+    imageDataUrl: string;
+    imagePrompt: string;
+    model: string;
+  }) => {
+    const fresh = get();
+    if (!fresh.roomId) return;
+
+    if (params.targetEntryId && fresh.entries.some((e) => e.id === params.targetEntryId)) {
+      set((s) => ({
+        entries: s.entries.map((e) =>
+          e.id === params.targetEntryId
+            ? {
+                ...e,
+                imageDataUrl: params.imageDataUrl,
+                imagePrompt: params.imagePrompt,
+                imageModel: params.model,
+              }
+            : e
+        ),
+      }));
+      persistCurrentRoom();
+      broadcast({
+        type: 'ENTRY_IMAGE_UPDATE',
+        id: params.targetEntryId,
+        imageDataUrl: params.imageDataUrl,
+        imagePrompt: params.imagePrompt,
+        imageModel: params.model,
+      });
+    } else {
+      const nextSeq = fresh.lastSeq + 1;
+      const entry: StoryEntry = {
+        id: createId(),
+        seq: nextSeq,
+        kind: 'system',
+        authorPeerId: 'gm',
+        authorName: 'Scene Illustration',
+        content: params.imagePrompt,
+        timestamp: Date.now(),
+        model: params.model,
+        imageDataUrl: params.imageDataUrl,
+        imagePrompt: params.imagePrompt,
+        imageModel: params.model,
+        roundNumber:
+          fresh.world?.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
+      };
+      commitEntryAsHost(entry);
+    }
+
+    updateAndBroadcastImageStatus(IDLE_IMAGE);
+    playSoundEffect('image_ready', get().soundEnabled);
+    get().pushToast({
+      variant: 'success',
+      title: 'Scene illustration ready',
+      description: `Rendered via ${params.model} and synced to the party.`,
+    });
+  };
+
   const executeLocalLlmJob = async (params: {
     jobId: string;
     mode: 'respond' | 'continue' | 'digest';
@@ -697,6 +850,114 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
+  const executeLocalImageJob = async (params: {
+    jobId: string;
+    prompt: string;
+    displayPrompt: string;
+    targetEntryId?: string;
+    replyToHostPeerId?: string;
+  }) => {
+    if (activeImageAbortController) {
+      activeImageAbortController.abort();
+      activeImageAbortController = null;
+    }
+
+    const abortController = new AbortController();
+    activeImageAbortController = abortController;
+    activeLocalImageJobId = params.jobId;
+
+    const { imageSettings, llmSettings } = get();
+
+    const reportStatus = (status: ImageJobStatus) => {
+      const enriched: ImageJobStatus = {
+        ...status,
+        jobId: params.jobId,
+        targetEntryId: params.targetEntryId,
+      };
+      if (params.replyToHostPeerId) {
+        set({ imageStatus: enriched });
+        broadcast(
+          { type: 'IMAGE_JOB_STATUS', jobId: params.jobId, status: enriched },
+          params.replyToHostPeerId
+        );
+      } else {
+        updateAndBroadcastImageStatus(enriched);
+      }
+    };
+
+    try {
+      const result = await generateImage({
+        prompt: params.prompt,
+        aspect: 'scene',
+        imageSettings,
+        hordeApiKey: llmSettings.hordeApiKey,
+        signal: abortController.signal,
+        onStatus: reportStatus,
+      });
+
+      const fresh = get();
+      if (!fresh.roomId || activeLocalImageJobId !== params.jobId) return;
+
+      if (params.replyToHostPeerId) {
+        broadcast(
+          {
+            type: 'IMAGE_JOB_RESULT',
+            jobId: params.jobId,
+            targetEntryId: params.targetEntryId,
+            imageDataUrl: result.imageDataUrl,
+            imagePrompt: params.displayPrompt,
+            model: result.model,
+          },
+          params.replyToHostPeerId
+        );
+      } else {
+        finalizeImageOutputAsHost({
+          targetEntryId: params.targetEntryId,
+          imageDataUrl: result.imageDataUrl,
+          imagePrompt: params.displayPrompt,
+          model: result.model,
+        });
+      }
+    } catch (err) {
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      if (params.replyToHostPeerId) {
+        broadcast(
+          {
+            type: 'IMAGE_JOB_ERROR',
+            jobId: params.jobId,
+            error: isAbort
+              ? 'Cancelled'
+              : err instanceof Error
+                ? err.message
+                : 'Image generation failed.',
+            cancelled: isAbort,
+          },
+          params.replyToHostPeerId
+        );
+        if (isAbort) {
+          set({ imageStatus: IDLE_IMAGE });
+        }
+      } else if (isAbort) {
+        updateAndBroadcastImageStatus(IDLE_IMAGE);
+      } else {
+        const message = err instanceof Error ? err.message : 'Image generation failed.';
+        updateAndBroadcastImageStatus({ state: 'error', error: message });
+        get().pushToast({
+          variant: 'error',
+          title: 'Image generation failed',
+          description: message,
+        });
+      }
+    } finally {
+      if (activeImageAbortController === abortController) {
+        activeImageAbortController = null;
+      }
+      if (activeLocalImageJobId === params.jobId) {
+        activeLocalImageJobId = null;
+      }
+    }
+  };
+
   const announceModelIfGuestRunner = (targetHostPeerId?: string | null) => {
     const state = get();
     if (state.role !== 'guest' || !isLocalAiRunner(state)) return;
@@ -758,6 +1019,51 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  const dispatchImageJobAsHost = async (
+    renderPrompt: string,
+    displayPrompt: string,
+    targetEntryId?: string
+  ) => {
+    const state = get();
+    if (state.role !== 'host' || !state.roomId || !state.world) return;
+    if (state.imageStatus.state === 'queued' || state.imageStatus.state === 'generating') return;
+
+    const runnerId = state.aiRunnerPeerId || state.selfPeerId;
+    const jobId = createId();
+
+    if (runnerId !== state.selfPeerId) {
+      if (!state.connectedPeerIds.includes(runnerId)) {
+        const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+        get().assignAiRunner(selfAccountId);
+      } else {
+        activeRemoteImageJobId = jobId;
+        updateAndBroadcastImageStatus({
+          state: 'queued',
+          jobId,
+          targetEntryId,
+          model: 'AI Runner Image',
+        });
+        broadcast(
+          {
+            type: 'IMAGE_JOB_START',
+            jobId,
+            prompt: renderPrompt,
+            targetEntryId,
+          },
+          runnerId
+        );
+        return;
+      }
+    }
+
+    await executeLocalImageJob({
+      jobId,
+      prompt: renderPrompt,
+      displayPrompt,
+      targetEntryId,
+    });
+  };
+
   const handleIncomingMessage = (message: WireMessage, fromPeerId: string) => {
     const state = get();
 
@@ -787,6 +1093,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
           }
         }
 
+        const existedBefore = Boolean(state.participants[accountId]);
+        const wasAlreadyOnline = state.onlineAccountIds.includes(accountId);
         peerToAccountMap.set(fromPeerId, accountId);
 
         const existing = state.participants[accountId];
@@ -794,7 +1102,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
           ...message.profile,
           accountId,
           peerId: fromPeerId,
-          // Preserve Host-authoritative RPG stats when a player refreshes & reconnects
           hp: existing?.hp ?? message.profile.hp ?? 6,
           maxHp: existing?.maxHp ?? message.profile.maxHp ?? 6,
           condition: existing?.condition ?? message.profile.condition ?? 'Healthy',
@@ -824,10 +1131,33 @@ export const useRpgStore = create<RpgState>((set, get) => {
               entries: fresh.entries,
               lastSeq: fresh.lastSeq,
               aiStatus: fresh.aiStatus,
+              imageStatus: fresh.imageStatus,
             },
             fromPeerId
           );
           broadcast({ type: 'PROFILE_UPDATE', profile: mergedProfile });
+
+          if (!wasAlreadyOnline) {
+            const eventKind: PeerEventKind = existedBefore ? 'reconnected' : 'connected';
+            notifyPeerEvent(eventKind, mergedProfile.name, mergedProfile.handle);
+            broadcast({
+              type: 'PEER_EVENT',
+              event: eventKind,
+              accountId,
+              name: mergedProfile.name,
+              handle: mergedProfile.handle,
+            });
+          }
+        }
+        break;
+      }
+
+      case 'PEER_EVENT': {
+        if (state.role === 'guest') {
+          const myAccountId = getActiveAccount(state)?.id;
+          if (message.accountId !== myAccountId) {
+            notifyPeerEvent(message.event, message.name, message.handle);
+          }
         }
         break;
       }
@@ -835,6 +1165,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       case 'ROOM_REJECTED': {
         if (state.role === 'guest') {
           const reason = message.reason || 'Connection rejected by Host.';
+          playSoundEffect('disconnected', get().soundEnabled);
+          get().pushToast({ variant: 'error', title: 'Removed from room', description: reason });
           void get().leaveRoom().then(() => {
             set({ transportError: reason });
           });
@@ -856,6 +1188,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
               entries: state.entries,
               lastSeq: state.lastSeq,
               aiStatus: state.aiStatus,
+              imageStatus: state.imageStatus,
             },
             fromPeerId
           );
@@ -867,6 +1200,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
         if (state.role === 'guest') {
           const normalizedWorld = normalizeWorldConfig(message.world);
           const normalizedParticipants = normalizeParticipantsMap(message.participants);
+          const isReconnect = guestHadSynced || guestLostHost;
+          guestHadSynced = true;
+          guestLostHost = false;
+
           set((s) => {
             const selfChar = buildSelfCharacter(s.selfPeerId, 'guest');
             const serverSelf = normalizedParticipants[selfChar.accountId];
@@ -877,7 +1214,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
               participants: {
                 ...normalizedParticipants,
                 [selfChar.accountId]: serverSelf
-                  ? { ...serverSelf, peerId: s.selfPeerId }
+                  ? { ...serverSelf, peerId: s.selfPeerId, avatarDataUrl: selfChar.avatarDataUrl ?? serverSelf.avatarDataUrl }
                   : selfChar,
               },
               onlineAccountIds: message.onlineAccountIds || [],
@@ -885,12 +1222,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
               entries: message.entries,
               lastSeq: message.lastSeq,
               aiStatus: message.aiStatus,
+              imageStatus: message.imageStatus || IDLE_IMAGE,
               synced: true,
               connectionState: 'connected',
             };
           });
           persistCurrentRoom();
           announceModelIfGuestRunner(message.hostPeerId || fromPeerId);
+
+          if (isReconnect) {
+            playSoundEffect('reconnected', get().soundEnabled);
+            get().pushToast({
+              variant: 'reconnected',
+              title: 'Reconnected to Host',
+              description: `Synced with "${normalizedWorld.title}".`,
+            });
+          } else {
+            playSoundEffect('connected', get().soundEnabled);
+            get().pushToast({
+              variant: 'connected',
+              title: 'Connected to Host',
+              description: `Joined "${normalizedWorld.title}".`,
+            });
+          }
         }
         break;
       }
@@ -904,8 +1258,22 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'ROUND_STATE_UPDATE': {
         if (state.role === 'guest') {
+          const prevActive = state.roundState.activeTurnAccountId;
+          const myAccountId = getActiveAccount(state)?.id;
           set({ roundState: message.roundState });
           persistCurrentRoom();
+          if (
+            message.roundState.phase === 'collecting' &&
+            message.roundState.activeTurnAccountId === myAccountId &&
+            prevActive !== myAccountId
+          ) {
+            playSoundEffect('turn', get().soundEnabled);
+            get().pushToast({
+              variant: 'info',
+              title: "It's your turn!",
+              description: `Round ${message.roundState.roundNumber} — choose a move or improvise.`,
+            });
+          }
         }
         break;
       }
@@ -914,16 +1282,40 @@ export const useRpgStore = create<RpgState>((set, get) => {
         if (state.role === 'guest') {
           if (
             state.aiRunnerPeerId === state.selfPeerId &&
-            message.aiRunnerPeerId !== state.selfPeerId &&
-            activeAbortController
+            message.aiRunnerPeerId !== state.selfPeerId
           ) {
-            activeAbortController.abort();
-            activeAbortController = null;
-            activeLocalJobId = null;
+            if (activeAbortController) {
+              activeAbortController.abort();
+              activeAbortController = null;
+              activeLocalJobId = null;
+            }
+            if (activeImageAbortController) {
+              activeImageAbortController.abort();
+              activeImageAbortController = null;
+              activeLocalImageJobId = null;
+            }
           }
+          const promotedSelf = message.aiRunnerPeerId === state.selfPeerId;
           set({ aiRunnerPeerId: message.aiRunnerPeerId });
-          if (message.aiRunnerPeerId === state.selfPeerId) {
+          if (promotedSelf) {
             announceModelIfGuestRunner(state.hostPeerId || fromPeerId);
+            playSoundEffect('reconnected', get().soundEnabled);
+            get().pushToast({
+              variant: 'success',
+              title: 'Promoted to AI Runner',
+              description: 'Your browser now powers LLM & Image generation for the party.',
+            });
+          } else {
+            const runnerProfile = Object.values(state.participants).find(
+              (p) => p.peerId === message.aiRunnerPeerId
+            );
+            get().pushToast({
+              variant: 'info',
+              title: 'AI Runner changed',
+              description: runnerProfile
+                ? `${runnerProfile.name} is now running the Game Master AI.`
+                : 'Room Host reclaimed AI Runner duties.',
+            });
           }
         }
         break;
@@ -1007,6 +1399,92 @@ export const useRpgStore = create<RpgState>((set, get) => {
         break;
       }
 
+      case 'IMAGE_REQUEST': {
+        if (state.role === 'host' && state.world) {
+          const renderPrompt = buildSceneImagePrompt(state.world, '', message.prompt);
+          void dispatchImageJobAsHost(renderPrompt, message.prompt, message.targetEntryId);
+        }
+        break;
+      }
+
+      case 'IMAGE_STATUS': {
+        if (state.role === 'guest') {
+          set({ imageStatus: message.status });
+        }
+        break;
+      }
+
+      case 'IMAGE_JOB_START': {
+        if (state.role !== 'guest') return;
+        if (state.aiRunnerPeerId !== state.selfPeerId) return;
+        const replyHost = state.hostPeerId || fromPeerId;
+        void executeLocalImageJob({
+          jobId: message.jobId,
+          prompt: message.prompt,
+          displayPrompt: message.prompt,
+          targetEntryId: message.targetEntryId,
+          replyToHostPeerId: replyHost,
+        });
+        break;
+      }
+
+      case 'IMAGE_JOB_STATUS': {
+        if (state.role !== 'host') return;
+        if (fromPeerId !== state.aiRunnerPeerId) return;
+        if (!activeRemoteImageJobId || message.jobId !== activeRemoteImageJobId) return;
+        updateAndBroadcastImageStatus(message.status);
+        break;
+      }
+
+      case 'IMAGE_JOB_RESULT': {
+        if (state.role !== 'host') return;
+        if (fromPeerId !== state.aiRunnerPeerId) return;
+        if (!activeRemoteImageJobId || message.jobId !== activeRemoteImageJobId) return;
+
+        activeRemoteImageJobId = null;
+        finalizeImageOutputAsHost({
+          targetEntryId: message.targetEntryId,
+          imageDataUrl: message.imageDataUrl,
+          imagePrompt: message.imagePrompt,
+          model: message.model,
+        });
+        break;
+      }
+
+      case 'IMAGE_JOB_ERROR': {
+        if (state.role !== 'host') return;
+        if (fromPeerId !== state.aiRunnerPeerId) return;
+        if (!activeRemoteImageJobId || message.jobId !== activeRemoteImageJobId) return;
+
+        activeRemoteImageJobId = null;
+        if (message.cancelled) {
+          updateAndBroadcastImageStatus(IDLE_IMAGE);
+        } else {
+          updateAndBroadcastImageStatus({ state: 'error', error: message.error });
+          get().pushToast({
+            variant: 'error',
+            title: 'Image generation failed',
+            description: message.error,
+          });
+        }
+        break;
+      }
+
+      case 'IMAGE_JOB_CANCEL': {
+        if (state.role !== 'guest') return;
+        if (
+          activeLocalImageJobId &&
+          message.jobId === activeLocalImageJobId &&
+          activeImageAbortController
+        ) {
+          activeImageAbortController.abort();
+          activeImageAbortController = null;
+          activeLocalImageJobId = null;
+        }
+        set({ imageStatus: IDLE_IMAGE });
+        break;
+      }
+
       case 'ENTRY_SUBMIT': {
         if (state.role !== 'host') return;
         if (processedClientMsgIds.has(message.clientMsgId)) return;
@@ -1029,7 +1507,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'ENTRY_REJECTED': {
         if (state.role === 'guest') {
-          set({ noticeMessage: message.reason });
+          get().pushToast({
+            variant: 'warning',
+            title: 'Turn not accepted',
+            description: message.reason,
+          });
         }
         break;
       }
@@ -1046,6 +1528,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
             lastSeq: Math.max(s.lastSeq, message.entry.seq),
           };
         });
+        if (message.entry.imageDataUrl) {
+          playSoundEffect('image_ready', get().soundEnabled);
+        }
         persistCurrentRoom();
         break;
       }
@@ -1059,6 +1544,30 @@ export const useRpgStore = create<RpgState>((set, get) => {
               : e
           ),
         }));
+        persistCurrentRoom();
+        break;
+      }
+
+      case 'ENTRY_IMAGE_UPDATE': {
+        if (state.role === 'host') return;
+        set((s) => ({
+          entries: s.entries.map((e) =>
+            e.id === message.id
+              ? {
+                  ...e,
+                  imageDataUrl: message.imageDataUrl,
+                  imagePrompt: message.imagePrompt,
+                  imageModel: message.imageModel,
+                }
+              : e
+          ),
+        }));
+        playSoundEffect('image_ready', get().soundEnabled);
+        get().pushToast({
+          variant: 'success',
+          title: 'Scene illustrated',
+          description: `New illustration added (${message.imageModel}).`,
+        });
         persistCurrentRoom();
         break;
       }
@@ -1084,7 +1593,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       case 'PROFILE_UPDATE': {
         const accountId = message.profile.accountId || fromPeerId;
         const existing = state.participants[accountId];
-        // Guests preserve host-authoritative stats; Host preserves stats unless Host sent the update
         const updated: CharacterProfile =
           state.role === 'host'
             ? {
@@ -1116,10 +1624,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'GM_REQUEST': {
         if (state.role === 'host') {
-          if (state.world?.gameMode === 'round_robin') {
-            // In Round-Robin, guests cannot prematurely force GM resolution
-            return;
-          }
+          if (state.world?.gameMode === 'round_robin') return;
           void get().triggerGm(message.mode);
         }
         break;
@@ -1158,6 +1663,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     kickedAccountIds.clear();
     activeRemoteJobId = null;
     activeLocalJobId = null;
+    activeRemoteImageJobId = null;
+    activeLocalImageJobId = null;
+    guestHadSynced = false;
+    guestLostHost = false;
 
     const transport = new TrysteroAdapter();
     activeTransport = transport;
@@ -1193,7 +1702,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       relayHealth: { connected: 0, total: 0 },
       typingPeers: {},
       transportError: null,
-      noticeMessage: null,
     }));
 
     transport.connect(
@@ -1220,9 +1728,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
           const runnerDisconnected =
             role === 'host' && prev.aiRunnerPeerId === peerId && peerId !== prev.selfPeerId;
           const hadInFlightRemoteJob = runnerDisconnected && activeRemoteJobId !== null;
-          if (hadInFlightRemoteJob) {
-            activeRemoteJobId = null;
-          }
+          const hadInFlightRemoteImage = runnerDisconnected && activeRemoteImageJobId !== null;
+          if (hadInFlightRemoteJob) activeRemoteJobId = null;
+          if (hadInFlightRemoteImage) activeRemoteImageJobId = null;
 
           set((s) => {
             const nextTyping = { ...s.typingPeers };
@@ -1240,6 +1748,24 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
           if (role === 'host') {
             syncHostPresenceAndQueue(true);
+
+            // Emit disconnect toast + sound if that account has no other live peer session
+            if (leftAccountId && !kickedAccountIds.has(leftAccountId)) {
+              const stillOnline = get().onlineAccountIds.includes(leftAccountId);
+              if (!stillOnline) {
+                const profile = prev.participants[leftAccountId];
+                const name = profile?.name || 'Player';
+                notifyPeerEvent('disconnected', name, profile?.handle);
+                broadcast({
+                  type: 'PEER_EVENT',
+                  event: 'disconnected',
+                  accountId: leftAccountId,
+                  name,
+                  handle: profile?.handle,
+                });
+              }
+            }
+
             if (runnerDisconnected) {
               const fresh = get();
               const disconnectedName =
@@ -1252,7 +1778,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
                   error: `${disconnectedName} disconnected mid-turn. AI Runner reverted back to Host.`,
                 });
               }
+              if (hadInFlightRemoteImage) {
+                updateAndBroadcastImageStatus(IDLE_IMAGE);
+              }
             }
+          } else if (prev.hostPeerId === peerId) {
+            guestLostHost = true;
+            playSoundEffect('disconnected', get().soundEnabled);
+            get().pushToast({
+              variant: 'disconnected',
+              title: 'Disconnected from Host',
+              description: 'Waiting to automatically reconnect when Host returns.',
+            });
           }
         },
         onMessage: handleIncomingMessage,
@@ -1278,7 +1815,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
       }, 1500);
 
-      // Host authoritative turn timer for Round-Robin anti-AFK pacing
       if (role === 'host') {
         turnTimerInterval = window.setInterval(() => {
           const cur = get();
@@ -1305,10 +1841,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
     accounts: initialAccounts,
     activeAccountId: initialActiveAccountId,
 
+    soundEnabled: loadSoundEnabled(),
+    toasts: [],
+
     llmSettings: loadLlmSettings(),
     availableModels: [],
     loadingModels: false,
     modelLoadError: null,
+
+    imageSettings: loadImageSettings(),
+    availableImageModels: [],
+    loadingImageModels: false,
+    imageModelLoadError: null,
 
     savedRooms: loadRoomsMap(),
 
@@ -1326,7 +1870,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
     relayHealth: { connected: 0, total: 0 },
     typingPeers: {},
     transportError: null,
-    noticeMessage: null,
     storageWarning: null,
 
     world: null,
@@ -1335,14 +1878,62 @@ export const useRpgStore = create<RpgState>((set, get) => {
     entries: [],
     lastSeq: 0,
     aiStatus: IDLE_AI,
+    imageStatus: IDLE_IMAGE,
 
-    createLocalAccount: ({ handle, characterName, persona, color }) => {
+    toggleSound: () => {
+      const next = !get().soundEnabled;
+      saveSoundEnabled(next);
+      set({ soundEnabled: next });
+      if (next) {
+        playSoundEffect('turn', true);
+      }
+      get().pushToast({
+        variant: 'info',
+        title: next ? 'Sound effects enabled' : 'Sound effects muted',
+        durationMs: 2200,
+      });
+    },
+
+    pushToast: ({ variant, title, description, durationMs = 4500 }) => {
+      const id = createId();
+      const toast: ToastItem = {
+        id,
+        variant,
+        title,
+        description,
+        createdAt: Date.now(),
+      };
+      set((s) => ({
+        toasts: [...s.toasts.slice(-4), toast],
+      }));
+      if (typeof window !== 'undefined' && durationMs > 0) {
+        const timer = window.setTimeout(() => {
+          toastTimers.delete(id);
+          get().dismissToast(id);
+        }, durationMs);
+        toastTimers.set(id, timer);
+      }
+    },
+
+    dismissToast: (id) => {
+      const timer = toastTimers.get(id);
+      if (timer !== undefined && typeof window !== 'undefined') {
+        window.clearTimeout(timer);
+        toastTimers.delete(id);
+      }
+      set((s) => ({
+        toasts: s.toasts.filter((t) => t.id !== id),
+      }));
+    },
+
+    createLocalAccount: ({ handle, characterName, persona, color, avatarDataUrl }) => {
       const account: LocalAccount = {
         id: createId(),
         handle: handle.trim().replace(/^@+/, ''),
         characterName: characterName.trim() || handle.trim().replace(/^@+/, ''),
         persona: persona.trim(),
         color: color || PLAYER_COLORS[0],
+        ...(avatarDataUrl ? { avatarDataUrl } : {}),
         createdAt: Date.now(),
       };
       const nextAccounts = [...get().accounts, account];
@@ -1441,6 +2032,35 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     },
 
+    updateImageSettings: (patch) => {
+      const prev = get().imageSettings;
+      const next: ImageSettings = { ...prev, ...patch };
+      saveImageSettings(next);
+
+      const providerChanged = prev.provider !== next.provider;
+      const baseChanged = prev.openaiBaseUrl !== next.openaiBaseUrl;
+      set({
+        imageSettings: next,
+        ...(providerChanged || baseChanged
+          ? { availableImageModels: [], imageModelLoadError: null }
+          : {}),
+      });
+    },
+
+    refreshImageModels: async () => {
+      if (get().loadingImageModels) return;
+      set({ loadingImageModels: true, imageModelLoadError: null });
+      try {
+        const models = await fetchAvailableImageModels(get().imageSettings);
+        set({ availableImageModels: models, loadingImageModels: false });
+      } catch (err) {
+        set({
+          loadingImageModels: false,
+          imageModelLoadError: err instanceof Error ? err.message : 'Failed to load image models.',
+        });
+      }
+    },
+
     createRoom: ({ roomId, passphrase = '', world, openingChoices }) => {
       const finalRoomId = (roomId?.trim() || generateRoomId()).toLowerCase();
       const now = Date.now();
@@ -1483,12 +2103,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
         entries: initialEntries,
         lastSeq: initialEntries.length,
         aiStatus: IDLE_AI,
+        imageStatus: IDLE_IMAGE,
         transportError: null,
-        noticeMessage: null,
       });
 
       connectTransport(finalRoomId, passphrase.trim(), 'host');
       persistCurrentRoom();
+      get().pushToast({
+        variant: 'success',
+        title: `Hosting "${normalizedWorld.title}"`,
+        description: `Room ${finalRoomId} is live — click Copy Invite to bring players in.`,
+      });
     },
 
     resumeSavedRoom: (roomId, passphrase = '') => {
@@ -1510,12 +2135,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
         entries: record.entries || [],
         lastSeq: record.lastSeq || 0,
         aiStatus: IDLE_AI,
+        imageStatus: IDLE_IMAGE,
         transportError: null,
-        noticeMessage: null,
       });
 
       connectTransport(record.roomId, passphrase.trim(), 'host');
       persistCurrentRoom();
+      get().pushToast({
+        variant: 'success',
+        title: `Resumed "${record.world.title}"`,
+        description: `Room ${record.roomId} is ready for players to reconnect.`,
+      });
     },
 
     joinRoomAsGuest: ({ roomId, passphrase = '' }) => {
@@ -1544,8 +2174,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         entries: existing?.entries ?? [],
         lastSeq: existing?.lastSeq ?? 0,
         aiStatus: IDLE_AI,
+        imageStatus: IDLE_IMAGE,
         transportError: null,
-        noticeMessage: null,
       });
 
       connectTransport(cleanId, passphrase.trim(), 'guest');
@@ -1553,9 +2183,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     leaveRoom: async () => {
       get().cancelGmGeneration();
+      get().cancelImageGeneration();
       stopTimers();
       peerToAccountMap.clear();
       kickedAccountIds.clear();
+      guestHadSynced = false;
+      guestLostHost = false;
       if (activeTransport) {
         await activeTransport.disconnect();
         activeTransport = null;
@@ -1581,8 +2214,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         entries: [],
         lastSeq: 0,
         aiStatus: IDLE_AI,
+        imageStatus: IDLE_IMAGE,
         transportError: null,
-        noticeMessage: null,
       });
     },
 
@@ -1601,6 +2234,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
       set((s) => ({
         savedRooms: { ...s.savedRooms, [record.roomId]: record },
       }));
+      get().pushToast({
+        variant: 'success',
+        title: 'Campaign imported',
+        description: `"${record.world.title}" added to your saved rooms.`,
+      });
       return record;
     },
 
@@ -1619,14 +2257,25 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       get().cancelGmGeneration();
+      get().cancelImageGeneration();
 
       set({ aiRunnerPeerId: targetPeerId });
       broadcast({ type: 'AI_RUNNER_ASSIGN', aiRunnerPeerId: targetPeerId });
 
       if (isSelf) {
         get().updateWorld({ activeModelLabel: getActiveModelLabel(state.llmSettings) });
+        get().pushToast({
+          variant: 'info',
+          title: 'AI Runner reclaimed',
+          description: 'Your browser is now handling LLM & Image generation.',
+        });
       } else {
         get().updateWorld({ activeModelLabel: `Connecting to ${target.name}'s LLM...` });
+        get().pushToast({
+          variant: 'success',
+          title: `${target.name} promoted to AI Runner`,
+          description: 'GM narration and scene images will run through their browser.',
+        });
       }
     },
 
@@ -1656,6 +2305,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
           : s.connectedPeerIds,
       }));
       syncHostPresenceAndQueue(true);
+      get().pushToast({
+        variant: 'warning',
+        title: `${target?.name || 'Player'} kicked`,
+        description: 'Removed from the session and blocked from rejoining.',
+      });
     },
 
     updateCharacterSheet: (accountId, patch) => {
@@ -1664,7 +2318,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const existing = state.participants[accountId];
       if (!existing) return;
 
-      const maxHp = patch.maxHp !== undefined ? Math.max(1, Math.min(99, patch.maxHp)) : existing.maxHp;
+      const maxHp =
+        patch.maxHp !== undefined ? Math.max(1, Math.min(99, patch.maxHp)) : existing.maxHp;
       const hp =
         patch.hp !== undefined
           ? Math.max(0, Math.min(maxHp, patch.hp))
@@ -1785,7 +2440,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       persistCurrentRoom();
       broadcast({ type: 'ENTRY_DELETE_FROM', fromSeq });
 
-      // If rewinding during Round-Robin, reset current round cleanly to collecting
       const fresh = get();
       if (fresh.world?.gameMode === 'round_robin') {
         const reset = createInitialRoundState(
@@ -1795,7 +2449,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         setAndBroadcastRoundState({
           ...reset,
           roundNumber: fresh.roundState.roundNumber,
-          turnOrder: fresh.roundState.turnOrder.length > 0 ? fresh.roundState.turnOrder : reset.turnOrder,
+          turnOrder:
+            fresh.roundState.turnOrder.length > 0 ? fresh.roundState.turnOrder : reset.turnOrder,
           activeTurnAccountId:
             fresh.roundState.turnOrder.find((id) => fresh.onlineAccountIds.includes(id)) ??
             reset.activeTurnAccountId,
@@ -1815,10 +2470,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
       broadcast({ type: 'WORLD_UPDATE', world: updated });
 
       if (updated.gameMode === 'round_robin' && (modeSwitched || timerChanged)) {
-        const base =
-          modeSwitched
-            ? createInitialRoundState(state.onlineAccountIds, updated.turnTimerSec)
-            : syncRoundQueue(state.roundState, state.onlineAccountIds, updated.turnTimerSec).roundState;
+        const base = modeSwitched
+          ? createInitialRoundState(state.onlineAccountIds, updated.turnTimerSec)
+          : syncRoundQueue(state.roundState, state.onlineAccountIds, updated.turnTimerSec)
+              .roundState;
         setAndBroadcastRoundState({
           ...base,
           roundNumber: Math.max(1, state.roundState.roundNumber),
@@ -1832,7 +2487,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       if (state.role === 'guest') {
         if (state.world.gameMode === 'round_robin') {
-          set({ noticeMessage: 'In Round-Robin mode, the GM automatically resolves once all players finish their turns.' });
+          get().pushToast({
+            variant: 'info',
+            title: 'Round-Robin pacing active',
+            description: 'The GM resolves automatically once every active player finishes their turn.',
+          });
           return;
         }
         broadcast({ type: 'GM_REQUEST', mode }, state.hostPeerId ?? undefined);
@@ -1871,10 +2530,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       if (state.role === 'host') {
         if (activeRemoteJobId && state.aiRunnerPeerId && state.aiRunnerPeerId !== state.selfPeerId) {
-          broadcast(
-            { type: 'AI_JOB_CANCEL', jobId: activeRemoteJobId },
-            state.aiRunnerPeerId
-          );
+          broadcast({ type: 'AI_JOB_CANCEL', jobId: activeRemoteJobId }, state.aiRunnerPeerId);
         }
         activeRemoteJobId = null;
         activeLocalJobId = null;
@@ -1897,6 +2553,94 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     },
 
+    requestSceneImage: async (customPrompt, targetEntryId) => {
+      const state = get();
+      if (!state.roomId || !state.role || !state.world) return;
+      const clean = customPrompt.trim();
+      if (!clean) return;
+
+      if (state.role === 'guest') {
+        broadcast(
+          { type: 'IMAGE_REQUEST', prompt: clean, targetEntryId },
+          state.hostPeerId ?? undefined
+        );
+        get().pushToast({
+          variant: 'info',
+          title: 'Image request sent',
+          description: 'Requested a scene illustration from the active AI Runner.',
+        });
+        return;
+      }
+
+      const renderPrompt = buildSceneImagePrompt(state.world, '', clean);
+      await dispatchImageJobAsHost(renderPrompt, clean, targetEntryId);
+    },
+
+    illustrateEntry: async (entryId) => {
+      const state = get();
+      if (!state.roomId || !state.role || !state.world) return;
+      const entry = state.entries.find((e) => e.id === entryId);
+      if (!entry) return;
+
+      const renderPrompt = buildSceneImagePrompt(state.world, entry.content);
+      const displayPrompt = entry.content.replace(/\s+/g, ' ').slice(0, 140);
+
+      if (state.role === 'guest') {
+        broadcast(
+          { type: 'IMAGE_REQUEST', prompt: displayPrompt, targetEntryId: entryId },
+          state.hostPeerId ?? undefined
+        );
+        get().pushToast({
+          variant: 'info',
+          title: 'Illustration requested',
+          description: 'Asked the active AI Runner to illustrate this scene.',
+        });
+        return;
+      }
+
+      await dispatchImageJobAsHost(renderPrompt, displayPrompt, entryId);
+    },
+
+    cancelImageGeneration: () => {
+      const state = get();
+
+      if (activeImageAbortController) {
+        activeImageAbortController.abort();
+        activeImageAbortController = null;
+      }
+
+      if (state.role === 'host') {
+        if (
+          activeRemoteImageJobId &&
+          state.aiRunnerPeerId &&
+          state.aiRunnerPeerId !== state.selfPeerId
+        ) {
+          broadcast(
+            { type: 'IMAGE_JOB_CANCEL', jobId: activeRemoteImageJobId },
+            state.aiRunnerPeerId
+          );
+        }
+        activeRemoteImageJobId = null;
+        activeLocalImageJobId = null;
+        if (state.imageStatus.state !== 'idle') {
+          updateAndBroadcastImageStatus(IDLE_IMAGE);
+        }
+      } else if (isLocalAiRunner(state) && activeLocalImageJobId && state.hostPeerId) {
+        const jobToCancel = activeLocalImageJobId;
+        activeLocalImageJobId = null;
+        broadcast(
+          {
+            type: 'IMAGE_JOB_ERROR',
+            jobId: jobToCancel,
+            error: 'Cancelled',
+            cancelled: true,
+          },
+          state.hostPeerId
+        );
+        set({ imageStatus: IDLE_IMAGE });
+      }
+    },
+
     setTyping: (isTyping) => {
       const state = get();
       if (!state.roomId || !state.selfPeerId) return;
@@ -1911,6 +2655,5 @@ export const useRpgStore = create<RpgState>((set, get) => {
     },
 
     clearTransportError: () => set({ transportError: null }),
-    clearNotice: () => set({ noticeMessage: null }),
   };
 });

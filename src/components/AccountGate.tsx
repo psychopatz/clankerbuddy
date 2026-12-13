@@ -3,6 +3,8 @@ import { ArrowRight, Plus, ShieldCheck, Sparkles, Trash2, UserPlus, Users } from
 import { PLAYER_COLORS } from '../data/presets';
 import { useRpgStore } from '../store/useRpgStore';
 import type { ParsedInvite } from '../utils/invite';
+import { AvatarBadge } from './AvatarBadge';
+import { AvatarGeneratorControl } from './AvatarGeneratorControl';
 
 interface AccountGateProps {
   pendingInvite: ParsedInvite | null;
@@ -18,6 +20,7 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
   const [handle, setHandle] = useState('');
   const [characterName, setCharacterName] = useState('');
   const [persona, setPersona] = useState('');
+  const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(undefined);
   const [color, setColor] = useState(
     PLAYER_COLORS[accounts.length % PLAYER_COLORS.length]
   );
@@ -43,6 +46,7 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
       characterName: cleanChar,
       persona,
       color,
+      avatarDataUrl,
     });
   };
 
@@ -92,12 +96,12 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
                     onClick={() => selectLocalAccount(acct.id)}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   >
-                    <span
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold text-zinc-950"
-                      style={{ backgroundColor: acct.color }}
-                    >
-                      {acct.characterName.slice(0, 1).toUpperCase()}
-                    </span>
+                    <AvatarBadge
+                      name={acct.characterName}
+                      color={acct.color}
+                      avatarDataUrl={acct.avatarDataUrl}
+                      size="md"
+                    />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-semibold text-zinc-100">
@@ -209,6 +213,19 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
             </div>
 
             <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                Character Portrait Avatar (AI Generate or Upload)
+              </label>
+              <AvatarGeneratorControl
+                name={characterName || handle || 'Adventurer'}
+                persona={persona}
+                color={color}
+                avatarDataUrl={avatarDataUrl}
+                onChange={setAvatarDataUrl}
+              />
+            </div>
+
+            <div>
               <label className="mb-1.5 block text-xs font-medium text-zinc-300">Badge Color</label>
               <div className="flex items-center gap-2">
                 {PLAYER_COLORS.map((c) => (
@@ -247,7 +264,7 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
                 className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400"
               >
                 <UserPlus className="h-4 w-4" />
-                Save Local Profile & Enter
+                Save Local Profile &amp; Enter
               </button>
             </div>
 

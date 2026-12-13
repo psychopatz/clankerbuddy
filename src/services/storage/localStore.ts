@@ -1,6 +1,11 @@
-import { DEFAULT_GM_INSTRUCTIONS, DEFAULT_LLM_SETTINGS } from '../../data/presets';
+import {
+  DEFAULT_GM_INSTRUCTIONS,
+  DEFAULT_IMAGE_SETTINGS,
+  DEFAULT_LLM_SETTINGS,
+} from '../../data/presets';
 import type {
   CharacterProfile,
+  ImageSettings,
   LlmSettings,
   LocalAccount,
   RoomRecord,
@@ -12,6 +17,8 @@ const KEYS = {
   accounts: `${PREFIX}:accounts`,
   activeAccountId: `${PREFIX}:activeAccountId`,
   llm: `${PREFIX}:llm`,
+  image: `${PREFIX}:image`,
+  sound: `${PREFIX}:sound`,
   rooms: `${PREFIX}:rooms`,
 } as const;
 
@@ -75,8 +82,15 @@ export function normalizeParticipantsMap(
       persona: typeof item.persona === 'string' ? item.persona : '',
       role: item.role === 'host' ? 'host' : 'guest',
       color: typeof item.color === 'string' && item.color ? item.color : '#38bdf8',
+      avatarDataUrl:
+        typeof item.avatarDataUrl === 'string' && item.avatarDataUrl.startsWith('data:image/')
+          ? item.avatarDataUrl
+          : undefined,
       hp: typeof item.hp === 'number' && Number.isFinite(item.hp) ? item.hp : 6,
-      maxHp: typeof item.maxHp === 'number' && Number.isFinite(item.maxHp) ? Math.max(1, item.maxHp) : 6,
+      maxHp:
+        typeof item.maxHp === 'number' && Number.isFinite(item.maxHp)
+          ? Math.max(1, item.maxHp)
+          : 6,
       condition:
         typeof item.condition === 'string' && item.condition.trim() ? item.condition : 'Healthy',
       inventory: Array.isArray(item.inventory)
@@ -174,6 +188,55 @@ export function saveLlmSettings(settings: LlmSettings): void {
   if (!hasLocalStorage()) return;
   try {
     window.localStorage.setItem(KEYS.llm, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadImageSettings(): ImageSettings {
+  if (!hasLocalStorage()) return { ...DEFAULT_IMAGE_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(KEYS.image);
+    if (!raw) return { ...DEFAULT_IMAGE_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<ImageSettings>;
+    return {
+      ...DEFAULT_IMAGE_SETTINGS,
+      ...parsed,
+      provider: parsed.provider === 'openai-compat' ? 'openai-compat' : 'horde',
+      hordeSteps:
+        typeof parsed.hordeSteps === 'number' && Number.isFinite(parsed.hordeSteps)
+          ? Math.max(8, Math.min(40, Math.round(parsed.hordeSteps)))
+          : DEFAULT_IMAGE_SETTINGS.hordeSteps,
+    };
+  } catch {
+    return { ...DEFAULT_IMAGE_SETTINGS };
+  }
+}
+
+export function saveImageSettings(settings: ImageSettings): void {
+  if (!hasLocalStorage()) return;
+  try {
+    window.localStorage.setItem(KEYS.image, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadSoundEnabled(): boolean {
+  if (!hasLocalStorage()) return true;
+  try {
+    const raw = window.localStorage.getItem(KEYS.sound);
+    if (raw === null) return true;
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function saveSoundEnabled(enabled: boolean): void {
+  if (!hasLocalStorage()) return;
+  try {
+    window.localStorage.setItem(KEYS.sound, enabled ? 'true' : 'false');
   } catch {
     // Ignore
   }

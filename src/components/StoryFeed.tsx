@@ -6,6 +6,7 @@ import {
   Dices,
   Edit3,
   FastForward,
+  Image as ImageIcon,
   Lock,
   Radio,
   RefreshCw,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useRpgStore } from '../store/useRpgStore';
 import type { DiceRoll, StoryEntry } from '../types/rpg';
+import { AvatarBadge } from './AvatarBadge';
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -38,7 +40,8 @@ function RollBadge({ roll }: { roll: DiceRoll }) {
       title={roll.label}
     >
       <Dices className="h-3 w-3" />
-      {roll.category ? `${roll.category} · ` : ''}2d6 [{roll.dice[0]}+{roll.dice[1]}={roll.total}] · {bandLabel}
+      {roll.category ? `${roll.category} · ` : ''}2d6 [{roll.dice[0]}+{roll.dice[1]}={roll.total}] ·{' '}
+      {bandLabel}
     </span>
   );
 }
@@ -51,21 +54,25 @@ export function StoryFeed() {
   const passphrase = useRpgStore((s) => s.passphrase);
   const relayHealth = useRpgStore((s) => s.relayHealth);
   const aiStatus = useRpgStore((s) => s.aiStatus);
+  const imageStatus = useRpgStore((s) => s.imageStatus);
   const typingPeers = useRpgStore((s) => s.typingPeers);
   const editEntry = useRpgStore((s) => s.editEntry);
   const rewindFromSeq = useRpgStore((s) => s.rewindFromSeq);
   const regenerateLastGm = useRpgStore((s) => s.regenerateLastGm);
   const triggerGm = useRpgStore((s) => s.triggerGm);
+  const illustrateEntry = useRpgStore((s) => s.illustrateEntry);
   const leaveRoom = useRpgStore((s) => s.leaveRoom);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; caption?: string } | null>(
+    null
+  );
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  // Story chronicle excludes OOC banter (OOC lives in the dedicated OOC drawer)
   const storyEntries = entries.filter((e) => e.kind !== 'ooc');
-
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
+  const imageBusy = imageStatus.state === 'queued' || imageStatus.state === 'generating';
   const lastEntry = storyEntries[storyEntries.length - 1];
 
   useEffect(() => {
@@ -162,6 +169,7 @@ export function StoryFeed() {
 
           const isEditing = editingId === entry.id;
           const isGm = entry.kind === 'gm';
+          const isSystemImage = entry.kind === 'system' && Boolean(entry.imageDataUrl);
           const isPass = entry.kind === 'pass';
           const isRisky = entry.kind === 'risky_action' || Boolean(entry.roll);
           const isLatestGm = isGm && lastEntry?.id === entry.id;
@@ -186,11 +194,13 @@ export function StoryFeed() {
                 className={`group relative rounded-xl border px-4 py-3.5 transition ${
                   isGm
                     ? 'border-amber-500/25 bg-gradient-to-b from-amber-950/20 to-zinc-900/70'
-                    : isPass
-                      ? 'border-zinc-800/70 bg-zinc-900/40'
-                      : isRisky
-                        ? 'border-rose-500/25 bg-zinc-900/85'
-                        : 'border-zinc-800 bg-zinc-900/80'
+                    : isSystemImage
+                      ? 'border-emerald-500/25 bg-zinc-900/80'
+                      : isPass
+                        ? 'border-zinc-800/70 bg-zinc-900/40'
+                        : isRisky
+                          ? 'border-rose-500/25 bg-zinc-900/85'
+                          : 'border-zinc-800 bg-zinc-900/80'
                 }`}
               >
                 <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -200,11 +210,18 @@ export function StoryFeed() {
                         <Sparkles className="h-3.5 w-3.5" />
                         Game Master
                       </span>
+                    ) : isSystemImage ? (
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        Scene Illustration
+                      </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
-                        <span
-                          className="h-2.5 w-2.5 rounded-full"
-                          style={{ backgroundColor: accentColor }}
+                        <AvatarBadge
+                          name={entry.authorName}
+                          color={accentColor}
+                          avatarDataUrl={authorProfile?.avatarDataUrl}
+                          size="sm"
                         />
                         {entry.authorName}
                         {handleLabel && (
@@ -215,14 +232,9 @@ export function StoryFeed() {
                       </span>
                     )}
 
-                    {entry.kind === 'action' && (
+                    {entry.kind === 'action' && !entry.roll && (
                       <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
                         Action
-                      </span>
-                    )}
-                    {isRisky && !entry.roll && (
-                      <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-rose-300">
-                        Risky
                       </span>
                     )}
                     {entry.roll && <RollBadge roll={entry.roll} />}
@@ -237,7 +249,7 @@ export function StoryFeed() {
                         Passed
                       </span>
                     )}
-                    {isGm && entry.model && (
+                    {(isGm || isSystemImage) && entry.model && (
                       <span className="max-w-[220px] truncate rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-500">
                         {entry.model}
                       </span>
@@ -250,14 +262,16 @@ export function StoryFeed() {
 
                   {role === 'host' && !isEditing && (
                     <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
-                      <button
-                        type="button"
-                        onClick={() => startEdit(entry)}
-                        className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                        title="Edit entry"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
+                      {!isSystemImage && (
+                        <button
+                          type="button"
+                          onClick={() => startEdit(entry)}
+                          className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                          title="Edit entry"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleRewind(entry)}
@@ -293,10 +307,12 @@ export function StoryFeed() {
                         className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
                       >
                         <Check className="h-3.5 w-3.5" />
-                        Save & Sync
+                        Save &amp; Sync
                       </button>
                     </div>
                   </div>
+                ) : isSystemImage ? (
+                  <p className="text-xs italic text-zinc-400">{entry.content}</p>
                 ) : isGm ? (
                   <div className="rpg-prose text-[15px] text-zinc-200">
                     <Markdown remarkPlugins={[remarkGfm]}>{entry.content}</Markdown>
@@ -313,24 +329,69 @@ export function StoryFeed() {
                   </p>
                 )}
 
-                {isLatestGm && role === 'host' && !isEditing && !aiBusy && (
-                  <div className="mt-3 flex items-center gap-2 border-t border-amber-500/15 pt-2.5">
+                {/* Attached Scene Illustration */}
+                {entry.imageDataUrl && (
+                  <div className="mt-3 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950/80">
                     <button
                       type="button"
-                      onClick={() => void regenerateLastGm()}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                      onClick={() =>
+                        setLightboxImage({
+                          src: entry.imageDataUrl!,
+                          caption: entry.imagePrompt,
+                        })
+                      }
+                      className="block w-full overflow-hidden"
+                      title="Click to expand image"
                     >
-                      <RefreshCw className="h-3 w-3" />
-                      Regenerate
+                      <img
+                        src={entry.imageDataUrl}
+                        alt={entry.imagePrompt || 'Scene illustration'}
+                        className="max-h-80 w-full object-cover transition hover:scale-[1.01]"
+                      />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void triggerGm('continue')}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                    >
-                      <FastForward className="h-3 w-3" />
-                      Continue GM
-                    </button>
+                    {entry.imageModel && (
+                      <div className="flex items-center justify-between gap-2 border-t border-zinc-800/80 px-3 py-1.5 text-[10px] text-zinc-500">
+                        <span className="truncate">{entry.imagePrompt}</span>
+                        <span className="shrink-0 font-mono">{entry.imageModel}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isGm && !isEditing && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-amber-500/15 pt-2.5">
+                    {!imageBusy && (
+                      <button
+                        type="button"
+                        onClick={() => void illustrateEntry(entry.id)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-200"
+                        title="Generate an illustration for this scene"
+                      >
+                        <ImageIcon className="h-3 w-3" />
+                        {entry.imageDataUrl ? 'Re-illustrate' : 'Illustrate Scene'}
+                      </button>
+                    )}
+
+                    {isLatestGm && role === 'host' && !aiBusy && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void regenerateLastGm()}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Regenerate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void triggerGm('continue')}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                        >
+                          <FastForward className="h-3 w-3" />
+                          Continue GM
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </article>
@@ -346,6 +407,37 @@ export function StoryFeed() {
 
         <div ref={bottomRef} />
       </div>
+
+      {/* Lightbox Modal for full-size illustration viewing */}
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-h-[90vh] max-w-3xl overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              className="absolute top-3 right-3 rounded-full bg-black/70 p-1.5 text-zinc-200 hover:bg-black"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.caption || 'Scene illustration'}
+              className="max-h-[80vh] w-full object-contain"
+            />
+            {lightboxImage.caption && (
+              <div className="border-t border-zinc-800 px-4 py-2.5 text-xs text-zinc-300">
+                {lightboxImage.caption}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

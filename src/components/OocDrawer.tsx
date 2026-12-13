@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageSquareOff, Send, X } from 'lucide-react';
 import { useRpgStore } from '../store/useRpgStore';
+import { AvatarBadge } from './AvatarBadge';
 
 interface OocDrawerProps {
   open: boolean;
@@ -77,9 +78,11 @@ export function OocDrawer({ open, onClose }: OocDrawerProps) {
               >
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-200">
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: color }}
+                    <AvatarBadge
+                      name={entry.authorName}
+                      color={color}
+                      avatarDataUrl={p?.avatarDataUrl}
+                      size="xs"
                     />
                     {entry.authorName}
                   </span>

@@ -19,6 +19,7 @@ import { getStorageUsageBytes } from '../services/storage/localStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { GameMode, GmTriggerMode } from '../types/rpg';
 import { generatePassphrase, generateRoomId, parseInviteInput } from '../utils/invite';
+import { AvatarBadge } from './AvatarBadge';
 import { ModelQuickPicker } from './ModelQuickPicker';
 
 interface LobbyViewProps {
@@ -168,12 +169,12 @@ export function LobbyView({
 
           {activeAccount && (
             <div className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
-              <span
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-zinc-950"
-                style={{ backgroundColor: activeAccount.color }}
-              >
-                {activeAccount.characterName.slice(0, 1).toUpperCase()}
-              </span>
+              <AvatarBadge
+                name={activeAccount.characterName}
+                color={activeAccount.color}
+                avatarDataUrl={activeAccount.avatarDataUrl}
+                size="md"
+              />
               <div className="min-w-0 text-xs">
                 <div className="font-semibold text-zinc-100">{activeAccount.characterName}</div>
                 <div className="font-mono text-[11px] text-zinc-400">@{activeAccount.handle}</div>
