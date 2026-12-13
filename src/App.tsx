@@ -13,6 +13,7 @@ import { OocDrawer } from './components/OocDrawer';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
 import { SceneBackdrop } from './components/SceneBackdrop';
+import { SessionCharacterModal } from './components/SessionCharacterModal';
 import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar } from './components/WorldSidebar';
@@ -208,6 +209,7 @@ export function App() {
       <DiceRollModal />
       <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
       <ImagePromptModal open={imageModalOpen} onClose={() => setImageModalOpen(false)} />
+      <SessionCharacterModal />
       <ToastContainer />
       <DebugPanel />
       <ConfirmDialog />

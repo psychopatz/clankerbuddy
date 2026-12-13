@@ -115,11 +115,36 @@ export interface RoundState {
 export interface LocalAccount {
   id: string;
   handle: string;
-  characterName: string;
-  persona: string;
+  /** Optional legacy/display name; login uses `handle` + color/avatar while characters are built per session. */
+  characterName?: string;
+  persona?: string;
   color: string;
   avatarDataUrl?: string;
   createdAt: number;
+}
+
+export type WishRollMode = 'refinement' | 'random';
+
+export interface WishRollOutcome {
+  mode: WishRollMode;
+  wishes: string[];
+  roll: DiceRoll;
+  seed: number;
+  throwVector: DiceThrowVector;
+  grantedGear: GearItem[];
+  grantedAbilities: CharacterAbility[];
+  rejectedNotes: string[];
+  summary: string;
+}
+
+export interface SessionCharacterDraft {
+  name: string;
+  persona: string;
+  wishText: string;
+  wishMode: WishRollMode;
+  diceId: DicePresetId;
+  calledNumber: number;
+  selectedAbilityIds: string[];
 }
 
 export type WorldGenre = 'survival' | 'fantasy' | 'scifi' | 'horror';

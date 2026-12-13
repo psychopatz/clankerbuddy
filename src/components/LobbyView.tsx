@@ -333,14 +333,16 @@ export function LobbyView({
               </button>
               <div className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-1.5">
                 <AvatarBadge
-                  name={activeAccount.characterName}
+                  name={activeAccount.handle}
                   color={activeAccount.color}
                   avatarDataUrl={activeAccount.avatarDataUrl}
                   size="sm"
                 />
                 <div className="min-w-0 text-xs leading-tight">
-                  <div className="font-semibold text-zinc-100">{activeAccount.characterName}</div>
-                  <div className="font-mono text-[10px] text-zinc-400">@{activeAccount.handle}</div>
+                  <div className="font-mono font-semibold text-zinc-100">
+                    @{activeAccount.handle}
+                  </div>
+                  <div className="text-[10px] text-zinc-400">Player Account</div>
                 </div>
                 <button
                   type="button"

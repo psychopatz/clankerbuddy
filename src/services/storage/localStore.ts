@@ -202,7 +202,7 @@ export function loadAccounts(): LocalAccount[] {
         item !== null &&
         typeof (item as LocalAccount).id === 'string' &&
         typeof (item as LocalAccount).handle === 'string' &&
-        typeof (item as LocalAccount).characterName === 'string'
+        (item as LocalAccount).handle.trim().length > 0
     );
   } catch {
     return [];

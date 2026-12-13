@@ -47,11 +47,7 @@ import {
   resolveTurnConsequences,
 } from '../services/rpg/director';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
-import {
-  createStarterLoadout,
-  resolveWorldRuleset,
-  upgradeLegacyInventory,
-} from '../services/rpg/ruleset';
+import { upgradeLegacyInventory } from '../services/rpg/ruleset';
 import { validateGmOutput } from '../services/rpg/validator';
 import {
   clearPendingJob,
@@ -81,12 +77,14 @@ import type { WireMessage } from '../types/protocol';
 import type {
   AiJobStatus,
   BalancingMode,
+  CharacterAbility,
   CharacterProfile,
   ComputePolicy,
   ComputeRole,
   DiceBroadcastEvent,
   DicePresetId,
   DiceThrowVector,
+  GearItem,
   GenerationTelemetry,
   HordeAccountStatus,
   ImageJobStatus,
@@ -176,8 +174,8 @@ export function isLocalAiRunner(
 
 interface CreateAccountInput {
   handle: string;
-  characterName: string;
-  persona: string;
+  characterName?: string;
+  persona?: string;
   color: string;
   avatarDataUrl?: string;
 }
@@ -295,6 +293,16 @@ interface RpgState {
   deleteLocalAccount: (accountId: string) => void;
   signOutLocalAccount: () => void;
   dismissPendingInvite: () => void;
+  completeSessionCharacter: (input: {
+    name: string;
+    persona: string;
+    gear: GearItem[];
+    abilities: CharacterAbility[];
+    wishSummary?: string;
+  }) => void;
+  updateSelfSessionProfile: (
+    patch: Partial<Pick<CharacterProfile, 'name' | 'persona' | 'color' | 'avatarDataUrl'>>
+  ) => void;
 
   // LLM, Image, Horde Key, ONNX & RAG actions
   updateLlmSettings: (patch: Partial<LlmSettings>) => void;
@@ -638,30 +646,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const acct = getActiveAccount(state);
     const accountId = acct?.id || peerId;
     const existing = state.participants[accountId];
-    const persona = acct?.persona.trim() || '';
-    const ruleset = state.world ? resolveWorldRuleset(state.world) : undefined;
-    const needsStarter =
-      Boolean(ruleset) &&
-      (!existing ||
-        ((!existing.gear || existing.gear.length === 0) &&
-          (!existing.abilities || existing.abilities.length === 0)));
-    const starter = needsStarter && ruleset
-      ? createStarterLoadout(ruleset, persona, Object.keys(state.participants).length)
-      : null;
 
-    const gear = existing?.gear?.length
-      ? existing.gear
-      : starter?.gear ?? [];
-    const abilities = existing?.abilities?.length
-      ? existing.abilities
-      : starter?.abilities ?? [];
+    // New session characters start with an empty loadout until the player completes
+    // the per-room Session Character Setup & Loadout Roll for this campaign.
+    const gear = existing?.gear ?? [];
+    const abilities = existing?.abilities ?? [];
 
     return {
       accountId,
       peerId,
       handle: acct?.handle.trim() || (role === 'host' ? 'host' : 'player'),
-      name: acct?.characterName.trim() || acct?.handle.trim() || 'Adventurer',
-      persona,
+      name:
+        existing?.name && existing.name !== 'Adventurer'
+          ? existing.name
+          : acct?.characterName?.trim() || 'Adventurer',
+      persona: existing?.persona ?? acct?.persona?.trim() ?? '',
       role,
       color: acct?.color || PLAYER_COLORS[0],
       avatarDataUrl: acct?.avatarDataUrl,
@@ -2065,35 +2064,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roomRuntime.peerToAccountMap.set(fromPeerId, accountId);
 
         const existing = state.participants[accountId];
-        const ruleset = state.world ? resolveWorldRuleset(state.world) : undefined;
         const incomingGear = Array.isArray(message.profile.gear) ? message.profile.gear : [];
         const incomingAbilities = Array.isArray(message.profile.abilities)
           ? message.profile.abilities
           : [];
-        const needsStarter =
-          state.role === 'host' &&
-          Boolean(ruleset) &&
-          !existing &&
-          incomingGear.length === 0 &&
-          incomingAbilities.length === 0;
-        const starter =
-          needsStarter && ruleset
-            ? createStarterLoadout(
-                ruleset,
-                message.profile.persona || '',
-                Object.keys(state.participants).length
-              )
-            : null;
-        const resolvedGear = existing?.gear?.length
-          ? existing.gear
-          : incomingGear.length > 0
-            ? incomingGear
-            : starter?.gear ?? [];
+        const resolvedGear = existing?.gear?.length ? existing.gear : incomingGear;
         const resolvedAbilities = existing?.abilities?.length
           ? existing.abilities
-          : incomingAbilities.length > 0
-            ? incomingAbilities
-            : starter?.abilities ?? [];
+          : incomingAbilities;
 
         const mergedProfile: CharacterProfile = {
           ...message.profile,
@@ -3173,11 +3151,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
     },
 
     createLocalAccount: ({ handle, characterName, persona, color, avatarDataUrl }) => {
+      const cleanHandle = handle.trim().replace(/^@+/, '');
+      const cleanChar = characterName?.trim();
+      const cleanPersona = persona?.trim();
       const account: LocalAccount = {
         id: createId(),
-        handle: handle.trim().replace(/^@+/, ''),
-        characterName: characterName.trim() || handle.trim().replace(/^@+/, ''),
-        persona: persona.trim(),
+        handle: cleanHandle,
+        ...(cleanChar ? { characterName: cleanChar } : {}),
+        ...(cleanPersona ? { persona: cleanPersona } : {}),
         color: color || PLAYER_COLORS[0],
         ...(avatarDataUrl ? { avatarDataUrl } : {}),
         createdAt: Date.now(),
@@ -3243,6 +3224,120 @@ export const useRpgStore = create<RpgState>((set, get) => {
     dismissPendingInvite: () => {
       clearUrlHash();
       set({ pendingInvite: null });
+    },
+
+    completeSessionCharacter: ({ name, persona, gear, abilities, wishSummary }) => {
+      const state = get();
+      if (!state.roomId || !state.role) return;
+      const acct = getActiveAccount(state);
+      const accountId = acct?.id || state.selfPeerId;
+      if (!accountId) return;
+
+      const cleanName = name.trim() || acct?.handle || 'Adventurer';
+      const cleanPersona = persona.trim();
+      const existing = state.participants[accountId];
+      const profile: CharacterProfile = {
+        accountId,
+        peerId: existing?.peerId || state.selfPeerId || '',
+        handle: acct?.handle || existing?.handle || 'player',
+        name: cleanName,
+        persona: cleanPersona,
+        role: state.role,
+        color: acct?.color || existing?.color || PLAYER_COLORS[0],
+        avatarDataUrl: acct?.avatarDataUrl ?? existing?.avatarDataUrl,
+        hp: existing?.hp ?? 6,
+        maxHp: existing?.maxHp ?? 6,
+        energy: existing?.energy ?? 4,
+        maxEnergy: existing?.maxEnergy ?? 4,
+        condition: existing?.condition || 'Healthy',
+        inventory: gear.map((g) => g.name),
+        gear,
+        abilities,
+      };
+
+      const isAlreadyOnline = state.onlineAccountIds.includes(accountId);
+      const nextOnline =
+        state.role === 'host' && !isAlreadyOnline
+          ? [...state.onlineAccountIds, accountId]
+          : state.onlineAccountIds;
+
+      set((s) => ({
+        participants: {
+          ...s.participants,
+          [accountId]: profile,
+        },
+        onlineAccountIds: nextOnline,
+      }));
+
+      if (state.role === 'host') {
+        persistCurrentRoom();
+        broadcast({ type: 'PROFILE_UPDATE', profile });
+        syncHostPresenceAndQueue(false);
+        if (wishSummary) {
+          commitEntryAsHost({
+            id: createId(),
+            seq: get().lastSeq + 1,
+            kind: 'system',
+            authorPeerId: state.selfPeerId || 'host',
+            authorAccountId: accountId,
+            authorHandle: profile.handle,
+            authorName: profile.name,
+            content: `${profile.name} entered the session — ${wishSummary}`,
+            timestamp: Date.now(),
+          });
+        }
+      } else if (state.hostPeerId) {
+        broadcast(
+          {
+            type: 'HELLO',
+            profile,
+            lastSeq: get().lastSeq,
+          },
+          state.hostPeerId
+        );
+      }
+    },
+
+    updateSelfSessionProfile: (patch) => {
+      const state = get();
+      if (!state.roomId || !state.role) return;
+      const acct = getActiveAccount(state);
+      const accountId = acct?.id || state.selfPeerId;
+      if (!accountId) return;
+      const existing = state.participants[accountId];
+      if (!existing) return;
+
+      const updated: CharacterProfile = {
+        ...existing,
+        ...patch,
+      };
+
+      set((s) => ({
+        participants: {
+          ...s.participants,
+          [accountId]: updated,
+        },
+      }));
+
+      // Keep account-level color/avatar in sync when edited without leaking session name/persona onto account
+      if (state.activeAccountId && (patch.color !== undefined || patch.avatarDataUrl !== undefined)) {
+        const nextAccounts = state.accounts.map((a) =>
+          a.id === state.activeAccountId
+            ? {
+                ...a,
+                ...(patch.color !== undefined ? { color: patch.color } : {}),
+                ...(patch.avatarDataUrl !== undefined ? { avatarDataUrl: patch.avatarDataUrl } : {}),
+              }
+            : a
+        );
+        saveAccounts(nextAccounts);
+        set({ accounts: nextAccounts });
+      }
+
+      if (state.role === 'host') {
+        persistCurrentRoom();
+      }
+      broadcast({ type: 'PROFILE_UPDATE', profile: updated });
     },
 
     updateLlmSettings: (patch) => {

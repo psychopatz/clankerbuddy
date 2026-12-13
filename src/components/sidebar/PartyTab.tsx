@@ -40,7 +40,7 @@ export function PartyTab() {
   const peerCapabilities = useRpgStore((s) => s.peerCapabilities);
   const llmSettings = useRpgStore((s) => s.llmSettings);
 
-  const updateActiveAccount = useRpgStore((s) => s.updateActiveAccount);
+  const updateSelfSessionProfile = useRpgStore((s) => s.updateSelfSessionProfile);
   const updateWorld = useRpgStore((s) => s.updateWorld);
   const pinComputeRole = useRpgStore((s) => s.pinComputeRole);
   const kickParticipant = useRpgStore((s) => s.kickParticipant);
@@ -57,24 +57,25 @@ export function PartyTab() {
 
   const isHost = role === 'host';
   const myAccountId = activeAccount?.id || selfPeerId;
+  const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const onlineSet = new Set(onlineAccountIds);
   const ruleset = resolveWorldRuleset(world);
 
   const handleAutoFillBio = async () => {
-    if (!activeAccount || bioBusy) return;
+    if (!myProfile || bioBusy) return;
     const ctrl = new AbortController();
     bioAbortRef.current = ctrl;
     setBioBusy(true);
     const nextTake = bioTakes + 1;
     try {
       const res = await generateCharacterBioFromIdea({
-        characterName: activeAccount.characterName || activeAccount.handle,
-        idea: activeAccount.persona,
+        characterName: myProfile.name || myProfile.handle,
+        idea: myProfile.persona || '',
         settings: llmSettings,
         variationSeed: nextTake,
         signal: ctrl.signal,
       });
-      updateActiveAccount({ persona: res.bio });
+      updateSelfSessionProfile({ persona: res.bio });
       setBioTakes(nextTake);
       pushToast({
         variant: 'success',
@@ -434,8 +435,8 @@ export function PartyTab() {
         })}
       </div>
 
-      {/* Collapsible Edit Your Character Card */}
-      {activeAccount && (
+      {/* Collapsible Edit Your Session Character Card */}
+      {myProfile && (
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3">
           <button
             type="button"
@@ -448,18 +449,18 @@ export function PartyTab() {
               ) : (
                 <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
               )}
-              Edit Your Character &amp; Avatar
+              Edit Session Character &amp; Avatar
             </span>
-            <span className="font-mono text-[10px] text-zinc-500">@{activeAccount.handle}</span>
+            <span className="font-mono text-[10px] text-zinc-500">@{myProfile.handle}</span>
           </button>
 
           {editSelfOpen && (
             <div className="mt-3 space-y-2.5">
               <input
                 type="text"
-                value={activeAccount.characterName}
-                onChange={(e) => updateActiveAccount({ characterName: e.target.value })}
-                placeholder="Character name"
+                value={myProfile.name}
+                onChange={(e) => updateSelfSessionProfile({ name: e.target.value })}
+                placeholder="Character name (for this session)"
                 className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
               />
               <div className="flex justify-end">
@@ -488,18 +489,18 @@ export function PartyTab() {
                 )}
               </div>
               <textarea
-                value={activeAccount.persona}
-                onChange={(e) => updateActiveAccount({ persona: e.target.value })}
+                value={myProfile.persona}
+                onChange={(e) => updateSelfSessionProfile({ persona: e.target.value })}
                 rows={2}
                 placeholder="Short bio, class, traits (read by AI GM)"
                 className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
               />
               <AvatarGeneratorControl
-                name={activeAccount.characterName}
-                persona={activeAccount.persona}
-                color={activeAccount.color}
-                avatarDataUrl={activeAccount.avatarDataUrl}
-                onChange={(avatarDataUrl) => updateActiveAccount({ avatarDataUrl })}
+                name={myProfile.name || myProfile.handle}
+                persona={myProfile.persona || ''}
+                color={myProfile.color}
+                avatarDataUrl={myProfile.avatarDataUrl}
+                onChange={(avatarDataUrl) => updateSelfSessionProfile({ avatarDataUrl })}
                 compact
               />
               <div className="flex items-center gap-1.5">
@@ -507,9 +508,9 @@ export function PartyTab() {
                   <button
                     key={color}
                     type="button"
-                    onClick={() => updateActiveAccount({ color })}
+                    onClick={() => updateSelfSessionProfile({ color })}
                     className={`h-5 w-5 rounded-full transition ${
-                      activeAccount.color === color
+                      myProfile.color === color
                         ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-950'
                         : ''
                     }`}
