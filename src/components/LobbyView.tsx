@@ -30,7 +30,9 @@ import { getStorageUsageBytes } from '../services/storage/localStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { AiJobStatus, GameMode, GmTriggerMode } from '../types/rpg';
 import { generatePassphrase, generateRoomId, parseInviteInput } from '../utils/invite';
+import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
+import { JobProgressCard } from './JobProgressCard';
 import { ModelQuickPicker } from './ModelQuickPicker';
 
 interface LobbyViewProps {
@@ -390,38 +392,41 @@ export function LobbyView({
                   </button>
                 </div>
 
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    type="text"
+                <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-start">
+                  <AutoTextarea
+                    minRows={1}
+                    maxHeightPx={180}
                     value={scenarioIdea}
                     disabled={scenarioBusy}
                     onChange={(e) => setScenarioIdea(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         void handleAutoFillScenario();
                       }
                     }}
-                    placeholder="e.g., Sky pirates robbing a floating brass casino during a storm..."
-                    className="flex-1 rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                    placeholder="e.g., Sky pirates robbing a floating brass casino during a storm... (Enter to generate, Shift+Enter for newline)"
+                    className="min-h-[42px] flex-1 rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-3.5 py-2.5 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
                   />
                   {scenarioBusy ? (
                     <button
                       type="button"
                       onClick={handleCancelScenarioGen}
-                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                      className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
                     >
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      {scenarioGenStatus.queuePosition !== undefined
-                        ? `Queue #${scenarioGenStatus.queuePosition}`
-                        : 'Generating...'}
+                      {typeof scenarioGenStatus.progress === 'number'
+                        ? `Loading ${scenarioGenStatus.progress}%`
+                        : scenarioGenStatus.queuePosition !== undefined
+                          ? `Queue #${scenarioGenStatus.queuePosition}`
+                          : 'Working...'}
                       <X className="h-3.5 w-3.5" />
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => void handleAutoFillScenario()}
-                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+                      className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
                     >
                       {scenarioGenCount > 0 ? (
                         <>
@@ -438,9 +443,14 @@ export function LobbyView({
                   )}
                 </div>
 
-                {scenarioGenStatus.state === 'error' && scenarioGenStatus.error && (
-                  <p className="text-xs text-rose-300">{scenarioGenStatus.error}</p>
-                )}
+                {/* Live Queue / ONNX Download / Timeout Telemetry */}
+                <JobProgressCard
+                  status={scenarioGenStatus}
+                  titlePrefix="AI Scenario Builder"
+                  onCancel={handleCancelScenarioGen}
+                  onRetry={() => void handleAutoFillScenario()}
+                  compact
+                />
 
                 {/* Compact Starter Preset Chips */}
                 <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/70 pt-2.5">
@@ -501,30 +511,33 @@ export function LobbyView({
                   <label className="mb-1 block text-xs text-zinc-400">
                     Immediate Threat / Stakes
                   </label>
-                  <input
-                    type="text"
+                  <AutoTextarea
+                    minRows={1}
+                    maxHeightPx={120}
                     value={sceneThreat}
                     onChange={(e) => setSceneThreat(e.target.value)}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
                   <label className="mb-1 block text-xs text-zinc-400">World Setting</label>
-                  <textarea
+                  <AutoTextarea
+                    minRows={2}
+                    maxHeightPx={260}
                     value={setting}
                     onChange={(e) => setSetting(e.target.value)}
-                    rows={2}
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
                   <label className="mb-1 block text-xs text-zinc-400">Opening Scene</label>
-                  <textarea
+                  <AutoTextarea
+                    minRows={3}
+                    maxHeightPx={320}
                     value={openingScene}
                     onChange={(e) => setOpeningScene(e.target.value)}
-                    rows={3}
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>

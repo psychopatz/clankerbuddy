@@ -20,6 +20,7 @@ import {
   useRpgStore,
 } from '../store/useRpgStore';
 import type { SuggestedChoice } from '../types/rpg';
+import { AutoTextarea } from './AutoTextarea';
 
 type IcKind = 'action' | 'dialogue';
 
@@ -410,8 +411,10 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
             {/* Textarea + Submit */}
             <div className="flex items-end gap-2">
-              <textarea
+              <AutoTextarea
                 ref={textareaRef}
+                minRows={2}
+                maxHeightPx={180}
                 value={text}
                 disabled={icLocked}
                 onChange={(e) => {
@@ -428,11 +431,10 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                     handleSubmit();
                   }
                 }}
-                rows={2}
                 placeholder={
                   disconnectedGuest ? 'Waiting for Host connection to sync...' : placeholder
                 }
-                className={`max-h-36 min-h-[54px] flex-1 resize-y rounded-xl border bg-zinc-900/90 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 ${
+                className={`min-h-[54px] flex-1 rounded-xl border bg-zinc-900/90 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 ${
                   overCharCap
                     ? 'border-rose-500/70 focus:border-rose-500'
                     : riskPreview.requiresRoll

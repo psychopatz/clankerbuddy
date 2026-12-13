@@ -166,6 +166,7 @@ export async function generateViaOnnxLlm(params: {
   topP: number;
   repPen: number;
   signal?: AbortSignal;
+  onWorkerStatus?: (status: OnnxLlmWorkerStatus) => void;
 }): Promise<{ text: string; model: string }> {
   const worker = getOrCreateWorker();
   if (!worker) {
@@ -177,8 +178,47 @@ export async function generateViaOnnxLlm(params: {
   const cleanId = params.modelId.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
 
   return new Promise((resolve, reject) => {
-    const onAbort = () => {
+    let timer: number | null = null;
+    let phase: 'loading' | 'generating' = 'loading';
+
+    const armTimer = (ms: number, label: string) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+      timer = window.setTimeout(() => {
+        cleanup();
+        resetWorker(label);
+        emitStatus({ state: 'error', model: cleanId, error: label });
+        reject(new Error(label));
+      }, ms);
+    };
+
+    const unsub = subscribeOnnxLlmStatus((st) => {
+      params.onWorkerStatus?.(st);
+      if (st.state === 'loading' && phase !== 'loading') {
+        phase = 'loading';
+        armTimer(300_000, 'ONNX model download timed out after 5 minutes.');
+      } else if (st.state === 'generating' && phase !== 'generating') {
+        phase = 'generating';
+        armTimer(
+          180_000,
+          'Local ONNX generation timed out after 3 minutes. Try a smaller model or enable WebGPU.'
+        );
+      }
+    });
+
+    const cleanup = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      unsub();
+      params.signal?.removeEventListener('abort', onAbort);
       pendingRequests.delete(id);
+    };
+
+    const onAbort = () => {
+      cleanup();
       resetWorker('Cancelled');
       emitStatus({ state: 'idle' });
       reject(new DOMException('Cancelled', 'AbortError'));
@@ -190,19 +230,24 @@ export async function generateViaOnnxLlm(params: {
     }
     params.signal?.addEventListener('abort', onAbort, { once: true });
 
-    const timer = window.setTimeout(() => {
-      params.signal?.removeEventListener('abort', onAbort);
-      pendingRequests.delete(id);
-      reject(new Error('Local ONNX LLM generation timed out after 3 minutes.'));
-    }, 180_000);
+    // Start with a 5-minute budget if model still needs downloading, or 3 minutes if already loaded
+    const alreadyReady = workerStatus.state === 'ready' && workerStatus.model === cleanId;
+    phase = alreadyReady ? 'generating' : 'loading';
+    armTimer(
+      alreadyReady ? 180_000 : 300_000,
+      alreadyReady
+        ? 'Local ONNX generation timed out after 3 minutes.'
+        : 'ONNX model download timed out after 5 minutes.'
+    );
 
     pendingRequests.set(id, {
       resolve: (val) => {
-        window.clearTimeout(timer);
-        params.signal?.removeEventListener('abort', onAbort);
+        cleanup();
         const text = (val.text || '').trim();
         if (!text) {
-          reject(new Error('Local ONNX model returned an empty response. Try another model or prompt.'));
+          reject(
+            new Error('Local ONNX model returned an empty response. Try another model or prompt.')
+          );
           return;
         }
         resolve({
@@ -211,8 +256,7 @@ export async function generateViaOnnxLlm(params: {
         });
       },
       reject: (err) => {
-        window.clearTimeout(timer);
-        params.signal?.removeEventListener('abort', onAbort);
+        cleanup();
         reject(err);
       },
     });

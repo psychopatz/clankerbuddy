@@ -317,11 +317,14 @@ export interface AiJobStatus {
   jobId?: string;
   queuePosition?: number;
   waitTime?: number;
+  progress?: number;
+  phaseLabel?: string;
   model?: string;
   provider?: string;
   runnerName?: string;
   runnerAccountId?: string;
   startedAt?: number;
+  timeoutMs?: number;
   error?: string;
 }
 

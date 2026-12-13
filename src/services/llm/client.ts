@@ -6,6 +6,7 @@ import type { ChatMessage } from './promptBuilder';
 
 const POLL_INTERVAL_MS = 2500;
 const MAX_WAIT_MS = 180_000;
+const OPENAI_TIMEOUT_MS = 120_000;
 
 interface HordeModelRaw {
   name: string;
@@ -176,7 +177,17 @@ async function generateViaHorde({
   onStatus,
 }: GenerateGmParams): Promise<GenerateGmResult> {
   const apiKey = normalizeHordeApiKey(settings.hordeApiKey);
-  onStatus({ state: 'queued', model: getActiveModelLabel(settings) });
+  const startedAt = Date.now();
+  const modelLabel = getActiveModelLabel(settings);
+
+  onStatus({
+    state: 'queued',
+    model: modelLabel,
+    provider: 'horde',
+    phaseLabel: 'Submitting request to AI Horde...',
+    startedAt,
+    timeoutMs: MAX_WAIT_MS,
+  });
 
   const body: Record<string, unknown> = {
     prompt,
@@ -222,8 +233,15 @@ async function generateViaHorde({
 
   const submitted = (await submitRes.json()) as HordeAsyncResponse;
   const jobId = submitted.id;
-  const startedAt = Date.now();
-  onStatus({ state: 'queued', jobId, model: getActiveModelLabel(settings) });
+  onStatus({
+    state: 'queued',
+    jobId,
+    model: modelLabel,
+    provider: 'horde',
+    phaseLabel: 'Queued on AI Horde — waiting for worker...',
+    startedAt,
+    timeoutMs: MAX_WAIT_MS,
+  });
 
   try {
     while (true) {
@@ -277,12 +295,19 @@ async function generateViaHorde({
         };
       }
 
+      const isProcessing = status.processing > 0;
       onStatus({
-        state: status.processing > 0 ? 'generating' : 'queued',
+        state: isProcessing ? 'generating' : 'queued',
         jobId,
         queuePosition: status.queue_position,
         waitTime: status.wait_time,
-        model: getActiveModelLabel(settings),
+        model: modelLabel,
+        provider: 'horde',
+        phaseLabel: isProcessing
+          ? 'AI Horde worker is generating tokens...'
+          : `In AI Horde queue (#${status.queue_position} · ~${status.wait_time}s ETA)`,
+        startedAt,
+        timeoutMs: MAX_WAIT_MS,
       });
     }
   } catch (err) {
@@ -309,7 +334,16 @@ async function generateViaOpenAiCompat({
     throw new Error('No model selected. Pick or enter a model ID in AI Backend settings.');
   }
 
-  onStatus({ state: 'generating', model });
+  const startedAt = Date.now();
+  const hostLabel = base.replace(/^https?:\/\//, '').split('/')[0] || base;
+  onStatus({
+    state: 'generating',
+    model,
+    provider: 'openai-compat',
+    phaseLabel: `Waiting on ${hostLabel}...`,
+    startedAt,
+    timeoutMs: OPENAI_TIMEOUT_MS,
+  });
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -335,22 +369,41 @@ async function generateViaOpenAiCompat({
     payload.stop = stopSequences.slice(0, 4);
   }
 
+  const timeoutCtrl = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => timeoutCtrl.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    timeoutCtrl.abort();
+  }, OPENAI_TIMEOUT_MS);
+
   let res: Response;
   try {
     res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
-      signal,
+      signal: timeoutCtrl.signal,
     });
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw err;
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    if (timedOut) {
+      throw new Error(
+        `Endpoint ${hostLabel} timed out after ${Math.round(OPENAI_TIMEOUT_MS / 1000)}s without responding.`
+      );
+    }
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw new DOMException('Cancelled', 'AbortError');
     }
     throw new Error(
       `Could not reach ${base}/chat/completions (network or CORS blocked). Ensure the endpoint allows browser CORS.`
     );
   }
+
+  clearTimeout(timer);
+  signal?.removeEventListener('abort', onExternalAbort);
 
   if (!res.ok) {
     let detail = `LLM API error (${res.status})`;
@@ -383,11 +436,19 @@ async function generateViaOpenAiCompat({
 export async function generateGmResponse(params: GenerateGmParams): Promise<GenerateGmResult> {
   if (params.settings.provider === 'onnx') {
     const modelId = params.settings.onnxModel.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
+    const shortName = modelId.split('/').pop() || modelId;
+    const startedAt = Date.now();
+    let genStartedAt = startedAt;
+
     params.onStatus({
-      state: 'generating',
-      model: `ONNX · ${modelId.split('/').pop() || modelId}`,
+      state: 'queued',
+      model: `ONNX · ${shortName}`,
       provider: 'onnx',
+      phaseLabel: 'Initializing local ONNX worker...',
+      startedAt,
+      timeoutMs: 300_000,
     });
+
     return generateViaOnnxLlm({
       modelId,
       dtype: params.settings.onnxDtype || 'q4f16',
@@ -397,6 +458,29 @@ export async function generateGmResponse(params: GenerateGmParams): Promise<Gene
       topP: params.settings.topP,
       repPen: params.settings.repPen,
       signal: params.signal,
+      onWorkerStatus: (ws) => {
+        if (ws.state === 'loading') {
+          params.onStatus({
+            state: 'queued',
+            model: `ONNX · ${shortName}`,
+            provider: 'onnx',
+            progress: ws.progress ?? 5,
+            phaseLabel: `Downloading / loading ONNX weights (${ws.backend?.toUpperCase() || 'WASM'})...`,
+            startedAt,
+            timeoutMs: 300_000,
+          });
+        } else if (ws.state === 'generating') {
+          genStartedAt = Date.now();
+          params.onStatus({
+            state: 'generating',
+            model: `ONNX · ${shortName} (${ws.backend?.toUpperCase() || 'WASM'} ${ws.dtype || ''})`,
+            provider: 'onnx',
+            phaseLabel: `Generating locally on ${ws.backend?.toUpperCase() || 'WASM'}...`,
+            startedAt: genStartedAt,
+            timeoutMs: 180_000,
+          });
+        }
+      },
     });
   }
   if (params.settings.provider === 'openai-compat') {

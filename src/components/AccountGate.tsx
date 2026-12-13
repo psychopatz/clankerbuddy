@@ -16,6 +16,7 @@ import { PLAYER_COLORS } from '../data/presets';
 import { generateCharacterBioFromIdea } from '../services/llm/autoFill';
 import { useRpgStore } from '../store/useRpgStore';
 import type { ParsedInvite } from '../utils/invite';
+import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
 import { AvatarGeneratorControl } from './AvatarGeneratorControl';
 
@@ -294,7 +295,9 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
                   </button>
                 )}
               </div>
-              <textarea
+              <AutoTextarea
+                minRows={2}
+                maxHeightPx={160}
                 value={persona}
                 onChange={(e) => {
                   setPersona(e.target.value);
@@ -303,9 +306,8 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
                     setBioTakes(0);
                   }
                 }}
-                rows={2}
                 placeholder="Type a rough idea (e.g., grumpy dwarf medic) & click AI Auto-Fill, or write your full bio..."
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-sm leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
 
