@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MessageSquareOff, Send, X } from 'lucide-react';
+import { MessageSquareOff, PenLine, Send, X } from 'lucide-react';
 import { useRpgStore } from '../store/useRpgStore';
 import { AvatarBadge } from './AvatarBadge';
 
@@ -15,15 +15,19 @@ function formatTime(ts: number): string {
 export function OocDrawer({ open, onClose }: OocDrawerProps) {
   const entries = useRpgStore((s) => s.entries);
   const participants = useRpgStore((s) => s.participants);
+  const typingPeers = useRpgStore((s) => s.typingPeers);
   const role = useRpgStore((s) => s.role);
   const synced = useRpgStore((s) => s.synced);
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
   const submitEntry = useRpgStore((s) => s.submitEntry);
+  const setTyping = useRpgStore((s) => s.setTyping);
 
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
 
   const oocEntries = entries.filter((e) => e.kind === 'ooc');
+  const oocWriters = Object.values(typingPeers).filter((w) => w.channel === 'ooc');
   const disabled = role === 'guest' && (!synced || connectedPeerIds.length === 0);
 
   useEffect(() => {
@@ -34,10 +38,21 @@ export function OocDrawer({ open, onClose }: OocDrawerProps) {
 
   if (!open) return null;
 
+  const notifyOocTyping = () => {
+    setTyping(true, 'ooc');
+    if (typingTimerRef.current) {
+      window.clearTimeout(typingTimerRef.current);
+    }
+    typingTimerRef.current = window.setTimeout(() => {
+      setTyping(false, 'ooc');
+    }, 2400);
+  };
+
   const handleSend = () => {
     if (!draft.trim() || disabled) return;
     submitEntry('ooc', draft);
     setDraft('');
+    setTyping(false, 'ooc');
   };
 
   return (
@@ -93,6 +108,17 @@ export function OocDrawer({ open, onClose }: OocDrawerProps) {
             );
           })
         )}
+
+        {oocWriters.length > 0 && (
+          <div className="inline-flex items-center gap-1.5 px-1 text-[11px] text-sky-300">
+            <PenLine className="h-3 w-3 animate-pulse" />
+            <span>
+              {oocWriters.map((w) => participants[w.accountId]?.name || w.name).join(', ')}{' '}
+              {oocWriters.length === 1 ? 'is' : 'are'} writing...
+            </span>
+          </div>
+        )}
+
         <div ref={endRef} />
       </div>
 
@@ -102,7 +128,11 @@ export function OocDrawer({ open, onClose }: OocDrawerProps) {
             type="text"
             value={draft}
             disabled={disabled}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              notifyOocTyping();
+            }}
+            onBlur={() => setTyping(false, 'ooc')}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();

@@ -207,6 +207,15 @@ export interface RoomRecord {
   roundState?: RoundState;
 }
 
+export type TypingChannel = 'ic' | 'ooc';
+
+export interface TypingPeerInfo {
+  accountId: string;
+  name: string;
+  channel: TypingChannel;
+  updatedAt: number;
+}
+
 export interface RelayHealth {
   connected: number;
   total: number;

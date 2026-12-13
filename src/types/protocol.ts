@@ -6,6 +6,7 @@ import type {
   RoundState,
   StoryEntry,
   SubmitEntryKind,
+  TypingChannel,
   WorldConfig,
 } from './rpg';
 
@@ -182,6 +183,7 @@ export type WireMessage =
       accountId: string;
       name: string;
       isTyping: boolean;
+      channel?: TypingChannel;
     };
 
 export interface ChunkFrame {

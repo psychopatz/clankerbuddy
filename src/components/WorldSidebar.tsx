@@ -7,6 +7,7 @@ import {
   Heart,
   Lock,
   Minus,
+  PenLine,
   Plus,
   ScrollText,
   Sparkles,
@@ -31,6 +32,7 @@ export function WorldSidebar() {
   const activeAccount = useRpgStore(getActiveAccount);
   const world = useRpgStore((s) => s.world);
   const participants = useRpgStore((s) => s.participants);
+  const typingPeers = useRpgStore((s) => s.typingPeers);
   const roundState = useRpgStore((s) => s.roundState);
   const entries = useRpgStore((s) => s.entries);
   const lastSeq = useRpgStore((s) => s.lastSeq);
@@ -118,6 +120,7 @@ export function WorldSidebar() {
             const isRunner = aiRunnerPeerId
               ? p.peerId === aiRunnerPeerId
               : p.role === 'host';
+            const typingInfo = typingPeers[p.accountId];
 
             return (
               <div
@@ -144,9 +147,16 @@ export function WorldSidebar() {
                     )}
                     {isSelf && <span className="text-[10px] text-amber-400/80">(you)</span>}
                   </span>
-                  <span className={online ? 'text-emerald-400' : 'text-zinc-500'}>
-                    {online ? 'online' : 'offline'}
-                  </span>
+                  {typingInfo ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                      <PenLine className="h-2.5 w-2.5 animate-pulse" />
+                      {typingInfo.channel === 'ooc' ? 'OOC...' : 'writing...'}
+                    </span>
+                  ) : (
+                    <span className={online ? 'text-emerald-400' : 'text-zinc-500'}>
+                      {online ? 'online' : 'offline'}
+                    </span>
+                  )}
                 </div>
 
                 {p.persona && <p className="text-[11px] text-zinc-400">{p.persona}</p>}

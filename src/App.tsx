@@ -12,6 +12,7 @@ import { RoundHud } from './components/RoundHud';
 import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar } from './components/WorldSidebar';
+import { WritingIndicatorBar } from './components/WritingIndicatorBar';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
 import { parseInviteFromHash } from './utils/invite';
 
@@ -117,6 +118,7 @@ export function App() {
         <main className="flex min-w-0 flex-1 flex-col">
           <StoryFeed />
           <GmStatusBanner />
+          <WritingIndicatorBar />
           <Composer
             onOpenOoc={() => {
               setSidebarOpen(false);

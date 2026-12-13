@@ -5,6 +5,7 @@ import {
   Flame,
   MapPin,
   MessageCircle,
+  PenLine,
   SkipForward,
   Sparkles,
   Swords,
@@ -31,6 +32,7 @@ export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
   const role = useRpgStore((s) => s.role);
   const roundState = useRpgStore((s) => s.roundState);
   const participants = useRpgStore((s) => s.participants);
+  const typingPeers = useRpgStore((s) => s.typingPeers);
   const activeAccount = useRpgStore(getActiveAccount);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const skipActiveTurn = useRpgStore((s) => s.skipActiveTurn);
@@ -132,6 +134,7 @@ export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
                 const isActive =
                   roundState.phase === 'collecting' &&
                   roundState.activeTurnAccountId === acctId;
+                const isWriting = Boolean(typingPeers[acctId]);
 
                 return (
                   <span
@@ -152,13 +155,19 @@ export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
                     />
                     <span>{name}</span>
                     {acted && <Check className="h-3 w-3 text-emerald-400" />}
+                    {isWriting && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-medium text-amber-200">
+                        <PenLine className="h-2.5 w-2.5 animate-pulse" />
+                        writing...
+                      </span>
+                    )}
                     {isActive && countdown && (
                       <span className="inline-flex items-center gap-0.5 font-mono text-[11px] text-amber-300">
                         <Clock className="h-3 w-3" />
                         {countdown}
                       </span>
                     )}
-                    {isActive && !countdown && (
+                    {isActive && !countdown && !isWriting && (
                       <span className="text-[10px] uppercase tracking-wide text-amber-300">
                         Acting
                       </span>

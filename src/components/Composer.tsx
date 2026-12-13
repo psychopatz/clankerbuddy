@@ -38,6 +38,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const role = useRpgStore((s) => s.role);
   const synced = useRpgStore((s) => s.synced);
   const aiStatus = useRpgStore((s) => s.aiStatus);
+  const typingPeers = useRpgStore((s) => s.typingPeers);
   const submitEntry = useRpgStore((s) => s.submitEntry);
   const triggerGm = useRpgStore((s) => s.triggerGm);
   const setTyping = useRpgStore((s) => s.setTyping);
@@ -65,6 +66,12 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     isRoundRobin && roundState.activeTurnAccountId
       ? participants[roundState.activeTurnAccountId]?.name || 'another player'
       : null;
+
+  const waitingOnIsWriting =
+    isRoundRobin &&
+    Boolean(
+      roundState.activeTurnAccountId && typingPeers[roundState.activeTurnAccountId]
+    );
 
   const maxChars = world?.maxTurnChars ?? 350;
   const overCharCap = maxChars > 0 && text.trim().length > maxChars;
@@ -96,13 +103,13 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   );
 
   const notifyTyping = () => {
-    setTyping(true);
+    setTyping(true, 'ic');
     if (typingTimerRef.current) {
       window.clearTimeout(typingTimerRef.current);
     }
     typingTimerRef.current = window.setTimeout(() => {
-      setTyping(false);
-    }, 1800);
+      setTyping(false, 'ic');
+    }, 2400);
   };
 
   const handleSubmit = () => {
@@ -112,7 +119,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     setForceRoll(false);
     setSelectedChoiceId(null);
     setOpenPlaceholder(null);
-    setTyping(false);
+    setTyping(false, 'ic');
   };
 
   const handlePass = () => {
@@ -122,7 +129,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     setForceRoll(false);
     setSelectedChoiceId(null);
     setOpenPlaceholder(null);
-    setTyping(false);
+    setTyping(false, 'ic');
   };
 
   const handlePickChoice = (choice: SuggestedChoice) => {
@@ -157,7 +164,11 @@ export function Composer({ onOpenOoc }: ComposerProps) {
         (roundState.phase === 'resolving' || !isMyTurnInRoundRobin) ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/80 px-4 py-3 text-sm text-zinc-200">
             <div className="flex items-center gap-2.5">
-              <Lock className="h-4 w-4 shrink-0 text-amber-400" />
+              {waitingOnIsWriting ? (
+                <PenLine className="h-4 w-4 shrink-0 animate-pulse text-amber-400" />
+              ) : (
+                <Lock className="h-4 w-4 shrink-0 text-amber-400" />
+              )}
               <span>
                 {roundState.phase === 'resolving' || aiBusy ? (
                   <>
@@ -166,6 +177,18 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                     </strong>{' '}
                     — Waiting for the Game Master to narrate the outcome.
                   </>
+                ) : waitingOnIsWriting ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>
+                      <strong className="text-amber-200">{waitingOnName}</strong> is writing their
+                      turn in Round {roundState.roundNumber}
+                    </span>
+                    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                      <span className="h-1 w-1 animate-bounce rounded-full bg-amber-400 [animation-delay:-0.3s]" />
+                      <span className="h-1 w-1 animate-bounce rounded-full bg-amber-400 [animation-delay:-0.15s]" />
+                      <span className="h-1 w-1 animate-bounce rounded-full bg-amber-400" />
+                    </span>
+                  </span>
                 ) : (
                   <>
                     Waiting for <strong className="text-amber-200">{waitingOnName}</strong> to take
@@ -398,6 +421,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   }
                   notifyTyping();
                 }}
+                onBlur={() => setTyping(false, 'ic')}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();

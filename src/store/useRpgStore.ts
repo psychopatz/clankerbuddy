@@ -61,6 +61,8 @@ import type {
   SubmitEntryKind,
   ToastItem,
   ToastVariant,
+  TypingChannel,
+  TypingPeerInfo,
   WorldConfig,
 } from '../types/rpg';
 import { buildInviteUrl, generateRoomId } from '../utils/invite';
@@ -81,6 +83,12 @@ let relayPollTimer: number | null = null;
 let turnTimerInterval: number | null = null;
 let guestHadSynced = false;
 let guestLostHost = false;
+let lastTypingBroadcastAt = 0;
+let lastTypingBroadcastState = false;
+let lastTypingBroadcastChannel: TypingChannel = 'ic';
+
+const TYPING_TTL_MS = 5500;
+const TYPING_THROTTLE_MS = 1100;
 
 const processedClientMsgIds = new Set<string>();
 const peerToAccountMap = new Map<string, string>();
@@ -238,7 +246,7 @@ interface RpgState {
   connectedPeerIds: string[];
   onlineAccountIds: string[];
   relayHealth: RelayHealth;
-  typingPeers: Record<string, string>;
+  typingPeers: Record<string, TypingPeerInfo>;
   transportError: string | null;
   storageWarning: string | null;
 
@@ -297,7 +305,7 @@ interface RpgState {
   requestSceneImage: (customPrompt: string, targetEntryId?: string) => Promise<void>;
   illustrateEntry: (entryId: string) => Promise<void>;
   cancelImageGeneration: () => void;
-  setTyping: (isTyping: boolean) => void;
+  setTyping: (isTyping: boolean, channel?: TypingChannel) => void;
   clearTransportError: () => void;
 }
 
@@ -477,10 +485,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
   };
 
   const commitEntryAsHost = (entry: StoryEntry) => {
-    set((s) => ({
-      entries: [...s.entries, entry],
-      lastSeq: Math.max(s.lastSeq, entry.seq),
-    }));
+    set((s) => {
+      const nextTyping = { ...s.typingPeers };
+      if (entry.authorAccountId) delete nextTyping[entry.authorAccountId];
+      if (entry.authorPeerId) delete nextTyping[entry.authorPeerId];
+      return {
+        entries: [...s.entries, entry],
+        lastSeq: Math.max(s.lastSeq, entry.seq),
+        typingPeers: nextTyping,
+      };
+    });
     persistCurrentRoom();
     broadcast({ type: 'ENTRY_COMMIT', entry });
   };
@@ -993,14 +1007,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
           jobId,
           model: state.world.activeModelLabel || `${runnerName}'s LLM`,
         });
+        // Strip base64 image payloads before sending entries to a remote AI Runner
+        const lightEntries: StoryEntry[] = state.entries.map(({ imageDataUrl: _img, ...rest }) => rest);
+        const lightParticipants: Record<string, CharacterProfile> = {};
+        for (const [k, p] of Object.entries(state.participants)) {
+          const { avatarDataUrl: _av, ...rest } = p;
+          lightParticipants[k] = rest;
+        }
         broadcast(
           {
             type: 'AI_JOB_START',
             jobId,
             mode,
             world: state.world,
-            participants: state.participants,
-            entries: state.entries,
+            participants: lightParticipants,
+            entries: lightEntries,
             roundState: state.roundState,
           },
           runnerId
@@ -1522,10 +1543,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
           if (s.entries.some((e) => e.id === message.entry.id || e.seq === message.entry.seq)) {
             return s;
           }
+          const nextTyping = { ...s.typingPeers };
+          if (message.entry.authorAccountId) delete nextTyping[message.entry.authorAccountId];
+          if (message.entry.authorPeerId) delete nextTyping[message.entry.authorPeerId];
           const merged = [...s.entries, message.entry].sort((a, b) => a.seq - b.seq);
           return {
             entries: merged,
             lastSeq: Math.max(s.lastSeq, message.entry.seq),
+            typingPeers: nextTyping,
           };
         });
         if (message.entry.imageDataUrl) {
@@ -1642,7 +1667,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
           const next = { ...s.typingPeers };
           const key = message.accountId || fromPeerId;
           if (message.isTyping) {
-            next[key] = message.name;
+            next[key] = {
+              accountId: key,
+              name: message.name,
+              channel: message.channel || 'ic',
+              updatedAt: Date.now(),
+            };
           } else {
             delete next[key];
           }
@@ -1809,9 +1839,23 @@ export const useRpgStore = create<RpgState>((set, get) => {
       relayPollTimer = window.setInterval(() => {
         if (!activeTransport) return;
         const nextHealth = activeTransport.getRelayHealth();
-        const prev = get().relayHealth;
+        const stateNow = get();
+        const prev = stateNow.relayHealth;
         if (nextHealth.connected !== prev.connected || nextHealth.total !== prev.total) {
           set({ relayHealth: nextHealth });
+        }
+
+        // Auto-expire stale typing indicators if a peer drops mid-sentence
+        const nowTs = Date.now();
+        const typingEntries = Object.entries(stateNow.typingPeers);
+        if (typingEntries.some(([, info]) => nowTs - info.updatedAt > TYPING_TTL_MS)) {
+          const pruned: Record<string, TypingPeerInfo> = {};
+          for (const [k, info] of typingEntries) {
+            if (nowTs - info.updatedAt <= TYPING_TTL_MS) {
+              pruned[k] = info;
+            }
+          }
+          set({ typingPeers: pruned });
         }
       }, 1500);
 
@@ -2641,9 +2685,27 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     },
 
-    setTyping: (isTyping) => {
+    setTyping: (isTyping, channel = 'ic') => {
       const state = get();
       if (!state.roomId || !state.selfPeerId) return;
+
+      const now = Date.now();
+      if (
+        isTyping &&
+        lastTypingBroadcastState &&
+        lastTypingBroadcastChannel === channel &&
+        now - lastTypingBroadcastAt < TYPING_THROTTLE_MS
+      ) {
+        return;
+      }
+      if (!isTyping && !lastTypingBroadcastState) {
+        return;
+      }
+
+      lastTypingBroadcastAt = now;
+      lastTypingBroadcastState = isTyping;
+      lastTypingBroadcastChannel = channel;
+
       const acctId = getActiveAccount(state)?.id || state.selfPeerId;
       const myName = state.participants[acctId]?.name || 'Player';
       broadcast({
@@ -2651,6 +2713,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         accountId: acctId,
         name: myName,
         isTyping,
+        channel,
       });
     },
 

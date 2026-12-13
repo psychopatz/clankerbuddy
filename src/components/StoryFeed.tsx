@@ -55,7 +55,6 @@ export function StoryFeed() {
   const relayHealth = useRpgStore((s) => s.relayHealth);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const imageStatus = useRpgStore((s) => s.imageStatus);
-  const typingPeers = useRpgStore((s) => s.typingPeers);
   const editEntry = useRpgStore((s) => s.editEntry);
   const rewindFromSeq = useRpgStore((s) => s.rewindFromSeq);
   const regenerateLastGm = useRpgStore((s) => s.regenerateLastGm);
@@ -101,8 +100,6 @@ export function StoryFeed() {
       rewindFromSeq(entry.seq);
     }
   };
-
-  const typingNames = Object.values(typingPeers);
 
   if (role === 'guest' && !synced && storyEntries.length === 0) {
     return (
@@ -398,12 +395,6 @@ export function StoryFeed() {
             </div>
           );
         })}
-
-        {typingNames.length > 0 && (
-          <div className="px-2 text-xs italic text-zinc-500">
-            {typingNames.join(', ')} {typingNames.length === 1 ? 'is' : 'are'} typing...
-          </div>
-        )}
 
         <div ref={bottomRef} />
       </div>
