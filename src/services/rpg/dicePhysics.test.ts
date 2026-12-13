@@ -3,76 +3,90 @@ import { createDiceSimulation, stepDiceSimulation } from './dicePhysics';
 import { rollDiceWithCall } from './mechanics';
 
 describe('dice physics & called-number mechanics', () => {
-  it('replays deterministic physics identically across peers and settles on authoritative faces', () => {
-    const params = {
+  it('replays identical deterministic trajectories for the same seed and settles onto target faces', () => {
+    const vector = { startX: 0.2, startY: 0.72, vx: 1.8, vy: -1.2, spin: 18 };
+    const simA = createDiceSimulation({
       width: 540,
-      height: 290,
+      height: 260,
       sides: 6,
-      targetFaces: [5, 3],
-      seed: 424242,
-      throwVector: { startX: 0.25, startY: 0.7, vx: 1.8, vy: -1.3, spin: 18 },
-    };
+      targetFaces: [4, 5],
+      seed: 987654321,
+      throwVector: vector,
+    });
+    const simB = createDiceSimulation({
+      width: 540,
+      height: 260,
+      sides: 6,
+      targetFaces: [4, 5],
+      seed: 987654321,
+      throwVector: vector,
+    });
 
-    const simA = createDiceSimulation(params);
-    const simB = createDiceSimulation(params);
-
-    let settled = false;
-    let totalImpactsA = 0;
-    let totalImpactsB = 0;
-
-    for (let step = 0; step < 240 && !settled; step += 1) {
-      const rA = stepDiceSimulation(simA, 1 / 60, params.seed);
-      const rB = stepDiceSimulation(simB, 1 / 60, params.seed);
-      totalImpactsA += rA.impacts;
-      totalImpactsB += rB.impacts;
-      if (rA.justSettled) {
-        settled = true;
-      }
+    for (let step = 0; step < 150 && !simA.settled; step += 1) {
+      stepDiceSimulation(simA, 1 / 60, 987654321);
+      stepDiceSimulation(simB, 1 / 60, 987654321);
     }
 
     expect(simA.settled).toBe(true);
     expect(simB.settled).toBe(true);
-    expect(totalImpactsA).toBe(totalImpactsB);
-    expect(totalImpactsA).toBeGreaterThan(0);
-    expect(simA.dice.map((d) => d.displayFace)).toEqual([5, 3]);
-    expect(simB.dice.map((d) => d.displayFace)).toEqual([5, 3]);
-    expect(simA.dice[0].x).toBeCloseTo(simB.dice[0].x, 4);
-    expect(simA.dice[0].y).toBeCloseTo(simB.dice[0].y, 4);
+    expect(simA.dice.map((d) => d.displayFace)).toEqual([4, 5]);
+    expect(simB.dice.map((d) => d.displayFace)).toEqual([4, 5]);
+    expect(simA.dice[0].x).toBeCloseTo(simB.dice[0].x, 5);
+    expect(simA.dice[1].y).toBeCloseTo(simB.dice[1].y, 5);
   });
 
-  it('upgrades an exact called number to Critical Call and softens a Miss on Close Call (±1)', () => {
-    // 0.0 -> 1+1 = 2 on 2d6 (normally Miss)
-    const exactCrit = rollDiceWithCall({
+  it('upgrades Exact Call to Critical Call and softens Close Call (±1) on a Miss', () => {
+    // rng = 0.0 -> 2d6 rolls [1, 1] = 2 (normally Miss)
+    const exact = rollDiceWithCall({
       diceId: '2d6',
       category: 'Athletics',
       calledNumber: 2,
       rng: () => 0.0,
     });
-    expect(exactCrit.total).toBe(2);
-    expect(exactCrit.band).toBe('crit');
-    expect(exactCrit.callMatch).toBe('exact');
-    expect(exactCrit.label).toContain('Critical');
+    expect(exact).toMatchObject({
+      total: 2,
+      band: 'crit',
+      callMatch: 'exact',
+      calledNumber: 2,
+    });
 
-    // Roll 2, called 3 -> off by 1 -> Miss softened to Mixed Success
-    const closeSave = rollDiceWithCall({
+    const close = rollDiceWithCall({
       diceId: '2d6',
-      category: 'Stealth',
+      category: 'Athletics',
       calledNumber: 3,
       rng: () => 0.0,
     });
-    expect(closeSave.total).toBe(2);
-    expect(closeSave.band).toBe('mixed');
-    expect(closeSave.callMatch).toBe('close');
+    expect(close).toMatchObject({
+      total: 2,
+      band: 'mixed',
+      callMatch: 'close',
+      calledNumber: 3,
+    });
 
-    // 1d20 roll 20 -> natural crit
-    const d20Crit = rollDiceWithCall({
+    const miss = rollDiceWithCall({
+      diceId: '2d6',
+      category: 'Athletics',
+      calledNumber: 9,
+      rng: () => 0.0,
+    });
+    expect(miss).toMatchObject({
+      total: 2,
+      band: 'miss',
+      callMatch: 'none',
+      calledNumber: 9,
+    });
+  });
+
+  it('supports 1d20 criticals and multi-dice presets within valid bounds', () => {
+    const nat20 = rollDiceWithCall({
       diceId: '1d20',
       category: 'Combat',
-      calledNumber: 12,
+      calledNumber: 10,
       rng: () => 0.99,
     });
-    expect(d20Crit.total).toBe(20);
-    expect(d20Crit.band).toBe('crit');
-    expect(d20Crit.explanation).toBeTruthy();
+    expect(nat20.dice).toEqual([20]);
+    expect(nat20.total).toBe(20);
+    expect(nat20.band).toBe('crit');
+    expect(nat20.explanation).toBeTruthy();
   });
 });

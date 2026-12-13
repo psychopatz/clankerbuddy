@@ -3888,6 +3888,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         activeRemoteImageJobId = null;
         activeRemoteImagePeerId = null;
         activeLocalImageJobId = null;
+        if (state.roomId) clearPendingJob(state.roomId, 'image');
         if (state.imageStatus.state !== 'idle') {
           updateAndBroadcastImageStatus(IDLE_IMAGE);
         }
