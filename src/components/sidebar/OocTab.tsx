@@ -1,18 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { MessageSquareOff, PenLine, Send, X } from 'lucide-react';
-import { useRpgStore } from '../store/useRpgStore';
-import { AvatarBadge } from './AvatarBadge';
-
-interface OocDrawerProps {
-  open: boolean;
-  onClose: () => void;
-}
+import { MessageSquareOff, PenLine, Send } from 'lucide-react';
+import { useRpgStore } from '../../store/useRpgStore';
+import { AvatarBadge } from '../AvatarBadge';
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export function OocDrawer({ open, onClose }: OocDrawerProps) {
+export function OocTab() {
   const entries = useRpgStore((s) => s.entries);
   const participants = useRpgStore((s) => s.participants);
   const typingPeers = useRpgStore((s) => s.typingPeers);
@@ -31,12 +26,8 @@ export function OocDrawer({ open, onClose }: OocDrawerProps) {
   const disabled = role === 'guest' && (!synced || connectedPeerIds.length === 0);
 
   useEffect(() => {
-    if (open) {
-      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }
-  }, [open, oocEntries.length]);
-
-  if (!open) return null;
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [oocEntries.length]);
 
   const notifyOocTyping = () => {
     setTyping(true, 'ooc');
@@ -56,30 +47,21 @@ export function OocDrawer({ open, onClose }: OocDrawerProps) {
   };
 
   return (
-    <div className="flex h-full w-full flex-col border-l border-zinc-800 bg-zinc-950 md:w-80">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3.5 py-2.5">
-        <div>
-          <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sky-300">
-            <MessageSquareOff className="h-3.5 w-3.5" />
-            OOC Party Chat
-          </h2>
-          <p className="text-[10px] text-zinc-500">
-            Hidden from the AI Game Master · Chat anytime
-          </p>
+    <div className="flex h-full flex-col">
+      <div className="shrink-0 border-b border-zinc-800/80 px-4 py-2.5">
+        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sky-300">
+          <MessageSquareOff className="h-3.5 w-3.5" />
+          Out-of-Character Chat
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-md p-1 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <p className="mt-0.5 text-[10px] text-zinc-500">
+          Hidden from the AI Game Master · Chat with your party anytime
+        </p>
       </div>
 
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+      <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
         {oocEntries.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
-            Coordinate plans, joke around, or discuss rules here without cluttering the story or
+          <div className="rounded-xl border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
+            Coordinate strategy, joke around, or discuss rules here without cluttering the story or
             confusing the AI GM.
           </div>
         ) : (
@@ -89,7 +71,7 @@ export function OocDrawer({ open, onClose }: OocDrawerProps) {
             return (
               <div
                 key={entry.id}
-                className="rounded-lg border border-zinc-800/80 bg-zinc-900/60 px-3 py-2 text-xs"
+                className="rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-3 py-2 text-xs"
               >
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-200">
@@ -122,7 +104,7 @@ export function OocDrawer({ open, onClose }: OocDrawerProps) {
         <div ref={endRef} />
       </div>
 
-      <div className="border-t border-zinc-800 p-2.5">
+      <div className="shrink-0 border-t border-zinc-800/80 p-3">
         <div className="flex items-center gap-1.5">
           <input
             type="text"

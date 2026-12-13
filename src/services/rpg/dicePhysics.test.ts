@@ -47,6 +47,19 @@ describe('3D dice physics, player throw influence & modifiers', () => {
     }
   });
 
+  it('randomizes Sweet-Spot coordinates across all quadrants while avoiding the throw origin', () => {
+    const spots = Array.from({ length: 24 }, (_, i) => createSweetSpot(1000 + i * 7919));
+    const xs = spots.map((s) => s.x);
+    const ys = spots.map((s) => s.y);
+    expect(Math.min(...xs)).toBeLessThan(0.35);
+    expect(Math.max(...xs)).toBeGreaterThan(0.65);
+    expect(Math.min(...ys)).toBeLessThan(0.35);
+    expect(Math.max(...ys)).toBeGreaterThan(0.65);
+    for (const s of spots) {
+      expect(Math.hypot(s.x - 0.24, s.y - 0.56)).toBeGreaterThanOrEqual(0.23);
+    }
+  });
+
   it('genuinely reflects player throw vector changes in natural physics landing outcomes', () => {
     const seed = 424242;
     const sweet = createSweetSpot(seed);

@@ -720,11 +720,14 @@ export function parseGmResponseWithChoices(
           choices: built,
         };
       }
-      return {
-        content: narrative || sanitized,
-        choices: buildFallbackChoices(fallbackContext?.location, fallbackContext?.sceneThreat),
-      };
     }
+
+    // Even if maxLength clipped the CHOICES block after 0-1 items, ALWAYS strip the partial
+    // CHOICES header from the story prose so raw "CHOICES:\n1. ..." never leaks into story cards!
+    return {
+      content: narrative || sanitized,
+      choices: buildFallbackChoices(fallbackContext?.location, fallbackContext?.sceneThreat),
+    };
   }
 
   return {

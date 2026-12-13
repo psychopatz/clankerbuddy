@@ -150,22 +150,22 @@
 }
 
 .cb-kb-1 {
-  animation: cbKenBurns1 18s ease-in-out infinite alternate;
+  animation: cbKenBurns1 24s linear forwards;
   will-change: transform;
 }
 
 .cb-kb-2 {
-  animation: cbKenBurns2 18s ease-in-out infinite alternate;
+  animation: cbKenBurns2 24s linear forwards;
   will-change: transform;
 }
 
 .cb-kb-3 {
-  animation: cbKenBurns3 18s ease-in-out infinite alternate;
+  animation: cbKenBurns3 24s linear forwards;
   will-change: transform;
 }
 
 .cb-kb-4 {
-  animation: cbKenBurns4 18s ease-in-out infinite alternate;
+  animation: cbKenBurns4 24s linear forwards;
   will-change: transform;
 }
 

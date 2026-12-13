@@ -128,13 +128,30 @@ export function getTopD6Face(rx: number, ry: number, rz: number): number {
   return bestFace;
 }
 
-/** Deterministic Sweet-Spot target ring placed in the tray's landing area. */
+/**
+ * Deterministic Sweet-Spot target ring randomized across all 4 quadrants of the felt tray
+ * while staying away from the idle starting dice cluster (~0.24, 0.56) so every roll requires
+ * genuine aiming across a fresh position.
+ */
 export function createSweetSpot(seed: number): DiceSweetSpot {
   const rng = createSeededRng((seed ^ 0x9e3779b9) >>> 0);
+  let x = 0.65;
+  let y = 0.5;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const cx = 0.16 + rng() * 0.68; // 0.16 .. 0.84 (full left-to-right range)
+    const cy = 0.2 + rng() * 0.6;   // 0.20 .. 0.80 (full top-to-bottom range)
+    const distFromOrigin = Math.hypot(cx - 0.24, cy - 0.56);
+    if (distFromOrigin >= 0.24) {
+      x = cx;
+      y = cy;
+      break;
+    }
+  }
+  const radius = 0.15 + rng() * 0.03;
   return {
-    x: 0.42 + rng() * 0.36,
-    y: 0.28 + rng() * 0.44,
-    radius: 0.175,
+    x: Number(x.toFixed(4)),
+    y: Number(y.toFixed(4)),
+    radius: Number(radius.toFixed(4)),
   };
 }
 

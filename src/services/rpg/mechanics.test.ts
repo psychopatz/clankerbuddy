@@ -93,6 +93,20 @@ CHOICES:
     });
   });
 
+  it('strips truncated CHOICES headers from prose even when cut off after 1 item', () => {
+    const truncated = `The air tastes of ash and old fear while heavy footsteps creak overhead.
+
+CHOICES:
+1. Sprint for the rear alley exit immediately before the shamblers turn or the`;
+    const parsed = parseGmResponseWithChoices(truncated, ['Patrick'], {
+      location: 'Shuttered Pharmacy',
+      sceneThreat: 'Three shamblers outside',
+    });
+    expect(parsed.content).not.toContain('CHOICES');
+    expect(parsed.content).toContain('heavy footsteps creak overhead');
+    expect(parsed.choices).toHaveLength(3);
+  });
+
   it('falls back cleanly to 3 choices (with 3rd open-ended) when a small model omits CHOICES', () => {
     const parsed = parseGmResponseWithChoices(
       'The emergency door slams shut behind you as red sirens echo down the corridor.',

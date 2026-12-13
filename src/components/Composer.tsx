@@ -64,7 +64,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   } | null>(null);
   const [openPlaceholder, setOpenPlaceholder] = useState<string | null>(null);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
-  const [choicesExpanded, setChoicesExpanded] = useState(true);
+  const [choicesExpanded, setChoicesExpanded] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
 
@@ -275,8 +275,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       : 'Speak in character...';
 
   return (
-    <div className="shrink-0 border-t border-zinc-800/90 bg-zinc-950/95 px-4 py-3 backdrop-blur-md">
-      <div className="mx-auto max-w-3xl space-y-2.5">
+    <div className="shrink-0 border-t border-zinc-800/90 bg-zinc-950/92 px-3.5 py-2 backdrop-blur-md">
+      <div className="mx-auto max-w-3xl space-y-1.5">
         {isRoundRobin &&
         !disconnectedGuest &&
         (roundState.phase === 'resolving' || !isMyTurnInRoundRobin) ? (
@@ -326,38 +326,44 @@ export function Composer({ onOpenOoc }: ComposerProps) {
           </div>
         ) : (
           <>
-            {/* 3 Recommended Moves — full-width stacked rows with ZERO text truncation */}
+            {/* Suggested Moves — compact 1-line bar by default so the Story Feed gets full breathing room */}
             {!disconnectedGuest && latestChoices.length > 0 && (
-              <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-2.5">
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300">
-                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                    Suggested Moves
-                    <span className="hidden text-zinc-500 sm:inline">
-                      — click one to load &amp; edit, or write your own below
-                    </span>
-                  </span>
+              <div className="rounded-lg border border-zinc-800/80 bg-zinc-900/45 px-2.5 py-1">
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => setChoicesExpanded((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] font-medium text-zinc-300 hover:text-amber-200"
+                  >
+                    <Sparkles className="h-3 w-3 shrink-0 text-amber-400" />
+                    <span className="shrink-0">Suggested Moves ({latestChoices.length})</span>
+                    {!choicesExpanded && latestChoices[0] && (
+                      <span className="hidden truncate text-zinc-500 sm:inline">
+                        — {latestChoices[0].text}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChoicesExpanded((v) => !v)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
                   >
                     {choicesExpanded ? (
                       <>
                         Hide
-                        <ChevronDown className="h-3.5 w-3.5" />
+                        <ChevronDown className="h-3 w-3" />
                       </>
                     ) : (
                       <>
-                        Show ({latestChoices.length})
-                        <ChevronUp className="h-3.5 w-3.5" />
+                        Show
+                        <ChevronUp className="h-3 w-3" />
                       </>
                     )}
                   </button>
                 </div>
 
                 {choicesExpanded && (
-                  <div className="mt-2 flex flex-col gap-1.5">
+                  <div className="mt-1.5 flex flex-col gap-1 pb-1">
                     {latestChoices.map((choice, idx) => {
                       const isSelected = selectedChoiceId === choice.id;
                       return (
@@ -365,8 +371,11 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                           key={choice.id}
                           type="button"
                           disabled={icLocked}
-                          onClick={() => handlePickChoice(choice)}
-                          className={`group flex w-full items-start gap-3 rounded-lg border px-3 py-2 text-left transition disabled:opacity-40 ${
+                          onClick={() => {
+                            handlePickChoice(choice);
+                            setChoicesExpanded(false);
+                          }}
+                          className={`group flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-1.5 text-left transition disabled:opacity-40 ${
                             choice.openEnded
                               ? isSelected
                                 ? 'border-sky-400/75 bg-sky-500/15 text-sky-50'
@@ -376,35 +385,28 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                                 : 'border-zinc-800 bg-zinc-950/75 text-zinc-100 hover:border-amber-500/50 hover:bg-zinc-900'
                           }`}
                         >
-                          {/* Numbered badge */}
                           <span
-                            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold ${
+                            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-bold ${
                               choice.openEnded
                                 ? 'bg-sky-500/20 text-sky-300'
                                 : 'bg-amber-500/20 text-amber-300'
                             }`}
                           >
-                            {choice.openEnded ? <PenLine className="h-3 w-3" /> : idx + 1}
+                            {choice.openEnded ? <PenLine className="h-2.5 w-2.5" /> : idx + 1}
                           </span>
-
-                          {/* Full unwrapped readable text */}
-                          <span className="min-w-0 flex-1 text-[13px] leading-relaxed text-zinc-100">
+                          <span className="min-w-0 flex-1 text-xs leading-snug text-zinc-100">
                             {choice.openEnded && (
-                              <span className="mr-1.5 font-semibold text-sky-300">
-                                Open-Ended:
-                              </span>
+                              <span className="mr-1 font-semibold text-sky-300">Open-Ended:</span>
                             )}
                             {choice.text}
                           </span>
-
-                          {/* Risk indicator badge */}
                           {!choice.openEnded && choice.autoRoll && (
                             <span
-                              className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-500/30 bg-rose-950/50 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200"
-                              title={`Triggers automatic 2d6 roll (${choice.rollCategory || 'Risk'})`}
+                              className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/30 bg-rose-950/50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-rose-200"
+                              title={`Triggers automatic roll (${choice.rollCategory || 'Risk'})`}
                             >
-                              <Dices className="h-3 w-3 text-rose-400" />
-                              {choice.rollCategory ? `${choice.rollCategory} · 2d6` : '2d6'}
+                              <Dices className="h-2.5 w-2.5 text-rose-400" />
+                              {choice.rollCategory || activeDiceId}
                             </span>
                           )}
                         </button>
@@ -493,36 +495,44 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 })}
 
                 {targetOptions.length > 0 && (
-                  <div className="ml-auto flex flex-wrap items-center gap-1">
-                    {targetOptions.slice(0, 4).map((opt) => {
-                      const active =
-                        selectedTarget?.label === opt.label &&
-                        selectedTarget?.accountId === opt.accountId;
-                      return (
-                        <button
+                  <label className="ml-auto inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950/90 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                    <Target className="h-2.5 w-2.5 shrink-0 text-sky-400" />
+                    <select
+                      disabled={icLocked}
+                      value={
+                        selectedTarget
+                          ? `${selectedTarget.accountId ?? ''}|${selectedTarget.label}`
+                          : ''
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) {
+                          setSelectedTarget(null);
+                          return;
+                        }
+                        const [acctId, ...rest] = val.split('|');
+                        setSelectedTarget({
+                          label: rest.join('|'),
+                          ...(acctId ? { accountId: acctId } : {}),
+                        });
+                      }}
+                      className="max-w-[155px] bg-transparent text-[10px] font-medium text-zinc-200 focus:outline-none"
+                      title="Optional target ally or visible scene object"
+                    >
+                      <option value="" className="bg-zinc-950">
+                        Target: Auto
+                      </option>
+                      {targetOptions.map((opt) => (
+                        <option
                           key={opt.key}
-                          type="button"
-                          disabled={icLocked}
-                          onClick={() =>
-                            setSelectedTarget(
-                              active ? null : { label: opt.label, accountId: opt.accountId }
-                            )
-                          }
-                          className={`inline-flex max-w-[140px] items-center gap-1 truncate rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
-                            active
-                              ? 'border-sky-400/80 bg-sky-500/20 text-sky-100'
-                              : opt.kind === 'ally'
-                                ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-200 hover:border-emerald-400/60'
-                                : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
-                          }`}
-                          title={`Target: ${opt.label}`}
+                          value={`${opt.accountId ?? ''}|${opt.label}`}
+                          className="bg-zinc-950"
                         >
-                          <Target className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate">{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
               </div>
             )}
@@ -650,8 +660,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
             <div className="flex items-end gap-2">
               <AutoTextarea
                 ref={textareaRef}
-                minRows={2}
-                maxHeightPx={180}
+                minRows={1}
+                maxHeightPx={140}
                 value={text}
                 disabled={icLocked}
                 onChange={(e) => {
@@ -671,7 +681,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 placeholder={
                   disconnectedGuest ? 'Waiting for Host connection to sync...' : placeholder
                 }
-                className={`min-h-[54px] flex-1 rounded-xl border bg-zinc-900/90 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 ${
+                className={`min-h-[44px] flex-1 rounded-xl border bg-zinc-900/90 px-3.5 py-2 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 ${
                   overCharCap
                     ? 'border-rose-500/70 focus:border-rose-500'
                     : effectiveNeedsRoll
@@ -683,7 +693,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 type="button"
                 disabled={icLocked || !text.trim() || overCharCap}
                 onClick={handleSubmit}
-                className={`inline-flex h-[54px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                className={`inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                   effectiveNeedsRoll
                     ? 'bg-rose-500 text-zinc-950 hover:bg-rose-400'
                     : 'bg-amber-500 text-zinc-950 hover:bg-amber-400'

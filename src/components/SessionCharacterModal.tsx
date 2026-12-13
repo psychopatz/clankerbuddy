@@ -109,7 +109,9 @@ export function SessionCharacterModal() {
   const [diceId, setDiceId] = useState<DicePresetId>('2d6');
   const [diceCount, setDiceCount] = useState<number>(2);
   const [calledNumber, setCalledNumber] = useState<number>(7);
-  const [aimSweetSpot, setAimSweetSpot] = useState<DiceSweetSpot>(() => createSweetSpot(2026));
+  const [aimSweetSpot, setAimSweetSpot] = useState<DiceSweetSpot>(() =>
+    createSweetSpot(generateRollSeed())
+  );
   const [outcome, setOutcome] = useState<WishRollOutcome | null>(null);
   const [playbackSpec, setPlaybackSpec] = useState<DiceTrayPlaybackSpec | null>(null);
   const [rollSettled, setRollSettled] = useState(false);

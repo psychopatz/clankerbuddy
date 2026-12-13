@@ -28,7 +28,9 @@ export function DiceRollModal() {
   const [diceId, setDiceId] = useState<DicePresetId>('2d6');
   const [diceCount, setDiceCount] = useState<number>(2);
   const [calledNumber, setCalledNumber] = useState<number>(7);
-  const [aimSweetSpot, setAimSweetSpot] = useState<DiceSweetSpot>(() => createSweetSpot(1337));
+  const [aimSweetSpot, setAimSweetSpot] = useState<DiceSweetSpot>(() =>
+    createSweetSpot(generateRollSeed())
+  );
   const [settledEventId, setSettledEventId] = useState<string | null>(null);
 
   const isPlayback = Boolean(activeDiceEvent);

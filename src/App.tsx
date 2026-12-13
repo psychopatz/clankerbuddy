@@ -9,14 +9,13 @@ import { DiceRollModal } from './components/DiceRollModal';
 import { GmStatusBanner } from './components/GmStatusBanner';
 import { ImagePromptModal } from './components/ImagePromptModal';
 import { LobbyView } from './components/LobbyView';
-import { OocDrawer } from './components/OocDrawer';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
 import { SessionCharacterModal } from './components/SessionCharacterModal';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
 import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
-import { WorldSidebar } from './components/WorldSidebar';
+import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
 import { collectAdventureGallery } from './services/storage/gallery';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
@@ -40,7 +39,7 @@ export function App() {
   const clearTransportError = useRpgStore((s) => s.clearTransportError);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [oocOpen, setOocOpen] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('party');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('appearance');
   const [imageModalOpen, setImageModalOpen] = useState(false);
@@ -179,13 +178,7 @@ export function App() {
       <div className="relative z-10 flex h-full flex-col overflow-hidden">
         <RoomHeader
           sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => {
-            setSidebarOpen((v) => {
-              const next = !v;
-              if (next) setOocOpen(false);
-              return next;
-            });
-          }}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onOpenSettings={(tab) => openSettings(tab ?? 'appearance')}
           onOpenImageModal={() => setImageModalOpen(true)}
         />
@@ -212,17 +205,7 @@ export function App() {
           </div>
         )}
 
-        <RoundHud
-          oocOpen={oocOpen}
-          oocCount={oocCount}
-          onToggleOoc={() => {
-            setOocOpen((v) => {
-              const next = !v;
-              if (next) setSidebarOpen(false);
-              return next;
-            });
-          }}
-        />
+        <RoundHud />
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <main className="flex min-w-0 flex-1 flex-col">
@@ -231,21 +214,19 @@ export function App() {
             <WritingIndicatorBar />
             <Composer
               onOpenOoc={() => {
-                setSidebarOpen(false);
-                setOocOpen(true);
+                setSidebarTab('ooc');
+                setSidebarOpen(true);
               }}
             />
           </main>
 
-          {oocOpen && (
-            <div className="fixed inset-y-0 right-0 z-30 w-80 max-w-full bg-zinc-950/95 shadow-2xl backdrop-blur-md md:static md:w-auto md:shadow-none">
-              <OocDrawer open={oocOpen} onClose={() => setOocOpen(false)} />
-            </div>
-          )}
-
           {sidebarOpen && (
             <div className="fixed inset-y-0 right-0 z-30 w-80 max-w-full bg-zinc-950/95 shadow-2xl backdrop-blur-md md:static md:w-auto md:shadow-none">
-              <WorldSidebar />
+              <WorldSidebar
+                activeTab={sidebarTab}
+                onSelectTab={setSidebarTab}
+                oocCount={oocCount}
+              />
             </div>
           )}
         </div>
