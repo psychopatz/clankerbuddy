@@ -151,6 +151,28 @@ export function normalizeParticipantsMap(
         ? Math.max(0, Math.min(maxEnergy, Math.round(item.energy)))
         : maxEnergy;
 
+    const stats =
+      item.stats &&
+      typeof item.stats.body === 'number' &&
+      typeof item.stats.mind === 'number' &&
+      typeof item.stats.craft === 'number'
+        ? {
+            body: Math.max(-1, Math.min(3, Math.round(item.stats.body))),
+            mind: Math.max(-1, Math.min(3, Math.round(item.stats.mind))),
+            craft: Math.max(-1, Math.min(3, Math.round(item.stats.craft))),
+          }
+        : undefined;
+
+    const traits = Array.isArray(item.traits)
+      ? item.traits.filter(
+          (t) =>
+            t &&
+            typeof t.name === 'string' &&
+            t.name.trim().length > 0 &&
+            (t.kind === 'strength' || t.kind === 'flaw')
+        )
+      : undefined;
+
     normalized[accountId] = {
       accountId,
       peerId: typeof item.peerId === 'string' ? item.peerId : key,
@@ -172,6 +194,8 @@ export function normalizeParticipantsMap(
       maxEnergy,
       condition:
         typeof item.condition === 'string' && item.condition.trim() ? item.condition : 'Healthy',
+      ...(stats ? { stats } : {}),
+      ...(traits && traits.length > 0 ? { traits } : {}),
       inventory: gear.length > 0 ? gear.map((g) => g.name) : legacyInv,
       gear,
       abilities,

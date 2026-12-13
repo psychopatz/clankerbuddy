@@ -152,6 +152,8 @@ export interface WishRollOutcome {
   roll: DiceRoll;
   seed: number;
   throwVector: DiceThrowVector;
+  grantedStats?: CharacterStats;
+  grantedTraits?: CharacterTrait[];
   grantedGear: GearItem[];
   grantedAbilities: CharacterAbility[];
   rejectedNotes: string[];
@@ -168,17 +170,42 @@ export interface SessionCharacterDraft {
   selectedAbilityIds: string[];
 }
 
-export type WorldGenre = 'survival' | 'fantasy' | 'scifi' | 'horror';
+export type WorldGenre = 'survival' | 'fantasy' | 'scifi' | 'horror' | (string & {});
 
 export interface WorldRuleset {
   genre: WorldGenre;
-  resourceLabel: string; // e.g., "Stamina", "Mana", "Charge", "Resolve"
+  resourceLabel: string; // e.g., "Stamina", "Mana", "Charge", "Resolve", "Qi", "Steam"
   magicAllowed: boolean;
   statLabels: {
     body: string;
     mind: string;
     craft: string;
   };
+}
+
+export interface AuditedWishItem {
+  raw: string;
+  legal: boolean;
+  tier: 'common' | 'uncommon' | 'rare' | 'impossible';
+  kind: GearKind;
+  effect: GearEffect;
+  bonus: number;
+  uses?: number;
+  critName: string;
+  hitName: string;
+  mixedName: string;
+  tags: string[];
+  note?: string;
+}
+
+export interface CharacterAuditResult {
+  source: 'ai' | 'local';
+  model?: string;
+  strength: CharacterTrait;
+  flaw: CharacterTrait;
+  traitWarnings: string[];
+  auditedWishes: AuditedWishItem[];
+  suggestedAbilities: CharacterAbility[];
 }
 
 export type GearKind = 'tool' | 'weapon' | 'consumable' | 'key';
@@ -225,6 +252,8 @@ export interface SceneState {
   threatMax: number;
   entities: SceneEntity[];
   lastEvent?: string | null;
+  /** True on the round immediately following a scene clear so the GM shifts location/objective/targets cleanly. */
+  pendingTransition?: boolean;
 }
 
 export type CapabilityCheckStatus = 'ok' | 'auto_linked' | 'unowned_improvised' | 'no_magic';

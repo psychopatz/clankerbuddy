@@ -194,8 +194,18 @@ export function buildSystemContext(
         `HP ${p.hp}/${p.maxHp}`,
         `${ruleset.resourceLabel} ${p.energy ?? 4}/${p.maxEnergy ?? 4}`,
       ];
+      if (p.stats) {
+        statusParts.push(
+          `${ruleset.statLabels.body} ${p.stats.body >= 0 ? `+${p.stats.body}` : p.stats.body}, ${ruleset.statLabels.mind} ${p.stats.mind >= 0 ? `+${p.stats.mind}` : p.stats.mind}, ${ruleset.statLabels.craft} ${p.stats.craft >= 0 ? `+${p.stats.craft}` : p.stats.craft}`
+        );
+      }
       if (p.condition.trim() && p.condition.trim().toLowerCase() !== 'healthy') {
         statusParts.push(p.condition.trim());
+      }
+      if (p.traits && p.traits.length > 0) {
+        statusParts.push(
+          `Traits: ${p.traits.map((t) => `${t.kind === 'strength' ? '+' : '-'}${t.name}`).join(', ')}`
+        );
       }
       const gearNames =
         p.gear && p.gear.length > 0
@@ -305,12 +315,16 @@ export function buildRpgPrompt({
       ? ` React to all active players (${partyNames.join(', ')}) and end with a concrete shared pressure.`
       : '';
 
+  const sceneShiftHint = world.scene?.pendingTransition
+    ? ' Because the previous Scene Objective was cleared, advance the party into the next beat and include a compact SCENE_UPDATE: section (LOCATION:, OBJECTIVE:, THREAT:, TARGETS: 3 comma-separated objects/hazards) right before CHOICES:.'
+    : '';
+
   const roundDirective =
     mode === 'continue'
-      ? `Continue narrating the scene directly in-world as GM without acting for any player.${multiActorNote} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`
+      ? `Continue narrating the scene directly in-world as GM without acting for any player.${multiActorNote}${sceneShiftHint} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`
       : world.gameMode === 'round_robin' && roundState
-        ? `Resolve Round ${roundState.roundNumber} in 2 to 3 vivid in-world paragraphs honoring every dice roll result, then set up the immediate situation for Round ${roundState.roundNumber + 1}.${multiActorNote} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`
-        : `Respond directly in-world in 2 to 3 vivid paragraphs to the latest player actions and dialogue.${multiActorNote} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`;
+        ? `Resolve Round ${roundState.roundNumber} in 2 to 3 vivid in-world paragraphs honoring every dice roll result, then set up the immediate situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${sceneShiftHint} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`
+        : `Respond directly in-world in 2 to 3 vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${sceneShiftHint} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`;
 
   const footer = `\n[${roundDirective}]\nGM:`;
 

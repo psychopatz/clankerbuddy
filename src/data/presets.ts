@@ -16,7 +16,14 @@ export interface WorldPreset {
   createdAt?: number;
   world: Pick<
     WorldConfig,
-    'title' | 'setting' | 'openingScene' | 'gmInstructions' | 'memoryNotes' | 'location' | 'sceneThreat'
+    | 'title'
+    | 'setting'
+    | 'openingScene'
+    | 'gmInstructions'
+    | 'memoryNotes'
+    | 'location'
+    | 'sceneThreat'
+    | 'ruleset'
   >;
   openingChoices: {
     concrete: [string, string];

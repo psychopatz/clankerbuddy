@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Dices,
   Loader2,
   Minus,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Shuffle,
+  Sparkles,
   Target,
   UserPlus,
   Wand2,
@@ -13,6 +17,16 @@ import {
 import { PLAYER_COLORS } from '../data/presets';
 import { playSoundEffect } from '../services/audio/sfx';
 import { generateCharacterBioFromIdea } from '../services/llm/autoFill';
+import {
+  auditCharacterSetupLocal,
+  auditCharacterSetupWithAi,
+  clampCharacterStats,
+  deriveCharacterPools,
+  STAT_BUDGET_SUM,
+  STAT_MAX,
+  STAT_MIN,
+  STAT_PRESETS,
+} from '../services/rpg/aiAdjudicator';
 import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
 import {
   DICE_PRESETS,
@@ -24,6 +38,8 @@ import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import { parseWishList, resolveWishLoadout } from '../services/rpg/wishRoll';
 import { useRpgStore } from '../store/useRpgStore';
 import type {
+  CharacterAuditResult,
+  CharacterStats,
   DicePresetId,
   DiceSweetSpot,
   DiceThrowVector,
@@ -34,6 +50,8 @@ import { AvatarBadge } from './AvatarBadge';
 import { AutoTextarea } from './AutoTextarea';
 import { ClankerBuddyLogo } from './ClankerBuddyLogo';
 import { DiceTrayCanvas, type DiceTrayPlaybackSpec } from './DiceTrayCanvas';
+
+const DEFAULT_STATS: CharacterStats = { body: 2, mind: 1, craft: 0 };
 
 export function SessionCharacterModal() {
   const roomId = useRpgStore((s) => s.roomId);
@@ -66,7 +84,7 @@ export function SessionCharacterModal() {
   const ruleset = useMemo(
     () => (world ? resolveWorldRuleset(world) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [roomId, world?.title, world?.setting, world?.location]
+    [roomId, world?.title, world?.setting, world?.location, world?.ruleset]
   );
 
   const [charName, setCharName] = useState('');
@@ -74,8 +92,20 @@ export function SessionCharacterModal() {
   const [bioSeed, setBioSeed] = useState('');
   const [bioBusy, setBioBusy] = useState(false);
   const [bioTakes, setBioTakes] = useState(0);
+
+  // Gated Stats & Traits
+  const [stats, setStats] = useState<CharacterStats>(DEFAULT_STATS);
+  const [strengthInput, setStrengthInput] = useState('');
+  const [flawInput, setFlawInput] = useState('');
+
+  // Refinement vs Pure RNG + AI Fact-Check
   const [wishMode, setWishMode] = useState<WishRollMode>('refinement');
   const [wishText, setWishText] = useState('');
+  const [aiAudit, setAiAudit] = useState<CharacterAuditResult | null>(null);
+  const [auditBusy, setAuditBusy] = useState(false);
+  const auditAbortRef = useRef<AbortController | null>(null);
+
+  // Unified 3D Dice Tray state
   const [diceId, setDiceId] = useState<DicePresetId>('2d6');
   const [diceCount, setDiceCount] = useState<number>(2);
   const [calledNumber, setCalledNumber] = useState<number>(7);
@@ -95,14 +125,48 @@ export function SessionCharacterModal() {
     setAimSweetSpot(createSweetSpot(generateRollSeed()));
     setCharName('');
     setPersona('');
+    setStats(DEFAULT_STATS);
+    setStrengthInput('');
+    setFlawInput('');
     setWishText('');
+    setAiAudit(null);
+    setAuditBusy(false);
     setOutcome(null);
     setPlaybackSpec(null);
     setRollSettled(false);
     setError(null);
   }, [needsSessionCharacter, roomId]);
 
+  const parsedWishes = useMemo(() => parseWishList(wishText), [wishText]);
+
+  // Always maintain an instant zero-latency local audit; AI Fact-Check upgrades it cleanly when clicked
+  const liveLocalAudit = useMemo(() => {
+    if (!world) return null;
+    return auditCharacterSetupLocal({
+      world,
+      persona,
+      strengthText: strengthInput,
+      flawText: flawInput,
+      wishes: parsedWishes,
+    });
+  }, [world, persona, strengthInput, flawInput, parsedWishes]);
+
+  const activeAudit = aiAudit ?? liveLocalAudit;
   const activeSpec = useMemo(() => getDiceSpec(diceId, diceCount), [diceId, diceCount]);
+  const statSum = stats.body + stats.mind + stats.craft;
+  const remainingPts = STAT_BUDGET_SUM - statSum;
+  const derivedPools = useMemo(() => deriveCharacterPools(stats), [stats]);
+
+  const handleAdjustStat = (key: keyof CharacterStats, delta: number) => {
+    if (outcome) return;
+    setStats((prev) => {
+      const nextVal = prev[key] + delta;
+      if (nextVal < STAT_MIN || nextVal > STAT_MAX) return prev;
+      const nextSum = prev.body + prev.mind + prev.craft + delta;
+      if (delta > 0 && nextSum > STAT_BUDGET_SUM) return prev;
+      return { ...prev, [key]: nextVal };
+    });
+  };
 
   const handleSelectDice = (next: DicePresetId) => {
     const sp = getDiceSpec(next);
@@ -133,6 +197,7 @@ export function SessionCharacterModal() {
       });
       setPersona(res.bio);
       setBioTakes(nextTake);
+      setAiAudit(null);
     } catch (err) {
       pushToast({
         variant: 'error',
@@ -144,12 +209,57 @@ export function SessionCharacterModal() {
     }
   };
 
+  const handleAiFactCheck = async () => {
+    if (!world || auditBusy || outcome) return;
+    const ctrl = new AbortController();
+    auditAbortRef.current = ctrl;
+    setAuditBusy(true);
+    setError(null);
+    try {
+      const res = await auditCharacterSetupWithAi({
+        world,
+        characterName: charName.trim() || activeAccount?.handle || 'Adventurer',
+        persona,
+        strengthText: strengthInput,
+        flawText: flawInput,
+        wishes: parsedWishes,
+        settings: llmSettings,
+        signal: ctrl.signal,
+      });
+      setAiAudit(res);
+      setStrengthInput(res.strength.name);
+      setFlawInput(res.flaw.name);
+      pushToast({
+        variant: 'success',
+        title:
+          res.source === 'ai'
+            ? `Fact-checked via ${res.model || 'AI Referee'}`
+            : 'Fact-checked locally',
+        description:
+          res.traitWarnings.length > 0
+            ? res.traitWarnings[0]
+            : 'Traits, abilities, and wished items tailored to this setting.',
+        durationMs: 3600,
+      });
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        pushToast({
+          variant: 'warning',
+          title: 'AI referee unavailable — using instant local gate',
+          description: err instanceof Error ? err.message : 'Proceeding with local audit.',
+        });
+      }
+    } finally {
+      setAuditBusy(false);
+      if (auditAbortRef.current === ctrl) auditAbortRef.current = null;
+    }
+  };
+
   const handleThrowLoadoutDice = useCallback(
     (vector: DiceThrowVector) => {
-      if (!ruleset) return;
+      if (!ruleset || !activeAudit) return;
       setError(null);
 
-      // Run true deterministic 3D physics from player's actual throw vector immediately!
       const seed = generateRollSeed();
       const phys = simulateDiceToRest({
         sides: activeSpec.sides,
@@ -169,6 +279,9 @@ export function SessionCharacterModal() {
         precisionBonus: phys.precisionHit,
       });
 
+      const safeStats = clampCharacterStats(stats);
+      const auditedTraits = [activeAudit.strength, activeAudit.flaw];
+
       const resolved = resolveWishLoadout({
         mode: wishMode,
         wishText,
@@ -179,7 +292,15 @@ export function SessionCharacterModal() {
         throwVector: vector,
         preResolvedRoll: roll,
         preResolvedSeed: seed,
+        auditedWishes: activeAudit.auditedWishes,
+        suggestedAbilities: activeAudit.suggestedAbilities,
+        allocatedStats: safeStats,
+        auditedTraits,
       });
+
+      if (wishMode === 'random' && resolved.grantedStats) {
+        setStats(resolved.grantedStats);
+      }
 
       setOutcome(resolved);
       setRollSettled(false);
@@ -197,12 +318,13 @@ export function SessionCharacterModal() {
     },
     [
       ruleset,
-      charName,
+      activeAudit,
       activeSpec,
       aimSweetSpot,
       diceId,
       wishMode,
       calledNumber,
+      stats,
       wishText,
       persona,
       activeAccount?.color,
@@ -220,9 +342,8 @@ export function SessionCharacterModal() {
     }
   }, [outcome, soundEnabled]);
 
-  if (!needsSessionCharacter || !ruleset || !world || !existingProfile) return null;
+  if (!needsSessionCharacter || !ruleset || !world || !existingProfile || !activeAudit) return null;
 
-  const parsedWishes = parseWishList(wishText);
   const rangeNums = Array.from(
     { length: activeSpec.max - activeSpec.min + 1 },
     (_, i) => activeSpec.min + i
@@ -231,26 +352,35 @@ export function SessionCharacterModal() {
 
   const handleEnterSession = () => {
     const cleanName = charName.trim();
-    if (!cleanName || !outcome) return;
+    if (!cleanName) {
+      setError('Give your session character a name before entering.');
+      return;
+    }
+    if (!outcome) return;
+
+    const finalStats = clampCharacterStats(outcome.grantedStats ?? stats);
+    const finalTraits = outcome.grantedTraits ?? [activeAudit.strength, activeAudit.flaw];
+    const statTag = `${ruleset.statLabels.body} ${finalStats.body >= 0 ? `+${finalStats.body}` : finalStats.body}, ${ruleset.statLabels.mind} ${finalStats.mind >= 0 ? `+${finalStats.mind}` : finalStats.mind}, ${ruleset.statLabels.craft} ${finalStats.craft >= 0 ? `+${finalStats.craft}` : finalStats.craft}`;
+
     completeSessionCharacter({
       name: cleanName,
       persona: persona.trim(),
+      stats: finalStats,
+      traits: finalTraits,
       gear: outcome.grantedGear,
       abilities: outcome.grantedAbilities,
-      wishSummary: outcome.summary,
+      wishSummary: `${outcome.summary} (${statTag})`,
     });
   };
 
-  const wishPlaceholder =
-    ruleset.genre === 'fantasy'
-      ? 'e.g., healing potion, iron sword, fireball spell (or leave blank)'
-      : ruleset.genre === 'scifi'
-        ? 'e.g., stim patch, bypass deck, stun sidearm (or leave blank)'
-        : 'e.g., food rations, bandages, crowbar, AK-47 (or leave blank)';
+  const wishPlaceholder = ruleset.magicAllowed
+    ? 'e.g., healing draught, iron blade, ember focus (comma-separated, up to 4)'
+    : 'e.g., food rations, field bandages, repair kit, rifle (comma-separated, up to 4)';
 
   return (
     <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs sm:p-5">
-      <div className="cb-animate-modal flex max-h-[94vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-zinc-950 shadow-2xl">
+      <div className="cb-animate-modal flex max-h-[95vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-zinc-950 shadow-2xl">
+        {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/60 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <ClankerBuddyLogo size={32} />
@@ -276,7 +406,7 @@ export function SessionCharacterModal() {
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          {/* Character Identity for this Campaign */}
+          {/* 1. Identity & Mode Switch */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-zinc-300">
@@ -290,19 +420,41 @@ export function SessionCharacterModal() {
                 className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
+
             <div>
-              <label className="mb-1 block font-medium text-zinc-300">
-                Pools ({ruleset.statLabels.body} / {ruleset.statLabels.mind} /{' '}
-                {ruleset.statLabels.craft})
-              </label>
-              <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2 font-mono text-[11px] text-zinc-300">
-                <span>HP 6/6</span>
-                <span>·</span>
-                <span className="text-sky-300">{ruleset.resourceLabel} 4/4</span>
+              <label className="mb-1 block font-medium text-zinc-300">Creation Style</label>
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1 text-[11px]">
+                <button
+                  type="button"
+                  disabled={Boolean(outcome)}
+                  onClick={() => setWishMode('refinement')}
+                  className={`inline-flex items-center justify-center gap-1 rounded-md py-1.5 font-semibold transition disabled:opacity-50 ${
+                    wishMode === 'refinement'
+                      ? 'bg-amber-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Target className="h-3 w-3" />
+                  Refinement
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(outcome)}
+                  onClick={() => setWishMode('random')}
+                  className={`inline-flex items-center justify-center gap-1 rounded-md py-1.5 font-semibold transition disabled:opacity-50 ${
+                    wishMode === 'random'
+                      ? 'bg-violet-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Shuffle className="h-3 w-3" />
+                  Pure RNG
+                </button>
               </div>
             </div>
           </div>
 
+          {/* Concept / Role */}
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
               <label className="font-medium text-zinc-300">Role / Concept in This World</label>
@@ -324,154 +476,318 @@ export function SessionCharacterModal() {
             </div>
             <AutoTextarea
               minRows={2}
-              maxHeightPx={110}
+              maxHeightPx={96}
               value={persona}
               onChange={(e) => {
                 setPersona(e.target.value);
                 setBioSeed(e.target.value);
+                setAiAudit(null);
               }}
-              placeholder={`Fresh role/concept for ${world.title} (influences starting skills & gear)`}
+              placeholder={`Fresh role/concept for ${world.title} (feeds AI referee & starting skills)`}
               className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
-          {/* Starter Loadout Mode: Refinement vs Pure RNG + Unified 3D Interactive Dice Tray */}
-          <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
+          {/* 2. Gated Stats Allocation (Fixed Point Budget + Live Derived HP/Resource) */}
+          <div className="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-zinc-100">
-                Starting Loadout Roll ({diceNotation})
-              </span>
-              <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  disabled={Boolean(outcome)}
-                  onClick={() => setWishMode('refinement')}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition disabled:opacity-50 ${
-                    wishMode === 'refinement'
-                      ? 'bg-amber-500 text-zinc-950'
-                      : 'text-zinc-400 hover:text-zinc-200'
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-zinc-100">Gated Stats</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                    remainingPts === 0
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-amber-500/20 text-amber-300'
                   }`}
                 >
-                  <Target className="h-3 w-3" />
-                  Refinement (Wish + Call)
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(outcome)}
-                  onClick={() => setWishMode('random')}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition disabled:opacity-50 ${
-                    wishMode === 'random'
-                      ? 'bg-violet-500 text-zinc-950'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Shuffle className="h-3 w-3" />
-                  Pure RNG Kit
-                </button>
+                  {remainingPts} pt{remainingPts === 1 ? '' : 's'} left (cap {STAT_BUDGET_SUM})
+                </span>
+              </div>
+              <div className="flex items-center gap-2 font-mono text-[11px]">
+                <span className="text-rose-300">HP {derivedPools.maxHp}</span>
+                <span className="text-zinc-600">·</span>
+                <span className="text-sky-300">
+                  {ruleset.resourceLabel} {derivedPools.maxEnergy}
+                </span>
               </div>
             </div>
 
-            {!outcome && (
-              <>
-                {wishMode === 'refinement' ? (
-                  <div className="space-y-2.5">
-                    <div>
-                      <label className="mb-1 block text-[11px] text-zinc-400">
-                        What do you want to bring? (up to 4 items — your 3D dice throw decides
-                        quality &amp; what lands)
-                      </label>
-                      <input
-                        type="text"
-                        value={wishText}
-                        onChange={(e) => setWishText(e.target.value)}
-                        placeholder={wishPlaceholder}
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-                      />
-                      {parsedWishes.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {parsedWishes.map((w, i) => (
-                            <span
-                              key={i}
-                              className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] text-amber-200"
-                            >
-                              {w}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-zinc-300">
-                        Call natural total ({activeSpec.min}–{activeSpec.max}):
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <div className="inline-flex items-center rounded-md border border-zinc-800 bg-zinc-950 px-1 py-0.5 text-[10px]">
-                          <button
-                            type="button"
-                            disabled={diceCount <= 1}
-                            onClick={() => handleAdjustCount(-1)}
-                            className="rounded p-0.5 text-zinc-400 hover:text-zinc-100 disabled:opacity-35"
-                          >
-                            <Minus className="h-2.5 w-2.5" />
-                          </button>
-                          <span className="px-1.5 font-mono font-bold text-amber-300">
-                            {diceCount}×d{activeSpec.sides}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={diceCount >= 6}
-                            onClick={() => handleAdjustCount(1)}
-                            className="rounded p-0.5 text-zinc-400 hover:text-zinc-100 disabled:opacity-35"
-                          >
-                            <Plus className="h-2.5 w-2.5" />
-                          </button>
-                        </div>
-                        {(['2d6', '3d6', '1d20', '2d10', '1d6'] as DicePresetId[]).map((id) => (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => handleSelectDice(id)}
-                            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                              diceId === id && diceCount === DICE_PRESETS[id].count
-                                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                                : 'border-zinc-800 bg-zinc-950 text-zinc-400'
-                            }`}
-                          >
-                            {id}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex max-h-16 flex-wrap gap-1 overflow-y-auto">
-                      {rangeNums.map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => setCalledNumber(n)}
-                          className={`h-7 min-w-[28px] rounded border font-mono text-[11px] font-bold transition ${
-                            calledNumber === n
-                              ? 'border-sky-400 bg-sky-500 text-zinc-950'
-                              : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-sky-500/50'
-                          }`}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-[11px] leading-relaxed text-zinc-400">
-                    Pure RNG rolls your 3D dice across the felt for a randomized{' '}
-                    <strong className="text-zinc-200">{ruleset.genre}</strong> loadout — land inside
-                    the Sweet Spot for +1 Precision!
-                  </p>
-                )}
-              </>
+            {wishMode === 'refinement' && !outcome && (
+              <div className="flex flex-wrap gap-1">
+                {STAT_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setStats({ ...p.stats })}
+                    className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-400 hover:border-amber-500/40 hover:text-amber-200"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             )}
 
-            {/* Unified Interactive 3D Physics Dice Tray (Drag & Flick directly!) */}
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { key: 'body', label: ruleset.statLabels.body, hint: 'Combat / HP' },
+                  { key: 'mind', label: ruleset.statLabels.mind, hint: `${ruleset.resourceLabel} / Social` },
+                  { key: 'craft', label: ruleset.statLabels.craft, hint: 'Tech / Stealth' },
+                ] as const
+              ).map(({ key, label, hint }) => {
+                const val = stats[key];
+                const canDec = !outcome && wishMode === 'refinement' && val > STAT_MIN;
+                const canInc =
+                  !outcome && wishMode === 'refinement' && val < STAT_MAX && remainingPts > 0;
+                return (
+                  <div
+                    key={key}
+                    className="flex flex-col items-center justify-between gap-1.5 rounded-lg border border-zinc-800/90 bg-zinc-950/80 p-2"
+                  >
+                    <div className="text-center">
+                      <div className="font-semibold text-zinc-100">{label}</div>
+                      <div className="text-[9px] text-zinc-500">{hint}</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!canDec}
+                        onClick={() => handleAdjustStat(key, -1)}
+                        className="rounded border border-zinc-800 bg-zinc-900 p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-30"
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+                      <span
+                        className={`min-w-[26px] text-center font-mono text-sm font-extrabold ${
+                          val > 0 ? 'text-emerald-300' : val < 0 ? 'text-rose-300' : 'text-zinc-300'
+                        }`}
+                      >
+                        {val >= 0 ? `+${val}` : val}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!canInc}
+                        onClick={() => handleAdjustStat(key, 1)}
+                        className="rounded border border-zinc-800 bg-zinc-900 p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-30"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {wishMode === 'random' && !outcome && (
+              <p className="text-[10px] text-violet-300/90">
+                Pure RNG will randomize a balanced legal stat array and traits when you throw the
+                dice below.
+              </p>
+            )}
+          </div>
+
+          {/* 3. Gated Traits (1 Strength + 1 Flaw) + Wishes + AI Fact-Check Gatekeeper */}
+          {wishMode === 'refinement' && !outcome && (
+            <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  Gated Traits &amp; Wished Gear (Fact-Checked)
+                </span>
+                {auditBusy ? (
+                  <button
+                    type="button"
+                    onClick={() => auditAbortRef.current?.abort()}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200"
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Auditing... (Stop)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleAiFactCheck()}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                    title="Let the AI Referee fact-check your traits, tailor bespoke skills, and grade your wished gear for this world"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {aiAudit ? 'Re-Audit With AI' : 'Fact-Check & Tailor With AI'}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-emerald-300">
+                    Strength Trait (+1 on matching rolls)
+                  </label>
+                  <input
+                    type="text"
+                    value={strengthInput}
+                    onChange={(e) => {
+                      setStrengthInput(e.target.value);
+                      setAiAudit(null);
+                    }}
+                    placeholder="e.g., Nimble Tinkerer, Steady Aim"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-rose-300">
+                    Flaw / Drawback (−1 when triggered)
+                  </label>
+                  <input
+                    type="text"
+                    value={flawInput}
+                    onChange={(e) => {
+                      setFlawInput(e.target.value);
+                      setAiAudit(null);
+                    }}
+                    placeholder="e.g., Reckless Pride, Bad Knee"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-rose-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">
+                  Wished Starting Items (up to 4 — fact-checked against setting; 3D dice decide
+                  quality &amp; what lands)
+                </label>
+                <input
+                  type="text"
+                  value={wishText}
+                  onChange={(e) => {
+                    setWishText(e.target.value);
+                    setAiAudit(null);
+                  }}
+                  placeholder={wishPlaceholder}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+
+              {/* Live Audit Preview Strip */}
+              <div className="space-y-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/75 p-2.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300">
+                    + {activeAudit.strength.name}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 font-medium text-rose-300">
+                    − {activeAudit.flaw.name}
+                  </span>
+                  {activeAudit.suggestedAbilities.map((ab) => (
+                    <span
+                      key={ab.id}
+                      className="rounded bg-violet-500/15 px-2 py-0.5 font-mono text-[10px] text-violet-200"
+                    >
+                      {ab.name} ({ab.cost} {ruleset.resourceLabel})
+                    </span>
+                  ))}
+                  {activeAudit.source === 'ai' && (
+                    <span className="ml-auto inline-flex items-center gap-1 font-mono text-[9px] text-emerald-400">
+                      <CheckCircle2 className="h-3 w-3" />
+                      AI Verified
+                    </span>
+                  )}
+                </div>
+
+                {activeAudit.auditedWishes.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {activeAudit.auditedWishes.map((w, i) => (
+                      <span
+                        key={i}
+                        title={w.note || `${w.tier} · ${w.kind}`}
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                          !w.legal
+                            ? 'border-rose-500/40 bg-rose-950/40 text-rose-300 line-through'
+                            : w.tier === 'rare'
+                              ? 'border-amber-500/40 bg-amber-950/35 text-amber-200'
+                              : 'border-emerald-500/35 bg-emerald-950/30 text-emerald-200'
+                        }`}
+                      >
+                        {w.raw} · {w.legal ? w.tier.toUpperCase() : 'REJECTED'}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {activeAudit.traitWarnings.length > 0 && (
+                  <div className="flex items-start gap-1.5 pt-1 text-[10px] text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                    <span>{activeAudit.traitWarnings.join(' · ')}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 4. Unified 3D Interactive Physics Dice Tray */}
+          <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
+            {!outcome && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-zinc-200">
+                  {wishMode === 'refinement'
+                    ? `Call Natural Total (${activeSpec.min}–${activeSpec.max}) & Throw ${diceNotation}:`
+                    : `Throw ${diceNotation} to Roll Your Pure RNG Kit:`}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-flex items-center rounded-md border border-zinc-800 bg-zinc-950 px-1 py-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      disabled={diceCount <= 1}
+                      onClick={() => handleAdjustCount(-1)}
+                      className="rounded p-0.5 text-zinc-400 hover:text-zinc-100 disabled:opacity-35"
+                    >
+                      <Minus className="h-2.5 w-2.5" />
+                    </button>
+                    <span className="px-1.5 font-mono font-bold text-amber-300">
+                      {diceCount}×d{activeSpec.sides}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={diceCount >= 6}
+                      onClick={() => handleAdjustCount(1)}
+                      className="rounded p-0.5 text-zinc-400 hover:text-zinc-100 disabled:opacity-35"
+                    >
+                      <Plus className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                  {(['2d6', '3d6', '1d20', '2d10', '1d6'] as DicePresetId[]).map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleSelectDice(id)}
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                        diceId === id && diceCount === DICE_PRESETS[id].count
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-zinc-800 bg-zinc-950 text-zinc-400'
+                      }`}
+                    >
+                      {id}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!outcome && wishMode === 'refinement' && (
+              <div className="flex max-h-16 flex-wrap gap-1 overflow-y-auto">
+                {rangeNums.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setCalledNumber(n)}
+                    className={`h-7 min-w-[28px] rounded border font-mono text-[11px] font-bold transition ${
+                      calledNumber === n
+                        ? 'border-sky-400 bg-sky-500 text-zinc-950'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-sky-500/50'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <DiceTrayCanvas
               mode={playbackSpec ? 'playback' : 'aim'}
               sides={activeSpec.sides}
@@ -487,7 +803,7 @@ export function SessionCharacterModal() {
             {!outcome && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-zinc-400">
-                  One fair roll per session character — grab &amp; flick the dice above, or Quick Toss:
+                  One fair roll per session character — grab &amp; flick the 3D dice, or Quick Toss:
                 </span>
                 <button
                   type="button"
@@ -509,7 +825,7 @@ export function SessionCharacterModal() {
             )}
 
             {outcome && rollSettled && (
-              <div className="cb-animate-card space-y-1.5 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-[11px]">
+              <div className="cb-animate-card space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-[11px]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-emerald-200">{outcome.summary}</span>
                   <span className="font-mono text-[11px] font-bold text-amber-300">
@@ -519,6 +835,18 @@ export function SessionCharacterModal() {
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1">
+                  {outcome.grantedTraits?.map((tr) => (
+                    <span
+                      key={tr.id}
+                      className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        tr.kind === 'strength'
+                          ? 'bg-emerald-500/20 text-emerald-200'
+                          : 'bg-rose-500/20 text-rose-200'
+                      }`}
+                    >
+                      {tr.kind === 'strength' ? '+' : '−'} {tr.name}
+                    </span>
+                  ))}
                   {outcome.grantedGear.map((g) => (
                     <span
                       key={g.id}
@@ -553,6 +881,7 @@ export function SessionCharacterModal() {
           )}
         </div>
 
+        {/* Footer */}
         <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-900/40 px-5 py-3">
           <div className="flex items-center gap-2 text-[11px] text-zinc-400">
             <AvatarBadge
@@ -563,7 +892,9 @@ export function SessionCharacterModal() {
             />
             <span>
               {outcome && rollSettled
-                ? 'Loadout locked — ready to enter!'
+                ? charName.trim()
+                  ? 'Character & loadout locked — ready to enter!'
+                  : 'Enter a character name above to continue'
                 : 'Flick the 3D dice on the felt to lock your starting loadout'}
             </span>
           </div>

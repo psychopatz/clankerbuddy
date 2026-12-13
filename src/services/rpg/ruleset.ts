@@ -6,7 +6,9 @@ import type {
   WorldRuleset,
 } from '../../types/rpg';
 
-const GENRE_RULESETS: Record<WorldGenre, WorldRuleset> = {
+type CoreGenreKey = 'survival' | 'fantasy' | 'scifi' | 'horror';
+
+const CORE_RULESETS: Record<CoreGenreKey, WorldRuleset> = {
   survival: {
     genre: 'survival',
     resourceLabel: 'Stamina',
@@ -33,10 +35,20 @@ const GENRE_RULESETS: Record<WorldGenre, WorldRuleset> = {
   },
 };
 
+export function toCoreGenreKey(genre: WorldGenre): CoreGenreKey {
+  const g = String(genre || '').toLowerCase();
+  if (/(fantasy|magic|wuxia|myth|arcane|medieval|sword|fae|alchem)/.test(g)) return 'fantasy';
+  if (/(sci-?fi|cyber|space|mecha|punk|futur|orbital|neon|steam)/.test(g)) return 'scifi';
+  if (/(horror|occult|eldritch|gothic|noir|mystery|thriller|victor)/.test(g)) return 'horror';
+  return 'survival';
+}
+
 export function buildWorldRuleset(genre: WorldGenre): WorldRuleset {
+  const core = CORE_RULESETS[toCoreGenreKey(genre)];
   return {
-    ...GENRE_RULESETS[genre],
-    statLabels: { ...GENRE_RULESETS[genre].statLabels },
+    ...core,
+    genre: genre || core.genre,
+    statLabels: { ...core.statLabels },
   };
 }
 
@@ -45,6 +57,15 @@ export function inferWorldGenre(
 ): WorldGenre {
   const hay = `${world.title} ${world.setting} ${world.location} ${world.sceneThreat}`.toLowerCase();
 
+  if (/\b(steampunk|airship|skyship|clockwork|brass casino|steam engine|aether)\b/.test(hay)) {
+    return 'steampunk';
+  }
+  if (/\b(wuxia|martial arts|qi|cultivation|sect|jianghu|monastery)\b/.test(hay)) {
+    return 'wuxia';
+  }
+  if (/\b(noir|detective|syndicate|speakeasy|gumshoe|case file)\b/.test(hay)) {
+    return 'noir';
+  }
   if (
     /\b(magic|mage|wizard|spell|dragon|goblin|vampire|elf|dwarf|abbey|reliquary|kingdom|empire|sword|dagger|tavern|mana|arcane|cursed|citadel|alchemy|alchemist|fantasy|guild)\b/.test(
       hay
@@ -60,7 +81,7 @@ export function inferWorldGenre(
     return 'scifi';
   }
   if (
-    /\b(lighthouse|victorian|haunted|ghost|exorcise|ritual|cult|asylum|occult|eldritch|whisper|nightmare|detective|mystery)\b/.test(
+    /\b(lighthouse|victorian|haunted|ghost|exorcise|ritual|cult|asylum|occult|eldritch|whisper|nightmare|mystery)\b/.test(
       hay
     )
   ) {
@@ -69,16 +90,57 @@ export function inferWorldGenre(
   return 'survival';
 }
 
+export function inferAdaptiveRuleset(
+  world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat'>
+): WorldRuleset {
+  const genre = inferWorldGenre(world);
+  if (genre === 'steampunk') {
+    return {
+      genre: 'steampunk',
+      resourceLabel: 'Steam',
+      magicAllowed: false,
+      statLabels: { body: 'Brawn', mind: 'Aether', craft: 'Clockwork' },
+    };
+  }
+  if (genre === 'wuxia') {
+    return {
+      genre: 'wuxia',
+      resourceLabel: 'Qi',
+      magicAllowed: true,
+      statLabels: { body: 'Form', mind: 'Inner Qi', craft: 'Footwork' },
+    };
+  }
+  if (genre === 'noir') {
+    return {
+      genre: 'noir',
+      resourceLabel: 'Nerve',
+      magicAllowed: false,
+      statLabels: { body: 'Muscle', mind: 'Deduction', craft: 'Streetwise' },
+    };
+  }
+  return buildWorldRuleset(genre);
+}
+
 export function resolveWorldRuleset(
   world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'ruleset'>
 ): WorldRuleset {
-  if (world.ruleset && world.ruleset.genre && world.ruleset.resourceLabel) {
+  if (
+    world.ruleset &&
+    typeof world.ruleset.genre === 'string' &&
+    world.ruleset.genre.trim() &&
+    typeof world.ruleset.resourceLabel === 'string' &&
+    world.ruleset.resourceLabel.trim() &&
+    world.ruleset.statLabels?.body &&
+    world.ruleset.statLabels?.mind &&
+    world.ruleset.statLabels?.craft
+  ) {
     return world.ruleset;
   }
-  return buildWorldRuleset(inferWorldGenre(world));
+  return inferAdaptiveRuleset(world);
 }
 
-const STARTER_GEAR_POOLS: Record<WorldGenre, GearItem[]> = {
+/** Baseline offline/fallback gear templates (only used when AI procedural generation is unavailable). */
+const FALLBACK_GEAR_POOLS: Record<CoreGenreKey, GearItem[]> = {
   survival: [
     {
       id: 'gear-medkit',
@@ -209,7 +271,7 @@ const STARTER_GEAR_POOLS: Record<WorldGenre, GearItem[]> = {
   ],
 };
 
-const STARTER_ABILITY_POOLS: Record<WorldGenre, CharacterAbility[]> = {
+const FALLBACK_ABILITY_POOLS: Record<CoreGenreKey, CharacterAbility[]> = {
   survival: [
     {
       id: 'ab-juryrig',
@@ -331,27 +393,26 @@ const STARTER_ABILITY_POOLS: Record<WorldGenre, CharacterAbility[]> = {
 };
 
 /**
- * Generates a balanced starter kit (2 gear items + 2 abilities) adapted to the scenario's
- * genre ruleset and lightly tailored to the player's persona keywords.
+ * Generates a balanced baseline kit adapted to the scenario's ruleset and persona keywords.
  */
 export function createStarterLoadout(
   ruleset: WorldRuleset,
   persona = '',
   seedIndex = 0
 ): { gear: GearItem[]; abilities: CharacterAbility[] } {
-  const gearPool = STARTER_GEAR_POOLS[ruleset.genre] || STARTER_GEAR_POOLS.survival;
-  const abilityPool = STARTER_ABILITY_POOLS[ruleset.genre] || STARTER_ABILITY_POOLS.survival;
+  const coreKey = toCoreGenreKey(ruleset.genre);
+  const gearPool = FALLBACK_GEAR_POOLS[coreKey] || FALLBACK_GEAR_POOLS.survival;
+  const abilityPool = FALLBACK_ABILITY_POOLS[coreKey] || FALLBACK_ABILITY_POOLS.survival;
   const bio = persona.toLowerCase();
 
-  // Always include 1 healing/survival consumable + 1 role tool/weapon
   const healItem = gearPool[0];
   const secondaryCandidates = gearPool.slice(1);
-  let pickedSecondary = secondaryCandidates[seedIndex % secondaryCandidates.length];
+  let pickedSecondary = secondaryCandidates[Math.abs(seedIndex) % secondaryCandidates.length];
 
-  if (/\b(mage|wizard|witch|arcane|sorcerer)\b/.test(bio)) {
+  if (/\b(mage|wizard|witch|arcane|sorcerer|qi|monk)\b/.test(bio)) {
     pickedSecondary =
       secondaryCandidates.find((g) => g.tags.includes('magic')) ?? pickedSecondary;
-  } else if (/\b(hack|tech|engineer|mechanic|deck|fixer)\b/.test(bio)) {
+  } else if (/\b(hack|tech|engineer|mechanic|deck|fixer|clockwork|steam)\b/.test(bio)) {
     pickedSecondary =
       secondaryCandidates.find((g) => g.tags.includes('tech') || g.tags.includes('craft')) ??
       pickedSecondary;
@@ -365,16 +426,13 @@ export function createStarterLoadout(
     { ...pickedSecondary, tags: [...pickedSecondary.tags] },
   ];
 
-  // Pick 2 distinct abilities
-  const a1 = abilityPool[seedIndex % abilityPool.length];
-  const a2 = abilityPool[(seedIndex + 1) % abilityPool.length];
-  const abilities: CharacterAbility[] =
-    a1.id === a2.id
-      ? [{ ...a1, tags: [...a1.tags] }]
-      : [
-          { ...a1, tags: [...a1.tags] },
-          { ...a2, tags: [...a2.tags] },
-        ];
+  const a1 = abilityPool[Math.abs(seedIndex) % abilityPool.length];
+  const a2 = abilityPool[Math.abs(seedIndex + 1) % abilityPool.length];
+  const abilities: CharacterAbility[] = (a1.id === a2.id ? [a1] : [a1, a2]).map((a) => ({
+    ...a,
+    kind: a.kind === 'spell' && !ruleset.magicAllowed ? 'skill' : a.kind,
+    tags: [...a.tags],
+  }));
 
   return { gear, abilities };
 }
@@ -405,12 +463,33 @@ export function upgradeLegacyInventory(items: string[]): GearItem[] {
     .filter((x): x is GearItem => Boolean(x));
 }
 
-export function drawSceneRewardItem(ruleset: WorldRuleset, sceneNumber: number): GearItem {
-  const pool = STARTER_GEAR_POOLS[ruleset.genre] || STARTER_GEAR_POOLS.survival;
-  const base = pool[sceneNumber % pool.length];
+/**
+ * Generates a context-flavored scene reward item grounded in the active location/scene
+ * rather than repeating the exact same 3 names on long sessions.
+ */
+export function drawSceneRewardItem(
+  ruleset: WorldRuleset,
+  sceneNumber: number,
+  locationHint = ''
+): GearItem {
+  const coreKey = toCoreGenreKey(ruleset.genre);
+  const pool = FALLBACK_GEAR_POOLS[coreKey] || FALLBACK_GEAR_POOLS.survival;
+  const base = pool[Math.abs(sceneNumber) % pool.length];
+  const locWord = locationHint
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .find((w) => w.length >= 4 && !/^(the|from|near|with|this|that|area|zone|town)$/i.test(w));
+
+  const flavorPrefixes = ['Salvaged', 'Stashed', 'Reinforced', 'Hidden', 'Fine'];
+  const prefix = locWord && sceneNumber % 2 === 0 ? locWord : flavorPrefixes[sceneNumber % flavorPrefixes.length];
+  const name = base.name.toLowerCase().includes(prefix.toLowerCase())
+    ? base.name
+    : `${prefix} ${base.name}`.slice(0, 32);
+
   return {
     ...base,
     id: `${base.id}-s${sceneNumber}-${Date.now().toString(36).slice(-4)}`,
+    name,
     tags: [...base.tags],
   };
 }

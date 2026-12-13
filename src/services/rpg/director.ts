@@ -8,56 +8,71 @@ import type {
   SceneState,
   SuggestedChoice,
   WorldConfig,
-  WorldGenre,
 } from '../../types/rpg';
 import type { CapabilityInspection } from './loadout';
 import { buildSuggestedChoices } from './mechanics';
 import { drawSceneRewardItem, resolveWorldRuleset } from './ruleset';
 import { trimAtWordBoundary } from './validator';
 
-const ESCALATION_EVENTS: Record<WorldGenre, string[]> = {
-  survival: [
-    'A structural tremor shakes loose debris and cuts off the easiest exit.',
-    'Power arcs violently across the wet floor, forcing everyone to reposition.',
-    'A fresh pack of scavengers or infected closes in from the blind side.',
-  ],
-  fantasy: [
-    'An ancient ward fractures, unleashing stinging ash and unstable arcane static.',
-    'Armed rivals or cursed guardians converge on the sound of the struggle.',
-    'The ground cracks beneath the chamber, threatening to swallow dropped gear.',
-  ],
-  scifi: [
-    'Security bulkheads begin sealing on a 30-second lockdown countdown.',
-    'A patrol drone sweeps the corridor with crimson targeting lasers.',
-    'Thermal vents blow superheated steam across the central chokepoint.',
-  ],
-  horror: [
-    'Every light source flickers dead for three agonizing heartbeats.',
-    'A heavy scrape echoes from the dark right behind the party.',
-    'The exit latch jams shut, trapping everyone inside the cold chamber.',
-  ],
-};
+/**
+ * Context-grounded procedural condition builder — derives a vivid, setting-accurate condition
+ * directly from the active scene threat & attempted action instead of a fixed 3-word loop.
+ */
+export function deriveContextualCondition(
+  actionContent: string,
+  threatLabel: string,
+  category?: string | null,
+  seedNum = 0
+): string {
+  const hay = `${actionContent} ${threatLabel} ${category || ''}`.toLowerCase();
 
-const CRISIS_EVENTS: Record<WorldGenre, string[]> = {
-  survival: [
-    'CRISIS: The hazard erupts at full force — shelter collapses and every survivor must scramble!',
-    'CRISIS: The perimeter breaches completely; danger floods into the immediate area!',
-  ],
-  fantasy: [
-    'CRISIS: The curse surges to its peak, tearing open the room with lethal force!',
-    'CRISIS: The guardian awakens fully and strikes across the entire chamber!',
-  ],
-  scifi: [
-    'CRISIS: System overload triggers lethal countermeasures across the entire bay!',
-    'CRISIS: Hull integrity alarm screams — emergency purge vents open!',
-  ],
-  horror: [
-    'CRISIS: The presence manifests directly in the room, shattering composure!',
-    'CRISIS: The environment turns hostile all at once — escape or endure!',
-  ],
-};
+  if (/\b(electric|cable|power|arc|shock|volt|lightning|surge|wire)\b/.test(hay)) return 'Arc-Shocked';
+  if (/\b(fire|flame|burn|heat|thermal|lava|scorch|ember|steam|plasma)\b/.test(hay)) return 'Scorched';
+  if (/\b(gas|smoke|fume|poison|toxic|acid|spore|oxygen|vacuum|chok)\b/.test(hay)) return 'Choking';
+  if (/\b(rubble|debris|pipe|collapse|crush|trap|grapple|pin|fall|climb)\b/.test(hay)) return 'Pinned';
+  if (/\b(curse|hex|whisper|ghost|eldritch|shadow|fear|nightmare|terror|mind)\b/.test(hay)) return 'Rattled';
+  if (/\b(ice|frost|cold|freeze|zero-g|snow|blizzard)\b/.test(hay)) return 'Frostbitten';
+  if (/\b(blade|slash|bite|claw|shoot|bullet|gun|shrapnel|cut|stab)\b/.test(hay)) return 'Bleeding';
+  if (/\b(hack|drone|turret|alarm|laser|camera|lockdown|sensor)\b/.test(hay)) return 'Exposed';
 
-const NEGATIVE_CONDITIONS = ['Bleeding', 'Pinned', 'Shaken'] as const;
+  const fallbacks = ['Bruised', 'Winded', 'Off-Balance', 'Shaken'];
+  return fallbacks[Math.abs(seedNum) % fallbacks.length];
+}
+
+/**
+ * Context-grounded procedural event generator — builds fresh escalation & crisis beats
+ * referencing the active scene's real hazard, location, and entities so long sessions stay coherent.
+ */
+function buildProceduralThresholdEvent(
+  kind: 'escalation' | 'crisis',
+  scene: SceneState,
+  location: string
+): string {
+  const hazard =
+    scene.entities.find((e) => e.kind === 'hazard')?.name ||
+    trimAtWordBoundary(scene.threatLabel, 42) ||
+    'the immediate danger';
+  const objective =
+    scene.entities.find((e) => e.kind === 'objective')?.name ||
+    trimAtWordBoundary(scene.objectiveLabel, 40) ||
+    'the objective';
+  const loc = trimAtWordBoundary(location, 36) || 'the area';
+
+  if (kind === 'crisis') {
+    const patterns = [
+      `CRISIS: ${hazard} surges out of control across ${loc} — shelter fails and every actor must react immediately!`,
+      `CRISIS: ${hazard} reaches critical mass, threatening to sever access to ${objective} unless the party acts now!`,
+    ];
+    return patterns[scene.sceneNumber % patterns.length];
+  }
+
+  const escPatterns = [
+    `Escalation: ${hazard} intensifies in ${loc}, closing off the safest route toward ${objective}.`,
+    `Escalation: Pressure from ${hazard} forces everyone in ${loc} out of cover and raises the stakes.`,
+    `Escalation: Complications around ${hazard} spill directly into the party's path toward ${objective}.`,
+  ];
+  return escPatterns[(scene.sceneNumber + scene.threatProgress) % escPatterns.length];
+}
 
 export function createInitialSceneState(
   world: Pick<WorldConfig, 'title' | 'location' | 'sceneThreat' | 'memoryNotes'>
@@ -66,10 +81,14 @@ export function createInitialSceneState(
   const cleanThreat =
     trimAtWordBoundary(world.sceneThreat || 'Escalating danger', 56) || 'Escalating danger';
 
-  // Extract a crisp objective label from memoryNotes or title
   const memoryLine = (world.memoryNotes || '')
     .split('\n')
-    .map((l) => l.replace(/^[-*•]\s*/, '').replace(/^(?:goal|objective|contract|target)\s*:\s*/i, '').trim())
+    .map((l) =>
+      l
+        .replace(/^[-*•]\s*/, '')
+        .replace(/^(?:goal|objective|contract|target)\s*:\s*/i, '')
+        .trim()
+    )
     .find((l) => l.length >= 6);
   const objectiveLabel =
     trimAtWordBoundary(memoryLine || `Survive & resolve ${world.title || 'the scene'}`, 52) ||
@@ -103,6 +122,7 @@ export function createInitialSceneState(
     threatMax: 6,
     entities,
     lastEvent: null,
+    pendingTransition: false,
   };
 }
 
@@ -116,18 +136,19 @@ export interface ResolveConsequenceResult {
 
 /**
  * Deterministic pre-LLM consequence engine.
- * Computes HP, Energy, Conditions, Item charges, Objective/Threat Clocks, and Threshold Events
+ * Computes HP, Energy, Conditions, Item charges, Objective/Threat Clocks, and Procedural Threshold Events
  * BEFORE the LLM narrates, so mechanics are 100% consistent and impossible to hallucinate.
  */
 export function resolveTurnConsequences(params: {
   actor: CharacterProfile;
   targetActor: CharacterProfile | null;
   world: WorldConfig;
+  actionContent?: string;
   roll?: DiceRoll;
   inspection: CapabilityInspection;
   isPass?: boolean;
 }): ResolveConsequenceResult {
-  const { world, roll, inspection, isPass } = params;
+  const { world, roll, inspection, isPass, actionContent = '' } = params;
   const ruleset = resolveWorldRuleset(world);
   const scene: SceneState = world.scene
     ? { ...world.scene, entities: [...world.scene.entities], lastEvent: null }
@@ -152,7 +173,6 @@ export function resolveTurnConsequences(params: {
   const deltas: MechanicalDelta[] = [];
 
   if (isPass) {
-    // Passing recovers +1 Energy (resting/catching breath)
     if (actor.energy < actor.maxEnergy) {
       actor.energy = Math.min(actor.maxEnergy, actor.energy + 1);
       deltas.push({
@@ -222,8 +242,7 @@ export function resolveTurnConsequences(params: {
     const prevHp = recipient.hp;
     recipient.hp = Math.min(recipient.maxHp, recipient.hp + 2);
     const healed = recipient.hp - prevHp;
-    const clearedCond =
-      recipient.condition !== 'Healthy' ? recipient.condition : undefined;
+    const clearedCond = recipient.condition !== 'Healthy' ? recipient.condition : undefined;
     if (clearedCond) {
       recipient.condition = 'Healthy';
     }
@@ -255,7 +274,7 @@ export function resolveTurnConsequences(params: {
     }
   }
 
-  // 4. Resolve unowned phantom claims (no magic / unowned weapon)
+  // 4. Resolve unowned phantom claims
   if (inspection.status === 'no_magic' || inspection.status === 'unowned_improvised') {
     if (!roll) {
       scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
@@ -284,8 +303,12 @@ export function resolveTurnConsequences(params: {
         conditionSet = 'Downed';
         summaryParts.push(`took -${dmg} HP (0/${actor.maxHp} — DOWNED!)`);
       } else if (actor.condition === 'Healthy') {
-        const nextCond =
-          NEGATIVE_CONDITIONS[(roll.total + scene.threatProgress) % NEGATIVE_CONDITIONS.length];
+        const nextCond = deriveContextualCondition(
+          actionContent,
+          scene.threatLabel,
+          roll.category,
+          roll.total + scene.threatProgress
+        );
         actor.condition = nextCond;
         conditionSet = nextCond;
         summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp}) and became ${nextCond}`);
@@ -296,7 +319,6 @@ export function resolveTurnConsequences(params: {
       const objGain = ability?.effect === 'progress' ? 2 : 1;
       scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + objGain);
       objectiveDelta += objGain;
-      // Mixed cost: +1 Threat, and -1 HP if Threat is already high
       scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
       threatDelta += scene.threatProgress - prevThreat;
       if (scene.threatProgress >= 4 && actor.hp > 1) {
@@ -331,7 +353,7 @@ export function resolveTurnConsequences(params: {
         threatDelta -= 1;
       }
       if (actor.gear.length < 6) {
-        const loot = drawSceneRewardItem(ruleset, scene.sceneNumber + roll.total);
+        const loot = drawSceneRewardItem(ruleset, scene.sceneNumber + roll.total, world.location);
         actor.gear.push(loot);
         actor.inventory = actor.gear.map((g) => g.name);
         itemGained = loot.name;
@@ -344,33 +366,32 @@ export function resolveTurnConsequences(params: {
     }
   }
 
-  // 6. Threshold Scene Events (Threat 3/6 Escalation or 6/6 Crisis Climax)
+  // 6. Context-Grounded Threshold Scene Events (Threat 3/6 Escalation or 6/6 Crisis Climax)
   let sceneEvent: string | undefined;
   const oldThreat = world.scene?.threatProgress ?? 0;
   if (scene.threatProgress >= scene.threatMax && oldThreat < scene.threatMax) {
-    const crisisPool = CRISIS_EVENTS[ruleset.genre] || CRISIS_EVENTS.survival;
-    sceneEvent = crisisPool[scene.sceneNumber % crisisPool.length];
+    sceneEvent = buildProceduralThresholdEvent('crisis', scene, world.location);
     scene.lastEvent = sceneEvent;
-    // After Crisis Climax triggers, reset Threat to 2/6 so danger remains tense without locking
     scene.threatProgress = 2;
   } else if (scene.threatProgress >= 3 && oldThreat < 3) {
-    const escPool = ESCALATION_EVENTS[ruleset.genre] || ESCALATION_EVENTS.survival;
-    sceneEvent = escPool[scene.sceneNumber % escPool.length];
+    sceneEvent = buildProceduralThresholdEvent('escalation', scene, world.location);
     scene.lastEvent = sceneEvent;
   }
 
-  // 7. Objective Completion -> Scene Clear Transition
+  // 7. Objective Completion -> Scene Clear Transition (triggers dynamic GM scene evolution!)
   let sceneCleared = false;
   if (scene.objectiveProgress >= scene.objectiveMax) {
     sceneCleared = true;
     scene.sceneNumber += 1;
     scene.objectiveProgress = 0;
     scene.threatProgress = Math.max(0, scene.threatProgress - 2);
+    scene.pendingTransition = true;
     if (actor.hp > 0 && actor.hp < actor.maxHp) {
       actor.hp = Math.min(actor.maxHp, actor.hp + 1);
       hpDelta += 1;
     }
-    const bonusLoot = actor.gear.length < 6 ? drawSceneRewardItem(ruleset, scene.sceneNumber) : null;
+    const bonusLoot =
+      actor.gear.length < 6 ? drawSceneRewardItem(ruleset, scene.sceneNumber, world.location) : null;
     if (bonusLoot) {
       actor.gear.push(bonusLoot);
       actor.inventory = actor.gear.map((g) => g.name);
@@ -408,6 +429,70 @@ export function resolveTurnConsequences(params: {
     deltas,
     sceneCleared,
   };
+}
+
+export interface ParsedSceneEvolution {
+  cleanedProse: string;
+  location?: string;
+  objectiveLabel?: string;
+  threatLabel?: string;
+  entities?: SceneEntity[];
+}
+
+/**
+ * Extracts and strips an optional trailing `SCENE_UPDATE:` block emitted by the GM
+ * when a scene clears or escalates, evolving objectives/hazards/targets dynamically
+ * across long campaigns with zero extra LLM calls.
+ */
+export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
+  const rx =
+    /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)SCENE_UPDATE(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
+  const match = rx.exec(rawProse);
+  if (!match) {
+    return { cleanedProse: rawProse };
+  }
+
+  const block = match[1];
+  const cleanedProse = (
+    rawProse.slice(0, match.index).trimEnd() +
+    '\n\n' +
+    rawProse.slice(match.index + match[0].length).trimStart()
+  ).trim();
+
+  let location: string | undefined;
+  let objectiveLabel: string | undefined;
+  let threatLabel: string | undefined;
+  let entities: SceneEntity[] | undefined;
+
+  for (const rawLine of block.split('\n')) {
+    const line = rawLine.trim().replace(/^[-*•]\s*/, '');
+    const m = /^(LOCATION|OBJECTIVE|THREAT|TARGETS?)\s*:\s*(.+)$/i.exec(line);
+    if (!m) continue;
+    const key = m[1].toUpperCase();
+    const val = m[2].trim();
+    if (!val || val.length < 3 || /^<[^>]+>$/.test(val)) continue;
+
+    if (key === 'LOCATION') location = trimAtWordBoundary(val, 80);
+    else if (key === 'OBJECTIVE') objectiveLabel = trimAtWordBoundary(val, 60);
+    else if (key === 'THREAT') threatLabel = trimAtWordBoundary(val, 80);
+    else if (key.startsWith('TARGET')) {
+      const names = val
+        .split(/[,;|]+/)
+        .map((s) => trimAtWordBoundary(s, 36))
+        .filter((s) => s.length >= 3)
+        .slice(0, 3);
+      if (names.length >= 2) {
+        const kinds: SceneEntity['kind'][] = ['objective', 'hazard', 'lead'];
+        entities = names.map((name, idx) => ({
+          id: `ent-dyn-${Date.now().toString(36).slice(-3)}-${idx}`,
+          name,
+          kind: kinds[idx % kinds.length],
+        }));
+      }
+    }
+  }
+
+  return { cleanedProse, location, objectiveLabel, threatLabel, entities };
 }
 
 /**

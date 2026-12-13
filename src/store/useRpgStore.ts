@@ -46,8 +46,10 @@ import {
 import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
 import {
   buildContextualChoices,
+  extractGmSceneUpdate,
   resolveTurnConsequences,
 } from '../services/rpg/director';
+import { clampCharacterStats, deriveCharacterPools } from '../services/rpg/aiAdjudicator';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { resolveWorldRuleset, upgradeLegacyInventory } from '../services/rpg/ruleset';
 import { validateGmOutput } from '../services/rpg/validator';
@@ -83,6 +85,8 @@ import type {
   BalancingMode,
   CharacterAbility,
   CharacterProfile,
+  CharacterStats,
+  CharacterTrait,
   ComputePolicy,
   ComputeRole,
   DiceBroadcastEvent,
@@ -305,6 +309,8 @@ interface RpgState {
   completeSessionCharacter: (input: {
     name: string;
     persona: string;
+    stats: CharacterStats;
+    traits: CharacterTrait[];
     gear: GearItem[];
     abilities: CharacterAbility[];
     wishSummary?: string;
@@ -943,6 +949,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             actor: sender,
             targetActor,
             world: state.world,
+            actionContent: clean,
             roll,
             inspection,
             isPass,
@@ -1202,22 +1209,51 @@ export const useRpgStore = create<RpgState>((set, get) => {
     roomRuntime.activeLlmAttempt = null;
     roomRuntime.remoteLlmPeerId = null;
 
-    const parsed = validation.parsed.content
+    const rawParsed = validation.parsed.content
       ? validation.parsed
       : parseGmResponseWithChoices(params.rawText, participantNames, {
           location: fresh.world.location,
           sceneThreat: fresh.world.sceneThreat,
         });
 
+    // Apply optional dynamic SCENE_UPDATE block from GM (evolves location/objective/threat/entities across long sessions)
+    const sceneEvo = extractGmSceneUpdate(rawParsed.content);
+    let activeWorld = fresh.world;
+    if (
+      sceneEvo.location ||
+      sceneEvo.objectiveLabel ||
+      sceneEvo.threatLabel ||
+      sceneEvo.entities ||
+      activeWorld.scene?.pendingTransition
+    ) {
+      const nextScene = activeWorld.scene
+        ? {
+            ...activeWorld.scene,
+            ...(sceneEvo.objectiveLabel ? { objectiveLabel: sceneEvo.objectiveLabel } : {}),
+            ...(sceneEvo.threatLabel ? { threatLabel: sceneEvo.threatLabel } : {}),
+            ...(sceneEvo.entities ? { entities: sceneEvo.entities } : {}),
+            pendingTransition: false,
+          }
+        : undefined;
+      activeWorld = {
+        ...activeWorld,
+        ...(sceneEvo.location ? { location: sceneEvo.location } : {}),
+        ...(sceneEvo.threatLabel ? { sceneThreat: sceneEvo.threatLabel } : {}),
+        ...(nextScene ? { scene: nextScene } : {}),
+      };
+      set({ world: activeWorld });
+      broadcast({ type: 'WORLD_UPDATE', world: activeWorld });
+    }
+
     const useEngineChoices =
       Boolean(fresh.llmSettings.hordeFastMode) ||
-      parsed.choices.filter((c) => !c.openEnded).length < 2;
+      rawParsed.choices.filter((c) => !c.openEnded).length < 2;
     const finalChoices = useEngineChoices
-      ? buildContextualChoices(fresh.world.scene, Object.values(fresh.participants), {
-          location: fresh.world.location,
-          sceneThreat: fresh.world.sceneThreat,
+      ? buildContextualChoices(activeWorld.scene, Object.values(fresh.participants), {
+          location: activeWorld.location,
+          sceneThreat: activeWorld.sceneThreat,
         })
-      : parsed.choices;
+      : rawParsed.choices;
 
     const nextSeq = fresh.lastSeq + 1;
     const gmEntry: StoryEntry = {
@@ -1226,11 +1262,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
       kind: 'gm',
       authorPeerId: 'gm',
       authorName: 'Game Master',
-      content: parsed.content,
+      content: sceneEvo.cleanedProse || rawParsed.content,
       timestamp: Date.now(),
       model: params.model,
       roundNumber:
-        fresh.world.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
+        activeWorld.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
       choices: finalChoices,
     };
 
@@ -3278,7 +3314,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       set({ pendingInvite: null });
     },
 
-    completeSessionCharacter: ({ name, persona, gear, abilities, wishSummary }) => {
+    completeSessionCharacter: ({ name, persona, stats, traits, gear, abilities, wishSummary }) => {
       const state = get();
       if (!state.roomId || !state.role) return;
       const acct = getActiveAccount(state);
@@ -3287,6 +3323,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       const cleanName = name.trim() || acct?.handle || 'Adventurer';
       const cleanPersona = persona.trim();
+      const safeStats = clampCharacterStats(stats);
+      const pools = deriveCharacterPools(safeStats);
       const existing = state.participants[accountId];
       const profile: CharacterProfile = {
         accountId,
@@ -3297,11 +3335,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
         role: state.role,
         color: acct?.color || existing?.color || PLAYER_COLORS[0],
         avatarDataUrl: acct?.avatarDataUrl ?? existing?.avatarDataUrl,
-        hp: existing?.hp ?? 6,
-        maxHp: existing?.maxHp ?? 6,
-        energy: existing?.energy ?? 4,
-        maxEnergy: existing?.maxEnergy ?? 4,
+        hp: pools.maxHp,
+        maxHp: pools.maxHp,
+        energy: pools.maxEnergy,
+        maxEnergy: pools.maxEnergy,
         condition: existing?.condition || 'Healthy',
+        stats: safeStats,
+        traits,
         inventory: gear.map((g) => g.name),
         gear,
         abilities,

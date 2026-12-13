@@ -183,6 +183,38 @@ export function PartyTab() {
 
               {p.persona && <p className="text-[11px] leading-snug text-zinc-400">{p.persona}</p>}
 
+              {/* Stats & Traits Badges */}
+              {(p.stats || (p.traits && p.traits.length > 0)) && (
+                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                  {p.stats && (
+                    <>
+                      <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-300">
+                        {ruleset.statLabels.body} {p.stats.body >= 0 ? `+${p.stats.body}` : p.stats.body}
+                      </span>
+                      <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-300">
+                        {ruleset.statLabels.mind} {p.stats.mind >= 0 ? `+${p.stats.mind}` : p.stats.mind}
+                      </span>
+                      <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-zinc-300">
+                        {ruleset.statLabels.craft} {p.stats.craft >= 0 ? `+${p.stats.craft}` : p.stats.craft}
+                      </span>
+                    </>
+                  )}
+                  {p.traits?.map((tr) => (
+                    <span
+                      key={tr.id}
+                      title={tr.description}
+                      className={`rounded px-1.5 py-0.5 font-medium ${
+                        tr.kind === 'strength'
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-rose-500/15 text-rose-300'
+                      }`}
+                    >
+                      {tr.kind === 'strength' ? '+' : '−'} {tr.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
               {/* Character Sheet (HP / Energy / Condition / Gear / Abilities) */}
               <div className="space-y-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/65 p-2">
                 <div className="flex items-center justify-between gap-2">

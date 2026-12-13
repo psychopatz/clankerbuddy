@@ -244,6 +244,7 @@ export function LobbyView({
           openingScene: generated.openingScene,
           gmInstructions: gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
           memoryNotes: generated.memoryNotes,
+          ruleset: generated.ruleset,
         },
         openingChoices: generated.openingChoices,
       };
@@ -295,6 +296,7 @@ export function LobbyView({
         openingScene: openingScene.trim(),
         gmInstructions: gmInstructions.trim(),
         memoryNotes: memoryNotes.trim(),
+        ...(preset?.world.ruleset ? { ruleset: preset.world.ruleset } : {}),
         gameMode,
         dicePreset,
         triggerMode,

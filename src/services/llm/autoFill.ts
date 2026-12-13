@@ -1,4 +1,6 @@
-import type { AiJobStatus, LlmSettings } from '../../types/rpg';
+import type { AiJobStatus, LlmSettings, WorldRuleset } from '../../types/rpg';
+import { parseProceduralRulesetLine } from '../rpg/aiAdjudicator';
+import { inferAdaptiveRuleset } from '../rpg/ruleset';
 import { isBrokenChoiceText, trimAtWordBoundary } from '../rpg/validator';
 import { generateGmResponse } from './client';
 import type { ChatMessage } from './promptBuilder';
@@ -10,6 +12,7 @@ export interface GeneratedScenario {
   setting: string;
   openingScene: string;
   memoryNotes: string;
+  ruleset: WorldRuleset;
   openingChoices: {
     concrete: [string, string];
     openEndedHint: string;
@@ -62,6 +65,7 @@ export function parseGeneratedScenario(
     'TITLE',
     'LOCATION',
     'THREAT',
+    'RULESET',
     'SETTING',
     'OPENING',
     'MEMORY',
@@ -86,7 +90,15 @@ export function parseGeneratedScenario(
     });
   }
 
-  const singleLineKeys = new Set(['TITLE', 'LOCATION', 'THREAT', 'CHOICE1', 'CHOICE2', 'CHOICE3']);
+  const singleLineKeys = new Set([
+    'TITLE',
+    'LOCATION',
+    'THREAT',
+    'RULESET',
+    'CHOICE1',
+    'CHOICE2',
+    'CHOICE3',
+  ]);
   let overflowNarrative = '';
 
   for (let i = 0; i < matches.length; i += 1) {
@@ -155,13 +167,25 @@ export function parseGeneratedScenario(
     ? rawC3
     : `Improvise your own plan, speak in character, or use your gear`;
 
+  const finalTitle = trimAtWordBoundary(title, 72) || 'Custom Adventure';
+  const finalLocation = trimAtWordBoundary(location, 96) || 'Frontier Outpost';
+  const finalThreat = trimAtWordBoundary(sceneThreat, 160) || 'Rising danger closes in on the party';
+  const fallbackRuleset = inferAdaptiveRuleset({
+    title: finalTitle,
+    location: finalLocation,
+    sceneThreat: finalThreat,
+    setting,
+  });
+  const ruleset = parseProceduralRulesetLine(extracted.RULESET, fallbackRuleset);
+
   return {
-    title: trimAtWordBoundary(title, 72) || 'Custom Adventure',
-    location: trimAtWordBoundary(location, 96) || 'Frontier Outpost',
-    sceneThreat: trimAtWordBoundary(sceneThreat, 160) || 'Rising danger closes in on the party',
+    title: finalTitle,
+    location: finalLocation,
+    sceneThreat: finalThreat,
     setting,
     openingScene,
     memoryNotes,
+    ruleset,
     openingChoices: {
       concrete: [c1, c2],
       openEndedHint: c3,
@@ -188,6 +212,7 @@ Output ONLY these labeled plain-text fields with real content (no intro, no mark
 TITLE: short 2 to 5 word campaign title
 LOCATION: concise starting location name (under 10 words)
 THREAT: one concise urgent active threat
+RULESET: genre_name | resource_name (like Mana, Stamina, Steam, Qi, Charge, or Resolve) | magic yes or no | BodyStat, MindStat, CraftStat
 SETTING: 2 to 3 vivid sentences describing the world, tone, and factions
 OPENING: 3 to 4 atmospheric sentences dropping the party into the opening scene with a concrete hook without controlling player actions
 MEMORY:
