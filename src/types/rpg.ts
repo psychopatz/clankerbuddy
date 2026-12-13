@@ -597,9 +597,13 @@ export interface PeerCapabilities {
   ragProvider: RagProviderKind;
   ragModel: string;
   ragReady: boolean;
+  decisionProvider?: DecisionProviderKind;
+  decisionModel?: string;
+  decisionReady?: boolean;
   textJobs: number;
   imageJobs: number;
   ragJobs: number;
+  decisionJobs?: number;
   recentFailures: number;
   updatedAt: number;
 }

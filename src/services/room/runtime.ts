@@ -1,8 +1,10 @@
 import type {
   AiJobStatus,
+  DecisionProviderKind,
   PeerNetworkStats,
   RecalledMemory,
   RelaySocketDetail,
+  SceneBeatPhase,
   TypingChannel,
 } from '../../types/rpg';
 import type { TransportAdapter } from '../transport/adapter';
@@ -30,6 +32,20 @@ export interface PendingRemoteRag {
     method: 'onnx+bm25' | 'openai+bm25' | 'bm25';
     model: string;
     poolSize: number;
+  }) => void;
+  reject: (err: Error) => void;
+  timer: number;
+}
+
+export interface PendingRemoteDecision {
+  resolve: (res: {
+    contradictsLedger: boolean;
+    contradictionConfidence: number;
+    nodeCleared: boolean;
+    suggestedPhase?: SceneBeatPhase;
+    source: DecisionProviderKind;
+    model: string;
+    latencyMs: number;
   }) => void;
   reject: (err: Error) => void;
   timer: number;
@@ -65,8 +81,9 @@ export class RoomSessionRuntime {
   remoteImagePeerId: string | null = null;
   activeImageAttempt: ActiveImageAttemptContext | null = null;
 
-  // Remote RAG job tracking
+  // Remote RAG & Decision job tracking
   pendingRemoteRagJobs = new Map<string, PendingRemoteRag>();
+  pendingRemoteDecisionJobs = new Map<string, PendingRemoteDecision>();
 
   // Timers & guest reconnect state
   relayPollTimer: number | null = null;
@@ -105,6 +122,13 @@ export class RoomSessionRuntime {
       }
       pending.reject(new Error('Disconnected'));
       this.pendingRemoteRagJobs.delete(id);
+    }
+    for (const [id, pending] of this.pendingRemoteDecisionJobs.entries()) {
+      if (typeof window !== 'undefined') {
+        window.clearTimeout(pending.timer);
+      }
+      pending.reject(new Error('Disconnected'));
+      this.pendingRemoteDecisionJobs.delete(id);
     }
   }
 

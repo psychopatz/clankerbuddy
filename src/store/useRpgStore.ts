@@ -111,6 +111,7 @@ import type {
   CharacterTrait,
   ComputePolicy,
   ComputeRole,
+  DecisionProviderKind,
   DecisionSettings,
   DecisionWorkerStatus,
   DiceBroadcastEvent,
@@ -142,6 +143,7 @@ import type {
   Role,
   RoomRecord,
   RoundState,
+  SceneBeatPhase,
   StoryEntry,
   SubmitEntryKind,
   ToastItem,
@@ -299,6 +301,7 @@ interface RpgState {
   roomCreatedAt: number;
   connectionState: 'disconnected' | 'connecting' | 'connected';
   synced: boolean;
+  hostDisconnected: boolean;
   connectedPeerIds: string[];
   onlineAccountIds: string[];
   relayHealth: RelayHealth;
@@ -373,6 +376,7 @@ interface RpgState {
   createRoom: (params: CreateRoomParams) => void;
   resumeSavedRoom: (roomId: string, passphrase?: string) => void;
   joinRoomAsGuest: (params: JoinRoomParams) => void;
+  takeOverAsHost: () => void;
   leaveRoom: () => Promise<void>;
   deleteSavedRoom: (roomId: string) => void;
   importSavedRoom: (rawJson: string) => RoomRecord;
@@ -504,6 +508,19 @@ export const useRpgStore = create<RpgState>((set, get) => {
       state.ragSettings.provider === 'bm25' ||
       state.ragSettings.provider === 'openai-compat' ||
       (state.ragWorkerStatus.state === 'ready' && state.ragWorkerStatus.model === ragModel);
+    const decisionModel =
+      state.decisionSettings.provider === 'onnx'
+        ? state.decisionSettings.onnxModel.trim() || 'Xenova/mobilebert-uncased-mnli'
+        : state.decisionSettings.provider === 'systemone-api'
+          ? state.decisionSettings.apiModel.trim() || 'jaredpalmer/kev-4b'
+          : 'Heuristic';
+    const decisionReady =
+      state.decisionSettings.provider === 'systemone-api'
+        ? Boolean(state.decisionSettings.apiBaseUrl.trim())
+        : state.decisionSettings.provider === 'onnx'
+          ? state.decisionWorkerStatus.state === 'ready' &&
+            state.decisionWorkerStatus.model === decisionModel
+          : false;
 
     return {
       accountId: acctId,
@@ -532,9 +549,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
       ragProvider: state.ragSettings.provider,
       ragModel,
       ragReady,
+      decisionProvider: state.decisionSettings.provider,
+      decisionModel,
+      decisionReady,
       textJobs: existing?.textJobs ?? 0,
       imageJobs: existing?.imageJobs ?? 0,
       ragJobs: existing?.ragJobs ?? 0,
+      decisionJobs: existing?.decisionJobs ?? 0,
       recentFailures: existing?.recentFailures ?? 0,
       updatedAt: Date.now(),
     };
@@ -1748,9 +1769,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     const cleanNarrative = sceneEvo.cleanedProse || rawParsed.content;
 
-    // Non-blocking Post-Narration Drift & Beat Gatekeeper (runs ONNX / Jev-Kev audit in background when enabled)
+    // Non-blocking Post-Narration Drift & Beat Gatekeeper
+    // Supports WebRTC peer offloading when a sharing peer runs Kev/Jev API or ready ONNX Decision!
     const decSettings = fresh.decisionSettings;
-    if (decSettings.driftGateEnabled && decSettings.provider !== 'heuristic') {
+    if (decSettings.driftGateEnabled) {
       let lastGmIdx = -1;
       for (let i = fresh.entries.length - 1; i >= 0; i -= 1) {
         if (fresh.entries[i].kind === 'gm') {
@@ -1762,78 +1784,161 @@ export const useRpgStore = create<RpgState>((set, get) => {
         .slice(lastGmIdx + 1)
         .flatMap((e) => e.deltas ?? []);
 
-      void judgePostNarration({
-        world: activeWorld,
-        recentDeltas,
-        gmProse: cleanNarrative,
-        parsedPhase: sceneEvo.phase,
-        settings: decSettings,
-      })
-        .then((postCheck) => {
-          const cur = get();
-          if (!cur.roomId || !cur.world?.scene) return;
-          let worldPatched = cur.world;
-          let changed = false;
+      const selfAcctId = getActiveAccount(fresh)?.id || fresh.selfPeerId;
+      const selfCap = fresh.peerCapabilities[selfAcctId];
+      const selfDecisionScore =
+        selfCap?.decisionProvider === 'systemone-api' && selfCap.decisionReady
+          ? 60
+          : selfCap?.decisionProvider === 'onnx' && selfCap.decisionReady
+            ? 40
+            : 0;
 
-          if (!sceneEvo.phase && postCheck.suggestedPhase && postCheck.suggestedPhase !== 'standard') {
-            worldPatched = {
-              ...worldPatched,
-              scene: {
-                ...worldPatched.scene!,
-                phase: postCheck.suggestedPhase,
-                phaseNote:
-                  worldPatched.scene!.phaseNote ||
-                  `Decision Engine shifted beat to ${postCheck.suggestedPhase.replace('_', ' ')}.`,
-              },
-            };
-            changed = true;
-          }
+      // Find best eligible online sharing peer for Decision offloading (API keys never leave peer!)
+      let remotePeer: PeerCapabilities | null = null;
+      let bestRemoteScore = selfDecisionScore;
+      for (const acctId of fresh.onlineAccountIds) {
+        if (acctId === selfAcctId) continue;
+        const cap = fresh.peerCapabilities[acctId];
+        if (!cap || !cap.peerId || !cap.decisionReady) continue;
+        if (!cap.shareCompute && !cap.volunteerServerManager) continue;
+        const score =
+          (cap.decisionProvider === 'systemone-api' ? 65 : 42) +
+          (cap.volunteerServerManager ? 15 : 0) +
+          (cap.hasWebGpu ? 5 : 0) -
+          cap.recentFailures * 20;
+        if (score > bestRemoteScore) {
+          bestRemoteScore = score;
+          remotePeer = cap;
+        }
+      }
 
-          const curNode = getActiveMapNode(worldPatched.campaignMap);
-          const turnsHere = worldPatched.scene!.turnsInRoom ?? 0;
-          if (
-            postCheck.nodeCleared &&
-            worldPatched.campaignMap &&
-            curNode &&
-            !curNode.cleared &&
-            (turnsHere >= 1 ||
-              worldPatched.scene!.objectiveProgress >=
-                Math.max(1, worldPatched.scene!.objectiveMax - 1))
-          ) {
-            worldPatched = {
-              ...worldPatched,
-              scene: {
-                ...worldPatched.scene!,
-                objectiveProgress: worldPatched.scene!.objectiveMax,
-              },
-              campaignMap: markActiveNodeCleared(worldPatched.campaignMap),
-            };
-            changed = true;
-            get().pushToast({
-              variant: 'success',
-              title: `Room Cleared: ${curNode.title}`,
-              description: 'Path unlocked on the Sector Route — choose your next room!',
-              durationMs: 4800,
+      const runDecisionAudit = async () => {
+        if (remotePeer) {
+          const decJobId = createId();
+          try {
+            const remoteRes = await new Promise<{
+              contradictsLedger: boolean;
+              contradictionConfidence: number;
+              nodeCleared: boolean;
+              suggestedPhase?: SceneBeatPhase;
+              source: DecisionProviderKind;
+              model: string;
+              latencyMs: number;
+            }>((resolve, reject) => {
+              const timer = window.setTimeout(() => {
+                roomRuntime.pendingRemoteDecisionJobs.delete(decJobId);
+                reject(new Error('Remote decision check timed out'));
+              }, 8000);
+              roomRuntime.pendingRemoteDecisionJobs.set(decJobId, { resolve, reject, timer });
+              broadcast(
+                {
+                  type: 'DECISION_JOB_START',
+                  jobId: decJobId,
+                  world: activeWorld,
+                  recentDeltas,
+                  gmProse: cleanNarrative,
+                  parsedPhase: sceneEvo.phase,
+                },
+                remotePeer!.peerId
+              );
             });
-          }
-
-          if (changed) {
-            set({ world: worldPatched });
-            persistCurrentRoom();
-            broadcast({ type: 'WORLD_UPDATE', world: worldPatched });
-          }
-          if (postCheck.contradictsLedger) {
-            get().pushToast({
-              variant: 'warning',
-              title: 'Potential GM Drift Detected',
-              description: `Decision Engine flagged a ledger contradiction (${Math.round(
-                postCheck.contradictionConfidence * 100
-              )}%). Click Regenerate if the GM ignored your roll.`,
-              durationMs: 5200,
+            set((s) => {
+              const prev = s.peerCapabilities[remotePeer!.accountId];
+              if (!prev) return s;
+              return {
+                peerCapabilities: {
+                  ...s.peerCapabilities,
+                  [remotePeer!.accountId]: {
+                    ...prev,
+                    decisionJobs: (prev.decisionJobs ?? 0) + 1,
+                    updatedAt: Date.now(),
+                  },
+                },
+              };
             });
+            broadcastComputeStateAsHost();
+            return remoteRes;
+          } catch {
+            // Fall through seamlessly to local Decision Engine
           }
-        })
-        .catch(() => {});
+        }
+        return judgePostNarration({
+          world: activeWorld,
+          recentDeltas,
+          gmProse: cleanNarrative,
+          parsedPhase: sceneEvo.phase,
+          settings: decSettings,
+        });
+      };
+
+      if (remotePeer || decSettings.provider !== 'heuristic') {
+        void runDecisionAudit()
+          .then((postCheck) => {
+            const cur = get();
+            if (!cur.roomId || !cur.world?.scene) return;
+            let worldPatched = cur.world;
+            let changed = false;
+
+            if (!sceneEvo.phase && postCheck.suggestedPhase && postCheck.suggestedPhase !== 'standard') {
+              worldPatched = {
+                ...worldPatched,
+                scene: {
+                  ...worldPatched.scene!,
+                  phase: postCheck.suggestedPhase,
+                  phaseNote:
+                    worldPatched.scene!.phaseNote ||
+                    `Decision Engine shifted beat to ${postCheck.suggestedPhase.replace('_', ' ')}.`,
+                },
+              };
+              changed = true;
+            }
+
+            const curNode = getActiveMapNode(worldPatched.campaignMap);
+            const turnsHere = worldPatched.scene!.turnsInRoom ?? 0;
+            if (
+              postCheck.nodeCleared &&
+              worldPatched.campaignMap &&
+              curNode &&
+              !curNode.cleared &&
+              (turnsHere >= 1 ||
+                worldPatched.scene!.objectiveProgress >=
+                  Math.max(1, worldPatched.scene!.objectiveMax - 1))
+            ) {
+              worldPatched = {
+                ...worldPatched,
+                scene: {
+                  ...worldPatched.scene!,
+                  objectiveProgress: worldPatched.scene!.objectiveMax,
+                },
+                campaignMap: markActiveNodeCleared(worldPatched.campaignMap),
+              };
+              changed = true;
+              get().pushToast({
+                variant: 'success',
+                title: `Room Cleared: ${curNode.title}`,
+                description: 'Path unlocked on the Sector Route — choose your next room!',
+                durationMs: 4800,
+              });
+            }
+
+            if (changed) {
+              set({ world: worldPatched });
+              persistCurrentRoom();
+              broadcast({ type: 'WORLD_UPDATE', world: worldPatched });
+            }
+            if (postCheck.contradictsLedger) {
+              get().pushToast({
+                variant: 'warning',
+                title: 'Potential GM Drift Detected',
+                description: `Decision Engine flagged a ledger contradiction (${Math.round(
+                  postCheck.contradictionConfidence * 100
+                )}%). Click Regenerate if the GM ignored your roll.`,
+                durationMs: 5200,
+              });
+            }
+          })
+          .catch(() => {});
+      }
     }
 
     if (params.jobId) {
@@ -3132,6 +3237,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
               lastLlmTelemetry: message.lastLlmTelemetry ?? null,
               lastImageTelemetry: message.lastImageTelemetry ?? null,
               synced: true,
+              hostDisconnected: false,
               connectionState: 'connected',
             };
           });
@@ -3269,6 +3375,73 @@ export const useRpgStore = create<RpgState>((set, get) => {
         if (!pending) return;
         window.clearTimeout(pending.timer);
         roomRuntime.pendingRemoteRagJobs.delete(message.jobId);
+        pending.reject(new Error(message.error));
+        break;
+      }
+
+      case 'DECISION_JOB_START': {
+        if (state.role !== 'guest') return;
+        const replyHost = state.hostPeerId || fromPeerId;
+        void judgePostNarration({
+          world: message.world,
+          recentDeltas: message.recentDeltas,
+          gmProse: message.gmProse,
+          parsedPhase: message.parsedPhase,
+          settings: get().decisionSettings,
+        })
+          .then((res) => {
+            broadcast(
+              {
+                type: 'DECISION_JOB_RESULT',
+                jobId: message.jobId,
+                contradictsLedger: res.contradictsLedger,
+                contradictionConfidence: res.contradictionConfidence,
+                nodeCleared: res.nodeCleared,
+                suggestedPhase: res.suggestedPhase,
+                source: res.source,
+                model: res.model,
+                latencyMs: res.latencyMs,
+              },
+              replyHost
+            );
+          })
+          .catch((err) => {
+            broadcast(
+              {
+                type: 'DECISION_JOB_ERROR',
+                jobId: message.jobId,
+                error: err instanceof Error ? err.message : 'Remote decision check failed.',
+              },
+              replyHost
+            );
+          });
+        break;
+      }
+
+      case 'DECISION_JOB_RESULT': {
+        if (state.role !== 'host') return;
+        const pending = roomRuntime.pendingRemoteDecisionJobs.get(message.jobId);
+        if (!pending) return;
+        window.clearTimeout(pending.timer);
+        roomRuntime.pendingRemoteDecisionJobs.delete(message.jobId);
+        pending.resolve({
+          contradictsLedger: message.contradictsLedger,
+          contradictionConfidence: message.contradictionConfidence,
+          nodeCleared: message.nodeCleared,
+          suggestedPhase: message.suggestedPhase,
+          source: message.source,
+          model: message.model,
+          latencyMs: message.latencyMs,
+        });
+        break;
+      }
+
+      case 'DECISION_JOB_ERROR': {
+        if (state.role !== 'host') return;
+        const pending = roomRuntime.pendingRemoteDecisionJobs.get(message.jobId);
+        if (!pending) return;
+        window.clearTimeout(pending.timer);
+        roomRuntime.pendingRemoteDecisionJobs.delete(message.jobId);
         pending.reject(new Error(message.error));
         break;
       }
@@ -3847,11 +4020,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
             }
           } else if (prev.hostPeerId === peerId) {
             roomRuntime.guestLostHost = true;
+            set({ hostDisconnected: true });
             playSoundEffect('disconnected', get().soundEnabled);
             get().pushToast({
               variant: 'disconnected',
               title: 'Disconnected from Host',
-              description: 'Waiting to automatically reconnect when Host returns.',
+              description: 'Waiting to reconnect — or click Take Over as Host to continue playing.',
             });
           }
         },
@@ -3930,6 +4104,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
   subscribeDecisionWorkerStatus((status) => {
     set({ decisionWorkerStatus: status });
+    if (status.state === 'ready') {
+      syncSelfCapabilities();
+    }
   });
 
   // Hydrate any IndexedDB-offloaded scene artwork across saved campaigns in the background
@@ -4019,6 +4196,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     roomCreatedAt: 0,
     connectionState: 'disconnected',
     synced: false,
+    hostDisconnected: false,
     connectedPeerIds: [],
     onlineAccountIds: [],
     relayHealth: { connected: 0, total: 0 },
@@ -4442,6 +4620,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const next: DecisionSettings = { ...get().decisionSettings, ...patch };
       saveDecisionSettings(next);
       set({ decisionSettings: next });
+      syncSelfCapabilities();
     },
 
     warmupDecisionModel: async () => {
@@ -4889,6 +5068,105 @@ export const useRpgStore = create<RpgState>((set, get) => {
       connectTransport(cleanId, passphrase.trim(), 'guest');
     },
 
+    takeOverAsHost: () => {
+      const state = get();
+      if (state.role !== 'guest' || !state.roomId || !state.world) return;
+      const acct = getActiveAccount(state);
+      const selfAccountId = acct?.id || state.selfPeerId;
+      if (!selfAccountId) return;
+
+      const updatedParticipants: Record<string, CharacterProfile> = {};
+      for (const [id, p] of Object.entries(state.participants)) {
+        updatedParticipants[id] = {
+          ...p,
+          role: id === selfAccountId ? 'host' : 'guest',
+        };
+      }
+      if (!updatedParticipants[selfAccountId]) {
+        updatedParticipants[selfAccountId] = buildSelfCharacter(state.selfPeerId, 'host');
+      }
+
+      roomRuntime.guestLostHost = false;
+      roomRuntime.guestHadSynced = false;
+      set({
+        role: 'host',
+        hostPeerId: state.selfPeerId,
+        aiRunnerPeerId: state.selfPeerId,
+        synced: true,
+        hostDisconnected: false,
+        connectionState: 'connected',
+        participants: updatedParticipants,
+        aiStatus: IDLE_AI,
+        imageStatus: IDLE_IMAGE,
+      });
+
+      syncHostPresenceAndQueue(false);
+      syncSelfCapabilities();
+      persistCurrentRoom();
+
+      // Start Host turn timer if needed
+      if (typeof window !== 'undefined' && !roomRuntime.turnTimerInterval) {
+        roomRuntime.turnTimerInterval = window.setInterval(() => {
+          const cur = get();
+          if (
+            cur.role !== 'host' ||
+            !cur.world ||
+            cur.world.gameMode !== 'round_robin' ||
+            cur.roundState.phase !== 'collecting' ||
+            !cur.roundState.activeTurnAccountId ||
+            !cur.roundState.turnDeadlineAt ||
+            cur.aiStatus.state === 'queued' ||
+            cur.aiStatus.state === 'generating'
+          ) {
+            return;
+          }
+          if (Date.now() >= cur.roundState.turnDeadlineAt) {
+            get().skipActiveTurn('Turn timer expired — held position.', true);
+          }
+        }, 1000);
+      }
+
+      // Broadcast authoritative SYNC_SNAPSHOT to any remaining connected peers
+      const fresh = get();
+      broadcast({
+        type: 'SYNC_SNAPSHOT',
+        hostPeerId: fresh.selfPeerId,
+        aiRunnerPeerId: fresh.selfPeerId,
+        world: fresh.world!,
+        participants: fresh.participants,
+        onlineAccountIds: fresh.onlineAccountIds,
+        roundState: fresh.roundState,
+        entries: fresh.entries,
+        lastSeq: fresh.lastSeq,
+        aiStatus: fresh.aiStatus,
+        imageStatus: fresh.imageStatus,
+        computePolicy: fresh.computePolicy,
+        peerCapabilities: fresh.peerCapabilities,
+        lastRagMeta: fresh.lastRagMeta,
+        lastLlmTelemetry: fresh.lastLlmTelemetry,
+        lastImageTelemetry: fresh.lastImageTelemetry,
+      });
+
+      commitEntryAsHost({
+        id: createId(),
+        seq: get().lastSeq + 1,
+        kind: 'system',
+        authorPeerId: fresh.selfPeerId,
+        authorAccountId: selfAccountId,
+        authorName: updatedParticipants[selfAccountId]?.name || 'Host',
+        content: `${updatedParticipants[selfAccountId]?.name || 'A party member'} took over as Room Host — the campaign continues seamlessly!`,
+        timestamp: Date.now(),
+      });
+
+      playSoundEffect('reconnected', get().soundEnabled);
+      get().pushToast({
+        variant: 'success',
+        title: 'You are now the Room Host',
+        description: `Campaign "${fresh.world!.title}" saved locally and synced to remaining peers.`,
+        durationMs: 4800,
+      });
+    },
+
     leaveRoom: async () => {
       get().cancelGmGeneration();
       get().cancelImageGeneration();
@@ -4904,6 +5182,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         aiRunnerPeerId: null,
         connectionState: 'disconnected',
         synced: false,
+        hostDisconnected: false,
         connectedPeerIds: [],
         onlineAccountIds: [],
         roundState: EMPTY_ROUND,

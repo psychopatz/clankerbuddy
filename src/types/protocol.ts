@@ -2,18 +2,21 @@ import type {
   AiJobStatus,
   CharacterProfile,
   ComputePolicy,
+  DecisionProviderKind,
   DiceBroadcastEvent,
   DicePresetId,
   DiceSweetSpot,
   DiceThrowVector,
   GenerationTelemetry,
   ImageJobStatus,
+  MechanicalDelta,
   MissConsequenceKind,
   PeerCapabilities,
   PeerEventKind,
   RagRecallMeta,
   RecalledMemory,
   RoundState,
+  SceneBeatPhase,
   StoryEntry,
   SubmitEntryKind,
   SuggestedChoice,
@@ -222,6 +225,30 @@ export type WireMessage =
     }
   | {
       type: 'RAG_JOB_ERROR';
+      jobId: string;
+      error: string;
+    }
+  | {
+      type: 'DECISION_JOB_START';
+      jobId: string;
+      world: WorldConfig;
+      recentDeltas: MechanicalDelta[];
+      gmProse: string;
+      parsedPhase?: SceneBeatPhase;
+    }
+  | {
+      type: 'DECISION_JOB_RESULT';
+      jobId: string;
+      contradictsLedger: boolean;
+      contradictionConfidence: number;
+      nodeCleared: boolean;
+      suggestedPhase?: SceneBeatPhase;
+      source: DecisionProviderKind;
+      model: string;
+      latencyMs: number;
+    }
+  | {
+      type: 'DECISION_JOB_ERROR';
       jobId: string;
       error: string;
     }

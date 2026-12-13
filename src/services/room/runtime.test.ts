@@ -34,6 +34,12 @@ describe('RoomSessionRuntime isolation', () => {
     rt.peerToAccountMap.set('peer-1', 'acct-1');
     rt.kickedAccountIds.add('acct-bad');
     rt.processedClientMsgIds.add('msg-1');
+    const decReject = vi.fn();
+    rt.pendingRemoteDecisionJobs.set('dec-1', {
+      resolve: vi.fn(),
+      reject: decReject,
+      timer: 0,
+    });
     rt.guestHadSynced = true;
     rt.guestLostHost = true;
 
@@ -49,6 +55,8 @@ describe('RoomSessionRuntime isolation', () => {
     expect(rt.peerToAccountMap.size).toBe(0);
     expect(rt.kickedAccountIds.size).toBe(0);
     expect(rt.processedClientMsgIds.size).toBe(0);
+    expect(decReject).toHaveBeenCalledTimes(1);
+    expect(rt.pendingRemoteDecisionJobs.size).toBe(0);
     expect(rt.guestHadSynced).toBe(false);
     expect(rt.guestLostHost).toBe(false);
   });

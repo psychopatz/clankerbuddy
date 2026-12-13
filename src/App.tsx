@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, Crown, X } from 'lucide-react';
 import { AccountGate } from './components/AccountGate';
 import { AdventureBackdrop } from './components/AdventureBackdrop';
 import { Composer } from './components/Composer';
@@ -46,6 +46,9 @@ export function App() {
   const resumeSavedRoom = useRpgStore((s) => s.resumeSavedRoom);
   const dismissPendingInvite = useRpgStore((s) => s.dismissPendingInvite);
   const roomId = useRpgStore((s) => s.roomId);
+  const role = useRpgStore((s) => s.role);
+  const hostDisconnected = useRpgStore((s) => s.hostDisconnected);
+  const takeOverAsHost = useRpgStore((s) => s.takeOverAsHost);
   const world = useRpgStore((s) => s.world);
   const roundState = useRpgStore((s) => s.roundState);
   const entries = useRpgStore((s) => s.entries);
@@ -282,6 +285,26 @@ export function App() {
               className="rounded p-1 hover:bg-rose-500/20"
             >
               <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {role === 'guest' && hostDisconnected && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/45 bg-amber-950/65 px-4 py-2 text-xs text-amber-100 backdrop-blur-md">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>
+                <strong>Host disconnected.</strong> Waiting for them to return — or promote your
+                browser to keep the adventure going right now.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={takeOverAsHost}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-zinc-950 transition hover:bg-amber-400"
+            >
+              <Crown className="h-3.5 w-3.5" />
+              Take Over as Host
             </button>
           </div>
         )}
