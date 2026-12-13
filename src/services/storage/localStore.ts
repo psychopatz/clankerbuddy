@@ -3,6 +3,7 @@ import {
   DEFAULT_IMAGE_SETTINGS,
   DEFAULT_LLM_SETTINGS,
   DEFAULT_RAG_SETTINGS,
+  DEFAULT_UI_SETTINGS,
   type WorldPreset,
 } from '../../data/presets';
 import { createInitialSceneState } from '../rpg/director';
@@ -21,6 +22,7 @@ import type {
   LocalAccount,
   RagSettings,
   RoomRecord,
+  UiSettings,
   WorldConfig,
   WorldRuleset,
 } from '../../types/rpg';
@@ -32,6 +34,7 @@ const KEYS = {
   llm: `${PREFIX}:llm`,
   image: `${PREFIX}:image`,
   rag: `${PREFIX}:rag`,
+  ui: `${PREFIX}:ui`,
   sound: `${PREFIX}:sound`,
   rooms: `${PREFIX}:rooms`,
   customPresets: `${PREFIX}:customPresets`,
@@ -364,6 +367,40 @@ export function saveRagSettings(settings: RagSettings): void {
   if (!hasLocalStorage()) return;
   try {
     window.localStorage.setItem(KEYS.rag, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadUiSettings(): UiSettings {
+  if (!hasLocalStorage()) return { ...DEFAULT_UI_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(KEYS.ui);
+    if (!raw) return { ...DEFAULT_UI_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<UiSettings>;
+    return {
+      backdropVisibility:
+        typeof parsed.backdropVisibility === 'number' && Number.isFinite(parsed.backdropVisibility)
+          ? Math.max(0, Math.min(100, Math.round(parsed.backdropVisibility)))
+          : DEFAULT_UI_SETTINGS.backdropVisibility,
+      backdropBlurPx:
+        typeof parsed.backdropBlurPx === 'number' && Number.isFinite(parsed.backdropBlurPx)
+          ? Math.max(0, Math.min(10, Math.round(parsed.backdropBlurPx)))
+          : DEFAULT_UI_SETTINGS.backdropBlurPx,
+      backdropShowcase:
+        typeof parsed.backdropShowcase === 'boolean'
+          ? parsed.backdropShowcase
+          : DEFAULT_UI_SETTINGS.backdropShowcase,
+    };
+  } catch {
+    return { ...DEFAULT_UI_SETTINGS };
+  }
+}
+
+export function saveUiSettings(settings: UiSettings): void {
+  if (!hasLocalStorage()) return;
+  try {
+    window.localStorage.setItem(KEYS.ui, JSON.stringify(settings));
   } catch {
     // Ignore
   }

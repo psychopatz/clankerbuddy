@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Brain, Cpu, Image as ImageIcon, ShieldCheck, X } from 'lucide-react';
+import { Brain, Cpu, Image as ImageIcon, Palette, Settings, ShieldCheck, X } from 'lucide-react';
 import {
   deleteCachedOnnxModel,
   listCachedOnnxModels,
@@ -7,17 +7,20 @@ import {
 } from '../services/storage/onnxCache';
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
+import { AppearanceTab } from './settings/AppearanceTab';
 import { ImageGenTab } from './studio/ImageGenTab';
 import { RagSharingTab } from './studio/RagSharingTab';
 import { TextLlmTab } from './studio/TextLlmTab';
 
-interface LlmDrawerProps {
+export type SettingsTabId = 'appearance' | 'text' | 'image' | 'rag';
+
+interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
-  initialTab?: 'text' | 'image' | 'rag';
+  initialTab?: SettingsTabId;
 }
 
-export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps) {
+export function SettingsModal({ open, onClose, initialTab = 'appearance' }: SettingsModalProps) {
   const llmProvider = useRpgStore((s) => s.llmSettings.provider);
   const availableModelsCount = useRpgStore((s) => s.availableModels.length);
   const loadingModels = useRpgStore((s) => s.loadingModels);
@@ -32,7 +35,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
   const pushToast = useRpgStore((s) => s.pushToast);
 
-  const [section, setSection] = useState<'text' | 'image' | 'rag'>(initialTab);
+  const [section, setSection] = useState<SettingsTabId>(initialTab);
   const [cachedModels, setCachedModels] = useState<Record<string, CachedOnnxModelInfo>>({});
 
   const refreshCachedModels = () => {
@@ -84,8 +87,8 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
       const ok = await confirmAction({
         title: 'ONNX Download in Progress',
         message:
-          'An ONNX model is currently downloading/compiling.\n\nClosing this studio hides the progress bar, though the Web Worker will keep finishing in the background. Close anyway?',
-        confirmLabel: 'Close Studio',
+          'An ONNX model is currently downloading/compiling.\n\nClosing Settings hides the progress bar, though the Web Worker will keep finishing in the background. Close anyway?',
+        confirmLabel: 'Close Settings',
         cancelLabel: 'Stay & Monitor',
         tone: 'warning',
       });
@@ -117,21 +120,23 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   return (
     <div
       onClick={() => void handleRequestClose()}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 transition-colors ${
+        section === 'appearance' ? 'bg-black/40' : 'bg-black/70 backdrop-blur-xs'
+      }`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="cb-animate-modal flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl"
+        className="cb-animate-modal flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur-md"
       >
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold text-zinc-100">
-              <Cpu className="h-4 w-4 text-amber-400" />
-              AI, Image &amp; Semantic RAG Studio
+              <Settings className="h-4 w-4 text-amber-400" />
+              Settings
             </h2>
             <p className="text-xs text-zinc-400">
-              Every player can configure their own AI Horde key, local GPU endpoint, or ONNX RAG
-              model to share and balance party usage.
+              Customize appearance, backdrop visibility, audio, AI engines, image generation, and
+              party compute sharing.
             </p>
           </div>
           <button
@@ -143,7 +148,19 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-2 border-b border-zinc-800 bg-zinc-900/40 px-5 py-2.5">
+        <div className="flex flex-wrap gap-1.5 border-b border-zinc-800 bg-zinc-900/40 px-5 py-2.5">
+          <button
+            type="button"
+            onClick={() => setSection('appearance')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              section === 'appearance'
+                ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-500/40'
+                : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100'
+            }`}
+          >
+            <Palette className="h-3.5 w-3.5" />
+            Appearance &amp; Audio
+          </button>
           <button
             type="button"
             onClick={() => setSection('text')}
@@ -178,12 +195,14 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
             }`}
           >
             <Brain className="h-3.5 w-3.5" />
-            Semantic RAG &amp; Sharing
+            RAG &amp; Sharing
           </button>
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-sm">
-          {section === 'text' ? (
+          {section === 'appearance' ? (
+            <AppearanceTab />
+          ) : section === 'text' ? (
             <TextLlmTab
               cachedModels={cachedModels}
               onDeleteCachedModel={handleDeleteCachedModel}
@@ -199,8 +218,8 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
 
           <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            All API keys and endpoint URLs stay strictly in your browser&apos;s localStorage and are
-            never sent to other players over WebRTC.
+            All preferences, API keys, and endpoints stay strictly in your browser&apos;s
+            localStorage and are never shared over WebRTC.
           </p>
         </div>
 
@@ -210,7 +229,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
             onClick={() => void handleRequestClose()}
             className="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
           >
-            Save &amp; Close
+            Done
           </button>
         </div>
       </div>

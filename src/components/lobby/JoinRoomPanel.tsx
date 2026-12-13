@@ -52,7 +52,7 @@ export function JoinRoomPanel({
         <h2 className="text-base font-semibold text-zinc-100">Join a Multiplayer Room</h2>
         <p className="mt-1 text-xs text-zinc-400">
           Paste the invite link or room code from your Host. No API key is needed to play (or
-          configure your own in <strong>AI &amp; RAG</strong> to help power the party).
+          configure your own in <strong>Settings</strong> to help power the party).
         </p>
       </div>
 

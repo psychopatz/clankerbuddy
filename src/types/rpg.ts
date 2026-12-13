@@ -362,6 +362,15 @@ export interface ImageSettings {
   openaiModel: string;
 }
 
+export interface UiSettings {
+  /** 0..100 — controls Adventure Backdrop visibility/transparency (default 68). */
+  backdropVisibility: number;
+  /** 0..10 px — optional soft backdrop blur (default 1px). */
+  backdropBlurPx: number;
+  /** Showcase saved adventure artwork across Main UI & generation screens. */
+  backdropShowcase: boolean;
+}
+
 export interface RagSettings {
   provider: RagProviderKind;
   onnxModel: string;

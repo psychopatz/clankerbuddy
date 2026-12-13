@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { ArrowRight, Plus, ShieldCheck, Sparkles, Trash2, UserPlus, Users, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Plus,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { PLAYER_COLORS } from '../data/presets';
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
@@ -11,9 +21,14 @@ import { ClankerBuddyLogo } from './ClankerBuddyLogo';
 interface AccountGateProps {
   pendingInvite: ParsedInvite | null;
   onDismissInvite?: () => void;
+  onOpenSettings?: () => void;
 }
 
-export function AccountGate({ pendingInvite, onDismissInvite }: AccountGateProps) {
+export function AccountGate({
+  pendingInvite,
+  onDismissInvite,
+  onOpenSettings,
+}: AccountGateProps) {
   const accounts = useRpgStore((s) => s.accounts);
   const createLocalAccount = useRpgStore((s) => s.createLocalAccount);
   const selectLocalAccount = useRpgStore((s) => s.selectLocalAccount);
@@ -43,7 +58,18 @@ export function AccountGate({ pendingInvite, onDismissInvite }: AccountGateProps
   };
 
   return (
-    <div className="flex min-h-full items-center justify-center px-4 py-10 text-zinc-100">
+    <div className="relative flex min-h-full items-center justify-center px-4 py-10 text-zinc-100">
+      {onOpenSettings && (
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="fixed top-4 right-4 z-20 inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/85 px-3 py-2 text-xs font-medium text-zinc-200 backdrop-blur-md transition hover:border-amber-500/45 hover:text-amber-200"
+          title="Open Settings"
+        >
+          <Settings className="h-3.5 w-3.5 text-amber-400" />
+          Settings
+        </button>
+      )}
       <div className="w-full max-w-lg space-y-5">
         <div className="text-center">
           <div className="mb-3 flex justify-center">

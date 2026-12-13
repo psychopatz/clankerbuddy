@@ -147,14 +147,9 @@ export function SessionCharacterModal() {
   const handleThrowLoadoutDice = useCallback(
     (vector: DiceThrowVector) => {
       if (!ruleset) return;
-      const cleanName = charName.trim();
-      if (cleanName.length < 1) {
-        setError('Give your character a name for this session before throwing.');
-        return;
-      }
       setError(null);
 
-      // Run true deterministic 3D physics from player's actual throw vector!
+      // Run true deterministic 3D physics from player's actual throw vector immediately!
       const seed = generateRollSeed();
       const phys = simulateDiceToRest({
         sides: activeSpec.sides,

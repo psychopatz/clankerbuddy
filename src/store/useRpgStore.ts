@@ -62,6 +62,7 @@ import {
   loadRagSettings,
   loadRoomsMap,
   loadSoundEnabled,
+  loadUiSettings,
   normalizeParticipantsMap,
   normalizeWorldConfig,
   parseImportedRoomJson,
@@ -73,6 +74,7 @@ import {
   saveRagSettings,
   saveRoomRecord,
   saveSoundEnabled,
+  saveUiSettings,
 } from '../services/storage/localStore';
 import { TrysteroAdapter } from '../services/transport/trysteroAdapter';
 import type { WireMessage } from '../types/protocol';
@@ -116,6 +118,7 @@ import type {
   ToastVariant,
   TypingChannel,
   TypingPeerInfo,
+  UiSettings,
   WorldConfig,
 } from '../types/rpg';
 import { clearUrlHash, roomRuntime } from '../services/room/runtime';
@@ -224,8 +227,9 @@ interface RpgState {
   activeAccountId: string | null;
   pendingInvite: ParsedInvite | null;
 
-  // Audio & UI notifications
+  // Audio, UI Appearance & notifications
   soundEnabled: boolean;
+  uiSettings: UiSettings;
   toasts: ToastItem[];
 
   // Local LLM, Image & RAG settings + fetched model caches (every client can configure!)
@@ -285,8 +289,9 @@ interface RpgState {
   pendingLocalRoll: PendingLocalRoll | null;
   activeDiceEvent: DiceBroadcastEvent | null;
 
-  // Audio & Toast actions
+  // Audio, UI Appearance & Toast actions
   toggleSound: () => void;
+  updateUiSettings: (patch: Partial<UiSettings>) => void;
   pushToast: (input: PushToastInput) => void;
   dismissToast: (id: string) => void;
 
@@ -3090,6 +3095,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     pendingInvite: initialPendingInvite,
 
     soundEnabled: loadSoundEnabled(),
+    uiSettings: loadUiSettings(),
     toasts: [],
 
     llmSettings: loadLlmSettings(),
@@ -3156,6 +3162,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
         title: next ? 'Sound effects enabled' : 'Sound effects muted',
         durationMs: 2200,
       });
+    },
+
+    updateUiSettings: (patch) => {
+      const next: UiSettings = { ...get().uiSettings, ...patch };
+      saveUiSettings(next);
+      set({ uiSettings: next });
     },
 
     pushToast: ({ variant, title, description, durationMs = 4500 }) => {

@@ -6,7 +6,7 @@ import {
   FolderOpen,
   Loader2,
   RefreshCw,
-  Sliders,
+  Settings,
   Sparkles,
   UserCog,
   Users,
@@ -31,12 +31,13 @@ import { JobProgressCard } from './JobProgressCard';
 import { HostSetupPanel } from './lobby/HostSetupPanel';
 import { JoinRoomPanel } from './lobby/JoinRoomPanel';
 import { SavedCampaignsPanel } from './lobby/SavedCampaignsPanel';
+import type { SettingsTabId } from './SettingsModal';
 
 interface LobbyViewProps {
   initialJoinRoomId?: string;
   initialJoinPassphrase?: string;
   initialRequiresPassphrase?: boolean;
-  onOpenLlmSettings: () => void;
+  onOpenSettings: (tab?: SettingsTabId) => void;
   onWorkStateChange?: (hasActiveWork: boolean) => void;
 }
 
@@ -46,7 +47,7 @@ export function LobbyView({
   initialJoinRoomId = '',
   initialJoinPassphrase = '',
   initialRequiresPassphrase = false,
-  onOpenLlmSettings,
+  onOpenSettings,
   onWorkStateChange,
 }: LobbyViewProps) {
   const activeAccount = useRpgStore(getActiveAccount);
@@ -324,12 +325,12 @@ export function LobbyView({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onOpenLlmSettings}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/90 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-amber-500/45 hover:text-amber-200"
-                title="Configure AI Horde key, Text LLM, Image Gen, ONNX, and Server Manager mode"
+                onClick={() => onOpenSettings('appearance')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/90 px-3 py-2 text-xs font-medium text-zinc-200 backdrop-blur-sm transition hover:border-amber-500/45 hover:text-amber-200"
+                title="Open Settings (Appearance, Backdrop, Audio, Text LLM, Image Gen, RAG & Sharing)"
               >
-                <Sliders className="h-3.5 w-3.5 text-amber-400" />
-                AI &amp; RAG
+                <Settings className="h-3.5 w-3.5 text-amber-400" />
+                Settings
               </button>
               <div className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-1.5">
                 <AvatarBadge
@@ -711,7 +712,7 @@ export function LobbyView({
               onHostRoomIdChange={setHostRoomId}
               hostPassphrase={hostPassphrase}
               onHostPassphraseChange={setHostPassphrase}
-              onOpenLlmSettings={onOpenLlmSettings}
+              onOpenLlmSettings={() => onOpenSettings('text')}
               onLaunch={handleHostStart}
             />
           </div>

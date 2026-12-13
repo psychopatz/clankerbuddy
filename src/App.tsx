@@ -8,12 +8,12 @@ import { DebugPanel } from './components/DebugPanel';
 import { DiceRollModal } from './components/DiceRollModal';
 import { GmStatusBanner } from './components/GmStatusBanner';
 import { ImagePromptModal } from './components/ImagePromptModal';
-import { LlmDrawer } from './components/LlmDrawer';
 import { LobbyView } from './components/LobbyView';
 import { OocDrawer } from './components/OocDrawer';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
 import { SessionCharacterModal } from './components/SessionCharacterModal';
+import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
 import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar } from './components/WorldSidebar';
@@ -41,9 +41,15 @@ export function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [oocOpen, setOocOpen] = useState(false);
-  const [llmOpen, setLlmOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('appearance');
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [lobbyHasActiveWork, setLobbyHasActiveWork] = useState(false);
+
+  const openSettings = (tab: SettingsTabId = 'appearance') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
 
   const oocCount = entries.filter((e) => e.kind === 'ooc').length;
 
@@ -118,8 +124,17 @@ export function App() {
       <div className="rpg-stage-bg relative min-h-full text-zinc-100">
         <AdventureBackdrop slides={adventureSlides} showcaseActive showCaption />
         <div className="relative z-10 min-h-full">
-          <AccountGate pendingInvite={pendingInvite} onDismissInvite={dismissPendingInvite} />
+          <AccountGate
+            pendingInvite={pendingInvite}
+            onDismissInvite={dismissPendingInvite}
+            onOpenSettings={() => openSettings('appearance')}
+          />
         </div>
+        <SettingsModal
+          open={settingsOpen}
+          initialTab={settingsTab}
+          onClose={() => setSettingsOpen(false)}
+        />
         <ToastContainer />
         <DebugPanel />
         <ConfirmDialog />
@@ -136,11 +151,15 @@ export function App() {
             initialJoinRoomId={pendingInvite?.roomId ?? ''}
             initialJoinPassphrase={pendingInvite?.passphrase ?? ''}
             initialRequiresPassphrase={pendingInvite?.requiresPassphrase ?? false}
-            onOpenLlmSettings={() => setLlmOpen(true)}
+            onOpenSettings={(tab) => openSettings(tab ?? 'appearance')}
             onWorkStateChange={setLobbyHasActiveWork}
           />
         </div>
-        <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
+        <SettingsModal
+          open={settingsOpen}
+          initialTab={settingsTab}
+          onClose={() => setSettingsOpen(false)}
+        />
         <ToastContainer />
         <DebugPanel />
         <ConfirmDialog />
@@ -167,7 +186,7 @@ export function App() {
               return next;
             });
           }}
-          onOpenLlmSettings={() => setLlmOpen(true)}
+          onOpenSettings={(tab) => openSettings(tab ?? 'appearance')}
           onOpenImageModal={() => setImageModalOpen(true)}
         />
 
@@ -233,7 +252,11 @@ export function App() {
       </div>
 
       <DiceRollModal />
-      <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        onClose={() => setSettingsOpen(false)}
+      />
       <ImagePromptModal open={imageModalOpen} onClose={() => setImageModalOpen(false)} />
       <SessionCharacterModal />
       <ToastContainer />

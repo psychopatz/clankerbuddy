@@ -8,8 +8,8 @@ import {
   Lock,
   LogOut,
   Radio,
+  Settings,
   ShieldAlert,
-  Sliders,
   Users,
   Volume2,
   VolumeX,
@@ -19,18 +19,19 @@ import { useRpgStore } from '../store/useRpgStore';
 import { buildInviteUrl } from '../utils/invite';
 import { ClankerBuddyLogo } from './ClankerBuddyLogo';
 import { ModelQuickPicker } from './ModelQuickPicker';
+import type { SettingsTabId } from './SettingsModal';
 
 interface RoomHeaderProps {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
-  onOpenLlmSettings: () => void;
+  onOpenSettings: (tab?: SettingsTabId) => void;
   onOpenImageModal: () => void;
 }
 
 export function RoomHeader({
   sidebarOpen,
   onToggleSidebar,
-  onOpenLlmSettings,
+  onOpenSettings,
   onOpenImageModal,
 }: RoomHeaderProps) {
   const roomId = useRpgStore((s) => s.roomId);
@@ -215,16 +216,16 @@ export function RoomHeader({
 
         <div className="mx-0.5 hidden h-5 w-px bg-zinc-800 sm:block" />
 
-        <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} compact />
+        <ModelQuickPicker onOpenBackendSettings={() => onOpenSettings('text')} compact />
 
         <button
           type="button"
-          onClick={onOpenLlmSettings}
+          onClick={() => onOpenSettings('appearance')}
           className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
-          title="Configure AI Horde key, LLM, Image Gen, and ONNX RAG"
+          title="Open Settings (Appearance, Audio, Text LLM, Image Gen, RAG & Sharing)"
         >
-          <Sliders className="h-3.5 w-3.5" />
-          AI &amp; RAG
+          <Settings className="h-3.5 w-3.5 text-amber-400" />
+          Settings
         </button>
 
         <button

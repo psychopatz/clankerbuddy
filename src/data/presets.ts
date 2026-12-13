@@ -1,4 +1,4 @@
-import type { ImageSettings, LlmSettings, RagSettings, WorldConfig } from '../types/rpg';
+import type { ImageSettings, LlmSettings, RagSettings, UiSettings, WorldConfig } from '../types/rpg';
 
 export const DEFAULT_GM_INSTRUCTIONS = `You are the Game Master of a multiplayer tabletop RPG with human players.
 - Write strictly in-world narrative prose in 2 to 3 vivid, grounded paragraphs. Stay inside the current location and scene; never invent unrelated characters or teleport the party.
@@ -463,6 +463,12 @@ export const DEFAULT_RAG_SETTINGS: RagSettings = {
   recentWindowEntries: 10,
   shareCompute: true,
   volunteerServerManager: false,
+};
+
+export const DEFAULT_UI_SETTINGS: UiSettings = {
+  backdropVisibility: 68,
+  backdropBlurPx: 1,
+  backdropShowcase: true,
 };
 
 export const PLAYER_COLORS = [

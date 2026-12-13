@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { AdventureSlide } from '../services/storage/gallery';
+import { useRpgStore } from '../store/useRpgStore';
 
 interface AdventureBackdropProps {
   slides: AdventureSlide[];
@@ -17,9 +18,7 @@ const CYCLE_INTERVAL_MS = 14_000;
 
 /**
  * Root-level GPU-composited Ken Burns backdrop showcase.
- * - On AccountGate & LobbyView: pans & zooms across previously generated adventure illustrations.
- * - During AI / Image generation: showcases your saved adventures, then crossfades onto the new scene.
- * - In an active room (idle): gently drifts on the room's latest scene illustration.
+ * Visibility, blur, and slideshow toggling are live-controlled from Settings -> Appearance.
  */
 export function AdventureBackdrop({
   slides,
@@ -27,26 +26,28 @@ export function AdventureBackdrop({
   pinnedRoomImage = null,
   showCaption = false,
 }: AdventureBackdropProps) {
+  const uiSettings = useRpgStore((s) => s.uiSettings);
   const [slideIdx, setSlideIdx] = useState(0);
 
-  // Reset index cleanly if slide list shrinks
+  const effectiveShowcase = showcaseActive && uiSettings.backdropShowcase;
+
   useEffect(() => {
     if (slides.length > 0 && slideIdx >= slides.length) {
       setSlideIdx(0);
     }
   }, [slides.length, slideIdx]);
 
-  // Cycle slides automatically whenever showcase mode is active and multiple slides exist
   useEffect(() => {
-    if (!showcaseActive || slides.length <= 1) return;
+    if (!effectiveShowcase || slides.length <= 1) return;
     const timer = window.setInterval(() => {
       setSlideIdx((prev) => (prev + 1) % slides.length);
     }, CYCLE_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [showcaseActive, slides.length]);
+  }, [effectiveShowcase, slides.length]);
 
   const activeSlide: AdventureSlide | null = (() => {
-    if (!showcaseActive && pinnedRoomImage) {
+    if (uiSettings.backdropVisibility <= 0) return null;
+    if (!effectiveShowcase && pinnedRoomImage) {
       const matched = slides.find((s) => s.src === pinnedRoomImage);
       return (
         matched ?? {
@@ -57,7 +58,7 @@ export function AdventureBackdrop({
         }
       );
     }
-    if (slides.length > 0) {
+    if (effectiveShowcase && slides.length > 0) {
       return slides[slideIdx % slides.length];
     }
     if (pinnedRoomImage) {
@@ -104,11 +105,26 @@ export function AdventureBackdrop({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSlide?.src]);
 
-  if (!layers.current && !layers.previous) return null;
+  if (uiSettings.backdropVisibility <= 0 || (!layers.current && !layers.previous)) {
+    return null;
+  }
+
+  // Smooth visibility mapping:
+  // 0% -> invisible, 25% -> subtle moody tint, 68% -> clear vibrant default, 100% -> full crisp artwork
+  const vis = Math.max(0, Math.min(100, uiSettings.backdropVisibility)) / 100;
+  const imgOpacity = Number((0.06 + vis * 0.94).toFixed(3));
+  // Scrim eases away smoothly as visibility rises toward 100%
+  const topScrim = Number(Math.max(0.08, 0.88 - vis * 0.72).toFixed(3));
+  const midScrim = Number(Math.max(0.04, 0.72 - vis * 0.66).toFixed(3));
+  const botScrim = Number(Math.max(0.14, 0.92 - vis * 0.7).toFixed(3));
+  const vignetteEdge = Number(Math.max(0.1, 0.72 - vis * 0.56).toFixed(3));
+  const blurFilter =
+    uiSettings.backdropBlurPx > 0
+      ? `blur(${uiSettings.backdropBlurPx}px) saturate(1.04)`
+      : 'saturate(1.06)';
 
   const kbClass = KB_CLASSES[layers.kbIndex % KB_CLASSES.length];
   const prevKbClass = KB_CLASSES[(layers.kbIndex + KB_CLASSES.length - 1) % KB_CLASSES.length];
-  const targetOpacity = showcaseActive ? 'opacity-[0.30]' : 'opacity-[0.24]';
 
   return (
     <div
@@ -120,9 +136,11 @@ export function AdventureBackdrop({
           key={`prev-${layers.previous.id}`}
           src={layers.previous.src}
           alt=""
-          className={`${prevKbClass} absolute inset-0 h-full w-full object-cover blur-[2px] saturate-[0.9] transition-opacity duration-[1500ms] ${
-            fadingIn ? 'opacity-0' : targetOpacity
-          }`}
+          style={{
+            opacity: fadingIn ? 0 : imgOpacity,
+            filter: blurFilter,
+          }}
+          className={`${prevKbClass} absolute inset-0 h-full w-full object-cover transition-opacity duration-[1500ms]`}
         />
       )}
       {layers.current && (
@@ -130,33 +148,39 @@ export function AdventureBackdrop({
           key={`cur-${layers.current.id}`}
           src={layers.current.src}
           alt=""
-          className={`${kbClass} absolute inset-0 h-full w-full object-cover blur-[2px] saturate-[0.92] transition-opacity duration-[1500ms] ${
-            fadingIn ? targetOpacity : 'opacity-0'
-          }`}
+          style={{
+            opacity: fadingIn ? imgOpacity : 0,
+            filter: blurFilter,
+          }}
+          className={`${kbClass} absolute inset-0 h-full w-full object-cover transition-opacity duration-[1500ms]`}
         />
       )}
 
-      {/* Atmospheric gradient scrim & cinematic vignette so UI text always pops crisply */}
-      <div className="absolute inset-0 bg-gradient-to-b from-zinc-950/88 via-zinc-950/60 to-zinc-950/92" />
+      {/* Adaptive atmospheric scrim calibrated to backdropVisibility */}
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 transition-all duration-300"
         style={{
-          background:
-            'radial-gradient(ellipse 72% 58% at 50% 44%, transparent 0%, rgba(9,9,11,0.74) 100%)',
+          background: `linear-gradient(to bottom, rgba(9,9,11,${topScrim}) 0%, rgba(9,9,11,${midScrim}) 50%, rgba(9,9,11,${botScrim}) 100%)`,
+        }}
+      />
+      <div
+        className="absolute inset-0 transition-all duration-300"
+        style={{
+          background: `radial-gradient(ellipse 74% 60% at 50% 45%, transparent 0%, rgba(9,9,11,${vignetteEdge}) 100%)`,
         }}
       />
 
       {/* Subtle adventure showcase badge when cycling saved adventures */}
-      {showCaption && showcaseActive && layers.current && (
-        <div className="fixed bottom-3 left-3 z-10 hidden items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1 text-[10px] text-zinc-400 backdrop-blur-md sm:inline-flex">
-          <Sparkles className="h-3 w-3 text-amber-400/80" />
+      {showCaption && effectiveShowcase && layers.current && (
+        <div className="fixed bottom-3 left-3 z-10 hidden items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1 text-[10px] text-zinc-300 backdrop-blur-md sm:inline-flex">
+          <Sparkles className="h-3 w-3 text-amber-400" />
           <span>Adventure Gallery</span>
           <span className="text-zinc-600">·</span>
-          <span className="max-w-[180px] truncate font-medium text-zinc-300">
+          <span className="max-w-[180px] truncate font-medium text-zinc-100">
             {layers.current.campaignTitle}
           </span>
           {slides.length > 1 && (
-            <span className="font-mono text-[9px] text-zinc-500">
+            <span className="font-mono text-[9px] text-zinc-400">
               {(slideIdx % slides.length) + 1}/{slides.length}
             </span>
           )}

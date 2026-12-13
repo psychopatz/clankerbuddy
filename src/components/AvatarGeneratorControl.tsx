@@ -218,7 +218,7 @@ export function AvatarGeneratorControl({
         <p className="text-[10px] leading-snug text-amber-300/85">
           AI Horde anonymous queue is heavy right now. For instant portraits, click{' '}
           <strong>Instant Crest</strong>, add a free registered Horde key in{' '}
-          <strong>AI &amp; RAG</strong>, or use a local GPU/OpenAI-Compat image endpoint.
+          <strong>Settings</strong>, or use a local GPU/OpenAI-Compat image endpoint.
         </p>
       )}
 
