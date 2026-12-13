@@ -9,29 +9,33 @@ import {
   Sparkles,
   Trash2,
   Upload,
-  User,
+  UserCog,
   Users,
 } from 'lucide-react';
-import { PLAYER_COLORS, WORLD_PRESETS } from '../data/presets';
+import { WORLD_PRESETS } from '../data/presets';
 import { getStorageUsageBytes } from '../services/storage/localStore';
-import { useRpgStore } from '../store/useRpgStore';
+import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { GmTriggerMode } from '../types/rpg';
 import { generatePassphrase, generateRoomId, parseInviteInput } from '../utils/invite';
+import { ModelQuickPicker } from './ModelQuickPicker';
 
 interface LobbyViewProps {
   initialJoinRoomId?: string;
   initialJoinPassphrase?: string;
-  onOpenHordeSettings: () => void;
+  initialRequiresPassphrase?: boolean;
+  onOpenLlmSettings: () => void;
 }
 
 export function LobbyView({
   initialJoinRoomId = '',
   initialJoinPassphrase = '',
-  onOpenHordeSettings,
+  initialRequiresPassphrase = false,
+  onOpenLlmSettings,
 }: LobbyViewProps) {
-  const localProfile = useRpgStore((s) => s.localProfile);
+  const activeAccount = useRpgStore(getActiveAccount);
+  const llmSettings = useRpgStore((s) => s.llmSettings);
   const savedRooms = useRpgStore((s) => s.savedRooms);
-  const updateLocalProfile = useRpgStore((s) => s.updateLocalProfile);
+  const signOutLocalAccount = useRpgStore((s) => s.signOutLocalAccount);
   const createRoom = useRpgStore((s) => s.createRoom);
   const resumeSavedRoom = useRpgStore((s) => s.resumeSavedRoom);
   const joinRoomAsGuest = useRpgStore((s) => s.joinRoomAsGuest);
@@ -47,13 +51,16 @@ export function LobbyView({
   const [openingScene, setOpeningScene] = useState(WORLD_PRESETS[0].world.openingScene);
   const [memoryNotes, setMemoryNotes] = useState(WORLD_PRESETS[0].world.memoryNotes);
   const [gmInstructions, setGmInstructions] = useState(WORLD_PRESETS[0].world.gmInstructions);
-  const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('both_acted');
+  const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
   const [hostRoomId, setHostRoomId] = useState(() => generateRoomId());
   const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
 
   // Join form state
   const [joinInput, setJoinInput] = useState(initialJoinRoomId);
   const [joinPassphrase, setJoinPassphrase] = useState(initialJoinPassphrase);
+  const [joinNeedsPassphrase, setJoinNeedsPassphrase] = useState(
+    initialRequiresPassphrase && !initialJoinPassphrase
+  );
   const [resumePassphrases, setResumePassphrases] = useState<Record<string, string>>({});
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -90,6 +97,9 @@ export function LobbyView({
       setJoinInput(parsed.roomId);
       if (parsed.passphrase) {
         setJoinPassphrase(parsed.passphrase);
+        setJoinNeedsPassphrase(false);
+      } else if (parsed.requiresPassphrase) {
+        setJoinNeedsPassphrase(true);
       }
       return;
     }
@@ -120,81 +130,46 @@ export function LobbyView({
   const storageKb = Math.round(getStorageUsageBytes() / 1024);
 
   return (
-    <div className="min-h-full bg-zinc-950 px-4 py-8 text-zinc-100">
+    <div className="min-h-full bg-zinc-950 px-4 py-7 text-zinc-100">
       <div className="mx-auto max-w-5xl space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-5">
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
               <Sparkles className="h-3.5 w-3.5" />
-              Zero-Backend P2P · WebRTC E2E · AI Horde
+              Zero-Backend P2P · 2+ Players · AI Horde & OpenAI-Compat
             </div>
             <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-zinc-50 sm:text-3xl">
               ClankerBuddy
             </h1>
             <p className="mt-1 text-sm text-zinc-400">
-              Two-player tabletop AI RPG running purely in your browsers with localStorage saves.
+              Multiplayer tabletop AI RPG running purely in your browsers with localStorage saves.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenHordeSettings}
-            className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
-          >
-            <Sliders className="h-4 w-4 text-amber-400" />
-            AI Horde Key & Models
-          </button>
-        </header>
 
-        {/* Character Identity Card */}
-        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 sm:p-5">
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            <User className="h-4 w-4 text-amber-400" />
-            Your Character (Saved in localStorage)
-          </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-            <div className="md:col-span-4">
-              <label className="mb-1 block text-xs text-zinc-400">Character Name</label>
-              <input
-                type="text"
-                value={localProfile.name}
-                onChange={(e) => updateLocalProfile({ name: e.target.value })}
-                placeholder="e.g., Kael"
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-              />
-            </div>
-            <div className="md:col-span-6">
-              <label className="mb-1 block text-xs text-zinc-400">
-                Brief Persona / Traits (Injected into AI GM Prompt)
-              </label>
-              <input
-                type="text"
-                value={localProfile.persona}
-                onChange={(e) => updateLocalProfile({ persona: e.target.value })}
-                placeholder="e.g., Cynical field medic with a rusted revolver and steady hands."
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label className="mb-1 block text-xs text-zinc-400">Badge Color</label>
-              <div className="flex h-[38px] items-center gap-1.5">
-                {PLAYER_COLORS.map((color) => (
-                  <button
-                    key={color}
-                    type="button"
-                    onClick={() => updateLocalProfile({ color })}
-                    className={`h-5 w-5 rounded-full transition ${
-                      localProfile.color === color
-                        ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-950'
-                        : ''
-                    }`}
-                    style={{ backgroundColor: color }}
-                    aria-label={`Select color ${color}`}
-                  />
-                ))}
+          {activeAccount && (
+            <div className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
+              <span
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-zinc-950"
+                style={{ backgroundColor: activeAccount.color }}
+              >
+                {activeAccount.characterName.slice(0, 1).toUpperCase()}
+              </span>
+              <div className="min-w-0 text-xs">
+                <div className="font-semibold text-zinc-100">{activeAccount.characterName}</div>
+                <div className="font-mono text-[11px] text-zinc-400">@{activeAccount.handle}</div>
               </div>
+              <button
+                type="button"
+                onClick={signOutLocalAccount}
+                className="ml-1 inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                title="Switch or create another local player account"
+              >
+                <UserCog className="h-3.5 w-3.5" />
+                Switch
+              </button>
             </div>
-          </div>
-        </section>
+          )}
+        </header>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left Main Panel: Host or Join */}
@@ -228,6 +203,29 @@ export function LobbyView({
 
             {tab === 'host' ? (
               <div className="space-y-4">
+                {/* Inline LLM Backend & Model Picker */}
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Game Master LLM Backend:{' '}
+                      <span className={llmSettings.provider === 'horde' ? 'text-amber-300' : 'text-sky-300'}>
+                        {llmSettings.provider === 'horde'
+                          ? 'AI Horde (Free)'
+                          : `OpenAI-Compat (${llmSettings.openaiBaseUrl.replace(/^https?:\/\//, '')})`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onOpenLlmSettings}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:border-amber-500/50 hover:bg-zinc-800"
+                    >
+                      <Sliders className="h-3 w-3" />
+                      Edit Backend / Custom API
+                    </button>
+                  </div>
+                  <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} />
+                </div>
+
                 <div>
                   <label className="mb-2 block text-xs font-medium text-zinc-400">
                     Choose a Scenario Preset
@@ -270,7 +268,7 @@ export function LobbyView({
                       onChange={(e) => setTriggerMode(e.target.value as GmTriggerMode)}
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
                     >
-                      <option value="both_acted">Auto after both players act</option>
+                      <option value="all_acted">Auto after all active players act</option>
                       <option value="manual">Manual only (Ask GM button / /gm)</option>
                       <option value="every_turn">Auto after every player turn</option>
                     </select>
@@ -327,7 +325,7 @@ export function LobbyView({
                         type="text"
                         value={hostPassphrase}
                         onChange={(e) => setHostPassphrase(e.target.value)}
-                        placeholder="Optional secret passphrase"
+                        placeholder="Optional (leave empty for open room)"
                         className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
                       />
                       <button
@@ -354,8 +352,8 @@ export function LobbyView({
             ) : (
               <div className="space-y-4">
                 <p className="text-xs text-zinc-400">
-                  Paste either the full invite link or the room code from your Host. You don&apos;t need an
-                  AI Horde API key—the Host runs AI generation and syncs the story directly to you over WebRTC.
+                  Paste the invite link or room code from your Host. Guests don&apos;t need any API
+                  key—the Host runs the Game Master LLM and syncs the story over WebRTC.
                 </p>
 
                 <div>
@@ -372,20 +370,33 @@ export function LobbyView({
                 <div>
                   <label className="mb-1 flex items-center gap-1 text-xs text-emerald-400">
                     <Lock className="h-3 w-3" />
-                    Room Passphrase (if set by Host)
+                    Room Passphrase {joinNeedsPassphrase ? '(Required by Host)' : '(if set by Host)'}
                   </label>
                   <input
                     type="text"
                     value={joinPassphrase}
-                    onChange={(e) => setJoinPassphrase(e.target.value)}
-                    placeholder="Enter shared passphrase"
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                    onChange={(e) => {
+                      setJoinPassphrase(e.target.value);
+                      if (e.target.value.trim()) setJoinNeedsPassphrase(false);
+                    }}
+                    placeholder="Enter the exact passphrase from your Host"
+                    className={`w-full rounded-lg border bg-zinc-950 px-3 py-2.5 font-mono text-sm text-zinc-100 focus:outline-none ${
+                      joinNeedsPassphrase
+                        ? 'border-amber-500 focus:border-amber-400'
+                        : 'border-zinc-800 focus:border-emerald-500'
+                    }`}
                   />
+                  {joinNeedsPassphrase && (
+                    <p className="mt-1.5 text-xs text-amber-300">
+                      This room is encrypted. Ask the Host to click <strong>Copy Invite</strong>{' '}
+                      (which includes the key) or paste the passphrase shown in the Host&apos;s header.
+                    </p>
+                  )}
                 </div>
 
                 <button
                   type="button"
-                  disabled={!joinInput.trim()}
+                  disabled={!joinInput.trim() || (joinNeedsPassphrase && !joinPassphrase.trim())}
                   onClick={handleJoin}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
                 >

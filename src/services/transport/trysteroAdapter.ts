@@ -1,6 +1,7 @@
-import { joinRoom, selfId } from 'trystero/nostr';
+import { getRelaySockets, joinRoom, selfId } from 'trystero/nostr';
 import type { ActionSender, Room } from 'trystero';
 import type { WireEnvelope, WireMessage } from '../../types/protocol';
+import type { RelayHealth } from '../../types/rpg';
 import type { TransportAdapter, TransportCallbacks, TransportConnectOptions } from './adapter';
 import { ChunkReassembler, encodeForTransport } from './chunker';
 
@@ -14,12 +15,15 @@ const STUN_RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
-// Curated public Nostr relays for serverless WebRTC SDP signaling.
+// Live-verified public Nostr relays that accept Trystero ephemeral signaling events (kind 20000-29999).
 const NOSTR_RELAYS = [
-  'wss://relay.damus.io',
   'wss://nos.lol',
   'wss://relay.snort.social',
+  'wss://nostr.sathoarder.com',
+  'wss://relay.mostro.network',
+  'wss://yabu.me/v2',
   'wss://relay.primal.net',
+  'wss://nostr.data.haus',
 ];
 
 export class TrysteroAdapter implements TransportAdapter {
@@ -42,7 +46,7 @@ export class TrysteroAdapter implements TransportAdapter {
           ...(cleanPassphrase ? { password: cleanPassphrase } : {}),
           rtcConfig: STUN_RTC_CONFIG,
           relayUrls: NOSTR_RELAYS,
-          relayRedundancy: 3,
+          relayRedundancy: 4,
         },
         options.roomId
       );
@@ -108,6 +112,19 @@ export class TrysteroAdapter implements TransportAdapter {
 
   getConnectedPeers(): string[] {
     return Array.from(this.connectedPeers);
+  }
+
+  getRelayHealth(): RelayHealth {
+    try {
+      const sockets = Object.values(getRelaySockets());
+      const connected = sockets.filter((ws) => ws && ws.readyState === WebSocket.OPEN).length;
+      return {
+        connected,
+        total: sockets.length,
+      };
+    } catch {
+      return { connected: 0, total: 0 };
+    }
   }
 
   private cleanupLocal(): void {

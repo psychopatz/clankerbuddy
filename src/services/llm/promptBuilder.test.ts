@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildRpgPrompt } from './promptBuilder';
 import type { CharacterProfile, StoryEntry, WorldConfig } from '../../types/rpg';
+import { buildRpgPrompt } from './promptBuilder';
 
 const sampleWorld: WorldConfig = {
   title: 'Neon Debt',
@@ -8,16 +8,41 @@ const sampleWorld: WorldConfig = {
   openingScene: 'Rain falls on Helix Tower.',
   gmInstructions: 'Be concise and reactive.',
   memoryNotes: '- Target: Courier drive in Sub-level 3.',
-  triggerMode: 'both_acted',
+  triggerMode: 'all_acted',
 };
 
 const participants: CharacterProfile[] = [
-  { peerId: 'p1', name: 'Kael', persona: 'Deck runner', role: 'host', color: '#38bdf8' },
-  { peerId: 'p2', name: 'Mira', persona: 'Street medic', role: 'guest', color: '#a78bfa' },
+  {
+    peerId: 'p1',
+    accountId: 'a1',
+    handle: 'psychopatz',
+    name: 'Kael',
+    persona: 'Deck runner',
+    role: 'host',
+    color: '#38bdf8',
+  },
+  {
+    peerId: 'p2',
+    accountId: 'a2',
+    handle: 'alex',
+    name: 'Mira',
+    persona: 'Street medic',
+    role: 'guest',
+    color: '#a78bfa',
+  },
+  {
+    peerId: 'p3',
+    accountId: 'a3',
+    handle: 'sam',
+    name: 'Kael',
+    persona: 'Heavy gunner',
+    role: 'guest',
+    color: '#34d399',
+  },
 ];
 
 describe('buildRpgPrompt', () => {
-  it('excludes OOC banter and includes in-character turns and player stop sequences', () => {
+  it('supports 3+ players, disambiguates duplicate names by handle, excludes OOC, and builds OpenAI chat messages', () => {
     const entries: StoryEntry[] = [
       {
         id: '1',
@@ -33,6 +58,8 @@ describe('buildRpgPrompt', () => {
         seq: 2,
         kind: 'ooc',
         authorPeerId: 'p1',
+        authorAccountId: 'a1',
+        authorHandle: 'psychopatz',
         authorName: 'Kael',
         content: 'brb grabbing water lol',
         timestamp: 2,
@@ -42,6 +69,8 @@ describe('buildRpgPrompt', () => {
         seq: 3,
         kind: 'action',
         authorPeerId: 'p1',
+        authorAccountId: 'a1',
+        authorHandle: 'psychopatz',
         authorName: 'Kael',
         content: 'jacks into the junction panel.',
         timestamp: 3,
@@ -51,9 +80,22 @@ describe('buildRpgPrompt', () => {
         seq: 4,
         kind: 'dialogue',
         authorPeerId: 'p2',
+        authorAccountId: 'a2',
+        authorHandle: 'alex',
         authorName: 'Mira',
         content: 'Keep it quiet, two guards just walked past.',
         timestamp: 4,
+      },
+      {
+        id: '5',
+        seq: 5,
+        kind: 'action',
+        authorPeerId: 'p3',
+        authorAccountId: 'a3',
+        authorHandle: 'sam',
+        authorName: 'Kael',
+        content: 'covers the rear staircase.',
+        timestamp: 5,
       },
     ];
 
@@ -66,14 +108,22 @@ describe('buildRpgPrompt', () => {
       maxLength: 260,
     });
 
-    expect(built.prompt).toContain('New Manila Sprawl, 2089.');
-    expect(built.prompt).toContain('Target: Courier drive in Sub-level 3.');
-    expect(built.prompt).toContain('Kael: jacks into the junction panel.');
+    expect(built.prompt).toContain('PARTY (3 HUMAN PLAYERS)');
+    expect(built.prompt).toContain('Kael (@psychopatz): jacks into the junction panel.');
     expect(built.prompt).toContain('Mira says: "Keep it quiet, two guards just walked past."');
+    expect(built.prompt).toContain('Kael (@sam): covers the rear staircase.');
     expect(built.prompt).not.toContain('brb grabbing water lol');
-    expect(built.stopSequences).toContain('\nKael:');
-    expect(built.stopSequences).toContain('\nMira:');
-    expect(built.includedEntries).toBe(3);
+    expect(built.includedEntries).toBe(4);
+
+    // Structured messages for OpenAI-compatible /chat/completions
+    expect(built.messages[0].role).toBe('system');
+    expect(built.messages[1]).toEqual({
+      role: 'assistant',
+      content: 'The loading bay door slides open.',
+    });
+    expect(built.messages[2].role).toBe('user');
+    expect(built.messages[2].content).toContain('Kael (@psychopatz): jacks into the junction panel.');
+    expect(built.messages[2].content).toContain('Kael (@sam): covers the rear staircase.');
   });
 
   it('truncates oldest turns when context budget is tight', () => {
@@ -82,6 +132,8 @@ describe('buildRpgPrompt', () => {
       seq: i + 1,
       kind: 'action',
       authorPeerId: 'p1',
+      authorAccountId: 'a1',
+      authorHandle: 'psychopatz',
       authorName: 'Kael',
       content: `Turn ${i + 1} ` + 'x'.repeat(180),
       timestamp: i,
@@ -89,7 +141,7 @@ describe('buildRpgPrompt', () => {
 
     const built = buildRpgPrompt({
       world: sampleWorld,
-      participants,
+      participants: [participants[0]],
       entries,
       mode: 'continue',
       maxContextLength: 1024,

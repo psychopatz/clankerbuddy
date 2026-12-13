@@ -49,7 +49,7 @@ export function Composer() {
       ? 'Describe what your character does... (Enter to send, Shift+Enter for newline)'
       : kind === 'dialogue'
         ? 'Speak in character...'
-        : 'Chat out-of-character with your partner (the AI GM ignores OOC)...';
+        : 'Chat out-of-character with your party (the AI GM ignores OOC)...';
 
   return (
     <div className="border-t border-zinc-800 bg-zinc-950 px-4 py-3">
@@ -95,7 +95,7 @@ export function Composer() {
           </div>
 
           <div className="flex items-center gap-2 text-xs text-zinc-400">
-            {world?.triggerMode === 'both_acted' && tracker.totalPlayers > 1 && (
+            {world?.triggerMode === 'all_acted' && tracker.totalPlayers > 1 && (
               <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px]">
                 {tracker.waitingPeerNames.length > 0
                   ? `Waiting on: ${tracker.waitingPeerNames.join(', ')}`

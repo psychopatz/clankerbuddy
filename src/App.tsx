@@ -1,23 +1,25 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
+import { AccountGate } from './components/AccountGate';
 import { Composer } from './components/Composer';
 import { GmStatusBanner } from './components/GmStatusBanner';
-import { HordeDrawer } from './components/HordeDrawer';
+import { LlmDrawer } from './components/LlmDrawer';
 import { LobbyView } from './components/LobbyView';
 import { RoomHeader } from './components/RoomHeader';
 import { StoryFeed } from './components/StoryFeed';
 import { WorldSidebar } from './components/WorldSidebar';
-import { useRpgStore } from './store/useRpgStore';
+import { getActiveAccount, useRpgStore } from './store/useRpgStore';
 import { parseInviteFromHash } from './utils/invite';
 
 export function App() {
+  const activeAccount = useRpgStore(getActiveAccount);
   const roomId = useRpgStore((s) => s.roomId);
   const transportError = useRpgStore((s) => s.transportError);
   const storageWarning = useRpgStore((s) => s.storageWarning);
   const clearTransportError = useRpgStore((s) => s.clearTransportError);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [hordeOpen, setHordeOpen] = useState(false);
+  const [llmOpen, setLlmOpen] = useState(false);
   const [initialInvite] = useState(() =>
     typeof window !== 'undefined' ? parseInviteFromHash(window.location.hash) : null
   );
@@ -29,15 +31,21 @@ export function App() {
     }
   }, []);
 
+  // Mandatory local-only player account gate before hosting or joining
+  if (!activeAccount) {
+    return <AccountGate pendingInvite={initialInvite} />;
+  }
+
   if (!roomId) {
     return (
       <>
         <LobbyView
           initialJoinRoomId={initialInvite?.roomId ?? ''}
           initialJoinPassphrase={initialInvite?.passphrase ?? ''}
-          onOpenHordeSettings={() => setHordeOpen(true)}
+          initialRequiresPassphrase={initialInvite?.requiresPassphrase ?? false}
+          onOpenLlmSettings={() => setLlmOpen(true)}
         />
-        <HordeDrawer open={hordeOpen} onClose={() => setHordeOpen(false)} />
+        <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
       </>
     );
   }
@@ -47,7 +55,7 @@ export function App() {
       <RoomHeader
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        onOpenHordeSettings={() => setHordeOpen(true)}
+        onOpenLlmSettings={() => setLlmOpen(true)}
       />
 
       {transportError && (
@@ -86,7 +94,7 @@ export function App() {
         )}
       </div>
 
-      <HordeDrawer open={hordeOpen} onClose={() => setHordeOpen(false)} />
+      <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
     </div>
   );
 }

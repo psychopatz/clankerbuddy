@@ -44,9 +44,21 @@ export function generatePassphrase(): string {
 export interface ParsedInvite {
   roomId: string;
   passphrase: string;
+  requiresPassphrase: boolean;
 }
 
-export function buildInviteUrl(roomId: string, passphrase?: string, includePassphrase = false): string {
+/**
+ * Builds a client-side hash invite URL.
+ * - When `includePassphrase` is true (default for Invite Copy), the passphrase is placed in
+ *   the `#hash` fragment so the guest connects in one click without ever hitting server logs.
+ * - When `includePassphrase` is false on an encrypted room, `&locked=1` is added so the guest
+ *   UI clearly prompts for the passphrase instead of silently failing to decrypt handshakes.
+ */
+export function buildInviteUrl(
+  roomId: string,
+  passphrase?: string,
+  includePassphrase = true
+): string {
   const base =
     typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
@@ -54,33 +66,15 @@ export function buildInviteUrl(roomId: string, passphrase?: string, includePassp
 
   const params = new URLSearchParams();
   params.set('room', roomId.trim());
-  if (includePassphrase && passphrase && passphrase.trim()) {
-    params.set('pass', passphrase.trim());
+  const cleanPass = passphrase?.trim() ?? '';
+  if (cleanPass) {
+    if (includePassphrase) {
+      params.set('pass', cleanPass);
+    } else {
+      params.set('locked', '1');
+    }
   }
   return `${base}#${params.toString()}`;
-}
-
-export function parseInviteInput(raw: string): ParsedInvite | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  const hashIndex = trimmed.indexOf('#');
-  const fragment = hashIndex >= 0 ? trimmed.slice(hashIndex + 1) : trimmed;
-
-  if (fragment.includes('room=')) {
-    const params = new URLSearchParams(fragment.replace(/^#/, ''));
-    const roomId = params.get('room')?.trim();
-    if (!roomId) return null;
-    return {
-      roomId,
-      passphrase: params.get('pass')?.trim() ?? '',
-    };
-  }
-
-  return {
-    roomId: trimmed,
-    passphrase: '',
-  };
 }
 
 export function parseInviteFromHash(hash: string): ParsedInvite | null {
@@ -91,8 +85,30 @@ export function parseInviteFromHash(hash: string): ParsedInvite | null {
   const roomId = params.get('room')?.trim();
   if (!roomId) return null;
 
+  const passphrase = params.get('pass')?.trim() ?? '';
+  const requiresPassphrase = Boolean(passphrase) || params.get('locked') === '1';
+
   return {
     roomId,
-    passphrase: params.get('pass')?.trim() ?? '',
+    passphrase,
+    requiresPassphrase,
+  };
+}
+
+export function parseInviteInput(raw: string): ParsedInvite | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const hashIndex = trimmed.indexOf('#');
+  const fragment = hashIndex >= 0 ? trimmed.slice(hashIndex + 1) : trimmed;
+
+  if (fragment.includes('room=')) {
+    return parseInviteFromHash(fragment);
+  }
+
+  return {
+    roomId: trimmed,
+    passphrase: '',
+    requiresPassphrase: false,
   };
 }

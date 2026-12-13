@@ -38,7 +38,7 @@ describe('transport chunker', () => {
         openingScene: 'Rain falls.',
         gmInstructions: 'Narrate clearly.',
         memoryNotes: 'Key facts.',
-        triggerMode: 'both_acted',
+        triggerMode: 'all_acted',
       },
       participants: {},
       entries: largeEntries,

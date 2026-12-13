@@ -1,10 +1,11 @@
-import { DEFAULT_HORDE_SETTINGS, PLAYER_COLORS } from '../../data/presets';
-import type { HordeSettings, LocalUserProfile, RoomRecord } from '../../types/rpg';
+import { DEFAULT_LLM_SETTINGS } from '../../data/presets';
+import type { LlmSettings, LocalAccount, RoomRecord } from '../../types/rpg';
 
 const PREFIX = 'clankerbuddy:v1';
 const KEYS = {
-  profile: `${PREFIX}:profile`,
-  horde: `${PREFIX}:horde`,
+  accounts: `${PREFIX}:accounts`,
+  activeAccountId: `${PREFIX}:activeAccountId`,
+  llm: `${PREFIX}:llm`,
   rooms: `${PREFIX}:rooms`,
 } as const;
 
@@ -16,59 +17,83 @@ function hasLocalStorage(): boolean {
   }
 }
 
-export function loadLocalProfile(): LocalUserProfile {
-  const fallback: LocalUserProfile = {
-    name: 'Wanderer',
-    persona: 'Resourceful traveler carrying more questions than answers.',
-    color: PLAYER_COLORS[0],
-  };
-
-  if (!hasLocalStorage()) return fallback;
+export function loadAccounts(): LocalAccount[] {
+  if (!hasLocalStorage()) return [];
   try {
-    const raw = window.localStorage.getItem(KEYS.profile);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<LocalUserProfile>;
-    return {
-      name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name : fallback.name,
-      persona: typeof parsed.persona === 'string' ? parsed.persona : fallback.persona,
-      color: typeof parsed.color === 'string' && parsed.color ? parsed.color : fallback.color,
-    };
+    const raw = window.localStorage.getItem(KEYS.accounts);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is LocalAccount =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as LocalAccount).id === 'string' &&
+        typeof (item as LocalAccount).handle === 'string' &&
+        typeof (item as LocalAccount).characterName === 'string'
+    );
   } catch {
-    return fallback;
+    return [];
   }
 }
 
-export function saveLocalProfile(profile: LocalUserProfile): void {
+export function saveAccounts(accounts: LocalAccount[]): void {
   if (!hasLocalStorage()) return;
   try {
-    window.localStorage.setItem(KEYS.profile, JSON.stringify(profile));
+    window.localStorage.setItem(KEYS.accounts, JSON.stringify(accounts));
   } catch {
-    // Ignore storage quota errors
+    // Ignore quota errors
   }
 }
 
-export function loadHordeSettings(): HordeSettings {
-  if (!hasLocalStorage()) return { ...DEFAULT_HORDE_SETTINGS };
+export function loadActiveAccountId(): string | null {
+  if (!hasLocalStorage()) return null;
   try {
-    const raw = window.localStorage.getItem(KEYS.horde);
-    if (!raw) return { ...DEFAULT_HORDE_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<HordeSettings>;
+    const val = window.localStorage.getItem(KEYS.activeAccountId);
+    return val && val.trim() ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveAccountId(accountId: string | null): void {
+  if (!hasLocalStorage()) return;
+  try {
+    if (accountId) {
+      window.localStorage.setItem(KEYS.activeAccountId, accountId);
+    } else {
+      window.localStorage.removeItem(KEYS.activeAccountId);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadLlmSettings(): LlmSettings {
+  if (!hasLocalStorage()) return { ...DEFAULT_LLM_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(KEYS.llm);
+    if (!raw) return { ...DEFAULT_LLM_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<LlmSettings>;
     return {
-      ...DEFAULT_HORDE_SETTINGS,
+      ...DEFAULT_LLM_SETTINGS,
       ...parsed,
-      models: Array.isArray(parsed.models) ? parsed.models : DEFAULT_HORDE_SETTINGS.models,
+      provider: parsed.provider === 'openai-compat' ? 'openai-compat' : 'horde',
+      hordeModels: Array.isArray(parsed.hordeModels)
+        ? parsed.hordeModels
+        : DEFAULT_LLM_SETTINGS.hordeModels,
     };
   } catch {
-    return { ...DEFAULT_HORDE_SETTINGS };
+    return { ...DEFAULT_LLM_SETTINGS };
   }
 }
 
-export function saveHordeSettings(settings: HordeSettings): void {
+export function saveLlmSettings(settings: LlmSettings): void {
   if (!hasLocalStorage()) return;
   try {
-    window.localStorage.setItem(KEYS.horde, JSON.stringify(settings));
+    window.localStorage.setItem(KEYS.llm, JSON.stringify(settings));
   } catch {
-    // Ignore storage quota errors
+    // Ignore
   }
 }
 

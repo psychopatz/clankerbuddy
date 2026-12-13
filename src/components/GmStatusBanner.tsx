@@ -14,7 +14,7 @@ export function GmStatusBanner() {
       <div className="mx-4 mb-2 flex items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-950/40 px-3.5 py-2.5 text-sm text-rose-200">
         <div className="flex items-center gap-2.5">
           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-          <span>{aiStatus.error || 'AI Horde request failed.'}</span>
+          <span>{aiStatus.error || 'LLM generation failed.'}</span>
         </div>
         <div className="flex items-center gap-2">
           {role === 'host' && (
@@ -42,14 +42,15 @@ export function GmStatusBanner() {
     );
   }
 
+  const modelSuffix = aiStatus.model ? ` (${aiStatus.model})` : '';
   const label =
     aiStatus.state === 'generating'
-      ? 'Game Master is writing the next scene...'
+      ? `Game Master is writing the next scene${modelSuffix}...`
       : aiStatus.queuePosition !== undefined
-        ? `Waiting in AI Horde queue (#${aiStatus.queuePosition}${
+        ? `Waiting in queue (#${aiStatus.queuePosition}${
             aiStatus.waitTime !== undefined ? `, ~${aiStatus.waitTime}s` : ''
-          })`
-        : 'Submitting turn to AI Horde...';
+          })${modelSuffix}`
+        : `Sending turn to Game Master${modelSuffix}...`;
 
   return (
     <div className="mx-4 mb-2 flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-950/30 px-3.5 py-2 text-sm text-amber-100">

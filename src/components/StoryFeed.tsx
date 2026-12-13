@@ -5,7 +5,9 @@ import {
   Check,
   Edit3,
   FastForward,
+  Lock,
   MessageSquareOff,
+  Radio,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -23,12 +25,15 @@ export function StoryFeed() {
   const participants = useRpgStore((s) => s.participants);
   const role = useRpgStore((s) => s.role);
   const synced = useRpgStore((s) => s.synced);
+  const passphrase = useRpgStore((s) => s.passphrase);
+  const relayHealth = useRpgStore((s) => s.relayHealth);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const typingPeers = useRpgStore((s) => s.typingPeers);
   const editEntry = useRpgStore((s) => s.editEntry);
   const rewindFromSeq = useRpgStore((s) => s.rewindFromSeq);
   const regenerateLastGm = useRpgStore((s) => s.regenerateLastGm);
   const triggerGm = useRpgStore((s) => s.triggerGm);
+  const leaveRoom = useRpgStore((s) => s.leaveRoom);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
@@ -69,13 +74,45 @@ export function StoryFeed() {
   if (role === 'guest' && !synced && entries.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-        <div className="max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6">
-          <Sparkles className="mx-auto mb-3 h-7 w-7 animate-pulse text-amber-400" />
+        <div className="max-w-md space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6">
+          <Sparkles className="mx-auto h-7 w-7 animate-pulse text-amber-400" />
           <h2 className="text-base font-semibold text-zinc-100">Connecting to Host via WebRTC...</h2>
-          <p className="mt-2 text-sm text-zinc-400">
-            Waiting for the room host to come online and sync the adventure. Make sure both players
-            used the exact same room code and passphrase.
+          <p className="text-sm text-zinc-400">
+            Waiting for the room Host to handshake and sync the adventure.
           </p>
+
+          <div className="flex items-center justify-center gap-3 text-xs">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
+                relayHealth.connected > 0
+                  ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
+                  : 'border-amber-500/30 bg-amber-950/30 text-amber-300'
+              }`}
+            >
+              <Radio className="h-3 w-3" />
+              Relays online: {relayHealth.connected}/{relayHealth.total || 4}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-zinc-300">
+              <Lock className="h-3 w-3" />
+              {passphrase ? 'Passphrase set' : 'No passphrase'}
+            </span>
+          </div>
+
+          {!passphrase && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-950/30 p-3 text-left text-xs text-amber-200">
+              <strong>Stuck connecting?</strong> If the Host&apos;s header shows{' '}
+              <code>Key: ...</code>, you must join with that exact passphrase (or use their{' '}
+              <strong>Copy Invite</strong> button, which embeds the key automatically).
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void leaveRoom()}
+            className="mt-1 inline-flex items-center justify-center rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+          >
+            Back to Lobby / Re-enter Passphrase
+          </button>
         </div>
       </div>
     );
@@ -98,6 +135,7 @@ export function StoryFeed() {
           const isLatestGm = isGm && lastEntry?.id === entry.id;
           const authorProfile = participants[entry.authorPeerId];
           const accentColor = authorProfile?.color || '#38bdf8';
+          const handleLabel = entry.authorHandle || authorProfile?.handle;
 
           return (
             <article
@@ -124,6 +162,11 @@ export function StoryFeed() {
                         style={{ backgroundColor: accentColor }}
                       />
                       {entry.authorName}
+                      {handleLabel && (
+                        <span className="font-mono text-[11px] font-normal text-zinc-500">
+                          @{handleLabel}
+                        </span>
+                      )}
                     </span>
                   )}
 
@@ -144,7 +187,7 @@ export function StoryFeed() {
                     </span>
                   )}
                   {isGm && entry.model && (
-                    <span className="max-w-[200px] truncate rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-500">
+                    <span className="max-w-[220px] truncate rounded bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-500">
                       {entry.model}
                     </span>
                   )}

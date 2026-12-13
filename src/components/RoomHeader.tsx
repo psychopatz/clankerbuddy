@@ -3,26 +3,29 @@ import {
   BookOpen,
   Check,
   Copy,
+  Cpu,
   KeyRound,
   Lock,
   LogOut,
+  Radio,
   ShieldAlert,
   Sliders,
   Users,
 } from 'lucide-react';
 import { useRpgStore } from '../store/useRpgStore';
 import { buildInviteUrl } from '../utils/invite';
+import { ModelQuickPicker } from './ModelQuickPicker';
 
 interface RoomHeaderProps {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
-  onOpenHordeSettings: () => void;
+  onOpenLlmSettings: () => void;
 }
 
 export function RoomHeader({
   sidebarOpen,
   onToggleSidebar,
-  onOpenHordeSettings,
+  onOpenLlmSettings,
 }: RoomHeaderProps) {
   const roomId = useRpgStore((s) => s.roomId);
   const passphrase = useRpgStore((s) => s.passphrase);
@@ -30,23 +33,22 @@ export function RoomHeader({
   const world = useRpgStore((s) => s.world);
   const synced = useRpgStore((s) => s.synced);
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
+  const relayHealth = useRpgStore((s) => s.relayHealth);
   const leaveRoom = useRpgStore((s) => s.leaveRoom);
 
-  const [copiedMode, setCopiedMode] = useState<'link' | 'full' | null>(null);
+  const [copiedMode, setCopiedMode] = useState<'invite' | 'pass' | null>(null);
 
   if (!roomId || !world) return null;
 
   const peerCount = connectedPeerIds.length + 1;
 
-  const handleCopy = async (includePass: boolean) => {
-    const url = buildInviteUrl(roomId, passphrase, includePass);
+  const copyText = async (text: string, mode: 'invite' | 'pass') => {
     try {
-      await navigator.clipboard.writeText(url);
-      setCopiedMode(includePass ? 'full' : 'link');
+      await navigator.clipboard.writeText(text);
+      setCopiedMode(mode);
       setTimeout(() => setCopiedMode(null), 2000);
     } catch {
-      // Fallback prompt if clipboard API blocked
-      window.prompt('Copy invite link:', url);
+      window.prompt('Copy:', text);
     }
   };
 
@@ -69,14 +71,19 @@ export function RoomHeader({
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
             <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-zinc-300">{roomId}</code>
             {passphrase ? (
-              <span className="inline-flex items-center gap-1 text-emerald-400">
+              <button
+                type="button"
+                onClick={() => void copyText(passphrase, 'pass')}
+                className="inline-flex items-center gap-1 rounded bg-emerald-950/50 px-1.5 py-0.5 text-emerald-400 hover:bg-emerald-950"
+                title="Click to copy room passphrase"
+              >
                 <Lock className="h-3 w-3" />
-                E2E Encrypted
-              </span>
+                {copiedMode === 'pass' ? 'Key copied!' : `Key: ${passphrase}`}
+              </button>
             ) : (
               <span className="inline-flex items-center gap-1 text-zinc-500">
                 <ShieldAlert className="h-3 w-3" />
-                No passphrase
+                Open room (no key)
               </span>
             )}
             <span className="inline-flex items-center gap-1.5">
@@ -91,12 +98,21 @@ export function RoomHeader({
               />
               <Users className="h-3 w-3" />
               {connectedPeerIds.length > 0
-                ? `${peerCount} connected`
+                ? `${peerCount} players online`
                 : role === 'host'
-                  ? 'Waiting for Player 2'
+                  ? 'Waiting for players'
                   : synced
                     ? 'Host disconnected'
                     : 'Searching for Host...'}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 text-[11px] ${
+                relayHealth.connected > 0 ? 'text-emerald-400/80' : 'text-amber-400/80'
+              }`}
+              title="Public Nostr WebRTC signaling relays currently open"
+            >
+              <Radio className="h-3 w-3" />
+              Relays {relayHealth.connected}/{relayHealth.total || 4}
             </span>
           </div>
         </div>
@@ -105,44 +121,47 @@ export function RoomHeader({
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          onClick={() => void handleCopy(false)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800"
-          title="Copy invite link without passphrase"
+          onClick={() => void copyText(buildInviteUrl(roomId, passphrase, true), 'invite')}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-950/65"
+          title={
+            passphrase
+              ? 'Copy 1-click invite link (includes room code + passphrase in URL hash)'
+              : 'Copy 1-click invite link'
+          }
         >
-          {copiedMode === 'link' ? (
+          {copiedMode === 'invite' ? (
             <Check className="h-3.5 w-3.5 text-emerald-400" />
+          ) : passphrase ? (
+            <KeyRound className="h-3.5 w-3.5" />
           ) : (
             <Copy className="h-3.5 w-3.5" />
           )}
-          {copiedMode === 'link' ? 'Copied' : 'Invite Link'}
+          {copiedMode === 'invite' ? 'Invite Copied!' : 'Copy Invite'}
         </button>
 
-        {passphrase && (
-          <button
-            type="button"
-            onClick={() => void handleCopy(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-950/60"
-            title="Copy invite link with embedded passphrase in URL hash"
-          >
-            {copiedMode === 'full' ? (
-              <Check className="h-3.5 w-3.5 text-emerald-400" />
-            ) : (
-              <KeyRound className="h-3.5 w-3.5" />
-            )}
-            {copiedMode === 'full' ? 'Copied + Key' : 'Link + Key'}
-          </button>
-        )}
-
-        {role === 'host' && (
-          <button
-            type="button"
-            onClick={onOpenHordeSettings}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
-            title="Configure AI Horde API key, models, and parameters"
-          >
-            <Sliders className="h-3.5 w-3.5" />
-            AI Horde
-          </button>
+        {role === 'host' ? (
+          <>
+            <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} compact />
+            <button
+              type="button"
+              onClick={onOpenLlmSettings}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
+              title="Configure AI Horde or OpenAI-compatible API backend"
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              LLM Backend
+            </button>
+          </>
+        ) : (
+          world.activeModelLabel && (
+            <span
+              className="inline-flex max-w-[200px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-[11px] font-mono text-zinc-400"
+              title="Host's active GM model"
+            >
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
+              <span className="truncate">{world.activeModelLabel}</span>
+            </span>
+          )
         )}
 
         <button
