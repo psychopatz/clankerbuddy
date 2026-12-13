@@ -2,12 +2,14 @@ import {
   DEFAULT_GM_INSTRUCTIONS,
   DEFAULT_IMAGE_SETTINGS,
   DEFAULT_LLM_SETTINGS,
+  DEFAULT_RAG_SETTINGS,
 } from '../../data/presets';
 import type {
   CharacterProfile,
   ImageSettings,
   LlmSettings,
   LocalAccount,
+  RagSettings,
   RoomRecord,
   WorldConfig,
 } from '../../types/rpg';
@@ -18,6 +20,7 @@ const KEYS = {
   activeAccountId: `${PREFIX}:activeAccountId`,
   llm: `${PREFIX}:llm`,
   image: `${PREFIX}:image`,
+  rag: `${PREFIX}:rag`,
   sound: `${PREFIX}:sound`,
   rooms: `${PREFIX}:rooms`,
 } as const;
@@ -217,6 +220,46 @@ export function saveImageSettings(settings: ImageSettings): void {
   if (!hasLocalStorage()) return;
   try {
     window.localStorage.setItem(KEYS.image, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadRagSettings(): RagSettings {
+  if (!hasLocalStorage()) return { ...DEFAULT_RAG_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(KEYS.rag);
+    if (!raw) return { ...DEFAULT_RAG_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<RagSettings>;
+    const provider =
+      parsed.provider === 'openai-compat' || parsed.provider === 'bm25' ? parsed.provider : 'onnx';
+    return {
+      ...DEFAULT_RAG_SETTINGS,
+      ...parsed,
+      provider,
+      topK:
+        typeof parsed.topK === 'number' && Number.isFinite(parsed.topK)
+          ? Math.max(1, Math.min(6, Math.round(parsed.topK)))
+          : DEFAULT_RAG_SETTINGS.topK,
+      recentWindowEntries:
+        typeof parsed.recentWindowEntries === 'number' &&
+        Number.isFinite(parsed.recentWindowEntries)
+          ? Math.max(4, Math.min(24, Math.round(parsed.recentWindowEntries)))
+          : DEFAULT_RAG_SETTINGS.recentWindowEntries,
+      shareCompute:
+        typeof parsed.shareCompute === 'boolean'
+          ? parsed.shareCompute
+          : DEFAULT_RAG_SETTINGS.shareCompute,
+    };
+  } catch {
+    return { ...DEFAULT_RAG_SETTINGS };
+  }
+}
+
+export function saveRagSettings(settings: RagSettings): void {
+  if (!hasLocalStorage()) return;
+  try {
+    window.localStorage.setItem(KEYS.rag, JSON.stringify(settings));
   } catch {
     // Ignore
   }

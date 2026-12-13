@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import {
   BookOpen,
+  Brain,
   Check,
   Copy,
-  Cpu,
   ImagePlus,
   KeyRound,
   Lock,
@@ -15,7 +15,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { isLocalAiRunner, useRpgStore } from '../store/useRpgStore';
+import { useRpgStore } from '../store/useRpgStore';
 import { buildInviteUrl } from '../utils/invite';
 import { ModelQuickPicker } from './ModelQuickPicker';
 
@@ -35,8 +35,6 @@ export function RoomHeader({
   const roomId = useRpgStore((s) => s.roomId);
   const passphrase = useRpgStore((s) => s.passphrase);
   const role = useRpgStore((s) => s.role);
-  const aiRunnerPeerId = useRpgStore((s) => s.aiRunnerPeerId);
-  const participants = useRpgStore((s) => s.participants);
   const onlineAccountIds = useRpgStore((s) => s.onlineAccountIds);
   const world = useRpgStore((s) => s.world);
   const synced = useRpgStore((s) => s.synced);
@@ -44,19 +42,17 @@ export function RoomHeader({
   const relayHealth = useRpgStore((s) => s.relayHealth);
   const soundEnabled = useRpgStore((s) => s.soundEnabled);
   const imageStatus = useRpgStore((s) => s.imageStatus);
+  const computePolicy = useRpgStore((s) => s.computePolicy);
+  const lastRagMeta = useRpgStore((s) => s.lastRagMeta);
   const toggleSound = useRpgStore((s) => s.toggleSound);
   const pushToast = useRpgStore((s) => s.pushToast);
   const leaveRoom = useRpgStore((s) => s.leaveRoom);
-  const isAiRunner = useRpgStore(isLocalAiRunner);
 
   const [copiedMode, setCopiedMode] = useState<'invite' | 'pass' | null>(null);
 
   if (!roomId || !world) return null;
 
   const onlineCount = Math.max(1, onlineAccountIds.length || connectedPeerIds.length + 1);
-  const runnerProfile = aiRunnerPeerId
-    ? Object.values(participants).find((p) => p.peerId === aiRunnerPeerId) ?? null
-    : null;
   const imageBusy = imageStatus.state === 'queued' || imageStatus.state === 'generating';
 
   const copyText = async (text: string, mode: 'invite' | 'pass') => {
@@ -93,10 +89,19 @@ export function RoomHeader({
             >
               {role}
             </span>
-            {isAiRunner && role === 'guest' && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
-                <Cpu className="h-3 w-3" />
-                AI Runner
+            <span
+              className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/25"
+              title="Dynamic compute load balancing mode"
+            >
+              {computePolicy.balancingMode === 'auto' ? 'Auto-Balance' : 'Pinned Compute'}
+            </span>
+            {lastRagMeta && lastRagMeta.estimatedTokens > 0 && (
+              <span
+                className="hidden items-center gap-1 rounded-full bg-violet-500/10 px-2 py-0.5 font-mono text-[10px] text-violet-300 ring-1 ring-violet-500/25 sm:inline-flex"
+                title={`Last turn context: ~${lastRagMeta.estimatedTokens} tokens · ${lastRagMeta.recalledCount}/${lastRagMeta.poolSize} memories via ${lastRagMeta.method} (${lastRagMeta.runnerName})`}
+              >
+                <Brain className="h-3 w-3" />
+                ~{lastRagMeta.estimatedTokens} tok · {lastRagMeta.recalledCount} RAG
               </span>
             )}
           </div>
@@ -195,31 +200,17 @@ export function RoomHeader({
           {copiedMode === 'invite' ? 'Invite Copied!' : 'Copy Invite'}
         </button>
 
-        {isAiRunner ? (
-          <>
-            <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} compact />
-            <button
-              type="button"
-              onClick={onOpenLlmSettings}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
-              title="Configure AI Horde, OpenAI-compatible Text LLM, or Image Gen backend"
-            >
-              <Sliders className="h-3.5 w-3.5" />
-              AI Backend
-            </button>
-          </>
-        ) : (
-          <span
-            className="inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-[11px] font-mono text-zinc-400"
-            title="Active AI Runner and GM model"
-          >
-            <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-400/80" />
-            <span className="truncate">
-              {runnerProfile ? `${runnerProfile.name}: ` : ''}
-              {world.activeModelLabel || 'Remote LLM'}
-            </span>
-          </span>
-        )}
+        {/* Every player can pick their own model, add a Horde key, or host ONNX/LM Studio! */}
+        <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} compact />
+        <button
+          type="button"
+          onClick={onOpenLlmSettings}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
+          title="Configure your AI Horde key, Text LLM, Image Gen, and ONNX RAG model"
+        >
+          <Sliders className="h-3.5 w-3.5" />
+          AI &amp; RAG
+        </button>
 
         <button
           type="button"

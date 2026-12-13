@@ -1,8 +1,12 @@
 import type {
   AiJobStatus,
   CharacterProfile,
+  ComputePolicy,
   ImageJobStatus,
+  PeerCapabilities,
   PeerEventKind,
+  RagRecallMeta,
+  RecalledMemory,
   RoundState,
   StoryEntry,
   SubmitEntryKind,
@@ -14,7 +18,18 @@ export type WireMessage =
   | {
       type: 'HELLO';
       profile: CharacterProfile;
+      capabilities?: PeerCapabilities;
       lastSeq: number;
+    }
+  | {
+      type: 'CAPABILITY_ANNOUNCE';
+      capabilities: PeerCapabilities;
+    }
+  | {
+      type: 'COMPUTE_STATE_SYNC';
+      computePolicy: ComputePolicy;
+      peerCapabilities: Record<string, PeerCapabilities>;
+      lastRagMeta?: RagRecallMeta | null;
     }
   | {
       type: 'SYNC_REQUEST';
@@ -32,6 +47,9 @@ export type WireMessage =
       lastSeq: number;
       aiStatus: AiJobStatus;
       imageStatus?: ImageJobStatus;
+      computePolicy?: ComputePolicy;
+      peerCapabilities?: Record<string, PeerCapabilities>;
+      lastRagMeta?: RagRecallMeta | null;
     }
   | {
       type: 'ROOM_REJECTED';
@@ -117,6 +135,8 @@ export type WireMessage =
       participants: Record<string, CharacterProfile>;
       entries: StoryEntry[];
       roundState: RoundState;
+      recalledMemories?: RecalledMemory[];
+      recentWindowEntries?: number;
     }
   | {
       type: 'AI_JOB_STATUS';
@@ -139,6 +159,27 @@ export type WireMessage =
   | {
       type: 'AI_JOB_CANCEL';
       jobId: string;
+    }
+  | {
+      type: 'RAG_JOB_START';
+      jobId: string;
+      queryText: string;
+      archiveEntries: StoryEntry[];
+      participants: Record<string, CharacterProfile>;
+      topK: number;
+    }
+  | {
+      type: 'RAG_JOB_RESULT';
+      jobId: string;
+      memories: RecalledMemory[];
+      method: 'onnx+bm25' | 'openai+bm25' | 'bm25';
+      model: string;
+      poolSize: number;
+    }
+  | {
+      type: 'RAG_JOB_ERROR';
+      jobId: string;
+      error: string;
     }
   | {
       type: 'IMAGE_REQUEST';

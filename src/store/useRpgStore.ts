@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { DEFAULT_GM_INSTRUCTIONS, PLAYER_COLORS, WORLD_PRESETS } from '../data/presets';
 import { playSoundEffect, primeAudioContext } from '../services/audio/sfx';
+import { selectComputeCandidates } from '../services/compute/balancer';
+import { fetchHordeUserInfo, isAnonymousHordeKey } from '../services/horde/auth';
 import {
   buildSceneImagePrompt,
   fetchAvailableImageModels,
@@ -12,6 +14,13 @@ import {
   getActiveModelLabel,
 } from '../services/llm/client';
 import { buildDigestPrompt, buildRpgPrompt } from '../services/llm/promptBuilder';
+import { buildRagQueryText, splitRecentAndArchive } from '../services/rag/chunker';
+import {
+  getRagWorkerStatus,
+  retrieveRelevantMemories,
+  subscribeRagWorkerStatus,
+  warmupOnnxRagModel,
+} from '../services/rag/ragEngine';
 import {
   advanceTurnQueue,
   assessActionRisk,
@@ -29,6 +38,7 @@ import {
   loadActiveAccountId,
   loadImageSettings,
   loadLlmSettings,
+  loadRagSettings,
   loadRoomsMap,
   loadSoundEnabled,
   normalizeParticipantsMap,
@@ -38,6 +48,7 @@ import {
   saveActiveAccountId,
   saveImageSettings,
   saveLlmSettings,
+  saveRagSettings,
   saveRoomRecord,
   saveSoundEnabled,
 } from '../services/storage/localStore';
@@ -46,13 +57,22 @@ import { TrysteroAdapter } from '../services/transport/trysteroAdapter';
 import type { WireMessage } from '../types/protocol';
 import type {
   AiJobStatus,
+  BalancingMode,
   CharacterProfile,
+  ComputePolicy,
+  ComputeRole,
+  HordeAccountStatus,
   ImageJobStatus,
   ImageSettings,
   LlmSettings,
   LocalAccount,
   ModelOption,
+  PeerCapabilities,
   PeerEventKind,
+  RagRecallMeta,
+  RagSettings,
+  RagWorkerStatus,
+  RecalledMemory,
   RelayHealth,
   Role,
   RoomRecord,
@@ -69,15 +89,51 @@ import { buildInviteUrl, generateRoomId } from '../utils/invite';
 
 const IDLE_AI: AiJobStatus = { state: 'idle' };
 const IDLE_IMAGE: ImageJobStatus = { state: 'idle' };
+const DEFAULT_COMPUTE_POLICY: ComputePolicy = {
+  balancingMode: 'auto',
+  pinnedLlmAccountId: null,
+  pinnedImageAccountId: null,
+  pinnedRagAccountId: null,
+};
 
 let activeTransport: TransportAdapter | null = null;
 let activeAbortController: AbortController | null = null;
 let activeLocalJobId: string | null = null;
 let activeRemoteJobId: string | null = null;
+let activeRemoteLlmPeerId: string | null = null;
+
+interface ActiveLlmAttemptContext {
+  mode: 'respond' | 'continue' | 'digest';
+  recalledMemories: RecalledMemory[];
+  recentWindowEntries: number;
+  remainingCandidateAccountIds: string[];
+}
+let activeLlmAttempt: ActiveLlmAttemptContext | null = null;
 
 let activeImageAbortController: AbortController | null = null;
 let activeLocalImageJobId: string | null = null;
 let activeRemoteImageJobId: string | null = null;
+let activeRemoteImagePeerId: string | null = null;
+
+interface ActiveImageAttemptContext {
+  renderPrompt: string;
+  displayPrompt: string;
+  targetEntryId?: string;
+  remainingCandidateAccountIds: string[];
+}
+let activeImageAttempt: ActiveImageAttemptContext | null = null;
+
+interface PendingRemoteRag {
+  resolve: (res: {
+    memories: RecalledMemory[];
+    method: 'onnx+bm25' | 'openai+bm25' | 'bm25';
+    model: string;
+    poolSize: number;
+  }) => void;
+  reject: (err: Error) => void;
+  timer: number;
+}
+const pendingRemoteRagJobs = new Map<string, PendingRemoteRag>();
 
 let relayPollTimer: number | null = null;
 let turnTimerInterval: number | null = null;
@@ -219,16 +275,21 @@ interface RpgState {
   soundEnabled: boolean;
   toasts: ToastItem[];
 
-  // Local LLM & Image backend settings + fetched model caches
+  // Local LLM, Image & RAG settings + fetched model caches (every client can configure!)
   llmSettings: LlmSettings;
   availableModels: ModelOption[];
   loadingModels: boolean;
   modelLoadError: string | null;
+  hordeAccountStatus: HordeAccountStatus | null;
+  checkingHordeAccount: boolean;
 
   imageSettings: ImageSettings;
   availableImageModels: ModelOption[];
   loadingImageModels: boolean;
   imageModelLoadError: string | null;
+
+  ragSettings: RagSettings;
+  ragWorkerStatus: RagWorkerStatus;
 
   // Persisted campaigns
   savedRooms: Record<string, RoomRecord>;
@@ -249,6 +310,11 @@ interface RpgState {
   typingPeers: Record<string, TypingPeerInfo>;
   transportError: string | null;
   storageWarning: string | null;
+
+  // Dynamic Compute Balancing & RAG Recall telemetry
+  computePolicy: ComputePolicy;
+  peerCapabilities: Record<string, PeerCapabilities>;
+  lastRagMeta: RagRecallMeta | null;
 
   // Canonical RPG state (participants keyed by accountId!)
   world: WorldConfig | null;
@@ -271,11 +337,19 @@ interface RpgState {
   deleteLocalAccount: (accountId: string) => void;
   signOutLocalAccount: () => void;
 
-  // LLM & Image backend actions
+  // LLM, Image, Horde Key & RAG actions
   updateLlmSettings: (patch: Partial<LlmSettings>) => void;
   refreshModels: () => Promise<void>;
+  checkHordeAccount: () => Promise<void>;
   updateImageSettings: (patch: Partial<ImageSettings>) => void;
   refreshImageModels: () => Promise<void>;
+  updateRagSettings: (patch: Partial<RagSettings>) => void;
+  warmupRagModel: () => Promise<void>;
+
+  // Compute balancing & role pinning actions (Host)
+  setBalancingMode: (mode: BalancingMode) => void;
+  pinComputeRole: (role: ComputeRole, accountId: string | null) => void;
+  assignAiRunner: (accountId: string) => void;
 
   // Room lifecycle actions
   createRoom: (params: CreateRoomParams) => void;
@@ -286,7 +360,6 @@ interface RpgState {
   importSavedRoom: (rawJson: string) => RoomRecord;
 
   // In-room RPG, Image & moderation actions
-  assignAiRunner: (accountId: string) => void;
   kickParticipant: (accountId: string) => void;
   updateCharacterSheet: (
     accountId: string,
@@ -336,6 +409,124 @@ export const useRpgStore = create<RpgState>((set, get) => {
       window.clearInterval(turnTimerInterval);
       turnTimerInterval = null;
     }
+    for (const [id, pending] of pendingRemoteRagJobs.entries()) {
+      window.clearTimeout(pending.timer);
+      pending.reject(new Error('Disconnected'));
+      pendingRemoteRagJobs.delete(id);
+    }
+  };
+
+  const broadcast = (message: WireMessage, targetPeerId?: string) => {
+    if (!activeTransport) return;
+    void activeTransport.send(message, targetPeerId).catch(() => {
+      // Transient disconnect send errors are non-fatal
+    });
+  };
+
+  const buildSelfCapabilities = (peerIdOverride?: string): PeerCapabilities => {
+    const state = get();
+    const acctId = getActiveAccount(state)?.id || peerIdOverride || state.selfPeerId || 'local';
+    const existing = state.peerCapabilities[acctId];
+    const hasCustomLlm =
+      state.llmSettings.provider === 'openai-compat' &&
+      Boolean(state.llmSettings.openaiBaseUrl.trim()) &&
+      Boolean(state.llmSettings.openaiModel.trim());
+    const hasCustomImage =
+      state.imageSettings.provider === 'openai-compat' &&
+      Boolean(state.imageSettings.openaiBaseUrl.trim()) &&
+      Boolean(state.imageSettings.openaiModel.trim());
+    const hasHordeKey = !isAnonymousHordeKey(state.llmSettings.hordeApiKey);
+    const ragModel =
+      state.ragSettings.provider === 'onnx'
+        ? state.ragSettings.onnxModel.trim() || 'Xenova/bge-micro-v2'
+        : state.ragSettings.provider === 'openai-compat'
+          ? state.ragSettings.openaiModel.trim() || 'Embeddings API'
+          : 'BM25 Instant';
+    const ragReady =
+      state.ragSettings.provider === 'bm25' ||
+      state.ragSettings.provider === 'openai-compat' ||
+      (state.ragWorkerStatus.state === 'ready' && state.ragWorkerStatus.model === ragModel);
+
+    return {
+      accountId: acctId,
+      peerId: peerIdOverride || state.selfPeerId || '',
+      shareCompute: state.role === 'host' ? true : state.ragSettings.shareCompute,
+      llmProvider: state.llmSettings.provider,
+      llmModelLabel: getActiveModelLabel(state.llmSettings),
+      hasCustomLlm,
+      hasHordeKey,
+      hordeUsername: state.hordeAccountStatus?.username,
+      hordeKudos: state.hordeAccountStatus?.kudos,
+      imageProvider: state.imageSettings.provider,
+      imageModelLabel:
+        state.imageSettings.provider === 'openai-compat'
+          ? state.imageSettings.openaiModel.trim() || 'Custom Image API'
+          : state.imageSettings.hordeModel.trim() || 'Multi-Lane Auto',
+      hasCustomImage,
+      ragProvider: state.ragSettings.provider,
+      ragModel,
+      ragReady,
+      textJobs: existing?.textJobs ?? 0,
+      imageJobs: existing?.imageJobs ?? 0,
+      ragJobs: existing?.ragJobs ?? 0,
+      recentFailures: existing?.recentFailures ?? 0,
+      updatedAt: Date.now(),
+    };
+  };
+
+  const broadcastComputeStateAsHost = () => {
+    const state = get();
+    if (state.role !== 'host') return;
+    broadcast({
+      type: 'COMPUTE_STATE_SYNC',
+      computePolicy: state.computePolicy,
+      peerCapabilities: state.peerCapabilities,
+      lastRagMeta: state.lastRagMeta,
+    });
+  };
+
+  const syncSelfCapabilities = () => {
+    const state = get();
+    if (!state.roomId || !state.selfPeerId) return;
+    const cap = buildSelfCapabilities(state.selfPeerId);
+    set((s) => ({
+      peerCapabilities: {
+        ...s.peerCapabilities,
+        [cap.accountId]: cap,
+      },
+    }));
+    if (state.role === 'host') {
+      broadcastComputeStateAsHost();
+    } else if (state.hostPeerId) {
+      broadcast({ type: 'CAPABILITY_ANNOUNCE', capabilities: cap }, state.hostPeerId);
+    }
+  };
+
+  const recordPeerJobOutcome = (
+    accountId: string,
+    role: ComputeRole,
+    ok: boolean
+  ) => {
+    if (get().role !== 'host') return;
+    set((s) => {
+      const prev = s.peerCapabilities[accountId];
+      if (!prev) return s;
+      const updated: PeerCapabilities = {
+        ...prev,
+        textJobs: role === 'llm' && ok ? prev.textJobs + 1 : prev.textJobs,
+        imageJobs: role === 'image' && ok ? prev.imageJobs + 1 : prev.imageJobs,
+        ragJobs: role === 'rag' && ok ? prev.ragJobs + 1 : prev.ragJobs,
+        recentFailures: ok ? Math.max(0, prev.recentFailures - 1) : prev.recentFailures + 1,
+        updatedAt: Date.now(),
+      };
+      return {
+        peerCapabilities: {
+          ...s.peerCapabilities,
+          [accountId]: updated,
+        },
+      };
+    });
+    broadcastComputeStateAsHost();
   };
 
   const notifyPeerEvent = (event: PeerEventKind, name: string, handle?: string) => {
@@ -373,13 +564,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
         ? null
         : 'Browser localStorage is nearly full. Export this campaign JSON to back it up.',
     }));
-  };
-
-  const broadcast = (message: WireMessage, targetPeerId?: string) => {
-    if (!activeTransport) return;
-    void activeTransport.send(message, targetPeerId).catch(() => {
-      // Transient disconnect send errors are non-fatal
-    });
   };
 
   const updateAndBroadcastAiStatus = (status: AiJobStatus) => {
@@ -628,9 +812,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     mode: 'respond' | 'continue' | 'digest';
     rawText: string;
     model: string;
+    runnerAccountId?: string;
   }) => {
     const fresh = get();
     if (!fresh.roomId || !fresh.world) return;
+
+    if (params.runnerAccountId) {
+      recordPeerJobOutcome(params.runnerAccountId, 'llm', true);
+    }
+    activeLlmAttempt = null;
+    activeRemoteLlmPeerId = null;
 
     if (params.mode === 'digest') {
       const cleanedDigest = params.rawText.trim();
@@ -686,9 +877,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     imageDataUrl: string;
     imagePrompt: string;
     model: string;
+    runnerAccountId?: string;
   }) => {
     const fresh = get();
     if (!fresh.roomId) return;
+
+    if (params.runnerAccountId) {
+      recordPeerJobOutcome(params.runnerAccountId, 'image', true);
+    }
+    activeImageAttempt = null;
+    activeRemoteImagePeerId = null;
 
     if (params.targetEntryId && fresh.entries.some((e) => e.id === params.targetEntryId)) {
       set((s) => ({
@@ -740,6 +938,165 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  const stripHeavyMedia = (
+    entries: StoryEntry[],
+    participants: Record<string, CharacterProfile>
+  ) => {
+    const lightEntries: StoryEntry[] = entries.map(({ imageDataUrl: _img, ...rest }) => rest);
+    const lightParticipants: Record<string, CharacterProfile> = {};
+    for (const [k, p] of Object.entries(participants)) {
+      const { avatarDataUrl: _av, ...rest } = p;
+      lightParticipants[k] = rest;
+    }
+    return { lightEntries, lightParticipants };
+  };
+
+  /**
+   * Runs semantic RAG retrieval on the strongest eligible online peer (Host or remote ONNX host),
+   * falling back seamlessly to local retrieval if the remote peer times out.
+   */
+  const runRagRetrievalAsHost = async (
+    world: WorldConfig,
+    participants: Record<string, CharacterProfile>,
+    entries: StoryEntry[]
+  ): Promise<{
+    memories: RecalledMemory[];
+    recentWindowEntries: number;
+  }> => {
+    const state = get();
+    const recentWindowEntries = state.ragSettings.recentWindowEntries || 10;
+    const { archiveEntries, recentEntries } = splitRecentAndArchive(entries, recentWindowEntries);
+    const participantList = Object.values(participants);
+
+    if (archiveEntries.length === 0) {
+      const meta: RagRecallMeta = {
+        method:
+          state.ragSettings.provider === 'onnx' && state.ragWorkerStatus.state === 'ready'
+            ? 'onnx+bm25'
+            : state.ragSettings.provider === 'openai-compat'
+              ? 'openai+bm25'
+              : 'bm25',
+        model:
+          state.ragSettings.provider === 'onnx'
+            ? state.ragSettings.onnxModel
+            : state.ragSettings.provider === 'openai-compat'
+              ? state.ragSettings.openaiModel
+              : 'BM25',
+        runnerName: getActiveAccount(state)?.characterName || 'Host',
+        recalledCount: 0,
+        poolSize: 0,
+        estimatedTokens: 0,
+        recalledExcerpts: [],
+        updatedAt: Date.now(),
+      };
+      set({ lastRagMeta: meta });
+      return { memories: [], recentWindowEntries };
+    }
+
+    const queryText = buildRagQueryText(world, recentEntries, participantList);
+    const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+    const candidates = selectComputeCandidates({
+      role: 'rag',
+      policy: state.computePolicy,
+      capabilitiesMap: state.peerCapabilities,
+      onlineAccountIds: state.onlineAccountIds,
+      hostAccountId: selfAccountId,
+      hostPeerId: state.selfPeerId,
+    });
+
+    const primary = candidates[0];
+    const topK = state.ragSettings.topK || 3;
+
+    // Try delegated remote RAG if a stronger PC is selected
+    if (
+      primary &&
+      primary.peerId &&
+      primary.peerId !== state.selfPeerId &&
+      state.connectedPeerIds.includes(primary.peerId)
+    ) {
+      const ragJobId = createId();
+      const { lightEntries, lightParticipants } = stripHeavyMedia(archiveEntries, participants);
+      try {
+        const remoteRes = await new Promise<{
+          memories: RecalledMemory[];
+          method: 'onnx+bm25' | 'openai+bm25' | 'bm25';
+          model: string;
+          poolSize: number;
+        }>((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            pendingRemoteRagJobs.delete(ragJobId);
+            reject(new Error('Remote RAG timed out'));
+          }, 12_000);
+          pendingRemoteRagJobs.set(ragJobId, { resolve, reject, timer });
+          broadcast(
+            {
+              type: 'RAG_JOB_START',
+              jobId: ragJobId,
+              queryText,
+              archiveEntries: lightEntries,
+              participants: lightParticipants,
+              topK,
+            },
+            primary.peerId
+          );
+        });
+
+        recordPeerJobOutcome(primary.accountId, 'rag', true);
+        const runnerName = state.participants[primary.accountId]?.name || 'Remote PC';
+        set({
+          lastRagMeta: {
+            method: remoteRes.method,
+            model: remoteRes.model,
+            runnerName,
+            recalledCount: remoteRes.memories.length,
+            poolSize: remoteRes.poolSize,
+            estimatedTokens: 0,
+            recalledExcerpts: remoteRes.memories.map((m) => ({
+              roundNumber: m.roundNumber,
+              score: m.score,
+              preview: m.preview,
+            })),
+            updatedAt: Date.now(),
+          },
+        });
+        broadcastComputeStateAsHost();
+        return { memories: remoteRes.memories, recentWindowEntries };
+      } catch {
+        recordPeerJobOutcome(primary.accountId, 'rag', false);
+        // Fall through seamlessly to local RAG retrieval
+      }
+    }
+
+    // Local retrieval (ONNX Web Worker / OpenAI-compat / BM25)
+    const localRes = await retrieveRelevantMemories({
+      queryText,
+      archiveEntries,
+      participants: participantList,
+      settings: state.ragSettings,
+      topK,
+    });
+    recordPeerJobOutcome(selfAccountId, 'rag', true);
+    const hostName = state.participants[selfAccountId]?.name || 'Host';
+    set({
+      lastRagMeta: {
+        method: localRes.method,
+        model: localRes.model,
+        runnerName: hostName,
+        recalledCount: localRes.memories.length,
+        poolSize: localRes.poolSize,
+        estimatedTokens: 0,
+        recalledExcerpts: localRes.memories.map((m) => ({
+          roundNumber: m.roundNumber,
+          score: m.score,
+          preview: m.preview,
+        })),
+        updatedAt: Date.now(),
+      },
+    });
+    broadcastComputeStateAsHost();
+    return { memories: localRes.memories, recentWindowEntries };
+  };
+
   const executeLocalLlmJob = async (params: {
     jobId: string;
     mode: 'respond' | 'continue' | 'digest';
@@ -747,7 +1104,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     participants: Record<string, CharacterProfile>;
     entries: StoryEntry[];
     roundState: RoundState;
+    recalledMemories?: RecalledMemory[];
+    recentWindowEntries?: number;
     replyToHostPeerId?: string;
+    runnerAccountId?: string;
   }) => {
     if (activeAbortController) {
       activeAbortController.abort();
@@ -760,6 +1120,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     const settings = get().llmSettings;
     const participantList = Object.values(params.participants);
+    const runnerName =
+      (params.runnerAccountId && params.participants[params.runnerAccountId]?.name) ||
+      getActiveAccount(get())?.characterName ||
+      'Host';
 
     let prompt: string;
     let messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
@@ -776,6 +1140,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         participants: participantList,
         entries: params.entries,
         roundState: params.roundState,
+        recalledMemories: params.recalledMemories ?? [],
+        recentWindowEntries: params.recentWindowEntries,
         mode: params.mode,
         maxContextLength: settings.maxContextLength,
         maxLength: settings.maxLength,
@@ -783,10 +1149,23 @@ export const useRpgStore = create<RpgState>((set, get) => {
       prompt = built.prompt;
       messages = built.messages;
       stopSequences = built.stopSequences;
+
+      if (!params.replyToHostPeerId) {
+        set((s) => ({
+          lastRagMeta: s.lastRagMeta
+            ? { ...s.lastRagMeta, estimatedTokens: built.estimatedTokens }
+            : null,
+        }));
+        broadcastComputeStateAsHost();
+      }
     }
 
     const reportStatus = (status: AiJobStatus) => {
-      const enriched: AiJobStatus = { ...status, jobId: params.jobId };
+      const enriched: AiJobStatus = {
+        ...status,
+        jobId: params.jobId,
+        runnerName,
+      };
       if (params.replyToHostPeerId) {
         set({ aiStatus: enriched });
         broadcast(
@@ -827,6 +1206,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           mode: params.mode,
           rawText: result.text,
           model: result.model,
+          runnerAccountId: params.runnerAccountId,
         });
       }
     } catch (err) {
@@ -849,10 +1229,26 @@ export const useRpgStore = create<RpgState>((set, get) => {
           set({ aiStatus: IDLE_AI });
         }
       } else if (isAbort) {
+        activeLlmAttempt = null;
         updateAndBroadcastAiStatus(IDLE_AI);
       } else {
+        if (params.runnerAccountId) {
+          recordPeerJobOutcome(params.runnerAccountId, 'llm', false);
+        }
         const message = err instanceof Error ? err.message : 'LLM generation failed.';
-        updateAndBroadcastAiStatus({ state: 'error', error: message });
+        // Attempt automatic failover to another online contributing peer if available
+        if (activeLlmAttempt && activeLlmAttempt.remainingCandidateAccountIds.length > 0) {
+          const nextAcct = activeLlmAttempt.remainingCandidateAccountIds.shift()!;
+          get().pushToast({
+            variant: 'warning',
+            title: 'Auto-balancing failover',
+            description: `Switching GM turn to next available player after error: ${message}`,
+          });
+          void launchLlmOnCandidateAsHost(nextAcct);
+        } else {
+          activeLlmAttempt = null;
+          updateAndBroadcastAiStatus({ state: 'error', error: message });
+        }
       }
     } finally {
       if (activeAbortController === abortController) {
@@ -864,12 +1260,70 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
+  const launchLlmOnCandidateAsHost = async (targetAccountId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.roomId || !state.world || !activeLlmAttempt) return;
+
+    const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+    const targetCap = state.peerCapabilities[targetAccountId];
+    const targetPeerId = targetCap?.peerId || state.participants[targetAccountId]?.peerId;
+    const jobId = createId();
+
+    if (
+      targetAccountId !== selfAccountId &&
+      targetPeerId &&
+      state.connectedPeerIds.includes(targetPeerId)
+    ) {
+      activeRemoteJobId = jobId;
+      activeRemoteLlmPeerId = targetPeerId;
+      const runnerName = state.participants[targetAccountId]?.name || 'AI Runner';
+      updateAndBroadcastAiStatus({
+        state: 'queued',
+        jobId,
+        runnerName,
+        model: targetCap?.llmModelLabel || `${runnerName}'s LLM`,
+      });
+      const { lightEntries, lightParticipants } = stripHeavyMedia(
+        state.entries,
+        state.participants
+      );
+      broadcast(
+        {
+          type: 'AI_JOB_START',
+          jobId,
+          mode: activeLlmAttempt.mode,
+          world: state.world,
+          participants: lightParticipants,
+          entries: lightEntries,
+          roundState: state.roundState,
+          recalledMemories: activeLlmAttempt.recalledMemories,
+          recentWindowEntries: activeLlmAttempt.recentWindowEntries,
+        },
+        targetPeerId
+      );
+      return;
+    }
+
+    await executeLocalLlmJob({
+      jobId,
+      mode: activeLlmAttempt.mode,
+      world: state.world,
+      participants: state.participants,
+      entries: state.entries,
+      roundState: state.roundState,
+      recalledMemories: activeLlmAttempt.recalledMemories,
+      recentWindowEntries: activeLlmAttempt.recentWindowEntries,
+      runnerAccountId: selfAccountId,
+    });
+  };
+
   const executeLocalImageJob = async (params: {
     jobId: string;
     prompt: string;
     displayPrompt: string;
     targetEntryId?: string;
     replyToHostPeerId?: string;
+    runnerAccountId?: string;
   }) => {
     if (activeImageAbortController) {
       activeImageAbortController.abort();
@@ -881,12 +1335,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
     activeLocalImageJobId = params.jobId;
 
     const { imageSettings, llmSettings } = get();
+    const runnerName =
+      (params.runnerAccountId && get().participants[params.runnerAccountId]?.name) ||
+      getActiveAccount(get())?.characterName ||
+      'Host';
 
     const reportStatus = (status: ImageJobStatus) => {
       const enriched: ImageJobStatus = {
         ...status,
         jobId: params.jobId,
         targetEntryId: params.targetEntryId,
+        runnerName,
       };
       if (params.replyToHostPeerId) {
         set({ imageStatus: enriched });
@@ -930,6 +1389,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           imageDataUrl: result.imageDataUrl,
           imagePrompt: params.displayPrompt,
           model: result.model,
+          runnerAccountId: params.runnerAccountId,
         });
       }
     } catch (err) {
@@ -952,15 +1412,30 @@ export const useRpgStore = create<RpgState>((set, get) => {
           set({ imageStatus: IDLE_IMAGE });
         }
       } else if (isAbort) {
+        activeImageAttempt = null;
         updateAndBroadcastImageStatus(IDLE_IMAGE);
       } else {
+        if (params.runnerAccountId) {
+          recordPeerJobOutcome(params.runnerAccountId, 'image', false);
+        }
         const message = err instanceof Error ? err.message : 'Image generation failed.';
-        updateAndBroadcastImageStatus({ state: 'error', error: message });
-        get().pushToast({
-          variant: 'error',
-          title: 'Image generation failed',
-          description: message,
-        });
+        if (activeImageAttempt && activeImageAttempt.remainingCandidateAccountIds.length > 0) {
+          const nextAcct = activeImageAttempt.remainingCandidateAccountIds.shift()!;
+          get().pushToast({
+            variant: 'warning',
+            title: 'Image failover',
+            description: 'Retrying scene render on another connected client...',
+          });
+          void launchImageOnCandidateAsHost(nextAcct);
+        } else {
+          activeImageAttempt = null;
+          updateAndBroadcastImageStatus({ state: 'error', error: message });
+          get().pushToast({
+            variant: 'error',
+            title: 'Image generation failed',
+            description: message,
+          });
+        }
       }
     } finally {
       if (activeImageAbortController === abortController) {
@@ -972,18 +1447,49 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
-  const announceModelIfGuestRunner = (targetHostPeerId?: string | null) => {
+  const launchImageOnCandidateAsHost = async (targetAccountId: string) => {
     const state = get();
-    if (state.role !== 'guest' || !isLocalAiRunner(state)) return;
-    const hostId = targetHostPeerId ?? state.hostPeerId;
-    if (!hostId) return;
-    broadcast(
-      {
-        type: 'AI_MODEL_ANNOUNCE',
-        modelLabel: getActiveModelLabel(state.llmSettings),
-      },
-      hostId
-    );
+    if (state.role !== 'host' || !state.roomId || !activeImageAttempt) return;
+
+    const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+    const targetCap = state.peerCapabilities[targetAccountId];
+    const targetPeerId = targetCap?.peerId || state.participants[targetAccountId]?.peerId;
+    const jobId = createId();
+
+    if (
+      targetAccountId !== selfAccountId &&
+      targetPeerId &&
+      state.connectedPeerIds.includes(targetPeerId)
+    ) {
+      activeRemoteImageJobId = jobId;
+      activeRemoteImagePeerId = targetPeerId;
+      const runnerName = state.participants[targetAccountId]?.name || 'AI Runner';
+      updateAndBroadcastImageStatus({
+        state: 'queued',
+        jobId,
+        targetEntryId: activeImageAttempt.targetEntryId,
+        runnerName,
+        model: targetCap?.imageModelLabel || `${runnerName}'s Image Gen`,
+      });
+      broadcast(
+        {
+          type: 'IMAGE_JOB_START',
+          jobId,
+          prompt: activeImageAttempt.renderPrompt,
+          targetEntryId: activeImageAttempt.targetEntryId,
+        },
+        targetPeerId
+      );
+      return;
+    }
+
+    await executeLocalImageJob({
+      jobId,
+      prompt: activeImageAttempt.renderPrompt,
+      displayPrompt: activeImageAttempt.displayPrompt,
+      targetEntryId: activeImageAttempt.targetEntryId,
+      runnerAccountId: selfAccountId,
+    });
   };
 
   const dispatchAiJobAsHost = async (mode: 'respond' | 'continue' | 'digest') => {
@@ -991,53 +1497,42 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (state.role !== 'host' || !state.roomId || !state.world) return;
     if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
 
-    const runnerId = state.aiRunnerPeerId || state.selfPeerId;
-    const jobId = createId();
+    const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
 
-    if (runnerId !== state.selfPeerId) {
-      if (!state.connectedPeerIds.includes(runnerId)) {
-        const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
-        get().assignAiRunner(selfAccountId);
-      } else {
-        activeRemoteJobId = jobId;
-        const runnerAcct = peerToAccountMap.get(runnerId);
-        const runnerName = (runnerAcct && state.participants[runnerAcct]?.name) || 'AI Runner';
-        updateAndBroadcastAiStatus({
-          state: 'queued',
-          jobId,
-          model: state.world.activeModelLabel || `${runnerName}'s LLM`,
-        });
-        // Strip base64 image payloads before sending entries to a remote AI Runner
-        const lightEntries: StoryEntry[] = state.entries.map(({ imageDataUrl: _img, ...rest }) => rest);
-        const lightParticipants: Record<string, CharacterProfile> = {};
-        for (const [k, p] of Object.entries(state.participants)) {
-          const { avatarDataUrl: _av, ...rest } = p;
-          lightParticipants[k] = rest;
-        }
-        broadcast(
-          {
-            type: 'AI_JOB_START',
-            jobId,
-            mode,
-            world: state.world,
-            participants: lightParticipants,
-            entries: lightEntries,
-            roundState: state.roundState,
-          },
-          runnerId
-        );
-        return;
-      }
+    // Step 1: Retrieve relevant older memories via Semantic RAG (off-thread ONNX or remote PC)
+    let recalledMemories: RecalledMemory[] = [];
+    let recentWindowEntries = state.ragSettings.recentWindowEntries || 10;
+
+    if (mode !== 'digest') {
+      const ragOut = await runRagRetrievalAsHost(
+        state.world,
+        state.participants,
+        state.entries
+      );
+      recalledMemories = ragOut.memories;
+      recentWindowEntries = ragOut.recentWindowEntries;
     }
 
-    await executeLocalLlmJob({
-      jobId,
-      mode,
-      world: state.world,
-      participants: state.participants,
-      entries: state.entries,
-      roundState: state.roundState,
+    // Step 2: Dynamically pick best Text LLM candidate + failover chain
+    const fresh = get();
+    const candidates = selectComputeCandidates({
+      role: 'llm',
+      policy: fresh.computePolicy,
+      capabilitiesMap: fresh.peerCapabilities,
+      onlineAccountIds: fresh.onlineAccountIds,
+      hostAccountId: selfAccountId,
+      hostPeerId: fresh.selfPeerId,
     });
+
+    const [primary, ...fallbacks] = candidates.map((c) => c.accountId);
+    activeLlmAttempt = {
+      mode,
+      recalledMemories,
+      recentWindowEntries,
+      remainingCandidateAccountIds: fallbacks.slice(0, 2),
+    };
+
+    await launchLlmOnCandidateAsHost(primary || selfAccountId);
   };
 
   const dispatchImageJobAsHost = async (
@@ -1049,40 +1544,25 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (state.role !== 'host' || !state.roomId || !state.world) return;
     if (state.imageStatus.state === 'queued' || state.imageStatus.state === 'generating') return;
 
-    const runnerId = state.aiRunnerPeerId || state.selfPeerId;
-    const jobId = createId();
+    const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+    const candidates = selectComputeCandidates({
+      role: 'image',
+      policy: state.computePolicy,
+      capabilitiesMap: state.peerCapabilities,
+      onlineAccountIds: state.onlineAccountIds,
+      hostAccountId: selfAccountId,
+      hostPeerId: state.selfPeerId,
+    });
 
-    if (runnerId !== state.selfPeerId) {
-      if (!state.connectedPeerIds.includes(runnerId)) {
-        const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
-        get().assignAiRunner(selfAccountId);
-      } else {
-        activeRemoteImageJobId = jobId;
-        updateAndBroadcastImageStatus({
-          state: 'queued',
-          jobId,
-          targetEntryId,
-          model: 'AI Runner Image',
-        });
-        broadcast(
-          {
-            type: 'IMAGE_JOB_START',
-            jobId,
-            prompt: renderPrompt,
-            targetEntryId,
-          },
-          runnerId
-        );
-        return;
-      }
-    }
-
-    await executeLocalImageJob({
-      jobId,
-      prompt: renderPrompt,
+    const [primary, ...fallbacks] = candidates.map((c) => c.accountId);
+    activeImageAttempt = {
+      renderPrompt,
       displayPrompt,
       targetEntryId,
-    });
+      remainingCandidateAccountIds: fallbacks.slice(0, 2),
+    };
+
+    await launchImageOnCandidateAsHost(primary || selfAccountId);
   };
 
   const handleIncomingMessage = (message: WireMessage, fromPeerId: string) => {
@@ -1129,12 +1609,37 @@ export const useRpgStore = create<RpgState>((set, get) => {
           inventory: existing?.inventory ?? message.profile.inventory ?? [],
         };
 
-        set((s) => ({
-          participants: {
-            ...s.participants,
-            [accountId]: mergedProfile,
-          },
-        }));
+        set((s) => {
+          const prevCap = s.peerCapabilities[accountId];
+          const incomingCap = message.capabilities
+            ? {
+                ...message.capabilities,
+                accountId,
+                peerId: fromPeerId,
+                textJobs: prevCap?.textJobs ?? 0,
+                imageJobs: prevCap?.imageJobs ?? 0,
+                ragJobs: prevCap?.ragJobs ?? 0,
+                recentFailures: prevCap?.recentFailures ?? 0,
+              }
+            : prevCap
+              ? { ...prevCap, peerId: fromPeerId }
+              : undefined;
+
+          return {
+            participants: {
+              ...s.participants,
+              [accountId]: mergedProfile,
+            },
+            ...(incomingCap
+              ? {
+                  peerCapabilities: {
+                    ...s.peerCapabilities,
+                    [accountId]: incomingCap,
+                  },
+                }
+              : {}),
+          };
+        });
 
         if (state.role === 'host' && state.world) {
           syncHostPresenceAndQueue(false);
@@ -1153,10 +1658,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
               lastSeq: fresh.lastSeq,
               aiStatus: fresh.aiStatus,
               imageStatus: fresh.imageStatus,
+              computePolicy: fresh.computePolicy,
+              peerCapabilities: fresh.peerCapabilities,
+              lastRagMeta: fresh.lastRagMeta,
             },
             fromPeerId
           );
           broadcast({ type: 'PROFILE_UPDATE', profile: mergedProfile });
+          broadcastComputeStateAsHost();
 
           if (!wasAlreadyOnline) {
             const eventKind: PeerEventKind = existedBefore ? 'reconnected' : 'connected';
@@ -1169,6 +1678,43 @@ export const useRpgStore = create<RpgState>((set, get) => {
               handle: mergedProfile.handle,
             });
           }
+        }
+        break;
+      }
+
+      case 'CAPABILITY_ANNOUNCE': {
+        if (state.role !== 'host') return;
+        const accountId = peerToAccountMap.get(fromPeerId) || message.capabilities.accountId;
+        if (!accountId) return;
+        set((s) => {
+          const prev = s.peerCapabilities[accountId];
+          return {
+            peerCapabilities: {
+              ...s.peerCapabilities,
+              [accountId]: {
+                ...message.capabilities,
+                accountId,
+                peerId: fromPeerId,
+                textJobs: prev?.textJobs ?? 0,
+                imageJobs: prev?.imageJobs ?? 0,
+                ragJobs: prev?.ragJobs ?? 0,
+                recentFailures: prev?.recentFailures ?? 0,
+                updatedAt: Date.now(),
+              },
+            },
+          };
+        });
+        broadcastComputeStateAsHost();
+        break;
+      }
+
+      case 'COMPUTE_STATE_SYNC': {
+        if (state.role === 'guest') {
+          set({
+            computePolicy: message.computePolicy,
+            peerCapabilities: message.peerCapabilities,
+            ...(message.lastRagMeta !== undefined ? { lastRagMeta: message.lastRagMeta } : {}),
+          });
         }
         break;
       }
@@ -1188,9 +1734,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
           const reason = message.reason || 'Connection rejected by Host.';
           playSoundEffect('disconnected', get().soundEnabled);
           get().pushToast({ variant: 'error', title: 'Removed from room', description: reason });
-          void get().leaveRoom().then(() => {
-            set({ transportError: reason });
-          });
+          void get()
+            .leaveRoom()
+            .then(() => {
+              set({ transportError: reason });
+            });
         }
         break;
       }
@@ -1210,6 +1758,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
               lastSeq: state.lastSeq,
               aiStatus: state.aiStatus,
               imageStatus: state.imageStatus,
+              computePolicy: state.computePolicy,
+              peerCapabilities: state.peerCapabilities,
+              lastRagMeta: state.lastRagMeta,
             },
             fromPeerId
           );
@@ -1235,7 +1786,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
               participants: {
                 ...normalizedParticipants,
                 [selfChar.accountId]: serverSelf
-                  ? { ...serverSelf, peerId: s.selfPeerId, avatarDataUrl: selfChar.avatarDataUrl ?? serverSelf.avatarDataUrl }
+                  ? {
+                      ...serverSelf,
+                      peerId: s.selfPeerId,
+                      avatarDataUrl: selfChar.avatarDataUrl ?? serverSelf.avatarDataUrl,
+                    }
                   : selfChar,
               },
               onlineAccountIds: message.onlineAccountIds || [],
@@ -1244,12 +1799,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
               lastSeq: message.lastSeq,
               aiStatus: message.aiStatus,
               imageStatus: message.imageStatus || IDLE_IMAGE,
+              computePolicy: message.computePolicy || DEFAULT_COMPUTE_POLICY,
+              peerCapabilities: message.peerCapabilities || {},
+              lastRagMeta: message.lastRagMeta ?? null,
               synced: true,
               connectionState: 'connected',
             };
           });
           persistCurrentRoom();
-          announceModelIfGuestRunner(message.hostPeerId || fromPeerId);
+          syncSelfCapabilities();
 
           if (isReconnect) {
             playSoundEffect('reconnected', get().soundEnabled);
@@ -1301,41 +1859,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'AI_RUNNER_ASSIGN': {
         if (state.role === 'guest') {
-          if (
-            state.aiRunnerPeerId === state.selfPeerId &&
-            message.aiRunnerPeerId !== state.selfPeerId
-          ) {
-            if (activeAbortController) {
-              activeAbortController.abort();
-              activeAbortController = null;
-              activeLocalJobId = null;
-            }
-            if (activeImageAbortController) {
-              activeImageAbortController.abort();
-              activeImageAbortController = null;
-              activeLocalImageJobId = null;
-            }
-          }
           const promotedSelf = message.aiRunnerPeerId === state.selfPeerId;
           set({ aiRunnerPeerId: message.aiRunnerPeerId });
           if (promotedSelf) {
-            announceModelIfGuestRunner(state.hostPeerId || fromPeerId);
             playSoundEffect('reconnected', get().soundEnabled);
             get().pushToast({
               variant: 'success',
-              title: 'Promoted to AI Runner',
-              description: 'Your browser now powers LLM & Image generation for the party.',
-            });
-          } else {
-            const runnerProfile = Object.values(state.participants).find(
-              (p) => p.peerId === message.aiRunnerPeerId
-            );
-            get().pushToast({
-              variant: 'info',
-              title: 'AI Runner changed',
-              description: runnerProfile
-                ? `${runnerProfile.name} is now running the Game Master AI.`
-                : 'Room Host reclaimed AI Runner duties.',
+              title: 'Assigned as AI Runner',
+              description: 'Your browser is now pinned for GM generation.',
             });
           }
         }
@@ -1343,7 +1874,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       case 'AI_MODEL_ANNOUNCE': {
-        if (state.role === 'host' && fromPeerId === state.aiRunnerPeerId && state.world) {
+        if (state.role === 'host' && state.world) {
           const cleanLabel = message.modelLabel.trim() || 'Remote LLM';
           if (state.world.activeModelLabel !== cleanLabel) {
             get().updateWorld({ activeModelLabel: cleanLabel });
@@ -1352,9 +1883,69 @@ export const useRpgStore = create<RpgState>((set, get) => {
         break;
       }
 
+      case 'RAG_JOB_START': {
+        if (state.role !== 'guest') return;
+        const replyHost = state.hostPeerId || fromPeerId;
+        void retrieveRelevantMemories({
+          queryText: message.queryText,
+          archiveEntries: message.archiveEntries,
+          participants: Object.values(message.participants),
+          settings: get().ragSettings,
+          topK: message.topK,
+        })
+          .then((res) => {
+            broadcast(
+              {
+                type: 'RAG_JOB_RESULT',
+                jobId: message.jobId,
+                memories: res.memories,
+                method: res.method,
+                model: res.model,
+                poolSize: res.poolSize,
+              },
+              replyHost
+            );
+          })
+          .catch((err) => {
+            broadcast(
+              {
+                type: 'RAG_JOB_ERROR',
+                jobId: message.jobId,
+                error: err instanceof Error ? err.message : 'Remote RAG failed.',
+              },
+              replyHost
+            );
+          });
+        break;
+      }
+
+      case 'RAG_JOB_RESULT': {
+        if (state.role !== 'host') return;
+        const pending = pendingRemoteRagJobs.get(message.jobId);
+        if (!pending) return;
+        window.clearTimeout(pending.timer);
+        pendingRemoteRagJobs.delete(message.jobId);
+        pending.resolve({
+          memories: message.memories,
+          method: message.method,
+          model: message.model,
+          poolSize: message.poolSize,
+        });
+        break;
+      }
+
+      case 'RAG_JOB_ERROR': {
+        if (state.role !== 'host') return;
+        const pending = pendingRemoteRagJobs.get(message.jobId);
+        if (!pending) return;
+        window.clearTimeout(pending.timer);
+        pendingRemoteRagJobs.delete(message.jobId);
+        pending.reject(new Error(message.error));
+        break;
+      }
+
       case 'AI_JOB_START': {
         if (state.role !== 'guest') return;
-        if (state.aiRunnerPeerId !== state.selfPeerId) return;
         const replyHost = state.hostPeerId || fromPeerId;
         void executeLocalLlmJob({
           jobId: message.jobId,
@@ -1363,14 +1954,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
           participants: normalizeParticipantsMap(message.participants),
           entries: message.entries,
           roundState: message.roundState || state.roundState,
+          recalledMemories: message.recalledMemories,
+          recentWindowEntries: message.recentWindowEntries,
           replyToHostPeerId: replyHost,
+          runnerAccountId: getActiveAccount(state)?.id,
         });
         break;
       }
 
       case 'AI_JOB_STATUS': {
         if (state.role !== 'host') return;
-        if (fromPeerId !== state.aiRunnerPeerId) return;
         if (!activeRemoteJobId || message.jobId !== activeRemoteJobId) return;
         updateAndBroadcastAiStatus(message.status);
         break;
@@ -1378,29 +1971,46 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'AI_JOB_RESULT': {
         if (state.role !== 'host') return;
-        if (fromPeerId !== state.aiRunnerPeerId) return;
         if (!activeRemoteJobId || message.jobId !== activeRemoteJobId) return;
-
         activeRemoteJobId = null;
+        const runnerAcctId = peerToAccountMap.get(fromPeerId);
         finalizeAiOutputAsHost({
           mode: message.mode,
           rawText: message.text,
           model: message.model,
+          runnerAccountId: runnerAcctId,
         });
         break;
       }
 
       case 'AI_JOB_ERROR': {
         if (state.role !== 'host') return;
-        if (fromPeerId !== state.aiRunnerPeerId) return;
         if (!activeRemoteJobId || message.jobId !== activeRemoteJobId) return;
-
         activeRemoteJobId = null;
+        activeRemoteLlmPeerId = null;
+
+        const runnerAcctId = peerToAccountMap.get(fromPeerId);
         if (message.cancelled) {
+          activeLlmAttempt = null;
           updateAndBroadcastAiStatus(IDLE_AI);
+          return;
+        }
+
+        if (runnerAcctId) {
+          recordPeerJobOutcome(runnerAcctId, 'llm', false);
+        }
+
+        if (activeLlmAttempt && activeLlmAttempt.remainingCandidateAccountIds.length > 0) {
+          const nextAcct = activeLlmAttempt.remainingCandidateAccountIds.shift()!;
+          get().pushToast({
+            variant: 'warning',
+            title: 'Auto-balance failover',
+            description: `Peer LLM failed (${message.error}); shifting turn to next available client.`,
+          });
+          void launchLlmOnCandidateAsHost(nextAcct);
         } else {
-          const acctId = peerToAccountMap.get(fromPeerId);
-          const runnerName = (acctId && state.participants[acctId]?.name) || 'AI Runner';
+          activeLlmAttempt = null;
+          const runnerName = (runnerAcctId && state.participants[runnerAcctId]?.name) || 'AI Runner';
           updateAndBroadcastAiStatus({
             state: 'error',
             error: `[${runnerName}] ${message.error}`,
@@ -1437,7 +2047,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'IMAGE_JOB_START': {
         if (state.role !== 'guest') return;
-        if (state.aiRunnerPeerId !== state.selfPeerId) return;
         const replyHost = state.hostPeerId || fromPeerId;
         void executeLocalImageJob({
           jobId: message.jobId,
@@ -1445,13 +2054,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
           displayPrompt: message.prompt,
           targetEntryId: message.targetEntryId,
           replyToHostPeerId: replyHost,
+          runnerAccountId: getActiveAccount(state)?.id,
         });
         break;
       }
 
       case 'IMAGE_JOB_STATUS': {
         if (state.role !== 'host') return;
-        if (fromPeerId !== state.aiRunnerPeerId) return;
         if (!activeRemoteImageJobId || message.jobId !== activeRemoteImageJobId) return;
         updateAndBroadcastImageStatus(message.status);
         break;
@@ -1459,28 +2068,46 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'IMAGE_JOB_RESULT': {
         if (state.role !== 'host') return;
-        if (fromPeerId !== state.aiRunnerPeerId) return;
         if (!activeRemoteImageJobId || message.jobId !== activeRemoteImageJobId) return;
-
         activeRemoteImageJobId = null;
+        const runnerAcctId = peerToAccountMap.get(fromPeerId);
         finalizeImageOutputAsHost({
           targetEntryId: message.targetEntryId,
           imageDataUrl: message.imageDataUrl,
           imagePrompt: message.imagePrompt,
           model: message.model,
+          runnerAccountId: runnerAcctId,
         });
         break;
       }
 
       case 'IMAGE_JOB_ERROR': {
         if (state.role !== 'host') return;
-        if (fromPeerId !== state.aiRunnerPeerId) return;
         if (!activeRemoteImageJobId || message.jobId !== activeRemoteImageJobId) return;
-
         activeRemoteImageJobId = null;
+        activeRemoteImagePeerId = null;
+
+        const runnerAcctId = peerToAccountMap.get(fromPeerId);
         if (message.cancelled) {
+          activeImageAttempt = null;
           updateAndBroadcastImageStatus(IDLE_IMAGE);
+          return;
+        }
+
+        if (runnerAcctId) {
+          recordPeerJobOutcome(runnerAcctId, 'image', false);
+        }
+
+        if (activeImageAttempt && activeImageAttempt.remainingCandidateAccountIds.length > 0) {
+          const nextAcct = activeImageAttempt.remainingCandidateAccountIds.shift()!;
+          get().pushToast({
+            variant: 'warning',
+            title: 'Image failover',
+            description: 'Retrying scene illustration on next available client...',
+          });
+          void launchImageOnCandidateAsHost(nextAcct);
         } else {
+          activeImageAttempt = null;
           updateAndBroadcastImageStatus({ state: 'error', error: message.error });
           get().pushToast({
             variant: 'error',
@@ -1693,8 +2320,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
     kickedAccountIds.clear();
     activeRemoteJobId = null;
     activeLocalJobId = null;
+    activeRemoteLlmPeerId = null;
+    activeLlmAttempt = null;
     activeRemoteImageJobId = null;
     activeLocalImageJobId = null;
+    activeRemoteImagePeerId = null;
+    activeImageAttempt = null;
     guestHadSynced = false;
     guestLostHost = false;
 
@@ -1704,6 +2335,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const selfChar = buildSelfCharacter(selfPeerId, role);
     peerToAccountMap.set(selfPeerId, selfChar.accountId);
 
+    const selfCap = buildSelfCapabilities(selfPeerId);
     const existingWorld = get().world;
     const existingRound = get().roundState;
     const initialRound =
@@ -1725,6 +2357,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
         ...s.participants,
         [selfChar.accountId]: selfChar,
       },
+      peerCapabilities: {
+        ...(role === 'host' ? s.peerCapabilities : {}),
+        [selfChar.accountId]: selfCap,
+      },
+      computePolicy: role === 'host' ? DEFAULT_COMPUTE_POLICY : s.computePolicy,
       onlineAccountIds: role === 'host' ? [selfChar.accountId] : [],
       roundState: initialRound,
       connectionState: role === 'host' ? 'connected' : 'connecting',
@@ -1748,19 +2385,28 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
           const fresh = get();
           const myChar = buildSelfCharacter(fresh.selfPeerId, role);
-          broadcast({ type: 'HELLO', profile: myChar, lastSeq: fresh.lastSeq }, peerId);
+          const myCap = buildSelfCapabilities(fresh.selfPeerId);
+          broadcast(
+            { type: 'HELLO', profile: myChar, capabilities: myCap, lastSeq: fresh.lastSeq },
+            peerId
+          );
         },
         onPeerLeave: (peerId) => {
           const prev = get();
           const leftAccountId = peerToAccountMap.get(peerId);
           peerToAccountMap.delete(peerId);
 
-          const runnerDisconnected =
-            role === 'host' && prev.aiRunnerPeerId === peerId && peerId !== prev.selfPeerId;
-          const hadInFlightRemoteJob = runnerDisconnected && activeRemoteJobId !== null;
-          const hadInFlightRemoteImage = runnerDisconnected && activeRemoteImageJobId !== null;
-          if (hadInFlightRemoteJob) activeRemoteJobId = null;
-          if (hadInFlightRemoteImage) activeRemoteImageJobId = null;
+          const lostActiveLlmPeer = role === 'host' && activeRemoteLlmPeerId === peerId;
+          const lostActiveImgPeer = role === 'host' && activeRemoteImagePeerId === peerId;
+
+          if (lostActiveLlmPeer) {
+            activeRemoteJobId = null;
+            activeRemoteLlmPeerId = null;
+          }
+          if (lostActiveImgPeer) {
+            activeRemoteImageJobId = null;
+            activeRemoteImagePeerId = null;
+          }
 
           set((s) => {
             const nextTyping = { ...s.typingPeers };
@@ -1772,14 +2418,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
               typingPeers: nextTyping,
               connectionState:
                 role === 'host' ? 'connected' : remaining.length > 0 ? 'connected' : 'connecting',
-              ...(runnerDisconnected ? { aiRunnerPeerId: s.selfPeerId } : {}),
             };
           });
 
           if (role === 'host') {
             syncHostPresenceAndQueue(true);
 
-            // Emit disconnect toast + sound if that account has no other live peer session
             if (leftAccountId && !kickedAccountIds.has(leftAccountId)) {
               const stillOnline = get().onlineAccountIds.includes(leftAccountId);
               if (!stillOnline) {
@@ -1796,21 +2440,19 @@ export const useRpgStore = create<RpgState>((set, get) => {
               }
             }
 
-            if (runnerDisconnected) {
-              const fresh = get();
-              const disconnectedName =
-                (leftAccountId && prev.participants[leftAccountId]?.name) || 'AI Runner';
-              broadcast({ type: 'AI_RUNNER_ASSIGN', aiRunnerPeerId: fresh.selfPeerId });
-              get().updateWorld({ activeModelLabel: getActiveModelLabel(fresh.llmSettings) });
-              if (hadInFlightRemoteJob) {
-                updateAndBroadcastAiStatus({
-                  state: 'error',
-                  error: `${disconnectedName} disconnected mid-turn. AI Runner reverted back to Host.`,
-                });
-              }
-              if (hadInFlightRemoteImage) {
-                updateAndBroadcastImageStatus(IDLE_IMAGE);
-              }
+            if (lostActiveLlmPeer && activeLlmAttempt) {
+              const nextAcct =
+                activeLlmAttempt.remainingCandidateAccountIds.shift() ||
+                getActiveAccount(get())?.id ||
+                get().selfPeerId;
+              void launchLlmOnCandidateAsHost(nextAcct);
+            }
+            if (lostActiveImgPeer && activeImageAttempt) {
+              const nextAcct =
+                activeImageAttempt.remainingCandidateAccountIds.shift() ||
+                getActiveAccount(get())?.id ||
+                get().selfPeerId;
+              void launchImageOnCandidateAsHost(nextAcct);
             }
           } else if (prev.hostPeerId === peerId) {
             guestLostHost = true;
@@ -1845,7 +2487,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
           set({ relayHealth: nextHealth });
         }
 
-        // Auto-expire stale typing indicators if a peer drops mid-sentence
         const nowTs = Date.now();
         const typingEntries = Object.entries(stateNow.typingPeers);
         if (typingEntries.some(([, info]) => nowTs - info.updatedAt > TYPING_TTL_MS)) {
@@ -1881,6 +2522,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
+  // Subscribe to ONNX Web Worker progress/ready events
+  subscribeRagWorkerStatus((status) => {
+    set({ ragWorkerStatus: status });
+    if (status.state === 'ready') {
+      syncSelfCapabilities();
+    }
+  });
+
   return {
     accounts: initialAccounts,
     activeAccountId: initialActiveAccountId,
@@ -1892,11 +2541,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     availableModels: [],
     loadingModels: false,
     modelLoadError: null,
+    hordeAccountStatus: null,
+    checkingHordeAccount: false,
 
     imageSettings: loadImageSettings(),
     availableImageModels: [],
     loadingImageModels: false,
     imageModelLoadError: null,
+
+    ragSettings: loadRagSettings(),
+    ragWorkerStatus: getRagWorkerStatus(),
 
     savedRooms: loadRoomsMap(),
 
@@ -1915,6 +2569,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     typingPeers: {},
     transportError: null,
     storageWarning: null,
+
+    computePolicy: DEFAULT_COMPUTE_POLICY,
+    peerCapabilities: {},
+    lastRagMeta: null,
 
     world: null,
     participants: {},
@@ -2044,21 +2702,22 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       const providerChanged = prev.provider !== next.provider;
       const baseChanged = prev.openaiBaseUrl !== next.openaiBaseUrl;
+      const keyChanged = prev.hordeApiKey !== next.hordeApiKey;
       set({
         llmSettings: next,
         ...(providerChanged || baseChanged ? { availableModels: [], modelLoadError: null } : {}),
+        ...(keyChanged ? { hordeAccountStatus: null } : {}),
       });
 
       const state = get();
-      if (!state.roomId || !isLocalAiRunner(state)) return;
-
-      const label = getActiveModelLabel(next);
-      if (state.role === 'host' && state.world) {
-        if (state.world.activeModelLabel !== label) {
-          get().updateWorld({ activeModelLabel: label });
+      if (state.roomId) {
+        syncSelfCapabilities();
+        if (state.role === 'host' && state.world) {
+          const label = getActiveModelLabel(next);
+          if (state.world.activeModelLabel !== label) {
+            get().updateWorld({ activeModelLabel: label });
+          }
         }
-      } else if (state.role === 'guest' && state.hostPeerId) {
-        broadcast({ type: 'AI_MODEL_ANNOUNCE', modelLabel: label }, state.hostPeerId);
       }
     },
 
@@ -2076,6 +2735,30 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     },
 
+    checkHordeAccount: async () => {
+      if (get().checkingHordeAccount) return;
+      set({ checkingHordeAccount: true });
+      try {
+        const info = await fetchHordeUserInfo(get().llmSettings.hordeApiKey);
+        set({ hordeAccountStatus: info, checkingHordeAccount: false });
+        syncSelfCapabilities();
+        get().pushToast({
+          variant: 'success',
+          title: `AI Horde: ${info.username}`,
+          description: info.anonymous
+            ? 'Using free anonymous tier (00000).'
+            : `${info.kudos.toLocaleString()} kudos available.`,
+        });
+      } catch (err) {
+        set({ checkingHordeAccount: false });
+        get().pushToast({
+          variant: 'error',
+          title: 'Horde key check failed',
+          description: err instanceof Error ? err.message : 'Could not verify key.',
+        });
+      }
+    },
+
     updateImageSettings: (patch) => {
       const prev = get().imageSettings;
       const next: ImageSettings = { ...prev, ...patch };
@@ -2089,6 +2772,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           ? { availableImageModels: [], imageModelLoadError: null }
           : {}),
       });
+      syncSelfCapabilities();
     },
 
     refreshImageModels: async () => {
@@ -2103,6 +2787,94 @@ export const useRpgStore = create<RpgState>((set, get) => {
           imageModelLoadError: err instanceof Error ? err.message : 'Failed to load image models.',
         });
       }
+    },
+
+    updateRagSettings: (patch) => {
+      const next: RagSettings = { ...get().ragSettings, ...patch };
+      saveRagSettings(next);
+      set({ ragSettings: next });
+      syncSelfCapabilities();
+    },
+
+    warmupRagModel: async () => {
+      const modelId = get().ragSettings.onnxModel.trim() || 'Xenova/bge-micro-v2';
+      try {
+        await warmupOnnxRagModel(modelId);
+        syncSelfCapabilities();
+        get().pushToast({
+          variant: 'success',
+          title: 'ONNX RAG model ready',
+          description: `${modelId} loaded in background Web Worker and cached locally.`,
+        });
+      } catch (err) {
+        get().pushToast({
+          variant: 'error',
+          title: 'ONNX model failed to load',
+          description: err instanceof Error ? err.message : 'Falling back to instant BM25.',
+        });
+      }
+    },
+
+    setBalancingMode: (mode) => {
+      const state = get();
+      if (state.role !== 'host') return;
+      const nextPolicy: ComputePolicy = {
+        ...state.computePolicy,
+        balancingMode: mode,
+      };
+      set({ computePolicy: nextPolicy });
+      broadcastComputeStateAsHost();
+      get().pushToast({
+        variant: 'info',
+        title: mode === 'auto' ? 'Auto-Balance enabled' : 'Manual Pin mode enabled',
+        description:
+          mode === 'auto'
+            ? 'Text, Image, and RAG jobs dynamically balance across sharing players.'
+            : 'Host pins specific players to Text, Image, and RAG roles.',
+      });
+    },
+
+    pinComputeRole: (computeRole, accountId) => {
+      const state = get();
+      if (state.role !== 'host') return;
+      const nextPolicy: ComputePolicy = {
+        ...state.computePolicy,
+        balancingMode: 'manual',
+        ...(computeRole === 'llm' ? { pinnedLlmAccountId: accountId } : {}),
+        ...(computeRole === 'image' ? { pinnedImageAccountId: accountId } : {}),
+        ...(computeRole === 'rag' ? { pinnedRagAccountId: accountId } : {}),
+      };
+      set({ computePolicy: nextPolicy });
+      broadcastComputeStateAsHost();
+      const targetName = (accountId && state.participants[accountId]?.name) || 'Auto';
+      get().pushToast({
+        variant: 'success',
+        title: `${computeRole.toUpperCase()} pinned to ${targetName}`,
+      });
+    },
+
+    assignAiRunner: (accountId) => {
+      const state = get();
+      if (state.role !== 'host') return;
+      const nextPolicy: ComputePolicy = {
+        balancingMode: 'manual',
+        pinnedLlmAccountId: accountId,
+        pinnedImageAccountId: accountId,
+        pinnedRagAccountId: accountId,
+      };
+      const target = state.participants[accountId];
+      set({
+        computePolicy: nextPolicy,
+        aiRunnerPeerId: target?.peerId || state.selfPeerId,
+      });
+      broadcastComputeStateAsHost();
+      if (target?.peerId) {
+        broadcast({ type: 'AI_RUNNER_ASSIGN', aiRunnerPeerId: target.peerId });
+      }
+      get().pushToast({
+        variant: 'success',
+        title: `${target?.name || 'Player'} pinned as primary AI + RAG host`,
+      });
     },
 
     createRoom: ({ roomId, passphrase = '', world, openingChoices }) => {
@@ -2148,6 +2920,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         lastSeq: initialEntries.length,
         aiStatus: IDLE_AI,
         imageStatus: IDLE_IMAGE,
+        lastRagMeta: null,
         transportError: null,
       });
 
@@ -2180,6 +2953,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         lastSeq: record.lastSeq || 0,
         aiStatus: IDLE_AI,
         imageStatus: IDLE_IMAGE,
+        lastRagMeta: null,
         transportError: null,
       });
 
@@ -2219,6 +2993,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         lastSeq: existing?.lastSeq ?? 0,
         aiStatus: IDLE_AI,
         imageStatus: IDLE_IMAGE,
+        lastRagMeta: null,
         transportError: null,
       });
 
@@ -2253,6 +3028,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roundState: EMPTY_ROUND,
         relayHealth: { connected: 0, total: 0 },
         typingPeers: {},
+        computePolicy: DEFAULT_COMPUTE_POLICY,
+        peerCapabilities: {},
+        lastRagMeta: null,
         world: null,
         participants: {},
         entries: [],
@@ -2286,43 +3064,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return record;
     },
 
-    assignAiRunner: (accountId) => {
-      const state = get();
-      if (state.role !== 'host' || !state.roomId) return;
-      const target = state.participants[accountId];
-      if (!target) return;
-
-      const targetPeerId = target.peerId;
-      if (targetPeerId === state.aiRunnerPeerId) return;
-
-      const isSelf = targetPeerId === state.selfPeerId;
-      if (!isSelf && !state.connectedPeerIds.includes(targetPeerId)) {
-        return;
-      }
-
-      get().cancelGmGeneration();
-      get().cancelImageGeneration();
-
-      set({ aiRunnerPeerId: targetPeerId });
-      broadcast({ type: 'AI_RUNNER_ASSIGN', aiRunnerPeerId: targetPeerId });
-
-      if (isSelf) {
-        get().updateWorld({ activeModelLabel: getActiveModelLabel(state.llmSettings) });
-        get().pushToast({
-          variant: 'info',
-          title: 'AI Runner reclaimed',
-          description: 'Your browser is now handling LLM & Image generation.',
-        });
-      } else {
-        get().updateWorld({ activeModelLabel: `Connecting to ${target.name}'s LLM...` });
-        get().pushToast({
-          variant: 'success',
-          title: `${target.name} promoted to AI Runner`,
-          description: 'GM narration and scene images will run through their browser.',
-        });
-      }
-    },
-
     kickParticipant: (accountId) => {
       const state = get();
       if (state.role !== 'host' || !state.roomId) return;
@@ -2337,9 +3078,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
           { type: 'ROOM_REJECTED', reason: 'You were removed from this room by the Host.' },
           target.peerId
         );
-        if (state.aiRunnerPeerId === target.peerId) {
-          get().assignAiRunner(selfAccountId);
-        }
         peerToAccountMap.delete(target.peerId);
       }
 
@@ -2566,6 +3304,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     cancelGmGeneration: () => {
       const state = get();
+      activeLlmAttempt = null;
 
       if (activeAbortController) {
         activeAbortController.abort();
@@ -2573,15 +3312,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       if (state.role === 'host') {
-        if (activeRemoteJobId && state.aiRunnerPeerId && state.aiRunnerPeerId !== state.selfPeerId) {
-          broadcast({ type: 'AI_JOB_CANCEL', jobId: activeRemoteJobId }, state.aiRunnerPeerId);
+        if (activeRemoteJobId && activeRemoteLlmPeerId) {
+          broadcast({ type: 'AI_JOB_CANCEL', jobId: activeRemoteJobId }, activeRemoteLlmPeerId);
         }
         activeRemoteJobId = null;
+        activeRemoteLlmPeerId = null;
         activeLocalJobId = null;
         if (state.aiStatus.state !== 'idle') {
           updateAndBroadcastAiStatus(IDLE_AI);
         }
-      } else if (isLocalAiRunner(state) && activeLocalJobId && state.hostPeerId) {
+      } else if (activeLocalJobId && state.hostPeerId) {
         const jobToCancel = activeLocalJobId;
         activeLocalJobId = null;
         broadcast(
@@ -2611,7 +3351,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         get().pushToast({
           variant: 'info',
           title: 'Image request sent',
-          description: 'Requested a scene illustration from the active AI Runner.',
+          description: 'Dispatched to the party compute pool.',
         });
         return;
       }
@@ -2637,7 +3377,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         get().pushToast({
           variant: 'info',
           title: 'Illustration requested',
-          description: 'Asked the active AI Runner to illustrate this scene.',
+          description: 'Dispatched to the party compute pool.',
         });
         return;
       }
@@ -2647,6 +3387,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     cancelImageGeneration: () => {
       const state = get();
+      activeImageAttempt = null;
 
       if (activeImageAbortController) {
         activeImageAbortController.abort();
@@ -2654,22 +3395,19 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       if (state.role === 'host') {
-        if (
-          activeRemoteImageJobId &&
-          state.aiRunnerPeerId &&
-          state.aiRunnerPeerId !== state.selfPeerId
-        ) {
+        if (activeRemoteImageJobId && activeRemoteImagePeerId) {
           broadcast(
             { type: 'IMAGE_JOB_CANCEL', jobId: activeRemoteImageJobId },
-            state.aiRunnerPeerId
+            activeRemoteImagePeerId
           );
         }
         activeRemoteImageJobId = null;
+        activeRemoteImagePeerId = null;
         activeLocalImageJobId = null;
         if (state.imageStatus.state !== 'idle') {
           updateAndBroadcastImageStatus(IDLE_IMAGE);
         }
-      } else if (isLocalAiRunner(state) && activeLocalImageJobId && state.hostPeerId) {
+      } else if (activeLocalImageJobId && state.hostPeerId) {
         const jobToCancel = activeLocalImageJobId;
         activeLocalImageJobId = null;
         broadcast(

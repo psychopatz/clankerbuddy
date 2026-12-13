@@ -1,24 +1,31 @@
 import { useEffect, useState } from 'react';
 import {
+  Brain,
   CheckCircle2,
   Cpu,
+  Download,
   Eye,
   EyeOff,
   Globe,
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Sparkles,
+  Trash2,
   X,
+  Zap,
 } from 'lucide-react';
-import { OPENAI_ENDPOINT_PRESETS } from '../data/presets';
+import { ONNX_RAG_MODEL_PRESETS, OPENAI_ENDPOINT_PRESETS } from '../data/presets';
+import { isAnonymousHordeKey } from '../services/horde/auth';
+import { clearVectorCache } from '../services/storage/vectorDb';
 import { useRpgStore } from '../store/useRpgStore';
 
 interface LlmDrawerProps {
   open: boolean;
   onClose: () => void;
-  initialTab?: 'text' | 'image';
+  initialTab?: 'text' | 'image' | 'rag';
 }
 
 export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps) {
@@ -26,8 +33,11 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   const availableModels = useRpgStore((s) => s.availableModels);
   const loadingModels = useRpgStore((s) => s.loadingModels);
   const modelLoadError = useRpgStore((s) => s.modelLoadError);
+  const hordeAccountStatus = useRpgStore((s) => s.hordeAccountStatus);
+  const checkingHordeAccount = useRpgStore((s) => s.checkingHordeAccount);
   const updateLlmSettings = useRpgStore((s) => s.updateLlmSettings);
   const refreshModels = useRpgStore((s) => s.refreshModels);
+  const checkHordeAccount = useRpgStore((s) => s.checkHordeAccount);
 
   const imageSettings = useRpgStore((s) => s.imageSettings);
   const availableImageModels = useRpgStore((s) => s.availableImageModels);
@@ -36,7 +46,13 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   const updateImageSettings = useRpgStore((s) => s.updateImageSettings);
   const refreshImageModels = useRpgStore((s) => s.refreshImageModels);
 
-  const [section, setSection] = useState<'text' | 'image'>(initialTab);
+  const ragSettings = useRpgStore((s) => s.ragSettings);
+  const ragWorkerStatus = useRpgStore((s) => s.ragWorkerStatus);
+  const updateRagSettings = useRpgStore((s) => s.updateRagSettings);
+  const warmupRagModel = useRpgStore((s) => s.warmupRagModel);
+  const pushToast = useRpgStore((s) => s.pushToast);
+
+  const [section, setSection] = useState<'text' | 'image' | 'rag'>(initialTab);
   const [showKey, setShowKey] = useState(false);
   const [filter, setFilter] = useState('');
   const [imageFilter, setImageFilter] = useState('');
@@ -73,6 +89,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
 
   const isHordeText = llmSettings.provider === 'horde';
   const isHordeImage = imageSettings.provider === 'horde';
+  const isAnonKey = isAnonymousHordeKey(llmSettings.hordeApiKey);
 
   const toggleHordeModel = (modelId: string) => {
     const current = llmSettings.hordeModels;
@@ -93,6 +110,15 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
       m.label.toLowerCase().includes(imageFilter.trim().toLowerCase())
   );
 
+  const handleClearVectors = async () => {
+    await clearVectorCache();
+    pushToast({
+      variant: 'info',
+      title: 'Vector cache cleared',
+      description: 'Archived story beats will re-embed automatically on the next turn.',
+    });
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
       <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl">
@@ -100,11 +126,11 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold text-zinc-100">
               <Cpu className="h-4 w-4 text-amber-400" />
-              AI Backend &amp; Model Picker
+              AI, Image &amp; Semantic RAG Studio
             </h2>
             <p className="text-xs text-zinc-400">
-              Configure Text LLM (GM narration) and Image Gen (scene art &amp; profile avatars)
-              locally in your browser.
+              Every player can configure their own AI Horde key, local GPU endpoint, or ONNX RAG
+              model to share and balance party usage.
             </p>
           </div>
           <button
@@ -116,8 +142,8 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
           </button>
         </div>
 
-        {/* Top-level Text vs Image Tabs */}
-        <div className="flex gap-2 border-b border-zinc-800 bg-zinc-900/40 px-5 py-2.5">
+        {/* 3 Top-Level Tabs */}
+        <div className="flex flex-wrap gap-2 border-b border-zinc-800 bg-zinc-900/40 px-5 py-2.5">
           <button
             type="button"
             onClick={() => setSection('text')}
@@ -128,7 +154,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
             }`}
           >
             <Cpu className="h-3.5 w-3.5" />
-            Text LLM Backend
+            Text LLM &amp; Horde Key
           </button>
           <button
             type="button"
@@ -140,7 +166,19 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
             }`}
           >
             <ImageIcon className="h-3.5 w-3.5" />
-            Image Gen Backend
+            Image Gen
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('rag')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              section === 'rag'
+                ? 'bg-violet-500/20 text-violet-200 ring-1 ring-violet-500/40'
+                : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100'
+            }`}
+          >
+            <Brain className="h-3.5 w-3.5" />
+            Semantic RAG &amp; Sharing
           </button>
         </div>
 
@@ -175,33 +213,71 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                 </button>
               </div>
 
-              {isHordeText ? (
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-zinc-300">
-                    AI Horde API Key (shared with AI Horde Image Gen)
+              {/* AI Horde API Key (Always editable for both Text & Image Horde jobs!) */}
+              <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-900/45 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-zinc-200">
+                    AI Horde API Key{' '}
+                    <span className="font-normal text-zinc-400">
+                      (default: <code>00000</code> anonymous)
+                    </span>
                   </label>
-                  <div className="flex gap-2">
-                    <input
-                      type={showKey ? 'text' : 'password'}
-                      value={llmSettings.hordeApiKey}
-                      onChange={(e) => updateLlmSettings({ hordeApiKey: e.target.value })}
-                      placeholder="0000000000 (anonymous)"
-                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowKey((v) => !v)}
-                      className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-zinc-400 hover:text-zinc-100"
+                  {hordeAccountStatus && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                        hordeAccountStatus.anonymous
+                          ? 'bg-zinc-800 text-zinc-300'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                      }`}
                     >
-                      {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-zinc-500">
-                    Use <code>0000000000</code> for anonymous free play, or register a free key at{' '}
-                    <code>aihorde.net/register</code> for faster queue priority.
-                  </p>
+                      {hordeAccountStatus.username} ·{' '}
+                      {hordeAccountStatus.anonymous
+                        ? 'Anon tier'
+                        : `${hordeAccountStatus.kudos.toLocaleString()} kudos`}
+                    </span>
+                  )}
                 </div>
-              ) : (
+
+                <div className="flex gap-2">
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    value={llmSettings.hordeApiKey}
+                    onChange={(e) => updateLlmSettings({ hordeApiKey: e.target.value })}
+                    placeholder="00000 (anonymous free play)"
+                    className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((v) => !v)}
+                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-zinc-400 hover:text-zinc-100"
+                    title={showKey ? 'Hide key' : 'Show key'}
+                  >
+                    {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={checkingHordeAccount}
+                    onClick={() => void checkHordeAccount()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                    title="Verify key and check kudos balance (used by party Auto-Balancer)"
+                  >
+                    {checkingHordeAccount ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Zap className="h-3.5 w-3.5" />
+                    )}
+                    Check Key
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-zinc-500">
+                  {isAnonKey
+                    ? 'Leave as 00000 for free anonymous play (normalized automatically to 0000000000). Register a free key at aihorde.net/register for higher priority.'
+                    : 'Registered Horde key detected — Auto-Balance will weight your kudos fairly across the party without ever sharing your key.'}
+                </p>
+              </div>
+
+              {!isHordeText && (
                 <div className="space-y-4">
                   <div>
                     <div className="mb-1.5 text-xs font-medium text-zinc-400">
@@ -251,22 +327,13 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                         (optional for local Ollama / LM Studio / KoboldCpp)
                       </span>
                     </label>
-                    <div className="flex gap-2">
-                      <input
-                        type={showKey ? 'text' : 'password'}
-                        value={llmSettings.openaiApiKey}
-                        onChange={(e) => updateLlmSettings({ openaiApiKey: e.target.value })}
-                        placeholder="sk-... (leave blank if endpoint needs no auth)"
-                        className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowKey((v) => !v)}
-                        className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-zinc-400 hover:text-zinc-100"
-                      >
-                        {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
+                    <input
+                      type={showKey ? 'text' : 'password'}
+                      value={llmSettings.openaiApiKey}
+                      onChange={(e) => updateLlmSettings({ openaiApiKey: e.target.value })}
+                      placeholder="sk-... (leave blank if endpoint needs no auth)"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                    />
                   </div>
 
                   <div>
@@ -287,17 +354,15 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
               {/* Text Model Picker List */}
               <div className="space-y-2.5 border-t border-zinc-800 pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-xs font-semibold text-zinc-200">
-                      {isHordeText
-                        ? `AI Horde Model Picker (${
-                            llmSettings.hordeModels.length === 0
-                              ? 'Auto-pick any active'
-                              : `${llmSettings.hordeModels.length} selected`
-                          })`
-                        : `Fetched Endpoint Models (${availableModels.length})`}
-                    </h3>
-                  </div>
+                  <h3 className="text-xs font-semibold text-zinc-200">
+                    {isHordeText
+                      ? `AI Horde Model Picker (${
+                          llmSettings.hordeModels.length === 0
+                            ? 'Auto-pick any active'
+                            : `${llmSettings.hordeModels.length} selected`
+                        })`
+                      : `Fetched Endpoint Models (${availableModels.length})`}
+                  </h3>
                   <div className="flex items-center gap-1.5">
                     {isHordeText && llmSettings.hordeModels.length > 0 && (
                       <button
@@ -338,21 +403,18 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                   </div>
                 )}
 
-                <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900/40 p-2">
+                <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900/40 p-2">
                   {loadingModels && availableModels.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-zinc-500">Fetching models...</div>
+                    <div className="py-5 text-center text-xs text-zinc-500">Fetching models...</div>
                   ) : filteredModels.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-zinc-500">
-                      {availableModels.length === 0
-                        ? 'Click "Fetch Models" to load available models.'
-                        : 'No models match your search.'}
+                    <div className="py-5 text-center text-xs text-zinc-500">
+                      Click &ldquo;Fetch Models&rdquo; to browse available models.
                     </div>
                   ) : (
                     filteredModels.slice(0, 80).map((m) => {
                       const selected = isHordeText
                         ? llmSettings.hordeModels.includes(m.id)
                         : llmSettings.openaiModel.trim() === m.id;
-
                       return (
                         <button
                           key={m.id}
@@ -414,7 +476,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
 
                 <div>
                   <div className="mb-1 flex justify-between text-xs text-zinc-300">
-                    <span>Context Budget (Tokens)</span>
+                    <span>Context Ceiling (Tokens)</span>
                     <span className="font-mono text-amber-300">{llmSettings.maxContextLength}</span>
                   </div>
                   <input
@@ -423,7 +485,9 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                     max={16384}
                     step={512}
                     value={llmSettings.maxContextLength}
-                    onChange={(e) => updateLlmSettings({ maxContextLength: Number(e.target.value) })}
+                    onChange={(e) =>
+                      updateLlmSettings({ maxContextLength: Number(e.target.value) })
+                    }
                     className="w-full accent-amber-500"
                   />
                 </div>
@@ -463,8 +527,8 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                 </div>
               </div>
             </>
-          ) : (
-            /* IMAGE GEN BACKEND TAB */
+          ) : section === 'image' ? (
+            /* IMAGE GEN TAB */
             <>
               <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
                 <button
@@ -477,7 +541,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                   }`}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  AI Horde Image (Free)
+                  AI Horde Multi-Lane (Free)
                 </button>
                 <button
                   type="button"
@@ -495,15 +559,16 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
 
               {isHordeImage ? (
                 <div className="space-y-4">
-                  <p className="text-xs text-zinc-400">
-                    Uses your AI Horde key (<code>{llmSettings.hordeApiKey || '0000000000'}</code>)
-                    at 512&times;512 (avatars) / 512&times;384 (scenes) so even anonymous free play
-                    needs zero kudos.
-                  </p>
+                  <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3 text-xs text-emerald-200">
+                    <strong>Parallel Multi-Lane Auto Mode:</strong> When no single model is forced,
+                    ClankerBuddy races <strong>Turbo/Flux (8 steps)</strong> and{' '}
+                    <strong>SD 1.5 (20 steps)</strong> across all live active Horde workers
+                    concurrently — fastest image wins and immediately cancels the slower lane!
+                  </div>
 
                   <div>
                     <div className="mb-1 flex justify-between text-xs text-zinc-300">
-                      <span>Diffusion Steps (&le; 25 is free anonymous)</span>
+                      <span>SD 1.5 / Custom Steps (&le; 20 is free anonymous)</span>
                       <span className="font-mono text-emerald-300">{imageSettings.hordeSteps}</span>
                     </div>
                     <input
@@ -532,9 +597,6 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                       placeholder="https://api.openai.com/v1"
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
                     />
-                    <p className="mt-1 text-[11px] text-zinc-500">
-                      Calls <code>{imageSettings.openaiBaseUrl.trim().replace(/\/+$/, '') || '...'}/images/generations</code>.
-                    </p>
                   </div>
 
                   <div>
@@ -568,13 +630,11 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
               {/* Image Model Picker */}
               <div className="space-y-2.5 border-t border-zinc-800 pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-xs font-semibold text-zinc-200">
-                      {isHordeImage
-                        ? `AI Horde Image Model (${imageSettings.hordeModel || 'Auto fastest worker'})`
-                        : `Fetched Image Models (${availableImageModels.length})`}
-                    </h3>
-                  </div>
+                  <h3 className="text-xs font-semibold text-zinc-200">
+                    {isHordeImage
+                      ? `AI Horde Image Model (${imageSettings.hordeModel || 'Multi-Lane Auto (Recommended)'})`
+                      : `Fetched Image Models (${availableImageModels.length})`}
+                  </h3>
                   <div className="flex items-center gap-1.5">
                     {isHordeImage && imageSettings.hordeModel && (
                       <button
@@ -582,7 +642,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                         onClick={() => updateImageSettings({ hordeModel: '' })}
                         className="rounded-md border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
                       >
-                        Auto
+                        Multi-Lane Auto
                       </button>
                     )}
                     <button
@@ -596,7 +656,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                       ) : (
                         <RefreshCw className="h-3.5 w-3.5" />
                       )}
-                      Fetch Image Models
+                      Fetch Models
                     </button>
                   </div>
                 </div>
@@ -605,7 +665,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                   type="text"
                   value={imageFilter}
                   onChange={(e) => setImageFilter(e.target.value)}
-                  placeholder="Search image models (e.g., albedo, flux, dreamshaper, anima)..."
+                  placeholder="Search image models (e.g., dreamshaper, anima, flux, albedo)..."
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
                 />
 
@@ -622,7 +682,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                     </div>
                   ) : filteredImageModels.length === 0 ? (
                     <div className="py-6 text-center text-xs text-zinc-500">
-                      Click &ldquo;Fetch Image Models&rdquo; to browse available generators.
+                      Click &ldquo;Fetch Models&rdquo; to browse live generators.
                     </div>
                   ) : (
                     filteredImageModels.slice(0, 80).map((m) => {
@@ -661,6 +721,286 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                       );
                     })
                   )}
+                </div>
+              </div>
+            </>
+          ) : (
+            /* SEMANTIC RAG & PARTY SHARING TAB */
+            <>
+              {/* Share Compute Opt-In Toggle */}
+              <div className="flex items-start justify-between gap-4 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3.5">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-200">
+                    <Share2 className="h-3.5 w-3.5" />
+                    Share My AI, Image &amp; RAG Compute With Party
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-zinc-300">
+                    When enabled, the Host&apos;s Auto-Balancer can route Text, Image, or ONNX RAG
+                    jobs through your browser to spread Horde rate limits or leverage a stronger PC.
+                    Your API keys never leave your device.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateRagSettings({ shareCompute: !ragSettings.shareCompute })}
+                  className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                    ragSettings.shareCompute
+                      ? 'border-emerald-400/60 bg-emerald-500 text-zinc-950'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                  }`}
+                >
+                  {ragSettings.shareCompute ? 'Sharing ON' : 'Sharing OFF'}
+                </button>
+              </div>
+
+              {/* RAG Provider Switcher */}
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
+                <button
+                  type="button"
+                  onClick={() => updateRagSettings({ provider: 'onnx' })}
+                  className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                    ragSettings.provider === 'onnx'
+                      ? 'bg-violet-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  Browser ONNX
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateRagSettings({ provider: 'openai-compat' })}
+                  className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                    ragSettings.provider === 'openai-compat'
+                      ? 'bg-sky-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  Embeddings API
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateRagSettings({ provider: 'bm25' })}
+                  className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                    ragSettings.provider === 'bm25'
+                      ? 'bg-amber-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  BM25 Only (0 MB)
+                </button>
+              </div>
+
+              {ragSettings.provider === 'onnx' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {ONNX_RAG_MODEL_PRESETS.map((preset) => {
+                      const active = ragSettings.onnxModel.trim() === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => updateRagSettings({ onnxModel: preset.id })}
+                          className={`rounded-xl border p-3 text-left transition ${
+                            active
+                              ? 'border-violet-400/70 bg-violet-500/15'
+                              : 'border-zinc-800 bg-zinc-900/60 hover:border-zinc-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-semibold text-zinc-100">
+                              {preset.label.split(' (')[0]}
+                            </span>
+                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                              {preset.sizeLabel}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+                            {preset.note}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-zinc-300">
+                      ONNX Model ID (editable HuggingFace ONNX repo)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={ragSettings.onnxModel}
+                        onChange={(e) => updateRagSettings({ onnxModel: e.target.value })}
+                        placeholder="Xenova/bge-micro-v2"
+                        className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={ragWorkerStatus.state === 'loading'}
+                        onClick={() => void warmupRagModel()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-violet-400 disabled:opacity-50"
+                      >
+                        {ragWorkerStatus.state === 'loading' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5" />
+                        )}
+                        {ragWorkerStatus.state === 'ready' &&
+                        ragWorkerStatus.model === ragSettings.onnxModel.trim()
+                          ? 'Loaded'
+                          : 'Load Model'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live ONNX Web Worker Status */}
+                  <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-zinc-300">
+                        Web Worker Status:{' '}
+                        <span
+                          className={
+                            ragWorkerStatus.state === 'ready'
+                              ? 'text-emerald-400'
+                              : ragWorkerStatus.state === 'error'
+                                ? 'text-rose-400'
+                                : 'text-violet-300'
+                          }
+                        >
+                          {ragWorkerStatus.state === 'ready'
+                            ? `Ready (${ragWorkerStatus.backend?.toUpperCase() || 'WASM'})`
+                            : ragWorkerStatus.state === 'loading'
+                              ? `Downloading / Compiling (${ragWorkerStatus.progress ?? 0}%)`
+                              : ragWorkerStatus.state === 'error'
+                                ? 'Error (using BM25 fallback)'
+                                : 'Idle (auto-loads on first long turn, or click Load Model)'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleClearVectors()}
+                        className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-300"
+                        title="Clear cached IndexedDB vectors"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Clear Cache
+                      </button>
+                    </div>
+
+                    {ragWorkerStatus.state === 'loading' && (
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          className="h-full bg-violet-400 transition-all"
+                          style={{ width: `${ragWorkerStatus.progress ?? 10}%` }}
+                        />
+                      </div>
+                    )}
+
+                    {ragWorkerStatus.state === 'error' && ragWorkerStatus.error && (
+                      <p className="mt-1.5 text-[11px] text-rose-300">{ragWorkerStatus.error}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {ragSettings.provider === 'openai-compat' && (
+                <div className="space-y-3">
+                  <p className="text-xs text-zinc-400">
+                    Offload embeddings to your local LM Studio, Ollama, or OpenAI-compatible{' '}
+                    <code>/v1/embeddings</code> endpoint — zero browser download!
+                  </p>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-zinc-300">
+                      Embeddings API Base URL
+                    </label>
+                    <input
+                      type="url"
+                      value={ragSettings.openaiBaseUrl}
+                      onChange={(e) => updateRagSettings({ openaiBaseUrl: e.target.value })}
+                      placeholder="http://localhost:1234/v1"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-zinc-300">
+                        Embedding Model ID
+                      </label>
+                      <input
+                        type="text"
+                        value={ragSettings.openaiModel}
+                        onChange={(e) => updateRagSettings({ openaiModel: e.target.value })}
+                        placeholder="text-embedding-nomic-embed-text-v1.5"
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-zinc-300">
+                        API Key (optional)
+                      </label>
+                      <input
+                        type={showKey ? 'text' : 'password'}
+                        value={ragSettings.openaiApiKey}
+                        onChange={(e) => updateRagSettings({ openaiApiKey: e.target.value })}
+                        placeholder="Leave blank for local"
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {ragSettings.provider === 'bm25' && (
+                <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-3 text-xs text-amber-200">
+                  Zero-download pure JavaScript BM25 retrieval (&lt;2 ms per turn). Ideal for weak
+                  devices or phones — if another player in your room runs ONNX, Auto-Balance will
+                  automatically use their ONNX worker instead!
+                </div>
+              )}
+
+              {/* Context Window & Recall Budget Sliders */}
+              <div className="grid grid-cols-1 gap-4 border-t border-zinc-800 pt-4 sm:grid-cols-2">
+                <div>
+                  <div className="mb-1 flex justify-between text-xs text-zinc-300">
+                    <span>Recalled Past Memories (Top-K)</span>
+                    <span className="font-mono text-violet-300">{ragSettings.topK}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={6}
+                    step={1}
+                    value={ragSettings.topK}
+                    onChange={(e) => updateRagSettings({ topK: Number(e.target.value) })}
+                    className="w-full accent-violet-500"
+                  />
+                  <p className="mt-1 text-[10px] text-zinc-500">
+                    Older scene beats retrieved via semantic + keyword fusion.
+                  </p>
+                </div>
+
+                <div>
+                  <div className="mb-1 flex justify-between text-xs text-zinc-300">
+                    <span>Verbatim Recent Window (Entries)</span>
+                    <span className="font-mono text-violet-300">
+                      {ragSettings.recentWindowEntries}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={20}
+                    step={2}
+                    value={ragSettings.recentWindowEntries}
+                    onChange={(e) =>
+                      updateRagSettings({ recentWindowEntries: Number(e.target.value) })
+                    }
+                    className="w-full accent-violet-500"
+                  />
+                  <p className="mt-1 text-[10px] text-zinc-500">
+                    Newest entries sent verbatim; older turns move to the RAG pool to keep prompts
+                    fast.
+                  </p>
                 </div>
               </div>
             </>

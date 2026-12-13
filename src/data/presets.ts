@@ -1,4 +1,4 @@
-import type { ImageSettings, LlmSettings, WorldConfig } from '../types/rpg';
+import type { ImageSettings, LlmSettings, RagSettings, WorldConfig } from '../types/rpg';
 
 export const DEFAULT_GM_INSTRUCTIONS = `You are the Game Master (GM) of a multiplayer tabletop RPG with two or more human players.
 - Write strictly in-world narrative prose (2 to 3 vivid, concise paragraphs). Never output meta-commentary, rules explanations, or "(Note: ...)" disclaimers.
@@ -205,9 +205,41 @@ export const OPENAI_ENDPOINT_PRESETS: OpenAiEndpointPreset[] = [
   },
 ];
 
+export interface OnnxRagModelPreset {
+  id: string;
+  label: string;
+  sizeLabel: string;
+  dims: number;
+  note: string;
+}
+
+export const ONNX_RAG_MODEL_PRESETS: OnnxRagModelPreset[] = [
+  {
+    id: 'Xenova/bge-micro-v2',
+    label: 'BGE Micro v2 (Ultra-Light)',
+    sizeLabel: '~17 MB',
+    dims: 384,
+    note: 'Fastest browser download & inference; great default for laptops and mobile.',
+  },
+  {
+    id: 'Xenova/all-MiniLM-L6-v2',
+    label: 'MiniLM L6 v2 (Balanced)',
+    sizeLabel: '~23 MB',
+    dims: 384,
+    note: 'Battle-tested general English semantic retrieval.',
+  },
+  {
+    id: 'Xenova/bge-small-en-v1.5',
+    label: 'BGE Small EN v1.5 (Higher Accuracy)',
+    sizeLabel: '~33 MB',
+    dims: 384,
+    note: 'Stronger long-story semantic recall for stronger PCs hosting RAG.',
+  },
+];
+
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   provider: 'horde',
-  hordeApiKey: '0000000000',
+  hordeApiKey: '00000',
   hordeModels: [],
   openaiBaseUrl: 'https://openrouter.ai/api/v1',
   openaiApiKey: '',
@@ -226,6 +258,17 @@ export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
   openaiBaseUrl: 'https://api.openai.com/v1',
   openaiApiKey: '',
   openaiModel: 'gpt-image-1',
+};
+
+export const DEFAULT_RAG_SETTINGS: RagSettings = {
+  provider: 'onnx',
+  onnxModel: 'Xenova/bge-micro-v2',
+  openaiBaseUrl: 'http://localhost:1234/v1',
+  openaiApiKey: '',
+  openaiModel: 'text-embedding-nomic-embed-text-v1.5',
+  topK: 3,
+  recentWindowEntries: 10,
+  shareCompute: true,
 };
 
 export const PLAYER_COLORS = [

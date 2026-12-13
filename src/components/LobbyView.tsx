@@ -168,26 +168,37 @@ export function LobbyView({
           </div>
 
           {activeAccount && (
-            <div className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
-              <AvatarBadge
-                name={activeAccount.characterName}
-                color={activeAccount.color}
-                avatarDataUrl={activeAccount.avatarDataUrl}
-                size="md"
-              />
-              <div className="min-w-0 text-xs">
-                <div className="font-semibold text-zinc-100">{activeAccount.characterName}</div>
-                <div className="font-mono text-[11px] text-zinc-400">@{activeAccount.handle}</div>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={signOutLocalAccount}
-                className="ml-1 inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                title="Switch or create another local player account"
+                onClick={onOpenLlmSettings}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
+                title="Configure your AI Horde key (00000 default), Text LLM, Image Gen, and ONNX RAG model"
               >
-                <UserCog className="h-3.5 w-3.5" />
-                Switch
+                <Sliders className="h-3.5 w-3.5 text-amber-400" />
+                AI, Horde Key &amp; RAG
               </button>
+              <div className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
+                <AvatarBadge
+                  name={activeAccount.characterName}
+                  color={activeAccount.color}
+                  avatarDataUrl={activeAccount.avatarDataUrl}
+                  size="md"
+                />
+                <div className="min-w-0 text-xs">
+                  <div className="font-semibold text-zinc-100">{activeAccount.characterName}</div>
+                  <div className="font-mono text-[11px] text-zinc-400">@{activeAccount.handle}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={signOutLocalAccount}
+                  className="ml-1 inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                  title="Switch or create another local player account"
+                >
+                  <UserCog className="h-3.5 w-3.5" />
+                  Switch
+                </button>
+              </div>
             </div>
           )}
         </header>

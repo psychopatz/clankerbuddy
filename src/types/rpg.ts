@@ -19,6 +19,12 @@ export type LlmProviderKind = 'horde' | 'openai-compat';
 
 export type ImageProviderKind = 'horde' | 'openai-compat';
 
+export type RagProviderKind = 'onnx' | 'openai-compat' | 'bm25';
+
+export type ComputeRole = 'llm' | 'image' | 'rag';
+
+export type BalancingMode = 'auto' | 'manual';
+
 export type RollBand = 'miss' | 'mixed' | 'hit';
 
 export interface DiceRoll {
@@ -123,7 +129,7 @@ export interface WorldConfig {
 
 export interface LlmSettings {
   provider: LlmProviderKind;
-  // AI Horde v2 settings
+  // AI Horde v2 settings (00000 / 0000000000 = anonymous free tier)
   hordeApiKey: string;
   hordeModels: string[];
   // OpenAI-compatible API settings (OpenRouter, OpenAI, Groq, Ollama, LM Studio, KoboldCpp, etc.)
@@ -149,6 +155,87 @@ export interface ImageSettings {
   openaiModel: string;
 }
 
+export interface RagSettings {
+  provider: RagProviderKind;
+  onnxModel: string;
+  openaiBaseUrl: string;
+  openaiApiKey: string;
+  openaiModel: string;
+  topK: number;
+  recentWindowEntries: number;
+  /** Opt in to share this client's LLM, Image, and ONNX RAG compute for party load balancing. */
+  shareCompute: boolean;
+}
+
+export interface HordeAccountStatus {
+  username: string;
+  kudos: number;
+  anonymous: boolean;
+  trusted: boolean;
+  checkedAt: number;
+}
+
+export interface PeerCapabilities {
+  accountId: string;
+  peerId: string;
+  shareCompute: boolean;
+  llmProvider: LlmProviderKind;
+  llmModelLabel: string;
+  hasCustomLlm: boolean;
+  hasHordeKey: boolean;
+  hordeUsername?: string;
+  hordeKudos?: number;
+  imageProvider: ImageProviderKind;
+  imageModelLabel: string;
+  hasCustomImage: boolean;
+  ragProvider: RagProviderKind;
+  ragModel: string;
+  ragReady: boolean;
+  textJobs: number;
+  imageJobs: number;
+  ragJobs: number;
+  recentFailures: number;
+  updatedAt: number;
+}
+
+export interface ComputePolicy {
+  balancingMode: BalancingMode;
+  pinnedLlmAccountId: string | null;
+  pinnedImageAccountId: string | null;
+  pinnedRagAccountId: string | null;
+}
+
+export interface RecalledMemory {
+  beatId: string;
+  roundNumber?: number;
+  score: number;
+  text: string;
+  preview: string;
+}
+
+export interface RagRecallMeta {
+  method: 'onnx+bm25' | 'openai+bm25' | 'bm25';
+  model: string;
+  runnerName: string;
+  recalledCount: number;
+  poolSize: number;
+  estimatedTokens: number;
+  recalledExcerpts: {
+    roundNumber?: number;
+    score: number;
+    preview: string;
+  }[];
+  updatedAt: number;
+}
+
+export interface RagWorkerStatus {
+  state: 'idle' | 'loading' | 'ready' | 'error';
+  model?: string;
+  progress?: number;
+  backend?: string;
+  error?: string;
+}
+
 export interface ModelOption {
   id: string;
   label: string;
@@ -162,6 +249,7 @@ export interface AiJobStatus {
   queuePosition?: number;
   waitTime?: number;
   model?: string;
+  runnerName?: string;
   error?: string;
 }
 
@@ -172,6 +260,7 @@ export interface ImageJobStatus {
   queuePosition?: number;
   waitTime?: number;
   model?: string;
+  runnerName?: string;
   error?: string;
 }
 

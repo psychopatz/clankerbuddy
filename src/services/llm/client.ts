@@ -1,8 +1,7 @@
 import type { AiJobStatus, LlmSettings, ModelOption } from '../../types/rpg';
+import { HORDE_API_BASE, HORDE_CLIENT_AGENT, normalizeHordeApiKey } from '../horde/auth';
 import type { ChatMessage } from './promptBuilder';
 
-const HORDE_BASE = 'https://aihorde.net/api/v2';
-const CLIENT_AGENT = 'ClankerBuddy:0.2.0:web';
 const POLL_INTERVAL_MS = 2500;
 const MAX_WAIT_MS = 180_000;
 
@@ -34,8 +33,7 @@ export function normalizeBaseUrl(baseUrl: string): string {
 
 export function getActiveModelLabel(settings: LlmSettings): string {
   if (settings.provider === 'openai-compat') {
-    const model = settings.openaiModel.trim() || 'Unset Model';
-    return model;
+    return settings.openaiModel.trim() || 'Unset Model';
   }
   if (settings.hordeModels.length === 0) {
     return 'AI Horde (Auto)';
@@ -48,9 +46,9 @@ export function getActiveModelLabel(settings: LlmSettings): string {
 
 export async function fetchAvailableModels(settings: LlmSettings): Promise<ModelOption[]> {
   if (settings.provider === 'horde') {
-    const res = await fetch(`${HORDE_BASE}/status/models?type=text`, {
+    const res = await fetch(`${HORDE_API_BASE}/status/models?type=text`, {
       headers: {
-        'Client-Agent': CLIENT_AGENT,
+        'Client-Agent': HORDE_CLIENT_AGENT,
         Accept: 'application/json',
       },
     });
@@ -108,11 +106,11 @@ export async function fetchAvailableModels(settings: LlmSettings): Promise<Model
 
 async function cancelHordeJob(jobId: string, apiKey: string): Promise<void> {
   try {
-    await fetch(`${HORDE_BASE}/generate/text/status/${encodeURIComponent(jobId)}`, {
+    await fetch(`${HORDE_API_BASE}/generate/text/status/${encodeURIComponent(jobId)}`, {
       method: 'DELETE',
       headers: {
-        'Client-Agent': CLIENT_AGENT,
-        apikey: apiKey.trim() || '0000000000',
+        'Client-Agent': HORDE_CLIENT_AGENT,
+        apikey: normalizeHordeApiKey(apiKey),
       },
     });
   } catch {
@@ -161,7 +159,7 @@ async function generateViaHorde({
   signal,
   onStatus,
 }: GenerateGmParams): Promise<GenerateGmResult> {
-  const apiKey = settings.hordeApiKey.trim() || '0000000000';
+  const apiKey = normalizeHordeApiKey(settings.hordeApiKey);
   onStatus({ state: 'queued', model: getActiveModelLabel(settings) });
 
   const body: Record<string, unknown> = {
@@ -184,11 +182,11 @@ async function generateViaHorde({
     body.models = settings.hordeModels;
   }
 
-  const submitRes = await fetch(`${HORDE_BASE}/generate/text/async`, {
+  const submitRes = await fetch(`${HORDE_API_BASE}/generate/text/async`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Client-Agent': CLIENT_AGENT,
+      'Client-Agent': HORDE_CLIENT_AGENT,
       apikey: apiKey,
     },
     body: JSON.stringify(body),
@@ -225,13 +223,16 @@ async function generateViaHorde({
 
       await sleep(POLL_INTERVAL_MS, signal);
 
-      const pollRes = await fetch(`${HORDE_BASE}/generate/text/status/${encodeURIComponent(jobId)}`, {
-        headers: {
-          'Client-Agent': CLIENT_AGENT,
-          Accept: 'application/json',
-        },
-        signal,
-      });
+      const pollRes = await fetch(
+        `${HORDE_API_BASE}/generate/text/status/${encodeURIComponent(jobId)}`,
+        {
+          headers: {
+            'Client-Agent': HORDE_CLIENT_AGENT,
+            Accept: 'application/json',
+          },
+          signal,
+        }
+      );
 
       if (!pollRes.ok) {
         throw new Error(`AI Horde status poll failed (${pollRes.status})`);
@@ -285,11 +286,11 @@ async function generateViaOpenAiCompat({
 }: GenerateGmParams): Promise<GenerateGmResult> {
   const base = normalizeBaseUrl(settings.openaiBaseUrl);
   if (!base) {
-    throw new Error('OpenAI-compatible Base URL is empty. Configure it in LLM Backend settings.');
+    throw new Error('OpenAI-compatible Base URL is empty. Configure it in AI Backend settings.');
   }
   const model = settings.openaiModel.trim();
   if (!model) {
-    throw new Error('No model selected. Pick or enter a model ID in LLM Backend settings.');
+    throw new Error('No model selected. Pick or enter a model ID in AI Backend settings.');
   }
 
   onStatus({ state: 'generating', model });
@@ -314,7 +315,6 @@ async function generateViaOpenAiCompat({
     stream: false,
   };
 
-  // Most OpenAI-compat providers accept up to 4 stop sequences
   if (stopSequences.length > 0) {
     payload.stop = stopSequences.slice(0, 4);
   }
@@ -352,11 +352,7 @@ async function generateViaOpenAiCompat({
     choices?: { message?: { content?: string }; text?: string }[];
   };
 
-  const text = (
-    data.choices?.[0]?.message?.content ??
-    data.choices?.[0]?.text ??
-    ''
-  ).trim();
+  const text = (data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? '').trim();
 
   if (!text) {
     throw new Error('The LLM endpoint returned an empty response.');

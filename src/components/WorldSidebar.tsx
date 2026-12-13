@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import {
   BookMarked,
+  Brain,
   Cpu,
   Download,
   HardDrive,
   Heart,
+  Image as ImageIcon,
   Lock,
   Minus,
   PenLine,
@@ -15,6 +17,7 @@ import {
   UserX,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { PLAYER_COLORS } from '../data/presets';
 import { exportRoomToJson, getStorageUsageBytes } from '../services/storage/localStore';
@@ -27,12 +30,14 @@ export function WorldSidebar() {
   const roomId = useRpgStore((s) => s.roomId);
   const role = useRpgStore((s) => s.role);
   const selfPeerId = useRpgStore((s) => s.selfPeerId);
-  const aiRunnerPeerId = useRpgStore((s) => s.aiRunnerPeerId);
   const onlineAccountIds = useRpgStore((s) => s.onlineAccountIds);
   const activeAccount = useRpgStore(getActiveAccount);
   const world = useRpgStore((s) => s.world);
   const participants = useRpgStore((s) => s.participants);
   const typingPeers = useRpgStore((s) => s.typingPeers);
+  const computePolicy = useRpgStore((s) => s.computePolicy);
+  const peerCapabilities = useRpgStore((s) => s.peerCapabilities);
+  const lastRagMeta = useRpgStore((s) => s.lastRagMeta);
   const roundState = useRpgStore((s) => s.roundState);
   const entries = useRpgStore((s) => s.entries);
   const lastSeq = useRpgStore((s) => s.lastSeq);
@@ -41,7 +46,8 @@ export function WorldSidebar() {
 
   const updateActiveAccount = useRpgStore((s) => s.updateActiveAccount);
   const updateWorld = useRpgStore((s) => s.updateWorld);
-  const assignAiRunner = useRpgStore((s) => s.assignAiRunner);
+  const setBalancingMode = useRpgStore((s) => s.setBalancingMode);
+  const pinComputeRole = useRpgStore((s) => s.pinComputeRole);
   const kickParticipant = useRpgStore((s) => s.kickParticipant);
   const updateCharacterSheet = useRpgStore((s) => s.updateCharacterSheet);
   const summarizeStoryToMemory = useRpgStore((s) => s.summarizeStoryToMemory);
@@ -86,11 +92,12 @@ export function WorldSidebar() {
 
   return (
     <aside className="flex h-full w-full flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-950 p-4 md:w-80 lg:w-96">
+      {/* Party, Character Sheets & Distributed Compute Balancing */}
       <section className="mb-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
             <Users className="h-3.5 w-3.5 text-amber-400" />
-            Party & Character Sheets ({Object.keys(participants).length})
+            Party &amp; Compute Pool ({Object.keys(participants).length})
           </h2>
           {isHost && (
             <button
@@ -113,20 +120,73 @@ export function WorldSidebar() {
           )}
         </div>
 
+        {/* Dynamic Load Balancing Switcher */}
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 font-semibold text-zinc-300">
+              <Zap className="h-3 w-3 text-emerald-400" />
+              Compute Balancing
+            </span>
+            {isHost ? (
+              <div className="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setBalancingMode('auto')}
+                  className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                    computePolicy.balancingMode === 'auto'
+                      ? 'bg-emerald-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBalancingMode('manual')}
+                  className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                    computePolicy.balancingMode === 'manual'
+                      ? 'bg-amber-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Pin
+                </button>
+              </div>
+            ) : (
+              <span className="text-[10px] font-medium text-emerald-300">
+                {computePolicy.balancingMode === 'auto' ? 'Auto-Balanced' : 'Host Pinned'}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 leading-snug text-zinc-500">
+            {computePolicy.balancingMode === 'auto'
+              ? 'Dynamically spreads Text, Image & ONNX RAG jobs across players sharing compute with automatic failover.'
+              : 'Pin Text LLM, Image Gen, or ONNX RAG to specific online players below.'}
+          </p>
+        </div>
+
         <div className="space-y-2.5">
           {Object.values(participants).map((p) => {
             const online = onlineSet.has(p.accountId) || p.accountId === myAccountId;
             const isSelf = p.accountId === myAccountId;
-            const isRunner = aiRunnerPeerId
-              ? p.peerId === aiRunnerPeerId
-              : p.role === 'host';
             const typingInfo = typingPeers[p.accountId];
+            const cap = peerCapabilities[p.accountId];
+
+            const pinnedLlm =
+              computePolicy.balancingMode === 'manual' &&
+              computePolicy.pinnedLlmAccountId === p.accountId;
+            const pinnedImg =
+              computePolicy.balancingMode === 'manual' &&
+              computePolicy.pinnedImageAccountId === p.accountId;
+            const pinnedRag =
+              computePolicy.balancingMode === 'manual' &&
+              computePolicy.pinnedRagAccountId === p.accountId;
 
             return (
               <div
                 key={p.accountId}
                 className={`space-y-2 rounded-lg border p-2.5 text-xs ${
-                  isRunner
+                  pinnedLlm || pinnedImg || pinnedRag
                     ? 'border-emerald-500/35 bg-emerald-950/15'
                     : 'border-zinc-800 bg-zinc-900/70'
                 }`}
@@ -161,7 +221,57 @@ export function WorldSidebar() {
 
                 {p.persona && <p className="text-[11px] text-zinc-400">{p.persona}</p>}
 
-                {/* Compact Authoritative Character Sheet (injected into GM prompt) */}
+                {/* Safe Compute Capability & Job Counter Pills */}
+                {cap && (
+                  <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono ${
+                        cap.hasCustomLlm
+                          ? 'bg-sky-500/15 text-sky-300'
+                          : cap.hasHordeKey
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-zinc-800 text-zinc-400'
+                      }`}
+                      title={`Text backend: ${cap.llmModelLabel}`}
+                    >
+                      {cap.hasCustomLlm
+                        ? 'Custom LLM'
+                        : cap.hasHordeKey
+                          ? `Horde${cap.hordeKudos !== undefined ? ` ${cap.hordeKudos}` : ' Key'}`
+                          : 'Horde 00000'}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono ${
+                        cap.ragProvider === 'onnx' && cap.ragReady
+                          ? 'bg-violet-500/20 text-violet-200'
+                          : cap.ragProvider === 'openai-compat'
+                            ? 'bg-sky-500/15 text-sky-300'
+                            : 'bg-zinc-800 text-zinc-400'
+                      }`}
+                      title={`RAG: ${cap.ragProvider} (${cap.ragModel})`}
+                    >
+                      {cap.ragProvider === 'onnx'
+                        ? cap.ragReady
+                          ? 'ONNX Ready'
+                          : 'ONNX'
+                        : cap.ragProvider === 'openai-compat'
+                          ? 'Embed API'
+                          : 'BM25'}
+                    </span>
+                    {!cap.shareCompute && p.role !== 'host' && (
+                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-500">
+                        Not sharing
+                      </span>
+                    )}
+                    {(cap.textJobs > 0 || cap.imageJobs > 0 || cap.ragJobs > 0) && (
+                      <span className="ml-auto font-mono text-zinc-500">
+                        T:{cap.textJobs} I:{cap.imageJobs} R:{cap.ragJobs}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Compact Authoritative Character Sheet */}
                 <div className="space-y-1.5 rounded-md border border-zinc-800/80 bg-zinc-950/60 p-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-300">
@@ -246,45 +356,52 @@ export function WorldSidebar() {
                   </div>
                 </div>
 
-                {/* Role badges & Host controls (AI Runner + Kick) */}
-                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
-                  <div className="flex items-center gap-1.5">
-                    {p.role === 'host' && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                        Room Host
-                      </span>
-                    )}
-                    {isRunner && (
-                      <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-                        <Cpu className="h-2.5 w-2.5" />
-                        AI Runner
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1">
-                    {isHost && online && !isRunner && (
+                {/* Role Pins (Host can pin Text, Image, or RAG to any online PC) + Kick */}
+                {isHost && online && (
+                  <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => assignAiRunner(p.accountId)}
-                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-950/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
+                        onClick={() => pinComputeRole('llm', pinnedLlm ? null : p.accountId)}
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                          pinnedLlm
+                            ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                        title={`Pin Text GM generation to ${p.name}`}
                       >
                         <Cpu className="h-2.5 w-2.5" />
-                        {isSelf ? 'Reclaim AI' : 'Make AI Runner'}
+                        Text
                       </button>
-                    )}
-
-                    {isHost && !isSelf && isRunner && (
                       <button
                         type="button"
-                        onClick={() => assignAiRunner(myAccountId)}
-                        className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                        onClick={() => pinComputeRole('image', pinnedImg ? null : p.accountId)}
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                          pinnedImg
+                            ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                        title={`Pin Image generation to ${p.name}`}
                       >
-                        Take Back AI
+                        <ImageIcon className="h-2.5 w-2.5" />
+                        Img
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => pinComputeRole('rag', pinnedRag ? null : p.accountId)}
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                          pinnedRag
+                            ? 'border-violet-400/60 bg-violet-500/20 text-violet-200'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                        title={`Pin Semantic ONNX RAG hosting to ${p.name}`}
+                      >
+                        <Brain className="h-2.5 w-2.5" />
+                        RAG
+                      </button>
+                    </div>
 
-                    {isHost && !isSelf && (
+                    {!isSelf && (
                       <button
                         type="button"
                         onClick={() => {
@@ -299,7 +416,7 @@ export function WorldSidebar() {
                       </button>
                     )}
                   </div>
-                </div>
+                )}
               </div>
             );
           })}
@@ -353,6 +470,50 @@ export function WorldSidebar() {
         )}
       </section>
 
+      {/* Semantic RAG Context Inspector */}
+      {lastRagMeta && (
+        <section className="mb-5 space-y-2 border-t border-zinc-800 pt-4">
+          <h2 className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            <span className="inline-flex items-center gap-1.5">
+              <Brain className="h-3.5 w-3.5 text-violet-400" />
+              RAG Context Inspector
+            </span>
+            <span className="font-mono text-[10px] font-normal text-violet-300">
+              {lastRagMeta.method}
+            </span>
+          </h2>
+          <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-900/50 p-2.5 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-zinc-300">
+              <span>Host: {lastRagMeta.runnerName}</span>
+              <span className="font-mono text-amber-300">
+                ~{lastRagMeta.estimatedTokens} tok
+              </span>
+            </div>
+            <div className="truncate font-mono text-[10px] text-zinc-500">
+              Model: {lastRagMeta.model} · Recalled {lastRagMeta.recalledCount}/{lastRagMeta.poolSize}{' '}
+              beats
+            </div>
+            {lastRagMeta.recalledExcerpts.length > 0 && (
+              <div className="mt-1.5 space-y-1 border-t border-zinc-800/80 pt-1.5">
+                {lastRagMeta.recalledExcerpts.map((ex, i) => (
+                  <div
+                    key={i}
+                    className="rounded bg-zinc-950/70 px-2 py-1 text-[10px] leading-snug text-zinc-400"
+                  >
+                    {ex.roundNumber !== undefined && (
+                      <span className="mr-1 font-semibold text-violet-300">
+                        R{ex.roundNumber}:
+                      </span>
+                    )}
+                    {ex.preview}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="mb-5 space-y-3 border-t border-zinc-800 pt-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -365,7 +526,7 @@ export function WorldSidebar() {
               disabled={aiBusy || entries.length < 3}
               onClick={() => void summarizeStoryToMemory()}
               className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-40"
-              title="Use active AI Runner to summarize recent turns into Story Memory (reduces hallucination on long campaigns)"
+              title="Use active AI pool to summarize recent turns into Story Memory"
             >
               <Sparkles className="h-2.5 w-2.5" />
               Summarize
@@ -385,7 +546,7 @@ export function WorldSidebar() {
       <section className="mb-5 space-y-3 border-t border-zinc-800 pt-4">
         <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
           <ScrollText className="h-3.5 w-3.5 text-amber-400" />
-          Game Mode & Scene State
+          Game Mode &amp; Scene State
         </h2>
 
         <div>
