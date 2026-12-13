@@ -17,9 +17,11 @@ import {
   Thermometer,
 } from 'lucide-react';
 import { formatWorldClock, getDaylightPhase } from '../services/sim/clock';
+import { resolveActiveWeatherDef } from '../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { AvatarBadge } from './AvatarBadge';
 import { MoodleStrip } from './MoodleStrip';
+import { SchemaIcon } from './SchemaIcon';
 
 function formatCountdown(deadlineAt: number | null, now: number): string | null {
   if (!deadlineAt) return null;
@@ -74,6 +76,7 @@ export function RoundHud() {
     roundState.activeTurnAccountId === myAccountId;
   const daylight = getDaylightPhase(world.clock);
   const weather = world.weather;
+  const customWeatherDef = resolveActiveWeatherDef(weather, world.schema);
 
   return (
     <div className="shrink-0 border-b border-zinc-800/75 bg-zinc-950/55 px-3.5 py-1.5 backdrop-blur-md">
@@ -92,12 +95,26 @@ export function RoundHud() {
               </span>
             )}
 
-            {/* Activity-Based World Clock & Weather */}
+            {/* Activity-Based World Clock & Custom/Standard Weather */}
             <span
+              style={
+                customWeatherDef?.accentHex
+                  ? {
+                      borderColor: `${customWeatherDef.accentHex}70`,
+                      backgroundColor: `${customWeatherDef.accentHex}18`,
+                    }
+                  : undefined
+              }
               className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 font-mono text-[10px] text-zinc-200"
-              title={`Daylight: ${daylight} · Weather: ${weather?.kind ?? 'overcast'} (${weather?.ambientTempC ?? 17}°C)`}
+              title={
+                customWeatherDef
+                  ? `${customWeatherDef.label}: ${customWeatherDef.description} (${weather?.ambientTempC ?? 17}°C)`
+                  : `Daylight: ${daylight} · Weather: ${weather?.kind ?? 'overcast'} (${weather?.ambientTempC ?? 17}°C)`
+              }
             >
-              {daylight === 'night' ? (
+              {customWeatherDef?.icon ? (
+                <SchemaIcon icon={customWeatherDef.icon} alt={customWeatherDef.label} sizePx={13} />
+              ) : daylight === 'night' ? (
                 <Moon className="h-3 w-3 text-indigo-300" />
               ) : weather?.kind === 'rain' || weather?.kind === 'storm' ? (
                 <CloudRain className="h-3 w-3 text-sky-300" />
@@ -105,7 +122,15 @@ export function RoundHud() {
                 <Sun className="h-3 w-3 text-amber-300" />
               )}
               {formatWorldClock(world.clock)}
-              {weather && (
+              {customWeatherDef && (
+                <span
+                  className="ml-0.5 font-sans font-semibold"
+                  style={{ color: customWeatherDef.accentHex }}
+                >
+                  {customWeatherDef.label}
+                </span>
+              )}
+              {weather && (world.schema?.coreNeeds?.temperature ?? true) && (
                 <span className="ml-0.5 inline-flex items-center text-sky-300">
                   <Thermometer className="h-2.5 w-2.5" />
                   {Math.round(weather.ambientTempC)}°C
@@ -194,8 +219,8 @@ export function RoundHud() {
           )}
         </div>
 
-        {/* Live PZ Moodles Row (renders only when the active character has active moodles) */}
-        <MoodleStrip profile={myProfile} compact />
+        {/* Live PZ Moodles & Custom Meter Thresholds Row */}
+        <MoodleStrip profile={myProfile} schema={world.schema} compact />
 
         {/* Compact Row 2 (Round-Robin only): Turn Queue + Host Pacing Controls */}
         {isRoundRobin && (

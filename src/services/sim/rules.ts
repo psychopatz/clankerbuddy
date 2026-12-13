@@ -1,0 +1,1393 @@
+import type {
+  CampaignMap,
+  CampaignMapNode,
+  CharacterProfile,
+  DaylightPhase,
+  GearItem,
+  PhysiologyNeeds,
+  RoomEnemy,
+  RuleAction,
+  RuleComparator,
+  RuleCondition,
+  RuleTraceEntry,
+  RuleTriggerKind,
+  UiIconSpec,
+  WorldClock,
+  WorldConfig,
+  WorldRuleBlock,
+  WorldSchema,
+  WorldWeather,
+  WoundArchetype,
+} from '../../types/rpg';
+import { ensureBodyState, inflictWound, selectContextualBodyPart } from './body';
+import { getDaylightPhase } from './clock';
+import { ensurePhysiologyNeeds } from './physiology';
+import { sanitizeHexColor, sanitizeInlineSvg, sanitizeUiIconSpec } from './svgSanitize';
+import {
+  adjustCharacterMeter,
+  ensureCharacterMeters,
+  ensureWorldSchema,
+  guessMeterStyleLocal,
+  resolveActiveWeatherDef,
+  resolveTerminalLabels,
+  sanitizeMeterDef,
+  sanitizeWeatherDef,
+  slugifyMeterId,
+} from './worldSchema';
+
+const MAX_TRACE_ENTRIES = 60;
+const ruleTraceLog: RuleTraceEntry[] = [];
+
+export function getRuleTraceLog(): RuleTraceEntry[] {
+  return [...ruleTraceLog];
+}
+
+export function clearRuleTraceLog(): void {
+  ruleTraceLog.length = 0;
+}
+
+function recordRuleTrace(entry: RuleTraceEntry): void {
+  ruleTraceLog.push(entry);
+  if (ruleTraceLog.length > MAX_TRACE_ENTRIES) {
+    ruleTraceLog.splice(0, ruleTraceLog.length - MAX_TRACE_ENTRIES);
+  }
+}
+
+function compareNumbers(actual: number, op: RuleComparator, target: number): boolean {
+  switch (op) {
+    case '<':
+      return actual < target;
+    case '<=':
+      return actual <= target;
+    case '==':
+      return Math.abs(actual - target) < 0.001;
+    case '!=':
+      return Math.abs(actual - target) >= 0.001;
+    case '>=':
+      return actual >= target;
+    case '>':
+      return actual > target;
+  }
+}
+
+export interface RuleEvalContext {
+  trigger: RuleTriggerKind;
+  actor: CharacterProfile;
+  schema: WorldSchema;
+  room: CampaignMapNode | null;
+  clock?: WorldClock;
+  weather?: WorldWeather;
+  daylight?: DaylightPhase;
+  aloneInRoom: boolean;
+  isDarkRoom: boolean;
+  minutesElapsed: number;
+  rng?: () => number;
+}
+
+export function evaluateRuleCondition(cond: RuleCondition, ctx: RuleEvalContext): boolean {
+  const rng = ctx.rng ?? Math.random;
+  const meters = ensureCharacterMeters(ctx.actor.customMeters, ctx.schema);
+  const body = ensureBodyState(ctx.actor.body);
+  const needs = ensurePhysiologyNeeds(ctx.actor.needs);
+  const daylight = ctx.daylight ?? getDaylightPhase(ctx.clock);
+  const activeWeatherId =
+    ctx.weather?.customId ||
+    resolveActiveWeatherDef(ctx.weather, ctx.schema)?.id ||
+    ctx.weather?.kind ||
+    'overcast';
+
+  switch (cond.kind) {
+    case 'meter': {
+      const val = meters[cond.meterId] ?? 0;
+      return compareNumbers(val, cond.op, cond.value);
+    }
+    case 'body_health':
+      return compareNumbers(body.overallHealth, cond.op, cond.value);
+    case 'body_bleeding':
+      return compareNumbers(body.bleedingRate, cond.op, cond.value);
+    case 'body_temp':
+      return compareNumbers(ctx.actor.bodyTempC ?? 37.0, cond.op, cond.value);
+    case 'need':
+      return compareNumbers(needs[cond.needId] ?? 0, cond.op, cond.value);
+    case 'room_dark':
+      return ctx.isDarkRoom === cond.value;
+    case 'room_indoor':
+      return (ctx.room?.indoor ?? true) === cond.value;
+    case 'room_heated':
+      return Boolean(ctx.room?.heatSource) === cond.value;
+    case 'room_noise':
+      return compareNumbers(ctx.room?.noiseLevel ?? 0, cond.op, cond.value);
+    case 'weather': {
+      const match = activeWeatherId.toLowerCase() === cond.weatherId.toLowerCase();
+      return cond.negate ? !match : match;
+    }
+    case 'is_night':
+      return (daylight === 'night') === cond.value;
+    case 'party_alone':
+      return ctx.aloneInRoom === cond.value;
+    case 'has_item_tag': {
+      const tag = cond.tag.toLowerCase();
+      const has = ctx.actor.gear.some(
+        (g) =>
+          (g.uses === undefined || g.uses > 0) &&
+          (g.name.toLowerCase().includes(tag) || g.tags.some((t) => t.toLowerCase().includes(tag)))
+      );
+      return cond.negate ? !has : has;
+    }
+    case 'wearing_tag': {
+      const tag = cond.tag.toLowerCase();
+      const wearing = ctx.actor.gear.some(
+        (g) =>
+          Boolean(g.equipped) &&
+          (g.name.toLowerCase().includes(tag) || g.tags.some((t) => t.toLowerCase().includes(tag)))
+      );
+      return cond.negate ? !wearing : wearing;
+    }
+    case 'chance':
+      return rng() * 100 < cond.percent;
+  }
+}
+
+export function ruleMatchesConditions(rule: WorldRuleBlock, ctx: RuleEvalContext): boolean {
+  if (!rule.enabled) return false;
+  if (rule.conditions.length === 0) return true;
+  if (rule.logic === 'ANY') {
+    return rule.conditions.some((c) => evaluateRuleCondition(c, ctx));
+  }
+  return rule.conditions.every((c) => evaluateRuleCondition(c, ctx));
+}
+
+export interface RuleEvaluationResult {
+  actor: CharacterProfile;
+  weatherShiftTo?: string;
+  spawnedEnemies: RoomEnemy[];
+  events: string[];
+  firedRuleNames: string[];
+  /** Interrupts long sleep/wait slicing immediately when a lethal or critical rule fires. */
+  interruptSleep: boolean;
+}
+
+/**
+ * Single non-recursive pass over `schema.rules` for a given trigger.
+ * Enforces per-rule `cooldownMinutes`, Engine Law clamps, and logs traces for DebugPanel.
+ */
+export function evaluateWorldRules(ctx: RuleEvalContext): RuleEvaluationResult {
+  const rules = ctx.schema.rules ?? [];
+  if (rules.length === 0) {
+    return {
+      actor: ctx.actor,
+      spawnedEnemies: [],
+      events: [],
+      firedRuleNames: [],
+      interruptSleep: false,
+    };
+  }
+
+  let actor: CharacterProfile = {
+    ...ctx.actor,
+    customMeters: ensureCharacterMeters(ctx.actor.customMeters, ctx.schema),
+    ruleCooldowns: { ...(ctx.actor.ruleCooldowns ?? {}) },
+  };
+  let weatherShiftTo: string | undefined;
+  const spawnedEnemies: RoomEnemy[] = [];
+  const events: string[] = [];
+  const firedRuleNames: string[] = [];
+  let interruptSleep = false;
+
+  const nowMin = ctx.clock?.totalMinutes ?? 0;
+  const hours = Math.max(0.05, ctx.minutesElapsed / 60);
+  const terms = resolveTerminalLabels(ctx.schema);
+
+  for (const rule of rules) {
+    if (!rule.enabled || rule.trigger !== ctx.trigger) continue;
+
+    // Respect per-rule cooldown
+    if (rule.cooldownMinutes && rule.cooldownMinutes > 0) {
+      const lastFired = actor.ruleCooldowns?.[rule.id];
+      if (typeof lastFired === 'number' && nowMin - lastFired < rule.cooldownMinutes) {
+        continue;
+      }
+    }
+
+    // Evaluate against snapshot at pass start (strictly non-recursive)
+    if (!ruleMatchesConditions(rule, ctx)) continue;
+
+    const actionNotes: string[] = [];
+    let ruleMutatedSomething = false;
+
+    for (const act of rule.actions) {
+      switch (act.kind) {
+        case 'adjust_meter': {
+          const delta = act.perHour ? act.delta * hours : act.delta;
+          const res = adjustCharacterMeter({
+            meters: actor.customMeters ?? {},
+            schema: ctx.schema,
+            meterId: act.meterId,
+            delta,
+          });
+          actor = { ...actor, customMeters: res.meters };
+          ruleMutatedSomething = true;
+          actionNotes.push(`${act.meterId} ${delta >= 0 ? '+' : ''}${Math.round(delta)}`);
+          if (res.boundaryEvent) {
+            events.push(res.boundaryEvent.message);
+            if (
+              res.boundaryEvent.behavior === 'terminal' ||
+              res.boundaryEvent.behavior === 'incapacitate'
+            ) {
+              interruptSleep = true;
+            }
+          }
+          break;
+        }
+        case 'set_meter': {
+          const res = adjustCharacterMeter({
+            meters: actor.customMeters ?? {},
+            schema: ctx.schema,
+            meterId: act.meterId,
+            delta: act.value,
+            setExact: true,
+          });
+          actor = { ...actor, customMeters: res.meters };
+          ruleMutatedSomething = true;
+          actionNotes.push(`${act.meterId}=${act.value}`);
+          break;
+        }
+        case 'trigger_terminal': {
+          const body = ensureBodyState(actor.body);
+          const lethal = act.forceLethal ?? terms.lethalMode;
+          const updatedBody = {
+            ...body,
+            overallHealth: 0,
+            incapacitated: true,
+            deceased: lethal,
+            deathCause: act.cause || terms.terminalLabel,
+          };
+          actor = {
+            ...actor,
+            body: updatedBody,
+            hp: 0,
+            condition: lethal ? terms.terminalLabel : terms.incapacitatedLabel,
+          };
+          ruleMutatedSomething = true;
+          interruptSleep = true;
+          const msg = `${terms.terminalLabel.toUpperCase()}: ${act.cause}`;
+          events.push(msg);
+          actionNotes.push(msg);
+          break;
+        }
+        case 'incapacitate': {
+          const body = ensureBodyState(actor.body);
+          actor = {
+            ...actor,
+            body: { ...body, incapacitated: true },
+            condition: terms.incapacitatedLabel,
+          };
+          ruleMutatedSomething = true;
+          interruptSleep = true;
+          events.push(`${terms.incapacitatedLabel}: ${act.reason}`);
+          actionNotes.push(`${terms.incapacitatedLabel} (${act.reason})`);
+          break;
+        }
+        case 'inflict_wound': {
+          const partId = selectContextualBodyPart(act.label || rule.name, ctx.rng);
+          const hit = inflictWound({
+            body: ensureBodyState(actor.body),
+            partId,
+            baseType: act.archetype,
+            severity: act.severity,
+            cause: rule.name,
+            displayName: act.label,
+            currentMinute: nowMin,
+            rng: ctx.rng,
+          });
+          actor = {
+            ...actor,
+            body: hit.body,
+            hp: Math.round(hit.body.overallHealth),
+            maxHp: 100,
+          };
+          ruleMutatedSomething = true;
+          interruptSleep = true;
+          events.push(`Rule [${rule.name}]: ${hit.summary}`);
+          actionNotes.push(hit.summary);
+          break;
+        }
+        case 'spawn_enemy': {
+          const enemy: RoomEnemy = {
+            id: `rule-en-${Date.now().toString(36).slice(-4)}-${spawnedEnemies.length}`,
+            name: act.name.slice(0, 44),
+            threatLevel: act.vitality >= 4 ? 3 : act.vitality >= 2 ? 2 : 1,
+            vitality: Math.max(1, Math.min(8, Math.round(act.vitality))),
+            maxVitality: Math.max(1, Math.min(8, Math.round(act.vitality))),
+            defeated: false,
+          };
+          spawnedEnemies.push(enemy);
+          ruleMutatedSomething = true;
+          interruptSleep = true;
+          events.push(`Rule [${rule.name}]: ${enemy.name} appeared!`);
+          actionNotes.push(`spawned ${enemy.name}`);
+          break;
+        }
+        case 'shift_weather': {
+          weatherShiftTo = act.weatherId;
+          ruleMutatedSomething = true;
+          actionNotes.push(`weather -> ${act.weatherId}`);
+          break;
+        }
+        case 'adjust_money': {
+          const nextWallet = Math.max(0, Math.round((actor.wallet ?? 0) + act.delta));
+          actor = { ...actor, wallet: nextWallet };
+          ruleMutatedSomething = true;
+          actionNotes.push(`wallet ${act.delta >= 0 ? '+' : ''}${act.delta}`);
+          break;
+        }
+        case 'log_event': {
+          events.push(act.text);
+          ruleMutatedSomething = true;
+          actionNotes.push(act.text);
+          break;
+        }
+        case 'set_ui_icon':
+        case 'set_accent':
+        case 'roll_difficulty_mod':
+          // Handled reactively by `computeReactiveUiOverrides` & `computeRuleRollDifficultyMod`
+          break;
+      }
+    }
+
+    if (ruleMutatedSomething) {
+      if (actor.ruleCooldowns) {
+        actor.ruleCooldowns[rule.id] = nowMin;
+      }
+      firedRuleNames.push(rule.name);
+      if (rule.narrativeHint && !events.includes(rule.narrativeHint)) {
+        events.push(rule.narrativeHint);
+      }
+      recordRuleTrace({
+        timestamp: Date.now(),
+        ruleId: rule.id,
+        ruleName: rule.name,
+        actorName: actor.name,
+        trigger: ctx.trigger,
+        summary: actionNotes.join(', '),
+      });
+    }
+  }
+
+  return {
+    actor,
+    weatherShiftTo,
+    spawnedEnemies,
+    events,
+    firedRuleNames,
+    interruptSleep,
+  };
+}
+
+/**
+ * Computes active reactive UI overrides (`set_ui_icon` / `set_accent`) cleanly from live state
+ * so icons and accent colors automatically revert when the condition clears!
+ */
+export function computeReactiveUiOverrides(params: {
+  actor: CharacterProfile | null | undefined;
+  schema: WorldSchema | undefined;
+  room: CampaignMapNode | null;
+  clock?: WorldClock;
+  weather?: WorldWeather;
+  aloneInRoom?: boolean;
+  isDarkRoom?: boolean;
+}): {
+  heartIcon?: UiIconSpec;
+  accentHex?: string;
+} {
+  if (!params.actor || !params.schema) {
+    return {
+      heartIcon: params.schema?.uiTheme?.heartIcon,
+      accentHex: params.schema?.uiTheme?.accentHex,
+    };
+  }
+
+  let heartIcon: UiIconSpec | undefined = params.schema.uiTheme.heartIcon;
+  let accentHex: string | undefined = params.schema.uiTheme.accentHex;
+
+  const evalCtx: RuleEvalContext = {
+    trigger: 'on_tick',
+    actor: params.actor,
+    schema: params.schema,
+    room: params.room,
+    clock: params.clock,
+    weather: params.weather,
+    aloneInRoom: params.aloneInRoom ?? false,
+    isDarkRoom: params.isDarkRoom ?? false,
+    minutesElapsed: 0,
+  };
+
+  for (const rule of params.schema.rules) {
+    if (!rule.enabled) continue;
+    const hasUiAct = rule.actions.some(
+      (a) => a.kind === 'set_ui_icon' || a.kind === 'set_accent'
+    );
+    if (!hasUiAct) continue;
+    // Skip chance-based conditions during pure render evaluation
+    if (rule.conditions.some((c) => c.kind === 'chance')) continue;
+    if (!ruleMatchesConditions(rule, evalCtx)) continue;
+
+    for (const act of rule.actions) {
+      if (act.kind === 'set_ui_icon' && act.target === 'heart') {
+        heartIcon = act.icon;
+      } else if (act.kind === 'set_accent') {
+        accentHex = act.colorHex;
+      }
+    }
+  }
+
+  return { heartIcon, accentHex };
+}
+
+/**
+ * Evaluates active `roll_difficulty_mod` rules for an upcoming dice roll.
+ */
+export function computeRuleRollDifficultyMod(params: {
+  actor: CharacterProfile;
+  schema: WorldSchema | undefined;
+  room: CampaignMapNode | null;
+  clock?: WorldClock;
+  weather?: WorldWeather;
+  category?: string | null;
+  aloneInRoom?: boolean;
+  isDarkRoom?: boolean;
+}): { diceDelta: number; notes: string[] } {
+  if (!params.schema || params.schema.rules.length === 0) {
+    return { diceDelta: 0, notes: [] };
+  }
+  const evalCtx: RuleEvalContext = {
+    trigger: 'on_turn_end',
+    actor: params.actor,
+    schema: params.schema,
+    room: params.room,
+    clock: params.clock,
+    weather: params.weather,
+    aloneInRoom: params.aloneInRoom ?? false,
+    isDarkRoom: params.isDarkRoom ?? false,
+    minutesElapsed: 0,
+  };
+
+  let diceDelta = 0;
+  const notes: string[] = [];
+  const catLower = (params.category || '').toLowerCase();
+
+  for (const rule of params.schema.rules) {
+    if (!rule.enabled) continue;
+    const modActs = rule.actions.filter(
+      (a): a is Extract<RuleAction, { kind: 'roll_difficulty_mod' }> =>
+        a.kind === 'roll_difficulty_mod'
+    );
+    if (modActs.length === 0) continue;
+    if (!ruleMatchesConditions(rule, evalCtx)) continue;
+
+    for (const act of modActs) {
+      if (act.category && catLower && !catLower.includes(act.category.toLowerCase())) {
+        continue;
+      }
+      diceDelta += act.delta;
+      notes.push(`${rule.name} (${act.delta > 0 ? `+${act.delta}d6` : `${act.delta}d6`})`);
+    }
+  }
+
+  return {
+    diceDelta: Math.max(-2, Math.min(2, diceDelta)),
+    notes,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Compact `RULE:` DSL Parser & Formatter (Human + LLM Friendly)
+// ---------------------------------------------------------------------------
+
+const VALID_TRIGGERS = new Set<RuleTriggerKind>([
+  'on_tick',
+  'on_turn_end',
+  'on_roll_miss',
+  'on_roll_crit',
+  'on_enter_room',
+  'on_scavenge',
+  'on_item_used',
+]);
+
+const VALID_NEEDS = new Set<keyof PhysiologyNeeds>([
+  'hunger',
+  'thirst',
+  'fatigue',
+  'exertion',
+  'boredom',
+  'stress',
+  'pain',
+  'wetness',
+  'sickness',
+]);
+
+const VALID_ARCHETYPES = new Set<WoundArchetype>([
+  'scratch',
+  'laceration',
+  'deep_wound',
+  'bite',
+  'fracture',
+  'burn',
+  'embedded',
+  'projectile',
+  'blunt',
+]);
+
+function parseSingleCondition(raw: string): RuleCondition | null {
+  let expr = raw.trim();
+  if (!expr) return null;
+  let negate = false;
+  if (/^NOT\s+/i.test(expr)) {
+    negate = true;
+    expr = expr.replace(/^NOT\s+/i, '').trim();
+  }
+
+  // Boolean flags
+  if (/^room\.dark$/i.test(expr)) return { kind: 'room_dark', value: !negate };
+  if (/^room\.indoor$/i.test(expr)) return { kind: 'room_indoor', value: !negate };
+  if (/^room\.heated$/i.test(expr)) return { kind: 'room_heated', value: !negate };
+  if (/^clock\.isNight$/i.test(expr)) return { kind: 'is_night', value: !negate };
+  if (/^party\.alone$/i.test(expr)) return { kind: 'party_alone', value: !negate };
+
+  // Function predicates: has_item_tag(x), wearing_tag(x), chance(35%)
+  const fnMatch = /^(has_item_tag|wearing_tag|chance)\s*\(\s*([^)]+)\s*\)$/i.exec(expr);
+  if (fnMatch) {
+    const fn = fnMatch[1].toLowerCase();
+    const arg = fnMatch[2].trim().replace(/^["']|["']$/g, '');
+    if (fn === 'has_item_tag' && arg) return { kind: 'has_item_tag', tag: arg, negate };
+    if (fn === 'wearing_tag' && arg) return { kind: 'wearing_tag', tag: arg, negate };
+    if (fn === 'chance') {
+      const pct = Number(arg.replace(/%$/, ''));
+      if (Number.isFinite(pct)) return { kind: 'chance', percent: Math.max(1, Math.min(100, pct)) };
+    }
+  }
+
+  // Weather comparison: weather.id == nuclear_winter
+  const wMatch = /^weather\.id\s*(==|!=)\s*["']?([a-zA-Z0-9_-]+)["']?$/i.exec(expr);
+  if (wMatch) {
+    const isNeq = wMatch[1] === '!=';
+    return {
+      kind: 'weather',
+      weatherId: slugifyMeterId(wMatch[2]),
+      negate: negate ? !isNeq : isNeq,
+    };
+  }
+
+  // Numeric comparisons: meter.light <= 0, body.health < 30, needs.hunger >= 80
+  const numMatch =
+    /^([a-zA-Z0-9_.]+)\s*(<=|>=|==|!=|<|>)\s*(-?\d+(?:\.\d+)?)$/i.exec(expr);
+  if (numMatch) {
+    const lhs = numMatch[1].toLowerCase();
+    const op = numMatch[2] as RuleComparator;
+    const val = Number(numMatch[3]);
+    if (lhs.startsWith('meter.')) {
+      const meterId = slugifyMeterId(lhs.slice(6));
+      if (meterId) return { kind: 'meter', meterId, op, value: val };
+    }
+    if (lhs === 'body.health') return { kind: 'body_health', op, value: val };
+    if (lhs === 'body.bleeding') return { kind: 'body_bleeding', op, value: val };
+    if (lhs === 'body.tempc' || lhs === 'body.temp') return { kind: 'body_temp', op, value: val };
+    if (lhs === 'room.noise') return { kind: 'room_noise', op, value: val };
+    if (lhs.startsWith('needs.')) {
+      const needId = lhs.slice(6) as keyof PhysiologyNeeds;
+      if (VALID_NEEDS.has(needId)) return { kind: 'need', needId, op, value: val };
+    }
+  }
+
+  return null;
+}
+
+function splitActionCalls(raw: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let inQuote: string | null = null;
+  let cur = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (inQuote) {
+      cur += ch;
+      if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if ((ch === ',' || ch === ';') && depth === 0) {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+function parseSingleAction(raw: string): RuleAction | null {
+  const m = /^([a-zA-Z_]+)\s*\(([\s\S]*)\)$/.exec(raw.trim());
+  if (!m) return null;
+  const fn = m[1].toLowerCase();
+  const argStr = m[2].trim();
+
+  // Split top-level args respecting quotes
+  const args: string[] = [];
+  let inQuote: string | null = null;
+  let cur = '';
+  for (let i = 0; i < argStr.length; i += 1) {
+    const ch = argStr[i];
+    if (inQuote) {
+      if (ch === inQuote) inQuote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === ',') {
+      args.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim() || args.length > 0) args.push(cur.trim());
+
+  switch (fn) {
+    case 'adjust_meter': {
+      const meterId = slugifyMeterId(args[0] || '');
+      const rawDelta = args[1] || '';
+      const perHour = /\/hr|per_?hour/i.test(rawDelta) || /per_?hour/i.test(args[2] || '');
+      const delta = Number(rawDelta.replace(/\/hr/i, '').trim());
+      if (meterId && Number.isFinite(delta) && delta !== 0) {
+        return { kind: 'adjust_meter', meterId, delta: Math.max(-60, Math.min(60, delta)), perHour };
+      }
+      return null;
+    }
+    case 'set_meter': {
+      const meterId = slugifyMeterId(args[0] || '');
+      const value = Number(args[1]);
+      if (meterId && Number.isFinite(value)) return { kind: 'set_meter', meterId, value };
+      return null;
+    }
+    case 'trigger_terminal': {
+      const cause = (args[0] || 'Overwhelmed').slice(0, 80);
+      const forceLethal =
+        args[1] !== undefined
+          ? /true|lethal|yes/i.test(args[1])
+          : undefined;
+      return { kind: 'trigger_terminal', cause, ...(forceLethal !== undefined ? { forceLethal } : {}) };
+    }
+    case 'incapacitate': {
+      return { kind: 'incapacitate', reason: (args[0] || 'Incapacitated').slice(0, 80) };
+    }
+    case 'inflict_wound': {
+      const rawArch = (args[0] || 'laceration').toLowerCase() as WoundArchetype;
+      const archetype: WoundArchetype = VALID_ARCHETYPES.has(rawArch) ? rawArch : 'laceration';
+      const sevNum = Math.max(1, Math.min(4, Math.round(Number(args[1]) || 2))) as 1 | 2 | 3 | 4;
+      const label = args[2] ? args[2].slice(0, 44) : undefined;
+      return { kind: 'inflict_wound', archetype, severity: sevNum, ...(label ? { label } : {}) };
+    }
+    case 'roll_difficulty_mod': {
+      const d = Math.max(-2, Math.min(2, Math.round(Number(args[0]) || 0))) as -2 | -1 | 1 | 2;
+      if (!d) return null;
+      return { kind: 'roll_difficulty_mod', delta: d, ...(args[1] ? { category: args[1].slice(0, 28) } : {}) };
+    }
+    case 'spawn_enemy': {
+      const name = (args[0] || 'Wandering Threat').slice(0, 44);
+      const vitality = Math.max(1, Math.min(8, Math.round(Number(args[1]) || 2)));
+      return { kind: 'spawn_enemy', name, vitality };
+    }
+    case 'shift_weather': {
+      const weatherId = slugifyMeterId(args[0] || '');
+      return weatherId ? { kind: 'shift_weather', weatherId } : null;
+    }
+    case 'adjust_money': {
+      const delta = Math.round(Number(args[0]) || 0);
+      return delta !== 0 ? { kind: 'adjust_money', delta } : null;
+    }
+    case 'set_ui_icon': {
+      const target = (args[0] || '').toLowerCase();
+      const val = (args[1] || '').trim();
+      if (target !== 'heart' || !val) return null;
+      if (val.toLowerCase().startsWith('svg:') || val.startsWith('<svg')) {
+        const cleanSvg = sanitizeInlineSvg(val.replace(/^svg:/i, '').trim());
+        if (!cleanSvg) return null;
+        return { kind: 'set_ui_icon', target: 'heart', icon: { kind: 'svg', svg: cleanSvg } };
+      }
+      return { kind: 'set_ui_icon', target: 'heart', icon: { kind: 'emoji', value: val.slice(0, 8) } };
+    }
+    case 'set_accent': {
+      return { kind: 'set_accent', colorHex: sanitizeHexColor(args[0], '#f59e0b') };
+    }
+    case 'log_event': {
+      const text = (args[0] || '').slice(0, 110);
+      return text ? { kind: 'log_event', text } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Parses compact 1-line `RULE:` DSL blocks emitted by players or AI Rule Forge:
+ * `RULE: Pitch-Black Death | ON: on_tick | IF: meter.light <= 0 AND room.dark | DO: trigger_terminal("Swallowed by the pitch dark", lethal)`
+ */
+export function parseWorldRuleDsl(rawText: string): {
+  rules: WorldRuleBlock[];
+  warnings: string[];
+} {
+  const rules: WorldRuleBlock[] = [];
+  const warnings: string[] = [];
+
+  for (const rawLine of rawText.split('\n')) {
+    const line = rawLine.trim().replace(/^[-*•]\s*/, '');
+    if (!/^RULE\s*:/i.test(line)) continue;
+
+    const segments = line.split('|').map((s) => s.trim());
+    const name = segments[0].replace(/^RULE\s*:\s*/i, '').trim().slice(0, 48);
+    let trigger: RuleTriggerKind = 'on_tick';
+    let logic: 'ALL' | 'ANY' = 'ALL';
+    const conditions: RuleCondition[] = [];
+    const actions: RuleAction[] = [];
+    let cooldownMinutes: number | undefined;
+    let narrativeHint: string | undefined;
+
+    for (const seg of segments.slice(1)) {
+      if (/^ON\s*:/i.test(seg)) {
+        const t = seg.replace(/^ON\s*:\s*/i, '').trim().toLowerCase() as RuleTriggerKind;
+        if (VALID_TRIGGERS.has(t)) trigger = t;
+      } else if (/^IF\s*:/i.test(seg)) {
+        const body = seg.replace(/^IF\s*:\s*/i, '').trim();
+        const isOr = /\s+OR\s+/i.test(body) && !/\s+AND\s+/i.test(body);
+        logic = isOr ? 'ANY' : 'ALL';
+        const parts = body.split(isOr ? /\s+OR\s+/i : /\s+AND\s+/i);
+        for (const p of parts) {
+          const parsed = parseSingleCondition(p);
+          if (parsed) conditions.push(parsed);
+          else if (p.trim()) warnings.push(`Skipped unknown condition "${p.trim()}" in "${name}".`);
+        }
+      } else if (/^DO\s*:/i.test(seg)) {
+        const body = seg.replace(/^DO\s*:\s*/i, '').trim();
+        for (const call of splitActionCalls(body)) {
+          const parsed = parseSingleAction(call);
+          if (parsed) actions.push(parsed);
+          else if (call.trim()) warnings.push(`Skipped unknown action "${call.trim()}" in "${name}".`);
+        }
+      } else if (/^COOLDOWN\s*:/i.test(seg)) {
+        const num = Number(seg.replace(/^COOLDOWN\s*:\s*/i, '').replace(/[^0-9]/g, ''));
+        if (Number.isFinite(num) && num > 0) cooldownMinutes = Math.min(1440, num);
+      } else if (/^HINT\s*:/i.test(seg)) {
+        narrativeHint = seg.replace(/^HINT\s*:\s*/i, '').trim().slice(0, 120);
+      }
+    }
+
+    if (name && actions.length > 0) {
+      rules.push({
+        id: `rule-${slugifyMeterId(name) || rules.length}-${rules.length}`,
+        name,
+        enabled: true,
+        trigger,
+        logic,
+        conditions,
+        actions,
+        ...(cooldownMinutes ? { cooldownMinutes } : {}),
+        ...(narrativeHint ? { narrativeHint } : {}),
+      });
+    } else if (name) {
+      warnings.push(`Rule "${name}" had no valid DO actions and was ignored.`);
+    }
+  }
+
+  return { rules: rules.slice(0, 16), warnings };
+}
+
+export function formatRuleConditionDsl(c: RuleCondition): string {
+  switch (c.kind) {
+    case 'meter':
+      return `meter.${c.meterId} ${c.op} ${c.value}`;
+    case 'body_health':
+      return `body.health ${c.op} ${c.value}`;
+    case 'body_bleeding':
+      return `body.bleeding ${c.op} ${c.value}`;
+    case 'body_temp':
+      return `body.tempC ${c.op} ${c.value}`;
+    case 'need':
+      return `needs.${c.needId} ${c.op} ${c.value}`;
+    case 'room_dark':
+      return c.value ? 'room.dark' : 'NOT room.dark';
+    case 'room_indoor':
+      return c.value ? 'room.indoor' : 'NOT room.indoor';
+    case 'room_heated':
+      return c.value ? 'room.heated' : 'NOT room.heated';
+    case 'room_noise':
+      return `room.noise ${c.op} ${c.value}`;
+    case 'weather':
+      return `weather.id ${c.negate ? '!=' : '=='} ${c.weatherId}`;
+    case 'is_night':
+      return c.value ? 'clock.isNight' : 'NOT clock.isNight';
+    case 'party_alone':
+      return c.value ? 'party.alone' : 'NOT party.alone';
+    case 'has_item_tag':
+      return `${c.negate ? 'NOT ' : ''}has_item_tag(${c.tag})`;
+    case 'wearing_tag':
+      return `${c.negate ? 'NOT ' : ''}wearing_tag(${c.tag})`;
+    case 'chance':
+      return `chance(${c.percent}%)`;
+  }
+}
+
+export function formatRuleActionDsl(a: RuleAction): string {
+  switch (a.kind) {
+    case 'adjust_meter':
+      return `adjust_meter(${a.meterId}, ${a.delta > 0 ? `+${a.delta}` : a.delta}${a.perHour ? '/hr' : ''})`;
+    case 'set_meter':
+      return `set_meter(${a.meterId}, ${a.value})`;
+    case 'trigger_terminal':
+      return `trigger_terminal("${a.cause}"${a.forceLethal !== undefined ? `, ${a.forceLethal ? 'lethal' : 'nonlethal'}` : ''})`;
+    case 'incapacitate':
+      return `incapacitate("${a.reason}")`;
+    case 'inflict_wound':
+      return `inflict_wound(${a.archetype}, ${a.severity}${a.label ? `, "${a.label}"` : ''})`;
+    case 'roll_difficulty_mod':
+      return `roll_difficulty_mod(${a.delta > 0 ? `+${a.delta}` : a.delta}${a.category ? `, "${a.category}"` : ''})`;
+    case 'spawn_enemy':
+      return `spawn_enemy("${a.name}", ${a.vitality})`;
+    case 'shift_weather':
+      return `shift_weather(${a.weatherId})`;
+    case 'adjust_money':
+      return `adjust_money(${a.delta > 0 ? `+${a.delta}` : a.delta})`;
+    case 'set_ui_icon':
+      return a.icon.kind === 'svg'
+        ? `set_ui_icon(${a.target}, "svg:${a.icon.svg}")`
+        : a.icon.kind === 'emoji'
+          ? `set_ui_icon(${a.target}, "${a.icon.value}")`
+          : `set_ui_icon(${a.target}, "${a.icon.sprite}")`;
+    case 'set_accent':
+      return `set_accent(${a.colorHex})`;
+    case 'log_event':
+      return `log_event("${a.text}")`;
+  }
+}
+
+export function formatWorldRuleDsl(rules: WorldRuleBlock[]): string {
+  return rules
+    .map((r) => {
+      const joiner = r.logic === 'ANY' ? ' OR ' : ' AND ';
+      const ifStr = r.conditions.map(formatRuleConditionDsl).join(joiner);
+      const doStr = r.actions.map(formatRuleActionDsl).join(', ');
+      const cd = r.cooldownMinutes ? ` | COOLDOWN: ${r.cooldownMinutes}` : '';
+      return `RULE: ${r.name} | ON: ${r.trigger}${ifStr ? ` | IF: ${ifStr}` : ''} | DO: ${doStr}${cd}`;
+    })
+    .join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// External AI Prompt Kit & Forgiving Smart Paste Importer (Merge / Replace)
+// ---------------------------------------------------------------------------
+
+export type PromptKitScope = 'full' | 'rules' | 'meters' | 'weather' | 'items';
+
+export function buildExternalAiPromptKit(params: {
+  scope: PromptKitScope;
+  worldTitle?: string;
+  worldSetting?: string;
+  existingSchema?: WorldSchema;
+}): string {
+  const ctxHeader = params.worldTitle
+    ? `Current World: "${params.worldTitle}"\nSetting: ${params.worldSetting || '(custom)'}\n`
+    : '';
+  const existingMeters = params.existingSchema?.meters?.length
+    ? `Existing meters: ${params.existingSchema.meters.map((m) => `${m.id} (${m.label})`).join(', ')}\n`
+    : '';
+
+  if (params.scope === 'rules') {
+    return `You are designing declarative World Logic Blocks for ClankerBuddy RPG.
+${ctxHeader}${existingMeters}
+Output ONLY valid \`RULE:\` lines (or a fenced \`\`\`json\`\`\` block with {"rules":[...]}).
+Valid ON triggers: on_tick, on_turn_end, on_roll_miss, on_roll_crit, on_enter_room, on_scavenge, on_item_used
+Valid IF conditions (join with AND or OR, prefix NOT):
+  meter.<id> <op> <num>, body.health <op> <num>, body.tempC <op> <num>, needs.hunger/thirst/fatigue/boredom <op> <num>,
+  room.dark, room.indoor, room.heated, room.noise <op> <num>, weather.id == <id>, clock.isNight, party.alone,
+  has_item_tag(<tag>), wearing_tag(<tag>), chance(<1..100>%)
+Valid DO actions:
+  adjust_meter(<id>, +/-N/hr), set_meter(<id>, N), trigger_terminal("cause", lethal|nonlethal),
+  incapacitate("reason"), inflict_wound(scratch|laceration|deep_wound|bite|fracture|burn|embedded|projectile|blunt, 1..4, "Label"),
+  roll_difficulty_mod(-1|+1, "Category"), spawn_enemy("Name", 2), shift_weather(<weatherId>),
+  adjust_money(+/-N), set_ui_icon(heart, "💦" or "svg:<svg viewBox='0 0 24 24'>...</svg>"), set_accent(#hex), log_event("msg")
+
+Example:
+RULE: Pitch-Black Death | ON: on_tick | IF: meter.light <= 0 AND room.dark | DO: trigger_terminal("Swallowed by the dark", lethal)
+
+Now generate 3-6 creative rules for my idea below:
+IDEA: `;
+  }
+
+  return `You are a World Mold Architect for ClankerBuddy RPG.
+${ctxHeader}${existingMeters}
+Generate a single fenced \`\`\`json\`\`\` block matching this exact WorldSchema contract (respond with ONLY the JSON block, no extra prose).
+You may include emoji (\`{"kind":"emoji","value":"☢️"}\`) or compact safe 24x24 inline SVGs (\`{"kind":"svg","svg":"<svg viewBox=\\"0 0 24 24\\"><path .../></svg>"}\`, no scripts/handlers) for uiTheme.heartIcon, meters[].icon, weathers[].icon, and uiTheme.moodleOverrides.
+
+Schema structure (include any or all keys):
+\`\`\`json
+{
+  "title": "Optional Campaign Title",
+  "location": "Optional Starting Room",
+  "sceneThreat": "Optional Opening Stakes",
+  "setting": "Optional 2-sentence world premise",
+  "openingScene": "Optional 3-sentence opening scene",
+  "schema": {
+    "schemaVersion": 1,
+    "coreNeeds": { "hunger": true, "thirst": true, "fatigue": true, "boredom": true, "temperature": true, "lethalMode": true },
+    "odds": { "needsPace": 1.0, "scavengeFindChance": 65, "scavengeWoundChance": 55, "encounterChance": 45, "clothingProtectionScale": 1.0, "weatherShiftChance": 35 },
+    "uiTheme": {
+      "accentHex": "#f59e0b",
+      "primaryBarLabel": "Overall Health",
+      "primaryBarPolarity": "drain_to_zero",
+      "heartIcon": { "kind": "emoji", "value": "❤️" },
+      "incapacitatedLabel": "Incapacitated",
+      "terminalLabel": "Deceased"
+    },
+    "afflictions": { "toneHint": "clinical trauma", "archetypeLabels": { "laceration": "Jagged Cut" } },
+    "geography": {
+      "regionAnchor": "Exact city/region anchor to prevent biome drift",
+      "allowedPlaceTypes": ["Type 1", "Type 2", "Type 3"],
+      "forbiddenMotifs": ["No unrelated biomes"],
+      "mapRoomCount": 12,
+      "mapMode": "expedition"
+    },
+    "currency": { "name": "Dollars", "symbol": "$", "startingBalance": 40, "barterOnly": false },
+    "meters": [
+      {
+        "id": "mana",
+        "label": "Mana",
+        "description": "Arcane fuel",
+        "colorHex": "#818cf8",
+        "icon": { "kind": "emoji", "value": "🔮" },
+        "min": 0, "max": 100, "initial": 80,
+        "polarity": "higher_good",
+        "driftPerHour": 8,
+        "thresholds": [{ "at": 20, "label": "Low Mana", "rollMod": -1 }],
+        "onZero": "none", "onMax": "none"
+      }
+    ],
+    "weathers": [
+      {
+        "id": "mana_drain",
+        "label": "Mana Drain Fog",
+        "description": "Violet mist siphoning spellcasters outdoors.",
+        "accentHex": "#a78bfa",
+        "icon": { "kind": "emoji", "value": "🌫️" },
+        "tempOffsetC": -3, "wind": 25, "wetnessPerHour": 10,
+        "ambienceStyle": "eerie",
+        "meterEffects": [{ "meterId": "mana", "deltaPerHour": -16 }]
+      }
+    ],
+    "customItems": [
+      {
+        "id": "item-tonic",
+        "name": "Mana Tonic",
+        "kind": "consumable",
+        "effect": "utility",
+        "uses": 2,
+        "weightKg": 0.3,
+        "meterDeltas": { "mana": 40 },
+        "baseValue": 18,
+        "tags": ["mana", "potion", "drink"]
+      }
+    ],
+    "rules": []
+  }
+}
+\`\`\`
+
+Now build a complete, cohesive World Mold for my idea below:
+IDEA: `;
+}
+
+export interface SmartPasteResult {
+  ok: boolean;
+  worldTextPatch?: Partial<
+    Pick<WorldConfig, 'title' | 'location' | 'sceneThreat' | 'setting' | 'openingScene' | 'memoryNotes'>
+  >;
+  schemaPatch: Partial<WorldSchema>;
+  repairs: string[];
+  warnings: string[];
+  error?: string;
+}
+
+function stripJsonChatter(raw: string): string {
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
+  let text = fence ? fence[1].trim() : raw.trim();
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    text = text.slice(firstBrace, lastBrace + 1);
+  }
+  // Remove JS line comments outside strings & trailing commas
+  text = text
+    .replace(/^\s*\/\/.*$/gm, '')
+    .replace(/,\s*([}\]])/g, '$1');
+  return text;
+}
+
+/**
+ * Forgiving Smart Paste Importer for External AI recipes (Gemini / ChatGPT / Claude).
+ * Accepts:
+ * 1) Full World + Schema JSON
+ * 2) Partial WorldSchema JSON (e.g. only `{ meters, rules, weathers, uiTheme }`)
+ * 3) Plain-text `RULE:` DSL lines
+ * Auto-repairs missing meters referenced by rules, sanitizes all inline SVGs & hex colors.
+ */
+export function parseAndLintSchemaPaste(
+  rawText: string,
+  existingSchema?: WorldSchema
+): SmartPasteResult {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, schemaPatch: {}, repairs: [], warnings: [], error: 'Nothing to import.' };
+  }
+
+  const repairs: string[] = [];
+  const warnings: string[] = [];
+
+  // Path A: Plain-text RULE: DSL lines (no JSON object)
+  if (!trimmed.includes('{') && /^RULE\s*:/im.test(trimmed)) {
+    const dsl = parseWorldRuleDsl(trimmed);
+    if (dsl.rules.length === 0) {
+      return {
+        ok: false,
+        schemaPatch: {},
+        repairs,
+        warnings: dsl.warnings,
+        error: 'Could not parse any valid RULE: blocks.',
+      };
+    }
+    const autoMeters = autoHealMissingRuleMeters(dsl.rules, existingSchema?.meters ?? [], repairs);
+    return {
+      ok: true,
+      schemaPatch: {
+        rules: dsl.rules,
+        ...(autoMeters.length > 0 ? { meters: autoMeters } : {}),
+      },
+      repairs,
+      warnings: dsl.warnings,
+    };
+  }
+
+  // Path B: JSON (full or partial)
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(stripJsonChatter(trimmed)) as Record<string, unknown>;
+  } catch (err) {
+    // Last-resort check for embedded RULE: lines inside noisy text
+    if (/^RULE\s*:/im.test(trimmed)) {
+      const dsl = parseWorldRuleDsl(trimmed);
+      if (dsl.rules.length > 0) {
+        const autoMeters = autoHealMissingRuleMeters(dsl.rules, existingSchema?.meters ?? [], repairs);
+        return {
+          ok: true,
+          schemaPatch: {
+            rules: dsl.rules,
+            ...(autoMeters.length > 0 ? { meters: autoMeters } : {}),
+          },
+          repairs,
+          warnings: dsl.warnings,
+        };
+      }
+    }
+    return {
+      ok: false,
+      schemaPatch: {},
+      repairs,
+      warnings,
+      error: `Invalid JSON: ${err instanceof Error ? err.message : 'parse error'}`,
+    };
+  }
+
+  const worldTextPatch: SmartPasteResult['worldTextPatch'] = {};
+  for (const k of ['title', 'location', 'sceneThreat', 'setting', 'openingScene', 'memoryNotes'] as const) {
+    if (typeof parsed[k] === 'string' && (parsed[k] as string).trim()) {
+      worldTextPatch[k] = (parsed[k] as string).trim();
+    }
+  }
+
+  const rawSchemaObj =
+    parsed.schema && typeof parsed.schema === 'object'
+      ? (parsed.schema as Record<string, unknown>)
+      : parsed;
+
+  // Support `rulesDsl: string` or `rules: string[]` convenience from external LLMs
+  let normalizedRules: WorldRuleBlock[] | undefined;
+  if (typeof rawSchemaObj.rulesDsl === 'string') {
+    const dsl = parseWorldRuleDsl(rawSchemaObj.rulesDsl);
+    normalizedRules = dsl.rules;
+    warnings.push(...dsl.warnings);
+  } else if (Array.isArray(rawSchemaObj.rules)) {
+    const collected: WorldRuleBlock[] = [];
+    for (const item of rawSchemaObj.rules) {
+      if (typeof item === 'string') {
+        const dsl = parseWorldRuleDsl(item);
+        collected.push(...dsl.rules);
+        warnings.push(...dsl.warnings);
+      } else if (item && typeof item === 'object') {
+        const obj = item as Partial<WorldRuleBlock>;
+        if (typeof obj.name === 'string' && Array.isArray(obj.actions)) {
+          // Sanitize any SVG inside set_ui_icon actions
+          const safeActions: RuleAction[] = [];
+          for (const a of obj.actions) {
+            if (!a || typeof a !== 'object') continue;
+            if (a.kind === 'set_ui_icon') {
+              const cleanIcon = sanitizeUiIconSpec(a.icon);
+              if (cleanIcon) {
+                safeActions.push({ kind: 'set_ui_icon', target: 'heart', icon: cleanIcon });
+              } else {
+                warnings.push(`Removed unsafe SVG/icon inside rule "${obj.name}".`);
+              }
+            } else if (a.kind === 'set_accent') {
+              safeActions.push({ kind: 'set_accent', colorHex: sanitizeHexColor(a.colorHex) });
+            } else {
+              safeActions.push(a);
+            }
+          }
+          if (safeActions.length > 0) {
+            collected.push({
+              id: obj.id || `rule-${slugifyMeterId(obj.name)}-${collected.length}`,
+              name: obj.name.trim().slice(0, 48),
+              enabled: obj.enabled !== false,
+              trigger: VALID_TRIGGERS.has(obj.trigger as RuleTriggerKind)
+                ? (obj.trigger as RuleTriggerKind)
+                : 'on_tick',
+              logic: obj.logic === 'ANY' ? 'ANY' : 'ALL',
+              conditions: Array.isArray(obj.conditions) ? obj.conditions : [],
+              actions: safeActions,
+              ...(typeof obj.cooldownMinutes === 'number' ? { cooldownMinutes: obj.cooldownMinutes } : {}),
+              ...(typeof obj.narrativeHint === 'string' ? { narrativeHint: obj.narrativeHint.slice(0, 120) } : {}),
+            });
+          }
+        }
+      }
+    }
+    normalizedRules = collected.slice(0, 16);
+  }
+
+  const sanitizedMeters = Array.isArray(rawSchemaObj.meters)
+    ? rawSchemaObj.meters
+        .map((m) => sanitizeMeterDef(m as Record<string, unknown>))
+        .filter((m): m is NonNullable<typeof m> => Boolean(m))
+        .slice(0, 6)
+    : undefined;
+
+  const sanitizedWeathers = Array.isArray(rawSchemaObj.weathers)
+    ? rawSchemaObj.weathers
+        .map((w) => sanitizeWeatherDef(w as Record<string, unknown>))
+        .filter((w): w is NonNullable<typeof w> => Boolean(w))
+        .slice(0, 8)
+    : undefined;
+
+  // Check if a pasted SVG in uiTheme.heartIcon was rejected by the XSS sanitizer
+  if (
+    rawSchemaObj.uiTheme &&
+    typeof rawSchemaObj.uiTheme === 'object' &&
+    (rawSchemaObj.uiTheme as Record<string, unknown>).heartIcon &&
+    typeof (rawSchemaObj.uiTheme as Record<string, unknown>).heartIcon === 'object'
+  ) {
+    const rawHeart = (rawSchemaObj.uiTheme as Record<string, unknown>).heartIcon as Record<
+      string,
+      unknown
+    >;
+    if (rawHeart.kind === 'svg' && !sanitizeInlineSvg(rawHeart.svg)) {
+      warnings.push('Stripped unsafe or invalid SVG from uiTheme.heartIcon.');
+    }
+  }
+
+  const schemaPatch: Partial<WorldSchema> = {};
+  if (rawSchemaObj.coreNeeds && typeof rawSchemaObj.coreNeeds === 'object') {
+    schemaPatch.coreNeeds = ensureWorldSchema({ coreNeeds: rawSchemaObj.coreNeeds as WorldSchema['coreNeeds'] }).coreNeeds;
+  }
+  if (rawSchemaObj.odds && typeof rawSchemaObj.odds === 'object') {
+    schemaPatch.odds = ensureWorldSchema({ odds: rawSchemaObj.odds as WorldSchema['odds'] }).odds;
+  }
+  if (rawSchemaObj.uiTheme && typeof rawSchemaObj.uiTheme === 'object') {
+    schemaPatch.uiTheme = ensureWorldSchema({ uiTheme: rawSchemaObj.uiTheme as WorldSchema['uiTheme'] }).uiTheme;
+  }
+  if (rawSchemaObj.afflictions && typeof rawSchemaObj.afflictions === 'object') {
+    schemaPatch.afflictions = rawSchemaObj.afflictions as WorldSchema['afflictions'];
+  }
+  if (rawSchemaObj.geography && typeof rawSchemaObj.geography === 'object') {
+    schemaPatch.geography = ensureWorldSchema({ geography: rawSchemaObj.geography as WorldSchema['geography'] }).geography;
+  }
+  if (rawSchemaObj.currency && typeof rawSchemaObj.currency === 'object') {
+    schemaPatch.currency = ensureWorldSchema({ currency: rawSchemaObj.currency as WorldSchema['currency'] }).currency;
+  }
+  if (sanitizedMeters) schemaPatch.meters = sanitizedMeters;
+  if (sanitizedWeathers) schemaPatch.weathers = sanitizedWeathers;
+  if (Array.isArray(rawSchemaObj.customItems)) {
+    schemaPatch.customItems = (rawSchemaObj.customItems as GearItem[])
+      .filter((i) => i && typeof i.name === 'string' && i.name.trim())
+      .map((i, idx) => ({
+        ...i,
+        id: i.id || `custom-item-${idx}-${slugifyMeterId(i.name)}`,
+        kind: i.kind || 'consumable',
+        effect: i.effect || 'utility',
+        tags: Array.isArray(i.tags) ? i.tags : [slugifyMeterId(i.name)],
+      }))
+      .slice(0, 32);
+  }
+  if (Array.isArray(rawSchemaObj.customRecipes)) {
+    schemaPatch.customRecipes = rawSchemaObj.customRecipes as WorldSchema['customRecipes'];
+  }
+  if (normalizedRules) {
+    schemaPatch.rules = normalizedRules;
+    const knownMeters = [...(existingSchema?.meters ?? []), ...(sanitizedMeters ?? [])];
+    const autoMeters = autoHealMissingRuleMeters(normalizedRules, knownMeters, repairs);
+    if (autoMeters.length > 0) {
+      schemaPatch.meters = [...(schemaPatch.meters ?? []), ...autoMeters].slice(0, 6);
+    }
+  }
+
+  return {
+    ok: true,
+    ...(Object.keys(worldTextPatch).length > 0 ? { worldTextPatch } : {}),
+    schemaPatch,
+    repairs,
+    warnings,
+  };
+}
+
+function autoHealMissingRuleMeters(
+  rules: WorldRuleBlock[],
+  knownMeters: WorldSchema['meters'],
+  repairs: string[]
+): WorldSchema['meters'] {
+  const knownIds = new Set(knownMeters.map((m) => m.id));
+  const created: WorldSchema['meters'] = [];
+
+  const ensureRef = (meterId: string) => {
+    if (!meterId || knownIds.has(meterId)) return;
+    knownIds.add(meterId);
+    const pretty = meterId
+      .split('_')
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+      .join(' ');
+    const guessed = { ...guessMeterStyleLocal(pretty), id: meterId };
+    created.push(guessed);
+    repairs.push(`Auto-created missing meter "${guessed.label}" (${guessed.colorHex}) referenced by rule.`);
+  };
+
+  for (const r of rules) {
+    for (const c of r.conditions) {
+      if (c.kind === 'meter') ensureRef(c.meterId);
+    }
+    for (const a of r.actions) {
+      if (a.kind === 'adjust_meter' || a.kind === 'set_meter') ensureRef(a.meterId);
+    }
+  }
+  return created;
+}
+
+/**
+ * Merges a validated `schemaPatch` onto an existing `WorldSchema` cleanly without losing unrelated fields.
+ */
+export function mergeWorldSchemaPatch(
+  base: WorldSchema,
+  patch: Partial<WorldSchema>,
+  mode: 'merge' | 'replace'
+): WorldSchema {
+  if (mode === 'replace') {
+    return ensureWorldSchema(patch);
+  }
+  const mergedMeters = [...base.meters];
+  for (const m of patch.meters ?? []) {
+    const idx = mergedMeters.findIndex((x) => x.id === m.id);
+    if (idx >= 0) mergedMeters[idx] = m;
+    else if (mergedMeters.length < 6) mergedMeters.push(m);
+  }
+
+  const mergedWeathers = [...base.weathers];
+  for (const w of patch.weathers ?? []) {
+    const idx = mergedWeathers.findIndex((x) => x.id === w.id);
+    if (idx >= 0) mergedWeathers[idx] = w;
+    else if (mergedWeathers.length < 8) mergedWeathers.push(w);
+  }
+
+  const mergedItems = [...base.customItems];
+  for (const item of patch.customItems ?? []) {
+    const idx = mergedItems.findIndex((x) => x.name.toLowerCase() === item.name.toLowerCase());
+    if (idx >= 0) mergedItems[idx] = item;
+    else if (mergedItems.length < 32) mergedItems.push(item);
+  }
+
+  const mergedRules = [...base.rules];
+  for (const r of patch.rules ?? []) {
+    const idx = mergedRules.findIndex((x) => x.name.toLowerCase() === r.name.toLowerCase());
+    if (idx >= 0) mergedRules[idx] = r;
+    else if (mergedRules.length < 16) mergedRules.push(r);
+  }
+
+  return ensureWorldSchema({
+    ...base,
+    ...(patch.coreNeeds ? { coreNeeds: { ...base.coreNeeds, ...patch.coreNeeds } } : {}),
+    ...(patch.odds ? { odds: { ...base.odds, ...patch.odds } } : {}),
+    ...(patch.uiTheme
+      ? {
+          uiTheme: {
+            ...base.uiTheme,
+            ...patch.uiTheme,
+            moodleOverrides: {
+              ...(base.uiTheme.moodleOverrides ?? {}),
+              ...(patch.uiTheme.moodleOverrides ?? {}),
+            },
+          },
+        }
+      : {}),
+    ...(patch.afflictions
+      ? {
+          afflictions: {
+            ...base.afflictions,
+            ...patch.afflictions,
+            archetypeLabels: {
+              ...(base.afflictions.archetypeLabels ?? {}),
+              ...(patch.afflictions.archetypeLabels ?? {}),
+            },
+            treatmentLabels: {
+              ...(base.afflictions.treatmentLabels ?? {}),
+              ...(patch.afflictions.treatmentLabels ?? {}),
+            },
+          },
+        }
+      : {}),
+    ...(patch.geography ? { geography: { ...base.geography, ...patch.geography } } : {}),
+    ...(patch.currency ? { currency: { ...base.currency, ...patch.currency } } : {}),
+    meters: mergedMeters,
+    weathers: mergedWeathers,
+    customItems: mergedItems,
+    customRecipes: patch.customRecipes
+      ? [...base.customRecipes, ...patch.customRecipes].slice(0, 16)
+      : base.customRecipes,
+    rules: mergedRules,
+  });
+}
+
+export function applyRuleSpawnedEnemies(
+  map: CampaignMap | undefined,
+  nodeId: string,
+  spawned: RoomEnemy[]
+): CampaignMap | undefined {
+  if (!map || spawned.length === 0) return map;
+  return {
+    ...map,
+    nodes: map.nodes.map((n) =>
+      n.id === nodeId ? { ...n, enemies: [...(n.enemies ?? []), ...spawned] } : n
+    ),
+  };
+}

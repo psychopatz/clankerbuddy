@@ -27,11 +27,20 @@ import {
   getTotalCarryWeightKg,
 } from '../../services/sim/equipment';
 import { ensurePhysiologyNeeds } from '../../services/sim/physiology';
+import { computeReactiveUiOverrides } from '../../services/sim/rules';
 import { ensureCharacterSkills, SKILL_CATALOG, SKILL_ORDER } from '../../services/sim/skills';
 import { getPlayerNode } from '../../services/sim/worldGraph';
+import {
+  DEFAULT_CORE_NEEDS,
+  ensureCharacterMeters,
+  getActiveMeterThreshold,
+  resolveTerminalLabels,
+  resolveTreatmentLabel,
+} from '../../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../../store/useRpgStore';
 import type { BodyPartId, GearItem, MedicalActionKind } from '../../types/rpg';
 import { MoodleStrip } from '../MoodleStrip';
+import { SchemaIcon } from '../SchemaIcon';
 
 interface PzAtlasManifest {
   atlasWidth: number;
@@ -42,9 +51,16 @@ interface PzAtlasManifest {
 
 const ATLAS = pzAtlasRaw as unknown as PzAtlasManifest;
 const ATLAS_URL = '/assets/pz/pz-body-atlas.png';
-const CANVAS_W = 166;
+const CANVAS_W = 124;
 const CANVAS_H = 304;
-const BODY_W = 123;
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace(/^#/, '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return [56, 189, 248];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
 
 type InspectorMode = 'health' | 'thermal' | 'gear' | 'craft';
 type ThermalSubMode = 'temp' | 'insulation' | 'wetness';
@@ -224,8 +240,14 @@ export function BodyInspectorPanel() {
     };
 
     if (mode === 'health') {
-      // 1. Base male/female silhouette
-      drawSprite(`${sex}_base`, 0, 0, 1);
+      // 1. Base male/female silhouette (optionally tinted by WorldSchema uiTheme.silhouetteTintHex)
+      const tintHex = world?.schema?.uiTheme?.silhouetteTintHex;
+      if (tintHex) {
+        drawTintedPart(`${sex}_base_white`, hexToRgbTuple(tintHex), 0.85);
+        drawSprite(`bps_${sex}_outlines`, 0, 0, 0.75);
+      } else {
+        drawSprite(`${sex}_base`, 0, 0, 1);
+      }
 
       // 2. Part injury red tint + exact 6-layer PZ wound/bandage/splint/burn/bullet/infection overlays
       for (const partId of BODY_PART_ORDER) {
@@ -252,31 +274,9 @@ export function BodyInspectorPanel() {
           );
         }
       }
-
-      // 3. Native PZ Vertical Damage Bar + Heart_On on the right (matching ProjectHoomans)
-      const barX = BODY_W + 14;
-      const barY = 14;
-      const barRect = ATLAS.sprites['DamageBar_Vert'];
-      const fillRect = ATLAS.sprites['DamageBar_Vert_Fill'];
-      if (barRect) {
-        const [sx, sy, sw, sh] = barRect;
-        ctx.drawImage(atlasImg, sx, sy, sw, sh, barX, barY, sw, sh);
-      }
-      if (fillRect && body.overallHealth > 0) {
-        const [sx, sy, sw, sh] = fillRect;
-        const ratio = Math.max(0, Math.min(1, body.overallHealth / 100));
-        const visH = Math.round(sh * ratio);
-        const cutTop = sh - visH;
-        ctx.drawImage(atlasImg, sx, sy + cutTop, sw, visH, barX + 1, barY + cutTop + 1, sw, visH);
-      }
-      const heartRect = ATLAS.sprites['Heart_On'];
-      if (heartRect) {
-        const [sx, sy, sw, sh] = heartRect;
-        ctx.drawImage(atlasImg, sx, sy, sw, sh, barX - 4, barY + 182, sw, sh);
-      }
     } else {
       // Thermal / Insulation / Wetness OR Gear Protection Silhouette Mode (native PZ bps_* masks)
-      drawSprite(`${sex}_base_white`, 20, 0, 0.22);
+      drawSprite(`${sex}_base_white`, 0, 0, 0.22);
 
       for (const partId of BODY_PART_ORDER) {
         const part = body.parts[partId];
@@ -297,15 +297,15 @@ export function BodyInspectorPanel() {
         }
 
         const isFocus = partId === hoveredPart || partId === selectedPart;
-        drawTintedPart(bpsKey, rgb, isFocus ? 1.0 : 0.82, 20, 0);
+        drawTintedPart(bpsKey, rgb, isFocus ? 1.0 : 0.82, 0, 0);
         if (isFocus) {
-          drawTintedPart(bpsKey, [254, 243, 199], 0.3, 20, 0);
+          drawTintedPart(bpsKey, [254, 243, 199], 0.3, 0, 0);
         }
       }
 
-      drawSprite(`bps_${sex}_outlines`, 20, 0, 0.95);
+      drawSprite(`bps_${sex}_outlines`, 0, 0, 0.95);
     }
-  }, [atlasImg, body, mode, thermalSub, sex, targetGear, hoveredPart, selectedPart]);
+  }, [atlasImg, body, mode, thermalSub, sex, targetGear, hoveredPart, selectedPart, world?.schema?.uiTheme?.silhouetteTintHex]);
 
   // Hit-test pointer against exact PZ trimmed `bps_<sex>_*` bounding boxes + z-order
   const resolvePointerPart = (e: React.MouseEvent<HTMLCanvasElement>): BodyPartId | null => {
@@ -314,8 +314,7 @@ export function BodyInspectorPanel() {
     const bounds = canvas.getBoundingClientRect();
     const scaleX = CANVAS_W / bounds.width;
     const scaleY = CANVAS_H / bounds.height;
-    const offsetX = mode === 'health' ? 0 : 20;
-    const px = (e.clientX - bounds.left) * scaleX - offsetX;
+    const px = (e.clientX - bounds.left) * scaleX;
     const py = (e.clientY - bounds.top) * scaleY;
 
     let best: BodyPartId | null = null;
@@ -340,6 +339,29 @@ export function BodyInspectorPanel() {
   const capKg = getCarryCapacityKg(targetGear, skills);
   const coreTemp = activeTarget.bodyTempC ?? 37.0;
   const ambientTemp = world?.weather?.ambientTempC ?? 17.0;
+  const schema = world?.schema;
+  const coreNeeds = schema?.coreNeeds ?? DEFAULT_CORE_NEEDS;
+  const terms = resolveTerminalLabels(schema);
+  const uiTheme = schema?.uiTheme;
+  const myRoomNode = getPlayerNode(world?.campaignMap, activeTarget);
+  const reactiveUi = computeReactiveUiOverrides({
+    actor: activeTarget,
+    schema,
+    room: myRoomNode,
+    clock: world?.clock,
+    weather: world?.weather,
+    aloneInRoom: sameRoomPlayers.length <= 1,
+    isDarkRoom: myRoomNode?.lightLevel === 'dark',
+  });
+  const customMeterVals = ensureCharacterMeters(activeTarget.customMeters, schema);
+  const primaryPct = Math.max(0, Math.min(100, Math.round(body.overallHealth)));
+  const barFillPct =
+    uiTheme?.primaryBarPolarity === 'fill_to_peak' ? 100 - primaryPct : primaryPct;
+  const barHighHex = uiTheme?.primaryBarHighHex || '#34d399';
+  const barMidHex = uiTheme?.primaryBarMidHex || '#f59e0b';
+  const barLowHex = uiTheme?.primaryBarLowHex || '#f43f5e';
+  const primaryBarColor =
+    primaryPct >= 68 ? barHighHex : primaryPct >= 35 ? barMidHex : barLowHex;
 
   const focusedPart = inspectedPartId ? body.parts[inspectedPartId] : null;
   const focusedDef = inspectedPartId ? BODY_PART_CATALOG[inspectedPartId] : null;
@@ -365,7 +387,7 @@ export function BodyInspectorPanel() {
     if (needsExtract) {
       availableTreatments.push({
         action: 'extract',
-        label: 'Extract Debris',
+        label: resolveTreatmentLabel('extract', 'Extract Debris', schema),
         item: findMedicalItem(actorGear, 'extract'),
       });
     }
@@ -373,28 +395,28 @@ export function BodyInspectorPanel() {
       const dirty = focusedPart.wounds.some((w) => w.bandaged && w.bandageDirty);
       availableTreatments.push({
         action: 'bandage',
-        label: dirty ? 'Change Bandage' : 'Apply Bandage',
+        label: resolveTreatmentLabel('bandage', dirty ? 'Change Bandage' : 'Apply Bandage', schema),
         item: findMedicalItem(actorGear, 'bandage'),
       });
     }
     if (needsDisinfect) {
       availableTreatments.push({
         action: 'disinfect',
-        label: 'Disinfect',
+        label: resolveTreatmentLabel('disinfect', 'Disinfect', schema),
         item: findMedicalItem(actorGear, 'disinfect'),
       });
     }
     if (needsStitch) {
       availableTreatments.push({
         action: 'stitch',
-        label: 'Stitch Wound',
+        label: resolveTreatmentLabel('stitch', 'Stitch Wound', schema),
         item: findMedicalItem(actorGear, 'stitch'),
       });
     }
     if (needsSplint) {
       availableTreatments.push({
         action: 'splint',
-        label: 'Apply Splint',
+        label: resolveTreatmentLabel('splint', 'Apply Splint', schema),
         item: findMedicalItem(actorGear, 'splint'),
       });
     }
@@ -498,8 +520,8 @@ export function BodyInspectorPanel() {
         </button>
       </div>
 
-      {/* Live PZ Moodles */}
-      <MoodleStrip profile={activeTarget} compact />
+      {/* Live PZ Moodles & Custom Meter Thresholds */}
+      <MoodleStrip profile={activeTarget} schema={schema} compact />
 
       {/* Thermal sub-view switcher */}
       {mode === 'thermal' && (
@@ -532,11 +554,11 @@ export function BodyInspectorPanel() {
         </div>
       )}
 
-      {/* Interactive PZ 17-Part Silhouette + Status Readout (shown in Health, Temp & Gear modes) */}
+      {/* Interactive PZ 17-Part Silhouette + Crisp DOM Vertical Bar/Heart + Dynamic Meters */}
       {mode !== 'craft' && (
       <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
-        <div className="flex items-start gap-3">
-          <div className="relative shrink-0 rounded-lg border border-zinc-800/80 bg-zinc-950/90 p-1.5">
+        <div className="flex items-start gap-2.5">
+          <div className="relative flex shrink-0 items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/90 p-1.5">
             <canvas
               ref={canvasRef}
               width={CANVAS_W}
@@ -547,33 +569,55 @@ export function BodyInspectorPanel() {
                 const hit = resolvePointerPart(e);
                 setSelectedPart((prev) => (prev === hit ? null : hit));
               }}
-              className="h-[228px] w-[124px] cursor-crosshair select-none"
+              className="h-[228px] w-[93px] cursor-crosshair select-none"
               title="Hover any body part to inspect wounds/temp; click to pin & treat"
             />
+            {/* Crisp DOM Vertical Primary Bar + Reactive Heart (supports emoji & custom SVG) */}
+            {mode === 'health' && (
+              <div
+                className="flex h-[222px] w-6 flex-col items-center justify-between py-1"
+                title={`${terms.primaryBarLabel}: ${barFillPct}%`}
+              >
+                <div className="relative flex h-[178px] w-3.5 items-end overflow-hidden rounded-full border border-zinc-700/80 bg-zinc-900 p-[1px]">
+                  <div
+                    className="w-full rounded-full transition-all duration-300"
+                    style={{
+                      height: `${Math.max(0, Math.min(100, barFillPct))}%`,
+                      backgroundColor: primaryBarColor,
+                    }}
+                  />
+                </div>
+                <div
+                  className={`flex h-6 w-6 items-center justify-center ${
+                    body.bleedingRate > 0 || primaryPct < 35 ? 'animate-pulse' : ''
+                  }`}
+                  style={reactiveUi.accentHex ? { color: reactiveUi.accentHex } : undefined}
+                >
+                  <SchemaIcon
+                    icon={reactiveUi.heartIcon ?? { kind: 'emoji', value: '❤️' }}
+                    alt={terms.primaryBarLabel}
+                    sizePx={18}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Right-hand clinical / thermal readout */}
+          {/* Right-hand clinical / custom meters / thermal readout */}
           <div className="min-w-0 flex-1 space-y-2">
             <div>
               <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Overall Status
+                {terms.primaryBarLabel}
               </div>
               <div
-                className={`text-sm font-bold ${
-                  body.deceased
-                    ? 'text-rose-400'
-                    : body.overallHealth < 40
-                      ? 'text-rose-300'
-                      : body.overallHealth < 78
-                        ? 'text-amber-300'
-                        : 'text-emerald-300'
-                }`}
+                className="text-sm font-bold"
+                style={{ color: body.deceased ? '#fb7185' : primaryBarColor }}
               >
                 {body.deceased
-                  ? 'Deceased'
+                  ? terms.terminalLabel
                   : body.incapacitated
-                    ? `Incapacitated (${Math.round(body.overallHealth)}%)`
-                    : `${Math.round(body.overallHealth)}% · ${activeTarget.condition}`}
+                    ? `${terms.incapacitatedLabel} (${barFillPct}%)`
+                    : `${barFillPct}% · ${activeTarget.condition}`}
               </div>
               {body.bleedingRate > 0 && (
                 <div className="mt-0.5 text-[10px] font-semibold text-rose-300">
@@ -582,45 +626,83 @@ export function BodyInspectorPanel() {
               )}
             </div>
 
-            {/* Compact Survival Bars */}
-            <div className="space-y-1 border-t border-zinc-800/80 pt-2 text-[10px]">
-              {[
-                { label: 'Hunger', val: needs.hunger, color: 'bg-amber-400' },
-                { label: 'Thirst', val: needs.thirst, color: 'bg-sky-400' },
-                { label: 'Fatigue', val: needs.fatigue, color: 'bg-violet-400' },
-                { label: 'Boredom', val: needs.boredom, color: 'bg-zinc-400' },
-              ].map((bar) => (
-                <div key={bar.label} className="space-y-0.5">
-                  <div className="flex justify-between text-zinc-400">
-                    <span>{bar.label}</span>
-                    <span className="font-mono text-zinc-300">{Math.round(bar.val)}%</span>
-                  </div>
-                  <div className="h-1 overflow-hidden rounded-full bg-zinc-800">
-                    <div
-                      className={`h-full ${bar.val >= 75 ? 'bg-rose-500' : bar.color}`}
-                      style={{ width: `${Math.max(3, Math.round(bar.val))}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
+            {/* Dynamic Scenario-Defined Color-Coded Meters */}
+            {schema && schema.meters.length > 0 && (
+              <div className="space-y-1.5 border-t border-zinc-800/80 pt-2 text-[10px]">
+                {schema.meters.map((m) => {
+                  const val = customMeterVals[m.id] ?? m.initial;
+                  const pct = Math.max(
+                    0,
+                    Math.min(100, Math.round(((val - m.min) / Math.max(1, m.max - m.min)) * 100))
+                  );
+                  const thr = getActiveMeterThreshold(m, val);
+                  return (
+                    <div key={m.id} className="space-y-0.5" title={m.description}>
+                      <div className="flex items-center justify-between gap-1 text-zinc-300">
+                        <span className="inline-flex min-w-0 items-center gap-1 truncate font-medium">
+                          {m.icon && <SchemaIcon icon={m.icon} alt={m.label} sizePx={12} />}
+                          <span className="truncate">{m.label}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[9px] text-zinc-300">
+                          {Math.round(val)}/{m.max}
+                          {thr ? ` · ${thr.label}` : ''}
+                        </span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{ width: `${Math.max(2, pct)}%`, backgroundColor: m.colorHex }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
-            <div className="flex flex-wrap gap-1.5 border-t border-zinc-800/80 pt-1.5 font-mono text-[10px] text-zinc-400">
-              <span className="inline-flex items-center gap-0.5 text-sky-300">
-                <Thermometer className="h-3 w-3" />
-                {coreTemp.toFixed(1)}°C
-              </span>
-              <span className="inline-flex items-center gap-0.5 text-zinc-400">
-                <Flame className="h-3 w-3 text-amber-400/70" />
-                Air {ambientTemp.toFixed(0)}°C
-              </span>
-              {needs.wetness > 10 && (
-                <span className="inline-flex items-center gap-0.5 text-sky-400">
-                  <Droplets className="h-3 w-3" />
-                  {Math.round(needs.wetness)}%
+            {/* Compact Survival Bars (gated by WorldSchema coreNeeds toggles) */}
+            {(coreNeeds.hunger || coreNeeds.thirst || coreNeeds.fatigue || coreNeeds.boredom) && (
+              <div className="space-y-1 border-t border-zinc-800/80 pt-2 text-[10px]">
+                {[
+                  ...(coreNeeds.hunger ? [{ label: 'Hunger', val: needs.hunger, color: 'bg-amber-400' }] : []),
+                  ...(coreNeeds.thirst ? [{ label: 'Thirst', val: needs.thirst, color: 'bg-sky-400' }] : []),
+                  ...(coreNeeds.fatigue ? [{ label: 'Fatigue', val: needs.fatigue, color: 'bg-violet-400' }] : []),
+                  ...(coreNeeds.boredom ? [{ label: 'Boredom', val: needs.boredom, color: 'bg-zinc-400' }] : []),
+                ].map((bar) => (
+                  <div key={bar.label} className="space-y-0.5">
+                    <div className="flex justify-between text-zinc-400">
+                      <span>{bar.label}</span>
+                      <span className="font-mono text-zinc-300">{Math.round(bar.val)}%</span>
+                    </div>
+                    <div className="h-1 overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className={`h-full ${bar.val >= 75 ? 'bg-rose-500' : bar.color}`}
+                        style={{ width: `${Math.max(3, Math.round(bar.val))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {coreNeeds.temperature && (
+              <div className="flex flex-wrap gap-1.5 border-t border-zinc-800/80 pt-1.5 font-mono text-[10px] text-zinc-400">
+                <span className="inline-flex items-center gap-0.5 text-sky-300">
+                  <Thermometer className="h-3 w-3" />
+                  {coreTemp.toFixed(1)}°C
                 </span>
-              )}
-            </div>
+                <span className="inline-flex items-center gap-0.5 text-zinc-400">
+                  <Flame className="h-3 w-3 text-amber-400/70" />
+                  Air {ambientTemp.toFixed(0)}°C
+                </span>
+                {needs.wetness > 10 && (
+                  <span className="inline-flex items-center gap-0.5 text-sky-400">
+                    <Droplets className="h-3 w-3" />
+                    {Math.round(needs.wetness)}%
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -766,14 +848,14 @@ export function BodyInspectorPanel() {
                           {item.equipped ? 'Remove' : item.kind === 'light' ? 'Switch On' : 'Wear'}
                         </button>
                       )}
-                      {(item.kind === 'food' || item.kind === 'water') && (
+                      {(item.kind === 'food' || item.kind === 'water' || Boolean(item.meterDeltas)) && (
                         <button
                           type="button"
                           onClick={() => consumeItemAction(item.id)}
                           className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/55"
                         >
                           <Utensils className="h-2.5 w-2.5" />
-                          {item.kind === 'water' ? 'Drink' : 'Eat'}
+                          {item.kind === 'water' ? 'Drink' : item.kind === 'food' ? 'Eat' : 'Use'}
                         </button>
                       )}
                       {item.clothing &&

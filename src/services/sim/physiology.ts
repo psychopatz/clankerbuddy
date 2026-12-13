@@ -3,11 +3,19 @@ import type {
   BodyState,
   CharacterSkills,
   GearItem,
+  MoodleId,
   PhysiologyNeeds,
   WeatherKind,
+  WorldSchema,
 } from '../../types/rpg';
 import { BODY_PART_ORDER, getTotalWoundPain } from './body';
 import { getCarryCapacityKg, getPartThermalGear, getTotalCarryWeightKg } from './equipment';
+import {
+  DEFAULT_CORE_NEEDS,
+  ensureCharacterMeters,
+  getActiveMeterThreshold,
+  resolveTerminalLabels,
+} from './worldSchema';
 
 const MOODLE_BASE = '/assets/pz/moodles/';
 
@@ -263,35 +271,47 @@ export function evaluateActiveMoodles(params: {
   bodyTempC?: number;
   gear?: GearItem[];
   skills?: CharacterSkills | null;
+  customMeters?: Record<string, number>;
+  schema?: WorldSchema | null;
 }): ActiveMoodle[] {
   const moodles: ActiveMoodle[] = [];
   const body = params.body;
   const needs = ensurePhysiologyNeeds(params.needs);
   const tempC = params.bodyTempC ?? 37.0;
+  const core = params.schema?.coreNeeds ?? DEFAULT_CORE_NEEDS;
+  const overrides = params.schema?.uiTheme?.moodleOverrides;
+  const terms = resolveTerminalLabels(params.schema);
+
+  const pushMoodle = (id: MoodleId, item: Omit<ActiveMoodle, 'id'>) => {
+    const ov = overrides?.[id];
+    moodles.push({
+      id,
+      ...item,
+      ...(ov?.label ? { label: ov.label } : {}),
+      ...(ov?.icon ? { icon: ov.icon } : {}),
+    });
+  };
 
   if (body?.deceased) {
-    return [
-      {
-        id: 'dead',
-        label: 'Deceased',
-        severity: 4,
-        iconPath: `${MOODLE_BASE}Mood_Dead.png`,
-        effect: body.deathCause || 'Character has died. Create a new survivor to rejoin at Start.',
-        tone: 'danger',
-      },
-    ];
+    pushMoodle('dead', {
+      label: terms.terminalLabel,
+      severity: 4,
+      iconPath: `${MOODLE_BASE}Mood_Dead.png`,
+      effect: body.deathCause || `${terms.terminalLabel}. Create a new survivor to rejoin at Start.`,
+      tone: 'danger',
+    });
+    return moodles;
   }
 
   // Bleeding (highest urgency)
   if (body && body.bleedingRate > 0) {
     const sev = tierFromValue(body.bleedingRate, 1, 10, 18, 28) || 1;
     const labels = ['', 'Minor Bleeding', 'Bleeding', 'Severe Bleeding', 'Massive Hemorrhage'];
-    moodles.push({
-      id: 'bleeding',
+    pushMoodle('bleeding', {
       label: labels[sev],
       severity: sev,
       iconPath: `${MOODLE_BASE}Status_Bleeding.png`,
-      effect: `Losing ~${Math.round(body.bleedingRate)} health/hr — bandage open wounds immediately!`,
+      effect: `Losing ~${Math.round(body.bleedingRate)} health/hr — treat open wounds immediately!`,
       tone: 'danger',
     });
   }
@@ -300,23 +320,21 @@ export function evaluateActiveMoodles(params: {
   if (body && body.overallHealth < 88) {
     const loss = 100 - body.overallHealth;
     const sev = tierFromValue(loss, 12, 30, 55, 75) || 1;
-    moodles.push({
-      id: 'injured',
+    pushMoodle('injured', {
       label: sev >= 3 ? 'Critically Injured' : 'Injured',
       severity: sev,
       iconPath: `${MOODLE_BASE}${sev >= 3 ? 'Status_InjuredMajor.png' : 'Status_InjuredMinor.png'}`,
-      effect: `Overall health ${Math.round(body.overallHealth)}%. Open Body Panel to inspect & treat wounds.`,
+      effect: `${terms.primaryBarLabel} ${Math.round(body.overallHealth)}%. Open Body Panel to inspect & treat.`,
       tone: sev >= 3 ? 'danger' : 'warning',
     });
   }
 
-  // Temperature (Cold / Hot)
-  if (tempC <= 35.8) {
+  // Temperature (Cold / Hot) — gated by schema.coreNeeds.temperature
+  if (core.temperature && tempC <= 35.8) {
     const drop = 37.0 - tempC;
     const sev = tierFromValue(drop, 1.2, 2.0, 3.0, 4.0) || 1;
     const labels = ['', 'Chilly', 'Cold', 'Freezing', 'Hypothermia'];
-    moodles.push({
-      id: 'cold',
+    pushMoodle('cold', {
       label: `${labels[sev]} (${tempC.toFixed(1)}°C)`,
       severity: sev,
       iconPath: `${MOODLE_BASE}Status_TemperatureLow.png`,
@@ -326,12 +344,11 @@ export function evaluateActiveMoodles(params: {
           : 'Feeling cold — layer up or get indoors out of the wind.',
       tone: sev >= 3 ? 'danger' : 'info',
     });
-  } else if (tempC >= 38.0) {
+  } else if (core.temperature && tempC >= 38.0) {
     const rise = tempC - 37.0;
     const sev = tierFromValue(rise, 1.0, 1.8, 2.6, 3.4) || 1;
     const labels = ['', 'Warm', 'Overheated', 'Heat Exhaustion', 'Hyperthermia'];
-    moodles.push({
-      id: 'hot',
+    pushMoodle('hot', {
       label: `${labels[sev]} (${tempC.toFixed(1)}°C)`,
       severity: sev,
       iconPath: `${MOODLE_BASE}Status_TemperatureHot.png`,
@@ -341,11 +358,10 @@ export function evaluateActiveMoodles(params: {
   }
 
   // Hunger
-  const hSev = tierFromValue(needs.hunger, 30, 55, 78, 92);
+  const hSev = core.hunger ? tierFromValue(needs.hunger, 30, 55, 78, 92) : null;
   if (hSev) {
     const labels = ['', 'Peckish', 'Hungry', 'Very Hungry', 'Starving'];
-    moodles.push({
-      id: 'hunger',
+    pushMoodle('hunger', {
       label: labels[hSev],
       severity: hSev,
       iconPath: `${MOODLE_BASE}Status_Hunger.png`,
@@ -355,11 +371,10 @@ export function evaluateActiveMoodles(params: {
   }
 
   // Thirst
-  const tSev = tierFromValue(needs.thirst, 28, 52, 75, 90);
+  const tSev = core.thirst ? tierFromValue(needs.thirst, 28, 52, 75, 90) : null;
   if (tSev) {
     const labels = ['', 'Slightly Thirsty', 'Thirsty', 'Parched', 'Dying of Thirst'];
-    moodles.push({
-      id: 'thirst',
+    pushMoodle('thirst', {
       label: labels[tSev],
       severity: tSev,
       iconPath: `${MOODLE_BASE}Status_Thirst.png`,
@@ -369,11 +384,10 @@ export function evaluateActiveMoodles(params: {
   }
 
   // Fatigue (Sleepiness)
-  const fSev = tierFromValue(needs.fatigue, 38, 60, 78, 92);
+  const fSev = core.fatigue ? tierFromValue(needs.fatigue, 38, 60, 78, 92) : null;
   if (fSev) {
     const labels = ['', 'Drowsy', 'Tired', 'Very Tired', 'Ridiculously Tired'];
-    moodles.push({
-      id: 'tired',
+    pushMoodle('tired', {
       label: labels[fSev],
       severity: fSev,
       iconPath: `${MOODLE_BASE}Mood_Sleepy.png`,
@@ -383,11 +397,10 @@ export function evaluateActiveMoodles(params: {
   }
 
   // Exertion
-  const eSev = tierFromValue(needs.exertion, 40, 62, 80, 92);
+  const eSev = core.fatigue ? tierFromValue(needs.exertion, 40, 62, 80, 92) : null;
   if (eSev) {
     const labels = ['', 'Moderate Exertion', 'High Exertion', 'Exhausted', 'Collapsed'];
-    moodles.push({
-      id: 'exertion',
+    pushMoodle('exertion', {
       label: labels[eSev],
       severity: eSev,
       iconPath: `${MOODLE_BASE}Mood_Exhausted.png`,
@@ -400,8 +413,7 @@ export function evaluateActiveMoodles(params: {
   const pSev = tierFromValue(needs.pain, 20, 42, 65, 82);
   if (pSev) {
     const labels = ['', 'Minor Pain', 'Pain', 'Severe Pain', 'Agony'];
-    moodles.push({
-      id: 'pain',
+    pushMoodle('pain', {
       label: labels[pSev],
       severity: pSev,
       iconPath: `${MOODLE_BASE}Mood_Pained.png`,
@@ -411,11 +423,10 @@ export function evaluateActiveMoodles(params: {
   }
 
   // Wetness
-  const wSev = tierFromValue(needs.wetness, 35, 58, 78, 92);
+  const wSev = core.temperature ? tierFromValue(needs.wetness, 35, 58, 78, 92) : null;
   if (wSev) {
     const labels = ['', 'Damp', 'Wet', 'Soaking Wet', 'Drenched'];
-    moodles.push({
-      id: 'wet',
+    pushMoodle('wet', {
       label: labels[wSev],
       severity: wSev,
       iconPath: `${MOODLE_BASE}Status_Wet.png`,
@@ -425,11 +436,10 @@ export function evaluateActiveMoodles(params: {
   }
 
   // Boredom
-  const bSev = tierFromValue(needs.boredom, 38, 60, 78, 92);
+  const bSev = core.boredom ? tierFromValue(needs.boredom, 38, 60, 78, 92) : null;
   if (bSev) {
     const labels = ['', 'Getting Bored', 'Bored', 'Very Bored', 'Stuck in a Rut'];
-    moodles.push({
-      id: 'bored',
+    pushMoodle('bored', {
       label: labels[bSev],
       severity: bSev,
       iconPath: `${MOODLE_BASE}Mood_Bored.png`,
@@ -442,8 +452,7 @@ export function evaluateActiveMoodles(params: {
   const sSev = tierFromValue(needs.stress, 40, 62, 80, 92);
   if (sSev) {
     const labels = ['', 'Anxious', 'Stressed', 'Agitated', 'Nervous Wreck'];
-    moodles.push({
-      id: 'stress',
+    pushMoodle('stress', {
       label: labels[sSev],
       severity: sSev,
       iconPath: `${MOODLE_BASE}${sSev >= 3 ? 'Mood_Panicked.png' : 'Mood_Stressed.png'}`,
@@ -456,8 +465,7 @@ export function evaluateActiveMoodles(params: {
   const sickSev = tierFromValue(needs.sickness, 25, 50, 72, 88);
   if (sickSev) {
     const labels = ['', 'Queasy', 'Nauseous', 'Sick', 'Feverish'];
-    moodles.push({
-      id: 'sick',
+    pushMoodle('sick', {
       label: labels[sickSev],
       severity: sickSev,
       iconPath: `${MOODLE_BASE}${sickSev >= 3 ? 'Mood_Ill.png' : 'Mood_Nauseous.png'}`,
@@ -473,8 +481,7 @@ export function evaluateActiveMoodles(params: {
     if (carry > cap) {
       const over = carry - cap;
       const sev = tierFromValue(over, 0.1, 2.5, 5.5, 9.0) || 1;
-      moodles.push({
-        id: 'heavy_load',
+      pushMoodle('heavy_load', {
         label: `Heavy Load (${carry}/${cap} kg)`,
         severity: sev,
         iconPath: `${MOODLE_BASE}Status_HeavyLoad.png`,
@@ -484,12 +491,33 @@ export function evaluateActiveMoodles(params: {
     }
   }
 
+  // Scenario-defined Custom Meter Threshold Moodles (color-coded!)
+  if (params.schema && params.schema.meters.length > 0) {
+    const meterVals = ensureCharacterMeters(params.customMeters, params.schema);
+    for (const def of params.schema.meters) {
+      const val = meterVals[def.id] ?? def.initial;
+      const thr = getActiveMeterThreshold(def, val);
+      if (!thr) continue;
+      const pct = Math.round(((val - def.min) / Math.max(1, def.max - def.min)) * 100);
+      moodles.push({
+        id: `meter:${def.id}`,
+        label: `${thr.label} (${Math.round(val)})`,
+        severity: (thr.rollMod ?? 0) <= -2 ? 4 : (thr.rollMod ?? 0) < 0 ? 3 : 2,
+        iconPath: '',
+        icon: def.icon ?? { kind: 'emoji', value: '📊' },
+        accentHex: def.colorHex,
+        effect: `${def.label}: ${Math.round(val)}/${def.max} (${pct}%). ${def.description}`,
+        tone: (thr.rollMod ?? 0) < 0 ? 'danger' : 'info',
+      });
+    }
+  }
+
   return moodles;
 }
 
 /**
- * Translates active physiology/body state into compact exception-only text for the LLM prompt
- * (~25 tokens instead of dumping 25 raw numbers).
+ * Translates active physiology/body/custom-meter state into compact exception-only text
+ * for the LLM prompt (~25-45 tokens instead of dumping raw tables).
  */
 export function formatExceptionOnlyStatus(params: {
   body?: BodyState | null;
@@ -497,6 +525,8 @@ export function formatExceptionOnlyStatus(params: {
   bodyTempC?: number;
   gear?: GearItem[];
   skills?: CharacterSkills | null;
+  customMeters?: Record<string, number>;
+  schema?: WorldSchema | null;
 }): string {
   const moodles = evaluateActiveMoodles(params);
   const parts: string[] = [];
@@ -520,8 +550,21 @@ export function formatExceptionOnlyStatus(params: {
     }
   }
 
+  // Always include concise active custom meters when defined on schema
+  if (params.schema && params.schema.meters.length > 0) {
+    const vals = ensureCharacterMeters(params.customMeters, params.schema);
+    const meterBits = params.schema.meters.map((m) => {
+      const v = Math.round(vals[m.id] ?? m.initial);
+      const thr = getActiveMeterThreshold(m, v);
+      return `${m.label} ${v}/${m.max}${thr ? `(${thr.label})` : ''}`;
+    });
+    if (meterBits.length > 0) {
+      parts.push(`Meters: ${meterBits.join(', ')}`);
+    }
+  }
+
   const activeLabels = moodles
-    .filter((m) => m.id !== 'injured')
+    .filter((m) => m.id !== 'injured' && !String(m.id).startsWith('meter:'))
     .map((m) => m.label);
   if (activeLabels.length > 0) {
     parts.push(`State: ${activeLabels.join(', ')}`);

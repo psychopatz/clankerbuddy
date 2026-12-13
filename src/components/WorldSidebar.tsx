@@ -44,7 +44,7 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
             }`}
           >
             <Activity className="h-3 w-3" />
-            Body
+            {world.schema?.uiTheme?.bodyTabLabel || 'Body'}
             {hasUrgentWound && (
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
             )}

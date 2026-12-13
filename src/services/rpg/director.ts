@@ -632,6 +632,13 @@ export interface ParsedCraftRequest {
   ingredientNames: string[];
 }
 
+export interface ParsedMeterChange {
+  actorName: string;
+  meterId: string;
+  delta: number;
+  reason?: string;
+}
+
 export interface ParsedSceneEvolution {
   cleanedProse: string;
   phase?: SceneBeatPhase;
@@ -646,6 +653,8 @@ export interface ParsedSceneEvolution {
   npcUpdates?: ParsedNpcUpdate[];
   woundDetails?: ParsedWoundDetail[];
   craftRequests?: ParsedCraftRequest[];
+  meterChanges?: ParsedMeterChange[];
+  weatherId?: string;
   timeMinutes?: number;
 }
 
@@ -699,9 +708,9 @@ function normalizePhaseToken(raw: string): SceneBeatPhase | undefined {
 export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   const explicitRx =
     /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
-  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / WOUND_DETAIL: / CRAFT: / TIME_MINS:
+  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / WOUND_DETAIL: / CRAFT: / TIME_MINS: / METER: / WEATHER:
   const headerlessRx =
-    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC|WOUND_DETAIL|CRAFT|TIME_MINS)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
+    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
 
   let block = '';
   let cleanedProse = rawProse;
@@ -740,6 +749,8 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   const npcUpdates: ParsedNpcUpdate[] = [];
   const woundDetails: ParsedWoundDetail[] = [];
   const craftRequests: ParsedCraftRequest[] = [];
+  const meterChanges: ParsedMeterChange[] = [];
+  let weatherId: string | undefined;
   let timeMinutes: number | undefined;
   const bodyPartByLower = new Map<string, BodyPartId>(
     BODY_PART_ORDER.map((id) => [id.toLowerCase(), id])
@@ -748,7 +759,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
     const m =
-      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC|WOUND_DETAIL|CRAFT|TIME_MINS)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
+      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
         line
       );
     if (!m) continue;
@@ -785,6 +796,25 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
       objectiveLabel = trimAtWordBoundary(val, 64);
     } else if (key === 'THREAT') {
       threatLabel = trimAtWordBoundary(val, 84);
+    } else if (key === 'WEATHER') {
+      const cleanId = val.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      if (cleanId.length >= 2) weatherId = cleanId.slice(0, 32);
+    } else if (key === 'METER') {
+      // METER: ActorName | meter_id | +/-N | optional reason (Engine-Law clamped to [-35..+35])
+      const parts = val.split('|').map((p) => p.trim());
+      const actorName = trimAtWordBoundary(parts[0] || '', 34);
+      const meterId = (parts[1] || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      const rawDelta = Number((parts[2] || '').replace(/[^0-9+-.]/g, ''));
+      if (actorName.length >= 2 && meterId.length >= 2 && Number.isFinite(rawDelta) && rawDelta !== 0) {
+        const clamped = Math.max(-35, Math.min(35, Math.round(rawDelta)));
+        const reason = parts[3] ? trimAtWordBoundary(parts[3], 64) : undefined;
+        meterChanges.push({
+          actorName,
+          meterId,
+          delta: clamped,
+          ...(reason ? { reason } : {}),
+        });
+      }
     } else if (key === 'TIME_MINS') {
       const parsedMins = Number(val.replace(/[^0-9.]/g, ''));
       if (Number.isFinite(parsedMins) && parsedMins >= 2) {
@@ -871,6 +901,8 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     ...(npcUpdates.length > 0 ? { npcUpdates } : {}),
     ...(woundDetails.length > 0 ? { woundDetails } : {}),
     ...(craftRequests.length > 0 ? { craftRequests } : {}),
+    ...(meterChanges.length > 0 ? { meterChanges } : {}),
+    ...(weatherId ? { weatherId } : {}),
     ...(timeMinutes !== undefined ? { timeMinutes } : {}),
   };
 }

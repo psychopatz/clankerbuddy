@@ -24,6 +24,7 @@ import {
   inspectRoomFeature,
   unlockRoomExit,
 } from './worldGraph';
+import { applyItemMeterDeltas } from './worldSchema';
 
 function escapeRx(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -317,15 +318,17 @@ export function compileAndExecuteTextIntents(params: {
     }
   }
 
-  // 3. EAT / DRINK CONSUMABLES ("I eat the apple", "drink water")
-  if (/\b(eat|bite into|chew|snack on|consume|drink|sip|gulp|hydrate)\b/.test(lower)) {
-    const wantsDrink = /\b(drink|sip|gulp|hydrate|water|canteen|bottle)\b/.test(lower);
+  // 3. EAT / DRINK / USE CONSUMABLES & CUSTOM METER ITEMS ("I eat the apple", "drink mana tonic")
+  if (/\b(eat|bite into|chew|snack on|consume|drink|sip|gulp|hydrate|take|use|apply|pop)\b/.test(lower)) {
+    const wantsDrink = /\b(drink|sip|gulp|hydrate|water|canteen|bottle|tonic|potion|elixir)\b/.test(lower);
     const wantsEat = /\b(eat|bite into|chew|snack|rations|apple|beans|jerky|food)\b/.test(lower);
     const consumable =
       matchOwnedItemInText(
         text,
         actor.gear,
-        (g) => (g.kind === 'food' || g.kind === 'water') && (g.uses === undefined || g.uses > 0)
+        (g) =>
+          (g.kind === 'food' || g.kind === 'water' || Boolean(g.meterDeltas)) &&
+          (g.uses === undefined || g.uses > 0)
       ) ??
       (wantsDrink
         ? actor.gear.find((g) => g.kind === 'water' && (g.uses === undefined || g.uses > 0)) ?? null
@@ -334,18 +337,35 @@ export function compileAndExecuteTextIntents(params: {
           : null);
 
     if (consumable) {
-      const res = consumeNutritionItem(ensurePhysiologyNeeds(actor.needs), consumable);
-      actor.needs = res.needs;
-      actor.gear = actor.gear
-        .map((g) => (g.id === consumable.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
-        .filter((g) => g.uses === undefined || g.uses > 0);
-      actor.inventory = actor.gear.map((g) => g.name);
+      const summaryBits: string[] = [];
+      if (consumable.nutrition) {
+        const res = consumeNutritionItem(ensurePhysiologyNeeds(actor.needs), consumable);
+        actor.needs = res.needs;
+        summaryBits.push(res.summary);
+      }
+      if (consumable.meterDeltas && world.schema) {
+        const mRes = applyItemMeterDeltas({
+          meters: actor.customMeters,
+          schema: world.schema,
+          item: consumable,
+        });
+        actor.customMeters = mRes.meters;
+        if (mRes.notes.length > 0) {
+          summaryBits.push(`Used ${consumable.name} (${mRes.notes.join(', ')})`);
+        }
+      }
+      if (consumable.uses !== undefined) {
+        actor.gear = actor.gear
+          .map((g) => (g.id === consumable.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
+          .filter((g) => g.uses === undefined || g.uses > 0);
+        actor.inventory = actor.gear.map((g) => g.name);
+      }
       mutated = true;
       extraMinutes += 5;
       deltas.push({
         actorAccountId: actor.accountId,
         actorName: actor.name,
-        summary: res.summary,
+        summary: summaryBits.join(' · ') || `Used ${consumable.name}`,
         itemUsed: consumable.name,
       });
     }

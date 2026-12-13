@@ -1,14 +1,27 @@
 import type {
+  CampaignMapNode,
   CharacterProfile,
   DaylightPhase,
+  RoomEnemy,
   WeatherKind,
   WorldClock,
   WorldConfig,
+  WorldSchema,
   WorldWeather,
 } from '../../types/rpg';
-import { ensureBodyState, tickBodyOverMinutes } from './body';
+import { ensureBodyState, inflictWound, selectContextualBodyPart, tickBodyOverMinutes } from './body';
 import { ensurePhysiologyNeeds, tickPhysiologyOverMinutes, type ThermalContext } from './physiology';
+import { evaluateWorldRules } from './rules';
 import { ensureCharacterSkills } from './skills';
+import {
+  DEFAULT_CORE_NEEDS,
+  DEFAULT_WORLD_ODDS,
+  ensureCharacterMeters,
+  inferWeatherKindFromCustom,
+  resolveActiveWeatherDef,
+  resolveTerminalLabels,
+  tickCharacterMetersOverMinutes,
+} from './worldSchema';
 
 export function createClockFromTotalMinutes(totalMinutes: number): WorldClock {
   const safe = Math.max(0, Math.round(totalMinutes));
@@ -39,8 +52,20 @@ export function getDaylightPhase(clock: WorldClock | undefined): DaylightPhase {
 }
 
 export function inferInitialWeather(
-  world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat'>
+  world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'schema'>
 ): WorldWeather {
+  if (world.schema?.weathers && world.schema.weathers.length > 0) {
+    const first = world.schema.weathers[0];
+    const baseTempC = 17;
+    return {
+      kind: inferWeatherKindFromCustom(first),
+      customId: first.id,
+      customLabel: first.label,
+      baseTempC,
+      ambientTempC: Number((baseTempC + first.tempOffsetC).toFixed(1)),
+      wind: first.wind,
+    };
+  }
   const hay = `${world.title} ${world.setting} ${world.location} ${world.sceneThreat}`.toLowerCase();
   if (/\b(arctic|blizzard|snow|glacier|tundra|frozen|ice|winter|frost)\b/.test(hay)) {
     return { kind: 'snow', baseTempC: -6, ambientTempC: -6, wind: 55 };
@@ -61,13 +86,20 @@ export function inferInitialWeather(
 }
 
 /**
- * Computes outdoor ambient temperature (°C) using a smooth diurnal curve (coldest at 04:00,
- * warmest at 15:00) plus weather offsets.
+ * Computes outdoor ambient temperature (°C) using a smooth diurnal curve (coldest at 03:00,
+ * warmest at 15:00) plus custom or standard weather offsets.
  */
-export function computeAmbientTempC(weather: WorldWeather, clock: WorldClock): number {
+export function computeAmbientTempC(
+  weather: WorldWeather,
+  clock: WorldClock,
+  schema?: WorldSchema
+): number {
   const hourFloat = clock.hour + clock.minute / 60;
-  // Cosine wave peaking at 15:00 (+4.5°C) and troughing at 03:00 (-4.5°C)
   const diurnal = Math.cos(((hourFloat - 15) / 24) * Math.PI * 2) * 4.5;
+  const custom = resolveActiveWeatherDef(weather, schema);
+  if (custom) {
+    return Number((weather.baseTempC + diurnal + custom.tempOffsetC).toFixed(1));
+  }
   const weatherOffset =
     weather.kind === 'storm'
       ? -3.5
@@ -107,7 +139,6 @@ export function parseActionDurationMinutes(
   const isSleep = /\b(sleep|nap|doze|slumber|rest for the night|crash for)\b/.test(text);
   const isWait = /\b(wait|rest|sit|camp|shelter|hold out|pass time|read)\b/.test(text);
 
-  // 1. Explicit "until dawn / morning / night"
   if (/\buntil\s+(?:dawn|morning|sunrise)\b/.test(text)) {
     const curHour = clock?.hour ?? 22;
     const targetHour = 6;
@@ -123,12 +154,11 @@ export function parseActionDurationMinutes(
     return { minutes: mins, activity: isSleep ? 'sleeping' : 'idle', explicit: true };
   }
 
-  // 2. Explicit numeric durations ("2 hours", "45 minutes", "1.5 hrs")
   const hrMatch = /\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/.exec(text);
   if (hrMatch) {
     const hrs = parseFloat(hrMatch[1]);
     if (Number.isFinite(hrs) && hrs > 0) {
-      const cap = isSleep ? 600 : 240; // Max 10h sleep or 4h wait per turn
+      const cap = isSleep ? 600 : 240;
       return {
         minutes: Math.max(5, Math.min(cap, Math.round(hrs * 60))),
         activity: isSleep ? 'sleeping' : isWait ? 'idle' : 'moderate',
@@ -148,8 +178,7 @@ export function parseActionDurationMinutes(
     }
   }
 
-  // 3. Semantic activity defaults
-  if (isSleep) return { minutes: 360, activity: 'sleeping', explicit: false }; // 6h default sleep
+  if (isSleep) return { minutes: 360, activity: 'sleeping', explicit: false };
   if (/\b(scavenge|search|rummage|loot|forage|craft|repair|stitch|splint|barricade|fortify)\b/.test(text)) {
     return { minutes: 20, activity: 'moderate', explicit: false };
   }
@@ -164,18 +193,46 @@ export function parseActionDurationMinutes(
   }
   if (isWait) return { minutes: 30, activity: 'idle', explicit: false };
 
-  // General grounded action default
   return { minutes: 8, activity: 'light', explicit: false };
 }
 
 /**
- * Advances the World Clock and subtly evolves outdoor weather & ambient temperature.
+ * Shifts active weather directly to a named custom weather ID (from `WEATHER:` director tag or rule).
+ */
+export function shiftWeatherToCustomId(
+  weather: WorldWeather | undefined,
+  clock: WorldClock | undefined,
+  schema: WorldSchema | undefined,
+  weatherId: string
+): WorldWeather | null {
+  if (!schema || schema.weathers.length === 0) return null;
+  const target = schema.weathers.find(
+    (w) => w.id.toLowerCase() === weatherId.trim().toLowerCase()
+  );
+  if (!target) return null;
+  const baseTempC = weather?.baseTempC ?? 17;
+  const curClock = clock ?? createInitialClock();
+  const next: WorldWeather = {
+    kind: inferWeatherKindFromCustom(target),
+    customId: target.id,
+    customLabel: target.label,
+    baseTempC,
+    ambientTempC: baseTempC,
+    wind: target.wind,
+  };
+  next.ambientTempC = computeAmbientTempC(next, curClock, schema);
+  return next;
+}
+
+/**
+ * Advances the World Clock and evolves weather using `schema.weathers` & `schema.odds.weatherShiftChance`.
  */
 export function advanceWorldClock(
   clock: WorldClock | undefined,
   weather: WorldWeather | undefined,
   minutes: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  schema?: WorldSchema
 ): { clock: WorldClock; weather: WorldWeather } {
   const prevClock = clock ?? createInitialClock();
   const nextClock = createClockFromTotalMinutes(prevClock.totalMinutes + Math.max(0, Math.round(minutes)));
@@ -186,11 +243,30 @@ export function advanceWorldClock(
     wind: 25,
   };
 
+  const shiftChance = (schema?.odds?.weatherShiftChance ?? DEFAULT_WORLD_ODDS.weatherShiftChance) / 100;
+
+  // Custom Scenario Weather pool rotation
+  if (schema && schema.weathers.length > 0) {
+    let activeDef = resolveActiveWeatherDef(prevWeather, schema) ?? schema.weathers[0];
+    if (minutes >= 120 && schema.weathers.length > 1 && rng() < shiftChance) {
+      activeDef = schema.weathers[Math.floor(rng() * schema.weathers.length)] ?? activeDef;
+    }
+    const nextW: WorldWeather = {
+      kind: inferWeatherKindFromCustom(activeDef),
+      customId: activeDef.id,
+      customLabel: activeDef.label,
+      baseTempC: prevWeather.baseTempC,
+      ambientTempC: prevWeather.ambientTempC,
+      wind: activeDef.wind,
+    };
+    nextW.ambientTempC = computeAmbientTempC(nextW, nextClock, schema);
+    return { clock: nextClock, weather: nextW };
+  }
+
   let nextKind: WeatherKind = prevWeather.kind;
   let nextWind = prevWeather.wind;
 
-  // Gradual weather evolution when >= 2 hours pass
-  if (minutes >= 120 && rng() < 0.35) {
+  if (minutes >= 120 && rng() < shiftChance) {
     const transitions: Record<WeatherKind, WeatherKind[]> = {
       clear: ['clear', 'overcast', 'fog'],
       overcast: ['clear', 'rain', 'fog', 'overcast'],
@@ -224,87 +300,261 @@ export function advanceWorldClock(
 
 /**
  * Unified single-pipeline character tick over `minutes` of simulated activity.
- * Updates 17-part body, bleeding/healing, needs, core/local temperature, and syncs
- * legacy `hp` / `condition` fields cleanly so all UI panels stay 100% consistent.
+ * Runs strict deterministic tick order:
+ * 1) Weather & core needs (gated by `schema.coreNeeds` & `schema.odds.needsPace`)
+ * 2) 17-part body wounds, bleeding, dirty bandages, infection & healing
+ * 3) Custom meters drift + active custom weather `meterEffects` + `onZero`/`onMax` boundary triggers
+ * 4) Declarative `WorldRuleBlock` single non-recursive pass
+ * Long actions (>30m, e.g. sleep 8h) automatically step in 30-min slices and interrupt early
+ * if a lethal/critical rule or meter boundary triggers!
  */
 export function tickCharacterSimulation(params: {
   profile: CharacterProfile;
   minutes: number;
   thermal: ThermalContext;
-}): { profile: CharacterProfile; events: string[] } {
-  const { profile, minutes, thermal } = params;
-  const body0 = ensureBodyState(profile.body);
-  if (body0.deceased || minutes <= 0) {
-    return { profile, events: [] };
+  schema?: WorldSchema;
+  room?: CampaignMapNode | null;
+  clock?: WorldClock;
+  weather?: WorldWeather;
+  aloneInRoom?: boolean;
+  isDarkRoom?: boolean;
+  rng?: () => number;
+}): {
+  profile: CharacterProfile;
+  events: string[];
+  spawnedEnemies: RoomEnemy[];
+  weatherShiftTo?: string;
+  interruptedAtMinute?: number;
+} {
+  const { thermal, schema, room, weather, rng } = params;
+  const totalMinutes = Math.max(0, Math.round(params.minutes));
+  const body0 = ensureBodyState(params.profile.body);
+  if (body0.deceased || totalMinutes <= 0) {
+    return { profile: params.profile, events: [], spawnedEnemies: [] };
   }
 
-  const needs0 = ensurePhysiologyNeeds(profile.needs);
-  const skills0 = ensureCharacterSkills(profile.skills, profile.occupation);
-  const temp0 = profile.bodyTempC ?? 37.0;
+  const hasLongStepRules = Boolean(
+    schema &&
+      (schema.rules.some((r) => r.enabled && r.trigger === 'on_tick') ||
+        schema.meters.some((m) => (m.onZero && m.onZero !== 'none') || (m.onMax && m.onMax !== 'none')))
+  );
+  const sliceSize = hasLongStepRules && totalMinutes > 30 ? 30 : totalMinutes;
 
-  // 1. Tick physiology + local/core temperature
-  const phys = tickPhysiologyOverMinutes({
-    needs: needs0,
-    body: body0,
-    bodyTempC: temp0,
-    gear: profile.gear,
-    skills: skills0,
-    minutes,
-    thermal,
-  });
+  let curProfile: CharacterProfile = {
+    ...params.profile,
+    customMeters: ensureCharacterMeters(params.profile.customMeters, schema),
+  };
+  let curClock = params.clock ?? createInitialClock();
+  const events: string[] = [];
+  const spawnedEnemies: RoomEnemy[] = [];
+  let weatherShiftTo: string | undefined;
+  let interruptedAtMinute: number | undefined;
 
-  // 2. Tick 17-part body wounds, bleeding, dirty bandages, infection, and healing
-  const bodyTick = tickBodyOverMinutes(phys.body, minutes, {
-    sleeping: thermal.activity === 'sleeping',
-    wetness: phys.needs.wetness,
-    hypothermic: phys.bodyTempC <= 34.0,
-    starving: phys.needs.hunger >= 92,
-    dehydrated: phys.needs.thirst >= 92,
-    firstAidRecoveryMult: 1 + (skills0.firstAid.level * 0.08),
-  });
+  const core = schema?.coreNeeds ?? DEFAULT_CORE_NEEDS;
+  const pace = schema?.odds?.needsPace ?? DEFAULT_WORLD_ODDS.needsPace;
+  const terms = resolveTerminalLabels(schema);
+  const activeCustomWeather = resolveActiveWeatherDef(weather, schema);
 
-  // 3. Drain active equipped light sources (flashlights/torches) over simulated time
-  const events = [...bodyTick.events];
-  const nextGear = profile.gear.map((item) => {
-    if (item.kind === 'light' && item.equipped && typeof item.lightMinutes === 'number') {
-      const rem = Math.max(0, item.lightMinutes - minutes);
-      if (rem === 0 && item.lightMinutes > 0) {
-        events.push(`${item.name} flickered out (battery/fuel depleted).`);
+  let remaining = totalMinutes;
+  while (remaining > 0) {
+    const step = Math.min(sliceSize, remaining);
+    remaining -= step;
+    curClock = createClockFromTotalMinutes(curClock.totalMinutes + step);
+
+    const stepBody0 = ensureBodyState(curProfile.body);
+    if (stepBody0.deceased) break;
+
+    const needs0 = ensurePhysiologyNeeds(curProfile.needs);
+    const skills0 = ensureCharacterSkills(curProfile.skills, curProfile.occupation);
+    const temp0 = curProfile.bodyTempC ?? 37.0;
+
+    // 1. Core physiology + thermal balance (scaled by `odds.needsPace` & gated by `coreNeeds`)
+    const phys = tickPhysiologyOverMinutes({
+      needs: needs0,
+      body: stepBody0,
+      bodyTempC: temp0,
+      gear: curProfile.gear,
+      skills: skills0,
+      minutes: step * pace,
+      thermal,
+    });
+
+    // Freeze disabled core needs cleanly at their pre-tick level
+    const gatedNeeds = {
+      ...phys.needs,
+      hunger: core.hunger ? phys.needs.hunger : needs0.hunger,
+      thirst: core.thirst ? phys.needs.thirst : needs0.thirst,
+      fatigue: core.fatigue ? phys.needs.fatigue : needs0.fatigue,
+      exertion: core.fatigue ? phys.needs.exertion : needs0.exertion,
+      boredom: core.boredom ? phys.needs.boredom : needs0.boredom,
+      wetness: core.temperature ? phys.needs.wetness : 0,
+    };
+    const gatedTempC = core.temperature ? phys.bodyTempC : 37.0;
+
+    // Custom outdoor weather wetness & garment wear (e.g. Acid Rain or heavy custom downpour)
+    let nextGear = curProfile.gear;
+    if (activeCustomWeather && !thermal.indoor) {
+      if (core.temperature && activeCustomWeather.wetnessPerHour > 0) {
+        gatedNeeds.wetness = Math.min(
+          100,
+          Math.round(gatedNeeds.wetness + (activeCustomWeather.wetnessPerHour * step) / 60)
+        );
       }
-      return { ...item, lightMinutes: rem, equipped: rem > 0 ? item.equipped : false };
+      if (activeCustomWeather.garmentWearPerHour && activeCustomWeather.garmentWearPerHour > 0) {
+        const wear = (activeCustomWeather.garmentWearPerHour * step) / 60;
+        nextGear = nextGear.map((g) =>
+          g.equipped && g.clothing
+            ? { ...g, condition: Math.max(0, Math.round((g.condition ?? 100) - wear)) }
+            : g
+        );
+      }
     }
-    return item;
-  });
 
-  // Sync aggregate health & condition summary for header/roster consistency
-  const nextHp = Math.round(bodyTick.body.overallHealth);
-  const nextCondition = bodyTick.body.deceased
-    ? 'Deceased'
-    : bodyTick.body.incapacitated
-      ? 'Downed'
-      : bodyTick.body.bleedingRate > 0
-        ? 'Bleeding'
-        : bodyTick.body.openWoundCount > 0 || bodyTick.body.bandagedWoundCount > 0
-          ? 'Injured'
-          : phys.bodyTempC <= 35.0
-            ? 'Hypothermic'
-            : 'Healthy';
+    // 2. 17-part body wounds, bleeding, dirty bandages, infection, and healing
+    const bodyTick = tickBodyOverMinutes(phys.body, step * pace, {
+      sleeping: thermal.activity === 'sleeping',
+      wetness: gatedNeeds.wetness,
+      hypothermic: core.temperature && gatedTempC <= 34.0,
+      starving: core.hunger && gatedNeeds.hunger >= 92,
+      dehydrated: core.thirst && gatedNeeds.thirst >= 92,
+      firstAidRecoveryMult: 1 + skills0.firstAid.level * 0.08,
+    });
 
-  return {
-    profile: {
-      ...profile,
-      hp: nextHp,
+    // Respect non-lethal mode when body hits 0% naturally
+    let stepBody = bodyTick.body;
+    if (stepBody.deceased && !terms.lethalMode) {
+      stepBody = {
+        ...stepBody,
+        deceased: false,
+        incapacitated: true,
+      };
+    }
+    events.push(...bodyTick.events);
+
+    // 3. Active equipped light sources drain over simulated time
+    nextGear = nextGear.map((item) => {
+      if (item.kind === 'light' && item.equipped && typeof item.lightMinutes === 'number') {
+        const rem = Math.max(0, item.lightMinutes - step);
+        if (rem === 0 && item.lightMinutes > 0) {
+          events.push(`${item.name} flickered out (battery/fuel depleted).`);
+        }
+        return { ...item, lightMinutes: rem, equipped: rem > 0 ? item.equipped : false };
+      }
+      return item;
+    });
+
+    // 4. Custom Meters hourly drift + active weather meterEffects + onZero/onMax boundary behaviors
+    const meterTick = tickCharacterMetersOverMinutes({
+      meters: curProfile.customMeters,
+      schema,
+      weather,
+      indoor: thermal.indoor,
+      minutes: step,
+    });
+    let nextMeters = meterTick.meters;
+    let shouldInterrupt = false;
+
+    for (const bev of meterTick.boundaryEvents) {
+      events.push(bev.message);
+      if (bev.behavior === 'terminal') {
+        stepBody = {
+          ...stepBody,
+          overallHealth: 0,
+          incapacitated: true,
+          deceased: terms.lethalMode,
+          deathCause: bev.message,
+        };
+        shouldInterrupt = true;
+      } else if (bev.behavior === 'incapacitate') {
+        stepBody = { ...stepBody, incapacitated: true };
+        shouldInterrupt = true;
+      } else if (bev.behavior === 'inflict_wound') {
+        const partId = selectContextualBodyPart(bev.meterLabel, rng);
+        const wHit = inflictWound({
+          body: stepBody,
+          partId,
+          baseType: 'laceration',
+          severity: 2,
+          cause: bev.message,
+          currentMinute: curClock.totalMinutes,
+          rng,
+        });
+        stepBody = wHit.body;
+        events.push(wHit.summary);
+        shouldInterrupt = true;
+      } else if (bev.behavior === 'spawn_enemy') {
+        spawnedEnemies.push({
+          id: `meter-en-${Date.now().toString(36).slice(-4)}`,
+          name: `${bev.meterLabel} Threat`,
+          threatLevel: 2,
+          vitality: 3,
+          maxVitality: 3,
+          defeated: false,
+        });
+        shouldInterrupt = true;
+      }
+    }
+
+    curProfile = {
+      ...curProfile,
+      hp: Math.round(stepBody.overallHealth),
       maxHp: 100,
-      energy: Math.max(0, Math.round(100 - phys.needs.exertion)),
+      energy: Math.max(0, Math.round(100 - gatedNeeds.exertion)),
       maxEnergy: 100,
-      condition: nextCondition,
-      body: bodyTick.body,
-      needs: phys.needs,
-      bodyTempC: phys.bodyTempC,
+      condition: stepBody.deceased
+        ? terms.terminalLabel
+        : stepBody.incapacitated
+          ? terms.incapacitatedLabel
+          : stepBody.bleedingRate > 0
+            ? 'Bleeding'
+            : stepBody.openWoundCount > 0 || stepBody.bandagedWoundCount > 0
+              ? 'Injured'
+              : core.temperature && gatedTempC <= 35.0
+                ? 'Hypothermic'
+                : 'Healthy',
+      body: stepBody,
+      needs: gatedNeeds,
+      bodyTempC: gatedTempC,
+      customMeters: nextMeters,
       skills: skills0,
       gear: nextGear,
       inventory: nextGear.map((g) => g.name),
-    },
+    };
+
+    // 5. Declarative WorldRuleBlock single non-recursive pass (`on_tick`)
+    if (schema && schema.rules.length > 0 && !curProfile.body?.deceased) {
+      const ruleRes = evaluateWorldRules({
+        trigger: 'on_tick',
+        actor: curProfile,
+        schema,
+        room: room ?? null,
+        clock: curClock,
+        weather,
+        aloneInRoom: params.aloneInRoom ?? false,
+        isDarkRoom: params.isDarkRoom ?? false,
+        minutesElapsed: step,
+        rng,
+      });
+      curProfile = ruleRes.actor;
+      nextMeters = curProfile.customMeters ?? nextMeters;
+      events.push(...ruleRes.events);
+      spawnedEnemies.push(...ruleRes.spawnedEnemies);
+      if (ruleRes.weatherShiftTo) weatherShiftTo = ruleRes.weatherShiftTo;
+      if (ruleRes.interruptSleep) shouldInterrupt = true;
+    }
+
+    if (shouldInterrupt && remaining > 0) {
+      interruptedAtMinute = curClock.totalMinutes;
+      events.push(`Interrupted at ${formatWorldClock(curClock)}!`);
+      break;
+    }
+  }
+
+  return {
+    profile: curProfile,
     events,
+    spawnedEnemies,
+    ...(weatherShiftTo ? { weatherShiftTo } : {}),
+    ...(interruptedAtMinute !== undefined ? { interruptedAtMinute } : {}),
   };
 }

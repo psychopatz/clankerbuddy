@@ -19,6 +19,7 @@ import { createInitialClock, inferInitialWeather } from '../sim/clock';
 import { ensurePhysiologyNeeds } from '../sim/physiology';
 import { ensureCharacterSkills } from '../sim/skills';
 import { ensureWorldGraph } from '../sim/worldGraph';
+import { ensureCharacterMeters, ensureWorldSchema } from '../sim/worldSchema';
 import {
   clearAllMediaDb,
   collectRoomMediaIds,
@@ -104,6 +105,7 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
         ? raw.dicePreset
         : '2d6',
     ruleset: raw?.ruleset,
+    ...(raw?.schema ? { schema: ensureWorldSchema(raw.schema) } : {}),
     scene: raw?.scene,
     campaignMap: raw?.campaignMap,
     ...(Array.isArray(raw?.npcs) ? { npcs: raw.npcs } : {}),
@@ -253,6 +255,15 @@ export function normalizeParticipantsMap(
       body,
       needs,
       bodyTempC,
+      ...(item.customMeters && typeof item.customMeters === 'object'
+        ? { customMeters: { ...item.customMeters } }
+        : {}),
+      ...(item.ruleCooldowns && typeof item.ruleCooldowns === 'object'
+        ? { ruleCooldowns: { ...item.ruleCooldowns } }
+        : {}),
+      ...(typeof item.wallet === 'number' && Number.isFinite(item.wallet)
+        ? { wallet: Math.max(0, Math.round(item.wallet)) }
+        : {}),
       skills,
       ...(stats ? { stats } : {}),
       ...(traits && traits.length > 0 ? { traits } : {}),
@@ -270,10 +281,20 @@ export function normalizeParticipantsMap(
 export function normalizeRoomRecord(raw: RoomRecord): RoomRecord {
   const entries = Array.isArray(raw.entries) ? raw.entries : [];
   const world = normalizeWorldConfig(raw.world);
+  const participants = normalizeParticipantsMap(raw.participants, world.ruleset);
+  if (world.schema) {
+    for (const [id, p] of Object.entries(participants)) {
+      participants[id] = {
+        ...p,
+        customMeters: ensureCharacterMeters(p.customMeters, world.schema),
+        wallet: p.wallet ?? world.schema.currency.startingBalance,
+      };
+    }
+  }
   return {
     ...raw,
     world,
-    participants: normalizeParticipantsMap(raw.participants, world.ruleset),
+    participants,
     entries,
     lastSeq: entries.reduce((max, item) => Math.max(max, item.seq || 0), raw.lastSeq || 0),
   };

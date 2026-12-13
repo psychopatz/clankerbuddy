@@ -179,6 +179,7 @@ import {
   advanceWorldClock,
   getDaylightPhase,
   parseActionDurationMinutes,
+  shiftWeatherToCustomId,
   tickCharacterSimulation,
 } from '../services/sim/clock';
 import { applyImprovisedCraft, executeCraftRecipe } from '../services/sim/crafting';
@@ -194,6 +195,7 @@ import {
   createInitialNeeds,
   ensurePhysiologyNeeds,
 } from '../services/sim/physiology';
+import { applyRuleSpawnedEnemies } from '../services/sim/rules';
 import {
   awardSkillXp,
   createInitialSkills,
@@ -205,6 +207,8 @@ import {
   dropCorpseInRoom,
   ensureWorldGraph,
   getPlayerNode,
+  getPlayerNodeId,
+  hasActiveLightInRoom,
   inspectRoomFeature,
   lootCorpseInRoom,
   movePlayerToRoom,
@@ -212,6 +216,12 @@ import {
   scavengeCurrentRoom,
   unlockRoomExit,
 } from '../services/sim/worldGraph';
+import {
+  adjustCharacterMeter,
+  applyItemMeterDeltas,
+  ensureCharacterMeters,
+  resolveAfflictionDisplayName,
+} from '../services/sim/worldSchema';
 import {
   buildInviteUrl,
   generateRoomId,
@@ -1394,19 +1404,45 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
-  /** Host-authoritative food/water consumption updating Hunger/Thirst/Clock. */
+  /** Host-authoritative food/water/custom-meter item consumption updating Hunger/Thirst/Meters/Clock. */
   const applyConsumeItemAsHost = (actorAccountId: string, itemId: string) => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
     const actor = state.participants[actorAccountId];
     if (!actor) return;
     const item = actor.gear.find((g) => g.id === itemId);
-    if (!item || (item.kind !== 'food' && item.kind !== 'water')) return;
+    if (!item || (item.kind !== 'food' && item.kind !== 'water' && !item.meterDeltas)) return;
 
-    const { needs: nextNeeds, summary } = consumeNutritionItem(
-      ensurePhysiologyNeeds(actor.needs),
-      item
-    );
+    let nextNeeds = ensurePhysiologyNeeds(actor.needs);
+    const summaryParts: string[] = [];
+    if (item.nutrition) {
+      const nutRes = consumeNutritionItem(nextNeeds, item);
+      nextNeeds = nutRes.needs;
+      summaryParts.push(nutRes.summary);
+    }
+
+    let nextMeters = actor.customMeters;
+    if (item.meterDeltas && state.world.schema) {
+      const mRes = applyItemMeterDeltas({
+        meters: actor.customMeters,
+        schema: state.world.schema,
+        item,
+      });
+      nextMeters = mRes.meters;
+      if (mRes.notes.length > 0) {
+        summaryParts.push(`Used ${item.name} (${mRes.notes.join(', ')})`);
+      }
+      for (const bev of mRes.boundaryEvents) {
+        get().pushToast({
+          variant: bev.behavior === 'terminal' ? 'error' : 'info',
+          title: bev.meterLabel,
+          description: bev.message,
+          durationMs: 4200,
+        });
+      }
+    }
+
+    const summary = summaryParts.join(' · ') || `Used ${item.name}.`;
     const nextGear = actor.gear
       .map((g) => (g.id === item.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
       .filter((g) => g.uses === undefined || g.uses > 0);
@@ -1414,11 +1450,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
       state.world.clock,
       state.world.weather,
-      6
+      6,
+      Math.random,
+      state.world.schema
     );
     const updated: CharacterProfile = {
       ...actor,
       needs: nextNeeds,
+      ...(nextMeters ? { customMeters: nextMeters } : {}),
       gear: nextGear,
       inventory: nextGear.map((g) => g.name),
     };
@@ -1714,14 +1753,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
       participants: state.participants,
       daylight,
       currentMinute: state.world.clock?.totalMinutes ?? 510,
+      schema: state.world.schema,
     });
 
     const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
       state.world.clock,
       state.world.weather,
-      res.minutesSpent
+      res.minutesSpent,
+      Math.random,
+      state.world.schema
     );
     const activeNode = getPlayerNode(res.map, res.actor);
+    const lightInfo = hasActiveLightInRoom(state.participants, activeNode, getDaylightPhase(nextClock));
+    const roomPlayers = Object.values(state.participants).filter(
+      (p) => !p.body?.deceased && getPlayerNodeId(res.map, p) === activeNode?.id
+    );
     const ticked = tickCharacterSimulation({
       profile: res.actor,
       minutes: res.minutesSpent,
@@ -1733,6 +1779,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
         heatSource: activeNode?.heatSource,
         activity: 'moderate',
       },
+      schema: state.world.schema,
+      room: activeNode,
+      clock: state.world.clock,
+      weather: nextWeather,
+      aloneInRoom: roomPlayers.length <= 1,
+      isDarkRoom: lightInfo.isDark && !lightInfo.hasLight,
     });
     const xpRes = awardSkillXp(
       ensureCharacterSkills(ticked.profile.skills, ticked.profile.occupation),
@@ -2374,7 +2426,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
           curWorld.clock,
           curWorld.weather,
-          totalMinutesSpent
+          totalMinutesSpent,
+          Math.random,
+          curWorld.schema
         );
 
         // Apply grounded 17-part wound when a risky roll deals physical damage
@@ -2393,13 +2447,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
                   : /bite|fang|claw|hound|beast/i.test(clean)
                     ? 'bite'
                     : 'laceration';
+          const protScale = curWorld.schema?.odds?.clothingProtectionScale ?? 1.0;
+          const customLabel = resolveAfflictionDisplayName(woundType, curWorld.schema);
           const inflicted = inflictWound({
             body: ensureBodyState(simActor.body),
             partId: hitPart,
             baseType: woundType,
             severity: roll.total <= 4 ? 3 : 2,
             cause: clean.slice(0, 80),
-            clothingProtection: prot.protection,
+            displayName: customLabel,
+            clothingProtection: Math.round(prot.protection * protScale),
             clothingItemName: prot.item?.name,
             currentMinute: nextClock.totalMinutes,
           });
@@ -2443,10 +2500,23 @@ export const useRpgStore = create<RpgState>((set, get) => {
           }
         }
 
-        // Advance biological needs, local/core temperature, and wound bleeding/healing over elapsed activity minutes
-        const activeNode = getActiveMapNode(consequence.updatedMap ?? curWorld.campaignMap);
-        const isIndoor = activeNode ? activeNode.kind !== 'start' || /indoor|room|pharmacy|cellar|shelter|lighthouse|vault|bay/i.test(activeNode.title) : true;
-        const hasHeat = activeNode?.kind === 'camp';
+        // Advance biological needs, local/core temperature, custom meters, and declarative WorldRuleBlocks
+        const mapBeforeTick = consequence.updatedMap ?? curWorld.campaignMap;
+        const activeNode = getPlayerNode(mapBeforeTick, simActor) ?? getActiveMapNode(mapBeforeTick);
+        const isIndoor = activeNode
+          ? activeNode.indoor ??
+            (activeNode.kind !== 'start' ||
+              /indoor|room|pharmacy|cellar|shelter|lighthouse|vault|bay/i.test(activeNode.title))
+          : true;
+        const hasHeat = activeNode?.heatSource ?? activeNode?.kind === 'camp';
+        const lightInfo = hasActiveLightInRoom(
+          get().participants,
+          activeNode,
+          getDaylightPhase(nextClock)
+        );
+        const roomStandingCount = Object.values(get().participants).filter(
+          (p) => !p.body?.deceased && getPlayerNodeId(mapBeforeTick, p) === activeNode?.id
+        ).length;
 
         const ticked = tickCharacterSimulation({
           profile: simActor,
@@ -2459,20 +2529,36 @@ export const useRpgStore = create<RpgState>((set, get) => {
             heatSource: hasHeat,
             activity: actTime.activity,
           },
+          schema: curWorld.schema,
+          room: activeNode,
+          clock: curWorld.clock,
+          weather: nextWeather,
+          aloneInRoom: roomStandingCount <= 1,
+          isDarkRoom: lightInfo.isDark && !lightInfo.hasLight,
         });
         simActor = ticked.profile;
-        for (const ev of ticked.events.slice(0, 2)) {
+        for (const ev of ticked.events.slice(0, 3)) {
           get().pushToast({
-            variant: /DECEASED/i.test(ev) ? 'error' : /dirty/i.test(ev) ? 'warning' : 'info',
+            variant: /DECEASED|TERMINAL|Interrupted/i.test(ev) ? 'error' : /dirty/i.test(ev) ? 'warning' : 'info',
             title: simActor.name,
             description: ev,
             durationMs: 4200,
           });
         }
 
+        let finalWeather = nextWeather;
+        if (ticked.weatherShiftTo && curWorld.schema) {
+          finalWeather =
+            shiftWeatherToCustomId(nextWeather, nextClock, curWorld.schema, ticked.weatherShiftTo) ??
+            nextWeather;
+        }
+
         let updatedMap = consequence.updatedMap ?? curWorld.campaignMap;
         if (updatedMap) {
           updatedMap = regenWorldGraphOverMinutes(updatedMap, totalMinutesSpent);
+          if (ticked.spawnedEnemies.length > 0 && activeNode) {
+            updatedMap = applyRuleSpawnedEnemies(updatedMap, activeNode.id, ticked.spawnedEnemies);
+          }
           const deathCheck = handleCharacterDeathIfNeeded(
             consequence.updatedActor,
             simActor,
@@ -2486,7 +2572,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         const nextWorld: WorldConfig = {
           ...curWorld,
           clock: nextClock,
-          weather: nextWeather,
+          weather: finalWeather,
           scene: consequence.updatedScene,
           ...(updatedMap ? { campaignMap: updatedMap } : {}),
         };
@@ -2783,15 +2869,38 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
       }
 
-      // Apply clamped LLM TIME_MINS adjustment if emitted for ambiguous custom turns
+      // Apply clamped LLM TIME_MINS & WEATHER adjustments if emitted
       let nextClock = activeWorld.clock;
       let nextWeather = activeWorld.weather;
       if (sceneEvo.timeMinutes && sceneEvo.timeMinutes >= 2) {
-        const adv = advanceWorldClock(nextClock, nextWeather, sceneEvo.timeMinutes);
+        const adv = advanceWorldClock(
+          nextClock,
+          nextWeather,
+          sceneEvo.timeMinutes,
+          Math.random,
+          activeWorld.schema
+        );
         nextClock = adv.clock;
         nextWeather = adv.weather;
         if (nextMap) {
           nextMap = regenWorldGraphOverMinutes(nextMap, sceneEvo.timeMinutes);
+        }
+      }
+      if (sceneEvo.weatherId && activeWorld.schema) {
+        const shifted = shiftWeatherToCustomId(
+          nextWeather,
+          nextClock,
+          activeWorld.schema,
+          sceneEvo.weatherId
+        );
+        if (shifted) {
+          nextWeather = shifted;
+          get().pushToast({
+            variant: 'info',
+            title: `Weather Shifted: ${shifted.customLabel || shifted.kind}`,
+            description: `${Math.round(shifted.ambientTempC)}°C outdoors`,
+            durationMs: 3600,
+          });
         }
       }
 
@@ -2807,6 +2916,46 @@ export const useRpgStore = create<RpgState>((set, get) => {
       };
       set({ world: activeWorld });
       broadcast({ type: 'WORLD_UPDATE', world: activeWorld });
+
+      // Apply Engine-Law-clamped LLM METER: mutations onto matching characters
+      if (sceneEvo.meterChanges && sceneEvo.meterChanges.length > 0 && activeWorld.schema) {
+        const curState = get();
+        const patchedParticipants = { ...curState.participants };
+        const changedIds = new Set<string>();
+        for (const mc of sceneEvo.meterChanges) {
+          const target = Object.values(patchedParticipants).find(
+            (p) =>
+              p.name.trim().toLowerCase() === mc.actorName.trim().toLowerCase() ||
+              p.name.trim().toLowerCase().includes(mc.actorName.trim().toLowerCase())
+          );
+          if (!target) continue;
+          const res = adjustCharacterMeter({
+            meters: target.customMeters ?? {},
+            schema: activeWorld.schema,
+            meterId: mc.meterId,
+            delta: mc.delta,
+          });
+          patchedParticipants[target.accountId] = {
+            ...target,
+            customMeters: res.meters,
+          };
+          changedIds.add(target.accountId);
+          if (res.boundaryEvent) {
+            get().pushToast({
+              variant: res.boundaryEvent.behavior === 'terminal' ? 'error' : 'info',
+              title: `${target.name} · ${res.boundaryEvent.meterLabel}`,
+              description: res.boundaryEvent.message,
+              durationMs: 4200,
+            });
+          }
+        }
+        if (changedIds.size > 0) {
+          set({ participants: patchedParticipants });
+          for (const id of changedIds) {
+            broadcast({ type: 'PROFILE_UPDATE', profile: patchedParticipants[id] });
+          }
+        }
+      }
 
       // Apply LLM-authored WOUND_DETAIL flavor onto matching active wounds (engine keeps severity/bleeding authority)
       if (sceneEvo.woundDetails && sceneEvo.woundDetails.length > 0) {
@@ -5688,6 +5837,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         body: freshBody,
         needs: freshNeeds,
         bodyTempC: 37.0,
+        customMeters: ensureCharacterMeters(undefined, state.world?.schema),
+        wallet: state.world?.schema?.currency?.startingBalance ?? 40,
         skills: freshSkills,
         stats: safeStats,
         traits,

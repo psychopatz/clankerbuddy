@@ -17,6 +17,7 @@ import {
   getPlayerVisibleExits,
   hasActiveLightInRoom,
 } from '../sim/worldGraph';
+import { resolveActiveWeatherDef } from '../sim/worldSchema';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -157,7 +158,8 @@ export function formatEntryForPrompt(
  */
 function formatExceptionOnlyCharacterLine(
   p: CharacterProfile,
-  speakerMap: Map<string, string>
+  speakerMap: Map<string, string>,
+  world?: WorldConfig
 ): string {
   const label =
     (p.accountId && speakerMap.get(`acct:${p.accountId}`)) ||
@@ -177,6 +179,8 @@ function formatExceptionOnlyCharacterLine(
       bodyTempC: p.bodyTempC,
       gear: p.gear,
       skills: p.skills,
+      customMeters: p.customMeters,
+      schema: world?.schema,
     });
     if (exceptionText) {
       chunks.push(exceptionText);
@@ -257,6 +261,36 @@ export function buildStaticSystemContext(
     parts.push(`Campaign Goal: ${world.campaignMap.goalSummary}`);
   }
 
+  // WorldSchema static definitions (KV-cached at top; 0 tokens for UI icons/SVGs)
+  const schema = world.schema;
+  if (schema) {
+    if (schema.geography.regionAnchor) {
+      const geoBits = [
+        `Region: ${schema.geography.regionAnchor}`,
+        schema.geography.allowedPlaceTypes.length > 0
+          ? `Allowed places: ${schema.geography.allowedPlaceTypes.join(', ')}`
+          : '',
+        schema.geography.forbiddenMotifs.length > 0
+          ? `Forbidden: ${schema.geography.forbiddenMotifs.join(', ')}`
+          : '',
+      ].filter(Boolean);
+      parts.push(`Geography Boundary: ${geoBits.join(' | ')}`);
+    }
+    if (schema.meters.length > 0) {
+      const meterDefs = schema.meters
+        .map((m) => `${m.id} ("${m.label}", ${m.min}-${m.max}: ${m.description})`)
+        .join('; ');
+      parts.push(`Scenario Meters: ${meterDefs}`);
+    }
+    if (schema.afflictions.toneHint) {
+      parts.push(`Injury/Affliction Tone: ${schema.afflictions.toneHint}`);
+    }
+    const enabledRules = schema.rules.filter((r) => r.enabled).slice(0, 12);
+    if (enabledRules.length > 0) {
+      parts.push(`WORLD LAWS: ${enabledRules.map((r) => r.name).join('; ')}`);
+    }
+  }
+
   if (world.memoryNotes.trim()) {
     const notes = compactMode
       ? world.memoryNotes.trim().slice(0, 380)
@@ -301,10 +335,13 @@ export function buildLiveWorldTruthBlock(params: {
   const lines: string[] = ['LIVE WORLD TRUTH:'];
   const daylight = getDaylightPhase(world.clock);
   const weather = world.weather;
+  const customWeatherDef = resolveActiveWeatherDef(weather, world.schema);
   const clockStr = formatWorldClock(world.clock);
-  const weatherStr = weather
-    ? `${weather.kind} (${weather.ambientTempC.toFixed(0)}°C, wind ${weather.wind}%)`
-    : 'overcast';
+  const weatherStr = customWeatherDef
+    ? `${customWeatherDef.label} — ${customWeatherDef.description} (${weather?.ambientTempC.toFixed(0) ?? 17}°C)`
+    : weather
+      ? `${weather.kind} (${weather.ambientTempC.toFixed(0)}°C, wind ${weather.wind}%)`
+      : 'overcast';
 
   lines.push(
     `- Clock & Climate: ${clockStr} (${daylight}) | Weather: ${weatherStr}${
@@ -416,7 +453,7 @@ export function buildLiveWorldTruthBlock(params: {
       `Party roster (${participants.length} human player${participants.length === 1 ? '' : 's'}):`
     );
     for (const p of participants) {
-      lines.push(formatExceptionOnlyCharacterLine(p, speakerMap));
+      lines.push(formatExceptionOnlyCharacterLine(p, speakerMap, world));
     }
   }
 
@@ -546,8 +583,20 @@ export function buildRpgPrompt({
       ? ` The party has spent ${turnsInRoom} turns in "${activeNode?.title || world.location}" — escalate concrete environmental consequences (weather, darkness, noise, or enemy movement) without lecturing.`
       : ' Keep physical continuity tight (light, temperature, injuries, and real items).';
 
-  const schemaReminder =
-    ' Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: with 2 concrete moves tagged [ROLL: Nd6|Category] (or [SAFE]) and 1 "[SAFE] Open-ended:" hook. Only emit a compact DIRECTOR: block if state changed (optional: WOUND_DETAIL:, CRAFT:, TIME_MINS:, NPC_STANCE:, PHASE: standard|breather|ambush|climax, PROGRESS: +1, ROOM_CLEARED: yes).';
+  const hasCustomMeters = Boolean(world.schema?.meters && world.schema.meters.length > 0);
+  const hasCustomWeathers = Boolean(world.schema?.weathers && world.schema.weathers.length > 0);
+  const extraDirectorTags = [
+    hasCustomMeters ? 'METER: Actor | meter_id | +/-N | reason' : '',
+    hasCustomWeathers
+      ? `WEATHER: ${world.schema!.weathers.map((w) => w.id).slice(0, 4).join('|')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const schemaReminder = ` Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: with 2 concrete moves tagged [ROLL: Nd6|Category] (or [SAFE]) and 1 "[SAFE] Open-ended:" hook. Only emit a compact DIRECTOR: block if state changed (optional: WOUND_DETAIL:, CRAFT:, TIME_MINS:, NPC_STANCE:, ${
+    extraDirectorTags ? `${extraDirectorTags}, ` : ''
+  }PHASE: standard|breather|ambush|climax, PROGRESS: +1, ROOM_CLEARED: yes).`;
 
   const latestInChar = entries
     .filter((e) => e.kind !== 'ooc' && e.content.trim().length > 0)

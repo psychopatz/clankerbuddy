@@ -344,6 +344,10 @@ export interface GearItem {
   keyId?: string;
   /** Remaining operating minutes for flashlights/lanterns/torches. */
   lightMinutes?: number;
+  /** Optional custom meter mutations when this item is consumed/used (e.g., { mana: +40 }). */
+  meterDeltas?: Record<string, number>;
+  /** Baseline trade value in world currency (auto-estimated if omitted). */
+  baseValue?: number;
 }
 
 export interface BodyWound {
@@ -440,12 +444,20 @@ export type MoodleId =
   | 'sick'
   | 'dead';
 
+export type UiIconSpec =
+  | { kind: 'pz'; sprite: string }
+  | { kind: 'emoji'; value: string }
+  | { kind: 'svg'; svg: string; colorHex?: string };
+
 export interface ActiveMoodle {
-  id: MoodleId;
+  id: MoodleId | (string & {});
   label: string;
   /** 1 (mild) .. 4 (critical/lethal). */
   severity: 1 | 2 | 3 | 4;
   iconPath: string;
+  /** Optional custom emoji/SVG override (takes precedence over iconPath). */
+  icon?: UiIconSpec;
+  accentHex?: string;
   effect: string;
   tone: 'warning' | 'danger' | 'info';
 }
@@ -498,12 +510,232 @@ export interface WorldClock {
 
 export interface WorldWeather {
   kind: WeatherKind;
+  /** Optional custom weather ID from `world.schema.weathers` (e.g., 'nuclear_winter', 'mana_drain'). */
+  customId?: string;
+  /** Optional custom display label for HUD & narrator. */
+  customLabel?: string;
   /** Baseline midday outdoor temperature (°C) for this campaign's climate. */
   baseTempC: number;
   /** Live outdoor ambient temperature (°C) including time-of-day curve & weather offset. */
   ambientTempC: number;
   /** 0..100 wind strength (amplifies windchill outdoors). */
   wind: number;
+}
+
+export type MeterBoundaryBehavior =
+  | 'none'
+  | 'terminal'
+  | 'incapacitate'
+  | 'inflict_wound'
+  | 'peak_reset'
+  | 'spawn_enemy';
+
+export interface ScenarioMeterThreshold {
+  at: number;
+  label: string;
+  rollMod?: number;
+}
+
+export interface ScenarioMeterDef {
+  id: string;
+  label: string;
+  description: string;
+  colorHex: string;
+  icon?: UiIconSpec;
+  min: number;
+  max: number;
+  initial: number;
+  polarity: 'higher_good' | 'lower_good' | 'fill_peak';
+  /** Passive change per simulated hour (e.g., +8 Mana/hr, -4 Light/hr). */
+  driftPerHour: number;
+  thresholds: ScenarioMeterThreshold[];
+  /** Action triggered when reaching `min` (e.g., 'terminal' for hardcore 0 = death). */
+  onZero?: MeterBoundaryBehavior;
+  onZeroLabel?: string;
+  /** Action triggered when reaching `max` (e.g., 'terminal' or 'peak_reset'). */
+  onMax?: MeterBoundaryBehavior;
+  onMaxLabel?: string;
+  /** Reset value used when `peak_reset` fires (defaults to `min`). */
+  resetTo?: number;
+}
+
+export interface ScenarioWeatherDef {
+  id: string;
+  label: string;
+  description: string;
+  accentHex: string;
+  icon?: UiIconSpec;
+  tempOffsetC: number;
+  wind: number;
+  wetnessPerHour: number;
+  ambienceStyle: 'wind' | 'rain' | 'storm' | 'eerie' | 'scifi' | 'calm';
+  /** Direct hourly effects on custom meters or core needs when outdoors. */
+  meterEffects?: { meterId: string; deltaPerHour: number }[];
+  garmentWearPerHour?: number;
+}
+
+export interface ScenarioAfflictionSkin {
+  /** Overrides default clinical titles per canonical wound archetype. */
+  archetypeLabels?: Partial<Record<WoundArchetype, string>>;
+  /** Overrides default medical care labels (e.g., 'bandage' -> 'Aftercare Wrap'). */
+  treatmentLabels?: Partial<Record<MedicalActionKind, string>>;
+  /** Hint for GM wound naming tone (e.g., "clinical trauma", "arcane curses", "sensual marks"). */
+  toneHint?: string;
+}
+
+export interface WorldCoreNeedsConfig {
+  hunger: boolean;
+  thirst: boolean;
+  fatigue: boolean;
+  boredom: boolean;
+  temperature: boolean;
+  /** When false, hitting terminal state triggers non-lethal recovery/aftercare instead of permadeath corpse drop. */
+  lethalMode: boolean;
+}
+
+export interface WorldOddsConfig {
+  /** 0.25..2.5 multiplier on needs, bleeding, and passive meter drift. */
+  needsPace: number;
+  /** 10..95 base % chance to find useful loot while scavenging. */
+  scavengeFindChance: number;
+  /** 0..100 % chance a botched scavenge inflicts a wound (vs attracting an encounter). */
+  scavengeWoundChance: number;
+  /** 0..100 % chance noisy misses or bad scavenges spawn a room encounter. */
+  encounterChance: number;
+  /** 0..1.5 multiplier on worn clothing protection absorption. */
+  clothingProtectionScale: number;
+  /** 0..100 % chance weather shifts every >=2 simulated hours. */
+  weatherShiftChance: number;
+}
+
+export interface WorldUiTheme {
+  accentHex?: string;
+  bodyTabLabel?: string;
+  /** Primary vertical body bar override (e.g., "Overall Health" -> "Jizz Meter" / "Composure"). */
+  primaryBarLabel?: string;
+  primaryBarPolarity?: 'drain_to_zero' | 'fill_to_peak';
+  primaryBarHighHex?: string;
+  primaryBarMidHex?: string;
+  primaryBarLowHex?: string;
+  /** Custom Heart icon (emoji or sanitized inline SVG) replacing PZ Heart_On. */
+  heartIcon?: UiIconSpec;
+  /** Optional tint applied to the 17-part silhouette (e.g., hologram cyan). */
+  silhouetteTintHex?: string;
+  /** Custom label for Incapacitated state (e.g., "Exhausted", "Overstimulated"). */
+  incapacitatedLabel?: string;
+  /** Custom label for Terminal/Dead state (e.g., "Deceased", "Passed Out", "Spent"). */
+  terminalLabel?: string;
+  /** Per-moodle custom label and/or emoji/SVG override. */
+  moodleOverrides?: Partial<Record<MoodleId, { label?: string; icon?: UiIconSpec }>>;
+}
+
+export interface WorldGeography {
+  /** Concrete region anchor preventing biome drift (e.g., "San Francisco — Foggy Coastal Metropolis"). */
+  regionAnchor: string;
+  /** Comma-separated allowed local place types. */
+  allowedPlaceTypes: string[];
+  /** Explicit negative constraints (e.g., "No alpine peaks / Mt. Everest, no deserts"). */
+  forbiddenMotifs: string[];
+  /** Configurable total room count on the World Graph (5..24, default 7). */
+  mapRoomCount: number;
+  /** 'expedition' has a final boss/goal room; 'sandbox' creates interconnected living loops. */
+  mapMode: 'expedition' | 'sandbox';
+}
+
+export interface ScenarioCurrency {
+  name: string;
+  symbol: string;
+  icon?: UiIconSpec;
+  startingBalance: number;
+  barterOnly?: boolean;
+}
+
+export interface ScenarioCustomRecipe {
+  id: string;
+  name: string;
+  description: string;
+  minutesSpent: number;
+  requiresHeat?: boolean;
+  ingredientTags: string[];
+  outputItem: GearItem;
+}
+
+export type RuleTriggerKind =
+  | 'on_tick'
+  | 'on_turn_end'
+  | 'on_roll_miss'
+  | 'on_roll_crit'
+  | 'on_enter_room'
+  | 'on_scavenge'
+  | 'on_item_used';
+
+export type RuleComparator = '<' | '<=' | '==' | '!=' | '>=' | '>';
+
+export type RuleCondition =
+  | { kind: 'meter'; meterId: string; op: RuleComparator; value: number }
+  | { kind: 'body_health'; op: RuleComparator; value: number }
+  | { kind: 'body_bleeding'; op: RuleComparator; value: number }
+  | { kind: 'body_temp'; op: RuleComparator; value: number }
+  | { kind: 'need'; needId: keyof PhysiologyNeeds; op: RuleComparator; value: number }
+  | { kind: 'room_dark'; value: boolean }
+  | { kind: 'room_indoor'; value: boolean }
+  | { kind: 'room_heated'; value: boolean }
+  | { kind: 'room_noise'; op: RuleComparator; value: number }
+  | { kind: 'weather'; weatherId: string; negate?: boolean }
+  | { kind: 'is_night'; value: boolean }
+  | { kind: 'party_alone'; value: boolean }
+  | { kind: 'has_item_tag'; tag: string; negate?: boolean }
+  | { kind: 'wearing_tag'; tag: string; negate?: boolean }
+  | { kind: 'chance'; percent: number };
+
+export type RuleAction =
+  | { kind: 'adjust_meter'; meterId: string; delta: number; perHour?: boolean }
+  | { kind: 'set_meter'; meterId: string; value: number }
+  | { kind: 'trigger_terminal'; cause: string; forceLethal?: boolean }
+  | { kind: 'incapacitate'; reason: string }
+  | { kind: 'inflict_wound'; archetype: WoundArchetype; severity: 1 | 2 | 3 | 4; label?: string }
+  | { kind: 'roll_difficulty_mod'; delta: -2 | -1 | 1 | 2; category?: string }
+  | { kind: 'spawn_enemy'; name: string; vitality: number }
+  | { kind: 'shift_weather'; weatherId: string }
+  | { kind: 'adjust_money'; delta: number }
+  | { kind: 'set_ui_icon'; target: 'heart'; icon: UiIconSpec }
+  | { kind: 'set_accent'; colorHex: string }
+  | { kind: 'log_event'; text: string };
+
+export interface WorldRuleBlock {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: RuleTriggerKind;
+  logic: 'ALL' | 'ANY';
+  conditions: RuleCondition[];
+  actions: RuleAction[];
+  cooldownMinutes?: number;
+  narrativeHint?: string;
+}
+
+export interface RuleTraceEntry {
+  timestamp: number;
+  ruleId: string;
+  ruleName: string;
+  actorName: string;
+  trigger: RuleTriggerKind;
+  summary: string;
+}
+
+export interface WorldSchema {
+  schemaVersion: 1;
+  coreNeeds: WorldCoreNeedsConfig;
+  odds: WorldOddsConfig;
+  uiTheme: WorldUiTheme;
+  afflictions: ScenarioAfflictionSkin;
+  meters: ScenarioMeterDef[];
+  weathers: ScenarioWeatherDef[];
+  geography: WorldGeography;
+  currency: ScenarioCurrency;
+  customItems: GearItem[];
+  customRecipes: ScenarioCustomRecipe[];
+  rules: WorldRuleBlock[];
 }
 
 export type AbilityKind = 'skill' | 'spell' | 'perk';
@@ -747,6 +979,12 @@ export interface CharacterProfile {
   needs?: PhysiologyNeeds;
   /** Core body temperature (°C, healthy target 37.0°C). */
   bodyTempC?: number;
+  /** Dynamic scenario-defined meter values keyed by `ScenarioMeterDef.id`. */
+  customMeters?: Record<string, number>;
+  /** Per-rule last-fired world minute (prevents cooldown spam in WorldRuleBlock engine). */
+  ruleCooldowns?: Record<string, number>;
+  /** Character's grounded currency balance (used by Phase S3 NPC trading). */
+  wallet?: number;
   /** 8 learn-by-doing practical skills (0..5 + XP). */
   skills?: CharacterSkills;
   stats?: CharacterStats;
@@ -801,6 +1039,8 @@ export interface WorldConfig {
   sceneThreat: string;
   dicePreset?: DicePresetId;
   ruleset?: WorldRuleset;
+  /** Fully editable scenario mold (custom meters, weather, UI icons/SVGs, odds, geography, currency, rules). */
+  schema?: WorldSchema;
   scene?: SceneState;
   campaignMap?: CampaignMap;
   /** Activity-driven world simulation clock (Day / Hour / Minute). */

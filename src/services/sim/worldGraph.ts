@@ -12,6 +12,7 @@ import type {
   RoomFeature,
   ScavengeLootTag,
   WorldConfig,
+  WorldSchema,
 } from '../../types/rpg';
 import { computeCharacterRollModifiers, rollDiceWithCall } from '../rpg/mechanics';
 import { resolveWorldRuleset, toCoreGenreKey } from '../rpg/ruleset';
@@ -23,6 +24,7 @@ import {
 } from './body';
 import { damageClothingOnPart, getPartClothingProtection } from './equipment';
 import { ensureCharacterSkills } from './skills';
+import { DEFAULT_WORLD_ODDS, resolveAfflictionDisplayName } from './worldSchema';
 
 function makeUid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36).slice(-4)}-${Math.floor(Math.random() * 9999).toString(36)}`;
@@ -711,9 +713,11 @@ export function scavengeCurrentRoom(params: {
   participants: Record<string, CharacterProfile>;
   daylight: DaylightPhase;
   currentMinute: number;
+  schema?: WorldSchema;
   rng?: () => number;
 }): ScavengeRoomResult {
   const rng = params.rng ?? Math.random;
+  const odds = params.schema?.odds ?? DEFAULT_WORLD_ODDS;
   const nodeId = getPlayerNodeId(params.map, params.actor);
   const current = params.map.nodes.find((n) => n.id === nodeId) ?? params.map.nodes[0];
   const pool = current.scavengeResource ?? 0;
@@ -745,6 +749,26 @@ export function scavengeCurrentRoom(params: {
     rng,
   });
 
+  const drawRoomLootItem = (preferCustom = true): GearItem => {
+    const customPool = params.schema?.customItems ?? [];
+    if (preferCustom && customPool.length > 0 && rng() < 0.8) {
+      const picked = customPool[Math.floor(rng() * customPool.length)];
+      return {
+        ...picked,
+        id: makeUid('scav-cust'),
+        equipped: false,
+        tags: [...(picked.tags ?? [])],
+        ...(picked.meterDeltas ? { meterDeltas: { ...picked.meterDeltas } } : {}),
+        ...(picked.nutrition ? { nutrition: { ...picked.nutrition } } : {}),
+        ...(picked.clothing ? { clothing: { ...picked.clothing, covers: [...picked.clothing.covers] } } : {}),
+      };
+    }
+    const tags = current.scavengeLootTags ?? ['food', 'materials', 'medical'];
+    const tag = tags[Math.floor(rng() * tags.length)] ?? 'food';
+    const builders = SCAVENGE_LOOT_TABLE[tag] ?? SCAVENGE_LOOT_TABLE.food;
+    return builders[Math.floor(rng() * builders.length)]();
+  };
+
   let nextActor: CharacterProfile = { ...params.actor, gear: [...params.actor.gear] };
   let foundItem: GearItem | undefined;
   let woundSummary: string | undefined;
@@ -757,39 +781,40 @@ export function scavengeCurrentRoom(params: {
     drain = 0;
     summary = `${current.title} is completely picked clean — nothing salvageable remains right now.`;
   } else if (roll.band === 'hit' || roll.band === 'crit') {
-    const tags = current.scavengeLootTags ?? ['food', 'materials', 'medical'];
-    const tag = tags[Math.floor(rng() * tags.length)] ?? 'food';
-    const builders = SCAVENGE_LOOT_TABLE[tag] ?? SCAVENGE_LOOT_TABLE.food;
-    foundItem = builders[Math.floor(rng() * builders.length)]();
+    foundItem = drawRoomLootItem(true);
     nextActor.gear.push(foundItem);
     nextActor.inventory = nextActor.gear.map((g) => g.name);
     drain = roll.band === 'crit' ? 18 : 24;
     noiseAdd = 8;
     summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}!`;
   } else if (roll.band === 'mixed') {
-    const tags: ScavengeLootTag[] = ['materials', 'food', 'water'];
-    const tag = tags[Math.floor(rng() * tags.length)] ?? 'materials';
-    const builders = SCAVENGE_LOOT_TABLE[tag];
-    foundItem = builders[Math.floor(rng() * builders.length)]();
-    nextActor.gear.push(foundItem);
-    nextActor.inventory = nextActor.gear.map((g) => g.name);
+    if (rng() * 100 < odds.scavengeFindChance) {
+      foundItem = drawRoomLootItem(true);
+      nextActor.gear.push(foundItem);
+      nextActor.inventory = nextActor.gear.map((g) => g.name);
+      summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}, making noticeable noise.`;
+    } else {
+      summary = `Rummaged through ${current.title} (${roll.label}) — came up empty and stirred up noise.`;
+    }
     drain = 26;
     noiseAdd = 22;
-    summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}, making noticeable noise.`;
   } else {
-    // Miss! 50% grounded hand/arm debris wound (gloves protect!), 50% random encounter drawn by noise
+    // Miss! Tunable wound chance vs random encounter chance from `schema.odds`
     drain = 14;
     noiseAdd = 35;
-    if (rng() < 0.55) {
+    if (rng() * 100 < odds.scavengeWoundChance) {
       const partId = selectContextualBodyPart('scavenge reach broken glass', rng);
       const prot = getPartClothingProtection(nextActor.gear, partId);
+      const baseType = rng() < 0.5 ? 'embedded' : 'laceration';
+      const customLabel = resolveAfflictionDisplayName(baseType, params.schema);
       const hit = inflictWound({
         body: ensureBodyState(nextActor.body),
         partId,
-        baseType: rng() < 0.5 ? 'embedded' : 'laceration',
+        baseType,
         severity: roll.total <= 4 ? 3 : 2,
         cause: `Botched rummaging in ${current.title}`,
-        clothingProtection: prot.protection,
+        displayName: customLabel,
+        clothingProtection: Math.round(prot.protection * odds.clothingProtectionScale),
         clothingItemName: prot.item?.name,
         currentMinute: params.currentMinute,
         rng,
@@ -808,16 +833,18 @@ export function scavengeCurrentRoom(params: {
       };
       woundSummary = hit.summary;
       summary = `Scavenge misfired (${roll.label}) — ${hit.summary}`;
-    } else {
+    } else if (rng() * 100 < odds.encounterChance) {
       spawnedEnemy = {
         id: makeUid('enc'),
-        name: `Lurking Stalker in ${current.title}`,
+        name: `Lurking Threat in ${current.title}`,
         threatLevel: 2,
         vitality: 2,
         maxVitality: 2,
         defeated: false,
       };
       summary = `Scavenge misfired (${roll.label}) — loud clatter drew ${spawnedEnemy.name}!`;
+    } else {
+      summary = `Scavenge misfired (${roll.label}) — knocked over debris and found nothing.`;
     }
   }
 
