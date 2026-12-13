@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Check,
   Clock,
+  Compass,
   Flame,
   MapPin,
   MessageCircle,
@@ -11,6 +12,7 @@ import {
   SkipForward,
   Sparkles,
   Swords,
+  Target,
 } from 'lucide-react';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { AvatarBadge } from './AvatarBadge';
@@ -123,6 +125,82 @@ export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
             )}
           </button>
         </div>
+
+        {/* Scene Director Clocks & Pinned Scene Entities */}
+        {world.scene && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-zinc-800/70 pt-2 text-[11px]">
+            {/* Objective Clock */}
+            <div className="flex min-w-[160px] flex-1 items-center gap-2">
+              <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-emerald-300">
+                <Target className="h-3 w-3" />
+                Scene {world.scene.sceneNumber} Obj
+              </span>
+              <div className="flex items-center gap-0.5" title={world.scene.objectiveLabel}>
+                {Array.from({ length: world.scene.objectiveMax }).map((_, i) => (
+                  <span
+                    key={i}
+                    className={`h-2 w-4 rounded-xs transition-colors ${
+                      i < world.scene!.objectiveProgress
+                        ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.45)]'
+                        : 'bg-zinc-800'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="truncate text-zinc-400" title={world.scene.objectiveLabel}>
+                {world.scene.objectiveProgress}/{world.scene.objectiveMax} ·{' '}
+                {world.scene.objectiveLabel}
+              </span>
+            </div>
+
+            {/* Threat Clock */}
+            <div className="flex min-w-[160px] flex-1 items-center gap-2">
+              <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-rose-300">
+                <Flame className="h-3 w-3" />
+                Threat
+              </span>
+              <div className="flex items-center gap-0.5" title={world.scene.threatLabel}>
+                {Array.from({ length: world.scene.threatMax }).map((_, i) => (
+                  <span
+                    key={i}
+                    className={`h-2 w-3 rounded-xs transition-colors ${
+                      i < world.scene!.threatProgress
+                        ? world.scene!.threatProgress >= 4
+                          ? 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.55)]'
+                          : 'bg-amber-400'
+                        : 'bg-zinc-800'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="font-mono text-zinc-400">
+                {world.scene.threatProgress}/{world.scene.threatMax}
+              </span>
+            </div>
+
+            {/* Pinned Scene Entities */}
+            {world.scene.entities.length > 0 && (
+              <div className="hidden items-center gap-1 lg:flex">
+                <Compass className="h-3 w-3 text-zinc-500" />
+                {world.scene.entities.slice(0, 3).map((ent) => (
+                  <span
+                    key={ent.id}
+                    className={`max-w-[140px] truncate rounded border px-1.5 py-0.5 text-[10px] ${
+                      ent.kind === 'hazard'
+                        ? 'border-rose-500/30 bg-rose-950/35 text-rose-200'
+                        : ent.kind === 'objective'
+                          ? 'border-emerald-500/30 bg-emerald-950/35 text-emerald-200'
+                          : 'border-zinc-700/80 bg-zinc-950/70 text-zinc-300'
+                    }`}
+                    title={`${ent.kind}: ${ent.name}`}
+                  >
+                    {ent.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Bottom row (Round-Robin only): Turn Order Queue + Timer + Host Pacing Controls */}
         {isRoundRobin && (

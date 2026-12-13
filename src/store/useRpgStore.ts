@@ -42,6 +42,16 @@ import {
   startNextRound,
   syncRoundQueue,
 } from '../services/rpg/mechanics';
+import {
+  buildContextualChoices,
+  resolveTurnConsequences,
+} from '../services/rpg/director';
+import { inspectActionCapabilities } from '../services/rpg/loadout';
+import {
+  createStarterLoadout,
+  resolveWorldRuleset,
+  upgradeLegacyInventory,
+} from '../services/rpg/ruleset';
 import { validateGmOutput } from '../services/rpg/validator';
 import {
   clearPendingJob,
@@ -193,6 +203,10 @@ export interface PendingLocalRoll {
   category: string;
   forceRoll?: boolean;
   diceId: DicePresetId;
+  usedItemId?: string;
+  usedAbilityId?: string;
+  targetLabel?: string;
+  targetAccountId?: string;
 }
 
 interface PushToastInput {
@@ -309,7 +323,12 @@ interface RpgState {
   kickParticipant: (accountId: string) => void;
   updateCharacterSheet: (
     accountId: string,
-    patch: Partial<Pick<CharacterProfile, 'hp' | 'maxHp' | 'condition' | 'inventory'>>
+    patch: Partial<
+      Pick<
+        CharacterProfile,
+        'hp' | 'maxHp' | 'energy' | 'maxEnergy' | 'condition' | 'inventory' | 'gear' | 'abilities'
+      >
+    >
   ) => void;
   skipActiveTurn: (reason?: string, isTimeout?: boolean) => void;
   resumePausedRound: () => void;
@@ -323,6 +342,10 @@ interface RpgState {
       diceId?: DicePresetId;
       calledNumber?: number;
       throwVector?: DiceThrowVector;
+      usedItemId?: string;
+      usedAbilityId?: string;
+      targetLabel?: string;
+      targetAccountId?: string;
     }
   ) => void;
   openRollTray: (roll: PendingLocalRoll) => void;
@@ -615,19 +638,41 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const acct = getActiveAccount(state);
     const accountId = acct?.id || peerId;
     const existing = state.participants[accountId];
+    const persona = acct?.persona.trim() || '';
+    const ruleset = state.world ? resolveWorldRuleset(state.world) : undefined;
+    const needsStarter =
+      Boolean(ruleset) &&
+      (!existing ||
+        ((!existing.gear || existing.gear.length === 0) &&
+          (!existing.abilities || existing.abilities.length === 0)));
+    const starter = needsStarter && ruleset
+      ? createStarterLoadout(ruleset, persona, Object.keys(state.participants).length)
+      : null;
+
+    const gear = existing?.gear?.length
+      ? existing.gear
+      : starter?.gear ?? [];
+    const abilities = existing?.abilities?.length
+      ? existing.abilities
+      : starter?.abilities ?? [];
+
     return {
       accountId,
       peerId,
       handle: acct?.handle.trim() || (role === 'host' ? 'host' : 'player'),
       name: acct?.characterName.trim() || acct?.handle.trim() || 'Adventurer',
-      persona: acct?.persona.trim() || '',
+      persona,
       role,
       color: acct?.color || PLAYER_COLORS[0],
       avatarDataUrl: acct?.avatarDataUrl,
       hp: existing?.hp ?? 6,
       maxHp: existing?.maxHp ?? 6,
+      energy: existing?.energy ?? 4,
+      maxEnergy: existing?.maxEnergy ?? 4,
       condition: existing?.condition || 'Healthy',
-      inventory: existing?.inventory ?? [],
+      inventory: gear.length > 0 ? gear.map((g) => g.name) : existing?.inventory ?? [],
+      gear,
+      abilities,
     };
   };
 
@@ -729,6 +774,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     diceId?: DicePresetId;
     calledNumber?: number;
     throwVector?: DiceThrowVector;
+    usedItemId?: string;
+    usedAbilityId?: string;
+    targetLabel?: string;
+    targetAccountId?: string;
     isTimeout?: boolean;
     clientMsgId?: string;
     rejectPeerId?: string;
@@ -781,6 +830,42 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     const sender = state.participants[params.accountId];
+    const targetActor =
+      params.targetAccountId && params.targetAccountId !== params.accountId
+        ? state.participants[params.targetAccountId] ?? null
+        : null;
+
+    // Inspect owned gear/abilities & check for free-text phantom claims
+    const inspection =
+      !isOoc && !isPass && sender
+        ? inspectActionCapabilities({
+            content: clean,
+            player: sender,
+            world: state.world,
+            usedItemId: params.usedItemId,
+            usedAbilityId: params.usedAbilityId,
+          })
+        : {
+            status: 'ok' as const,
+            warning: null,
+            linkedItem: null,
+            linkedAbility: null,
+            rollModifier: 0,
+          };
+
+    // Downed characters (0 HP) cannot attempt solo risky actions unless healing themselves, speaking, or passing
+    const isDowned = Boolean(
+      sender && (sender.hp <= 0 || sender.condition.toLowerCase() === 'downed')
+    );
+    const isSelfHeal =
+      inspection.linkedItem?.effect === 'heal' || inspection.linkedAbility?.effect === 'heal';
+    if (!isOoc && !isPass && params.kind === 'action' && isDowned && !isSelfHeal) {
+      reject(
+        'You are Downed (0 HP)! Use a healing item/skill on yourself, speak in dialogue, or Pass while a teammate stabilizes you.'
+      );
+      return;
+    }
+
     const nextSeq = get().lastSeq + 1;
     const risk = assessActionRisk(params.kind, clean, { forceRoll: params.forceRoll });
     const diceId = params.diceId || state.world.dicePreset || '2d6';
@@ -790,13 +875,33 @@ export const useRpgStore = create<RpgState>((set, get) => {
       typeof params.calledNumber === 'number' && Number.isFinite(params.calledNumber)
         ? Math.max(spec.min, Math.min(spec.max, Math.round(params.calledNumber)))
         : defaultCall;
-    const roll = risk.requiresRoll
+    const needsRoll =
+      !isOoc &&
+      !isPass &&
+      (risk.requiresRoll ||
+        inspection.status === 'no_magic' ||
+        inspection.status === 'unowned_improvised');
+
+    const roll = needsRoll
       ? rollDiceWithCall({
           diceId,
-          category: risk.category,
+          category: risk.category || inspection.linkedAbility?.category || 'Check',
           calledNumber: effectiveCall,
         })
       : undefined;
+
+    // Deterministic Engine-First Consequence Resolution (HP, Energy, Conditions, Items, Clocks)
+    const consequence =
+      !isOoc && sender
+        ? resolveTurnConsequences({
+            actor: sender,
+            targetActor,
+            world: state.world,
+            roll,
+            inspection,
+            isPass,
+          })
+        : null;
 
     const entry: StoryEntry = {
       id: createId(),
@@ -813,10 +918,44 @@ export const useRpgStore = create<RpgState>((set, get) => {
           ? state.roundState.roundNumber
           : undefined,
       roll,
+      ...(inspection.linkedItem
+        ? { usedItemId: inspection.linkedItem.id, usedItemName: inspection.linkedItem.name }
+        : {}),
+      ...(inspection.linkedAbility
+        ? {
+            usedAbilityId: inspection.linkedAbility.id,
+            usedAbilityName: inspection.linkedAbility.name,
+          }
+        : {}),
+      ...(params.targetLabel ? { targetLabel: params.targetLabel } : {}),
+      ...(params.targetAccountId ? { targetAccountId: params.targetAccountId } : {}),
+      ...(consequence && consequence.deltas.length > 0 ? { deltas: consequence.deltas } : {}),
     };
 
-    const finalizeCommit = () => {
+    const applyConsequencesAndCommit = () => {
       if (!get().roomId) return;
+
+      if (consequence && get().world) {
+        const nextWorld: WorldConfig = {
+          ...get().world!,
+          scene: consequence.updatedScene,
+        };
+        set((s) => ({
+          world: nextWorld,
+          participants: {
+            ...s.participants,
+            [consequence.updatedActor.accountId]: consequence.updatedActor,
+            ...(consequence.updatedTargetActor
+              ? { [consequence.updatedTargetActor.accountId]: consequence.updatedTargetActor }
+              : {}),
+          },
+        }));
+        broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+        broadcast({ type: 'PROFILE_UPDATE', profile: consequence.updatedActor });
+        if (consequence.updatedTargetActor) {
+          broadcast({ type: 'PROFILE_UPDATE', profile: consequence.updatedTargetActor });
+        }
+      }
 
       if (!isOoc && get().world?.gameMode === 'round_robin') {
         const fresh = get();
@@ -864,7 +1003,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         actorColor: sender?.color || PLAYER_COLORS[0],
         actorAvatarUrl: sender?.avatarDataUrl,
         actionContent: clean,
-        category: risk.category || 'Check',
+        category: risk.category || inspection.linkedAbility?.category || 'Check',
         diceId,
         calledNumber: effectiveCall,
         seed: generateRollSeed(),
@@ -881,14 +1020,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
       set({ activeDiceEvent: event, pendingLocalRoll: null });
       broadcast({ type: 'DICE_BROADCAST', event });
       if (typeof window !== 'undefined') {
-        window.setTimeout(finalizeCommit, 2050);
+        window.setTimeout(applyConsequencesAndCommit, 2050);
       } else {
-        finalizeCommit();
+        applyConsequencesAndCommit();
       }
       return;
     }
 
-    finalizeCommit();
+    applyConsequencesAndCommit();
   };
 
   const finalizeAiOutputAsHost = (params: {
@@ -1028,6 +1167,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
           sceneThreat: fresh.world.sceneThreat,
         });
 
+    const useEngineChoices =
+      Boolean(fresh.llmSettings.hordeFastMode) ||
+      parsed.choices.filter((c) => !c.openEnded).length < 2;
+    const finalChoices = useEngineChoices
+      ? buildContextualChoices(fresh.world.scene, Object.values(fresh.participants), {
+          location: fresh.world.location,
+          sceneThreat: fresh.world.sceneThreat,
+        })
+      : parsed.choices;
+
     const nextSeq = fresh.lastSeq + 1;
     const gmEntry: StoryEntry = {
       id: createId(),
@@ -1040,7 +1189,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       model: params.model,
       roundNumber:
         fresh.world.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
-      choices: parsed.choices,
+      choices: finalChoices,
     };
 
     commitEntryAsHost(gmEntry);
@@ -1048,6 +1197,24 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     if (fresh.world.gameMode === 'round_robin') {
       const latest = get();
+      // Recover +1 Energy (Mana/Stamina/Charge/Resolve) for online players each new round
+      const recoveredProfiles: CharacterProfile[] = [];
+      const nextParticipants = { ...latest.participants };
+      for (const acctId of latest.onlineAccountIds) {
+        const p = nextParticipants[acctId];
+        if (p && p.energy < p.maxEnergy) {
+          const updated = { ...p, energy: Math.min(p.maxEnergy, p.energy + 1) };
+          nextParticipants[acctId] = updated;
+          recoveredProfiles.push(updated);
+        }
+      }
+      if (recoveredProfiles.length > 0) {
+        set({ participants: nextParticipants });
+        for (const p of recoveredProfiles) {
+          broadcast({ type: 'PROFILE_UPDATE', profile: p });
+        }
+      }
+
       const nextRound = startNextRound(
         latest.roundState,
         latest.onlineAccountIds,
@@ -1898,14 +2065,51 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roomRuntime.peerToAccountMap.set(fromPeerId, accountId);
 
         const existing = state.participants[accountId];
+        const ruleset = state.world ? resolveWorldRuleset(state.world) : undefined;
+        const incomingGear = Array.isArray(message.profile.gear) ? message.profile.gear : [];
+        const incomingAbilities = Array.isArray(message.profile.abilities)
+          ? message.profile.abilities
+          : [];
+        const needsStarter =
+          state.role === 'host' &&
+          Boolean(ruleset) &&
+          !existing &&
+          incomingGear.length === 0 &&
+          incomingAbilities.length === 0;
+        const starter =
+          needsStarter && ruleset
+            ? createStarterLoadout(
+                ruleset,
+                message.profile.persona || '',
+                Object.keys(state.participants).length
+              )
+            : null;
+        const resolvedGear = existing?.gear?.length
+          ? existing.gear
+          : incomingGear.length > 0
+            ? incomingGear
+            : starter?.gear ?? [];
+        const resolvedAbilities = existing?.abilities?.length
+          ? existing.abilities
+          : incomingAbilities.length > 0
+            ? incomingAbilities
+            : starter?.abilities ?? [];
+
         const mergedProfile: CharacterProfile = {
           ...message.profile,
           accountId,
           peerId: fromPeerId,
           hp: existing?.hp ?? message.profile.hp ?? 6,
           maxHp: existing?.maxHp ?? message.profile.maxHp ?? 6,
+          energy: existing?.energy ?? message.profile.energy ?? 4,
+          maxEnergy: existing?.maxEnergy ?? message.profile.maxEnergy ?? 4,
           condition: existing?.condition ?? message.profile.condition ?? 'Healthy',
-          inventory: existing?.inventory ?? message.profile.inventory ?? [],
+          inventory:
+            resolvedGear.length > 0
+              ? resolvedGear.map((g) => g.name)
+              : existing?.inventory ?? message.profile.inventory ?? [],
+          gear: resolvedGear,
+          abilities: resolvedAbilities,
         };
 
         set((s) => {
@@ -2461,6 +2665,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
           diceId: message.diceId,
           calledNumber: message.calledNumber,
           throwVector: message.throwVector,
+          usedItemId: message.usedItemId,
+          usedAbilityId: message.usedAbilityId,
+          targetLabel: message.targetLabel,
+          targetAccountId: message.targetAccountId,
           clientMsgId: message.clientMsgId,
           rejectPeerId: fromPeerId,
         });
@@ -3573,12 +3781,32 @@ export const useRpgStore = create<RpgState>((set, get) => {
         patch.hp !== undefined
           ? Math.max(0, Math.min(maxHp, patch.hp))
           : Math.min(existing.hp, maxHp);
+      const maxEnergy =
+        patch.maxEnergy !== undefined
+          ? Math.max(1, Math.min(20, patch.maxEnergy))
+          : existing.maxEnergy;
+      const energy =
+        patch.energy !== undefined
+          ? Math.max(0, Math.min(maxEnergy, patch.energy))
+          : Math.min(existing.energy, maxEnergy);
+
+      let nextGear = patch.gear ?? existing.gear;
+      let nextInventory = patch.inventory ?? existing.inventory;
+      if (patch.gear && !patch.inventory) {
+        nextInventory = patch.gear.map((g) => g.name);
+      } else if (patch.inventory && !patch.gear) {
+        nextGear = upgradeLegacyInventory(patch.inventory);
+      }
 
       const updated: CharacterProfile = {
         ...existing,
         ...patch,
         maxHp,
         hp,
+        maxEnergy,
+        energy,
+        gear: nextGear,
+        inventory: nextInventory,
       };
 
       set((s) => ({
@@ -3674,6 +3902,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
           diceId: options?.diceId,
           calledNumber: options?.calledNumber,
           throwVector: options?.throwVector,
+          usedItemId: options?.usedItemId,
+          usedAbilityId: options?.usedAbilityId,
+          targetLabel: options?.targetLabel,
+          targetAccountId: options?.targetAccountId,
         });
       } else {
         broadcast(
@@ -3686,6 +3918,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
             ...(options?.diceId ? { diceId: options.diceId } : {}),
             ...(options?.calledNumber !== undefined ? { calledNumber: options.calledNumber } : {}),
             ...(options?.throwVector ? { throwVector: options.throwVector } : {}),
+            ...(options?.usedItemId ? { usedItemId: options.usedItemId } : {}),
+            ...(options?.usedAbilityId ? { usedAbilityId: options.usedAbilityId } : {}),
+            ...(options?.targetLabel ? { targetLabel: options.targetLabel } : {}),
+            ...(options?.targetAccountId ? { targetAccountId: options.targetAccountId } : {}),
           },
           state.hostPeerId ?? undefined
         );

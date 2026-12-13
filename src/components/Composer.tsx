@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Backpack,
   ChevronDown,
   ChevronUp,
   Dices,
+  Heart,
   Lock,
   MessageCircle,
   MessageSquare,
@@ -12,8 +15,12 @@ import {
   SkipForward,
   Sparkles,
   Swords,
+  Target,
+  Zap,
 } from 'lucide-react';
+import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { assessActionRisk } from '../services/rpg/mechanics';
+import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import {
   computeFreeformTurnTracker,
   getActiveAccount,
@@ -49,6 +56,12 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const [kind, setKind] = useState<IcKind>('action');
   const [text, setText] = useState('');
   const [forceRoll, setForceRoll] = useState(false);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [selectedAbilityId, setSelectedAbilityId] = useState<string | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<{
+    label: string;
+    accountId?: string;
+  } | null>(null);
   const [openPlaceholder, setOpenPlaceholder] = useState<string | null>(null);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [choicesExpanded, setChoicesExpanded] = useState(true);
@@ -60,18 +73,36 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const disconnectedGuest = role === 'guest' && (!synced || connectedPeerIds.length === 0);
   const isRoundRobin = world?.gameMode === 'round_robin';
   const myAccountId = activeAccount?.id;
+  const myProfile = myAccountId ? participants[myAccountId] : undefined;
+  const ruleset = world ? resolveWorldRuleset(world) : null;
   const activeDiceId = world?.dicePreset || '2d6';
+  const isDowned = Boolean(
+    myProfile && (myProfile.hp <= 0 || myProfile.condition.toLowerCase() === 'downed')
+  );
 
   // Clear the draft cleanly once our thrown dice broadcast begins
   useEffect(() => {
     if (activeDiceEvent && myAccountId && activeDiceEvent.actorAccountId === myAccountId) {
       setText('');
       setForceRoll(false);
+      setSelectedItemId(null);
+      setSelectedAbilityId(null);
+      setSelectedTarget(null);
       setSelectedChoiceId(null);
       setOpenPlaceholder(null);
       setTyping(false, 'ic');
     }
   }, [activeDiceEvent, myAccountId, setTyping]);
+
+  // Clear selected item/ability if it was consumed or is no longer owned
+  useEffect(() => {
+    if (selectedItemId && !myProfile?.gear.some((g) => g.id === selectedItemId && (g.uses === undefined || g.uses > 0))) {
+      setSelectedItemId(null);
+    }
+    if (selectedAbilityId && !myProfile?.abilities.some((a) => a.id === selectedAbilityId && a.cost <= (myProfile?.energy ?? 0))) {
+      setSelectedAbilityId(null);
+    }
+  }, [myProfile, selectedItemId, selectedAbilityId]);
 
   const isMyTurnInRoundRobin =
     !isRoundRobin ||
@@ -119,6 +150,45 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     [kind, text]
   );
 
+  const capabilityPreview = useMemo(() => {
+    if (!myProfile || !world) return null;
+    return inspectActionCapabilities({
+      content: text,
+      player: myProfile,
+      world,
+      usedItemId: selectedItemId ?? undefined,
+      usedAbilityId: selectedAbilityId ?? undefined,
+    });
+  }, [text, myProfile, world, selectedItemId, selectedAbilityId]);
+
+  const effectiveNeedsRoll =
+    riskPreview.requiresRoll ||
+    capabilityPreview?.status === 'no_magic' ||
+    capabilityPreview?.status === 'unowned_improvised';
+
+  const targetOptions = useMemo(() => {
+    const opts: { key: string; label: string; accountId?: string; kind: 'ally' | 'entity' }[] = [];
+    for (const p of Object.values(participants)) {
+      if (p.accountId === myAccountId) continue;
+      if (onlineAccountIds.includes(p.accountId)) {
+        opts.push({
+          key: `ally-${p.accountId}`,
+          label: p.hp <= 0 ? `Revive ${p.name}` : `Assist ${p.name}`,
+          accountId: p.accountId,
+          kind: 'ally',
+        });
+      }
+    }
+    for (const ent of world?.scene?.entities ?? []) {
+      opts.push({
+        key: `ent-${ent.id}`,
+        label: ent.name,
+        kind: 'entity',
+      });
+    }
+    return opts;
+  }, [participants, myAccountId, onlineAccountIds, world?.scene?.entities]);
+
   const notifyTyping = () => {
     setTyping(true, 'ic');
     if (typingTimerRef.current) {
@@ -138,19 +208,33 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       return;
     }
     // Open the interactive physics dice tray & called-number picker for any risky/forced roll
-    if (riskPreview.requiresRoll) {
+    if (effectiveNeedsRoll) {
       openRollTray({
         kind,
         content: clean,
-        category: riskPreview.category || 'Check',
+        category:
+          riskPreview.category || capabilityPreview?.linkedAbility?.category || 'Check',
         forceRoll,
         diceId: activeDiceId,
+        usedItemId: selectedItemId ?? undefined,
+        usedAbilityId: selectedAbilityId ?? undefined,
+        targetLabel: selectedTarget?.label,
+        targetAccountId: selectedTarget?.accountId,
       });
       return;
     }
-    submitEntry(kind, clean, { forceRoll: false });
+    submitEntry(kind, clean, {
+      forceRoll: false,
+      usedItemId: selectedItemId ?? undefined,
+      usedAbilityId: selectedAbilityId ?? undefined,
+      targetLabel: selectedTarget?.label,
+      targetAccountId: selectedTarget?.accountId,
+    });
     setText('');
     setForceRoll(false);
+    setSelectedItemId(null);
+    setSelectedAbilityId(null);
+    setSelectedTarget(null);
     setSelectedChoiceId(null);
     setOpenPlaceholder(null);
     setTyping(false, 'ic');
@@ -331,6 +415,126 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               </div>
             )}
 
+            {/* Downed Warning Banner (0 HP) */}
+            {!disconnectedGuest && isDowned && (
+              <div className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/45 px-3 py-2 text-xs text-rose-200">
+                <Heart className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>
+                  <strong>You are Downed (0 HP).</strong> Use a healing item/skill on yourself,
+                  speak in Dialogue, or <strong>Pass</strong> while a teammate stabilizes you.
+                </span>
+              </div>
+            )}
+
+            {/* Owned Loadout & Target Bar (Strict Ownership Enforcement) */}
+            {!disconnectedGuest && myProfile && ruleset && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/80 bg-zinc-900/45 px-2.5 py-2 text-[11px]">
+                <span className="inline-flex items-center gap-1 rounded-md bg-zinc-950/80 px-2 py-0.5 font-mono text-[10px] text-rose-300">
+                  <Heart className="h-2.5 w-2.5" />
+                  {myProfile.hp}/{myProfile.maxHp}
+                </span>
+                <span className="inline-flex items-center gap-0.5 rounded-md bg-zinc-950/80 px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                  <Zap className="h-2.5 w-2.5" />
+                  {ruleset.resourceLabel} {myProfile.energy ?? 4}/{myProfile.maxEnergy ?? 4}
+                </span>
+
+                {myProfile.gear.map((item) => {
+                  const depleted = item.uses !== undefined && item.uses <= 0;
+                  const active = selectedItemId === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={icLocked || depleted}
+                      onClick={() => setSelectedItemId(active ? null : item.id)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                        active
+                          ? 'border-amber-400/80 bg-amber-500/20 text-amber-100'
+                          : 'border-zinc-800 bg-zinc-950/80 text-zinc-300 hover:border-amber-500/40 hover:text-amber-200'
+                      }`}
+                      title={`Attach ${item.name} (${item.effect}${item.bonus ? ` +${item.bonus}` : ''})`}
+                    >
+                      <Backpack className="h-3 w-3 text-amber-400" />
+                      {item.name}
+                      {item.uses !== undefined && (
+                        <span className="font-mono text-[9px] text-amber-300">×{item.uses}</span>
+                      )}
+                    </button>
+                  );
+                })}
+
+                {myProfile.abilities.map((ab) => {
+                  const notEnough = ab.cost > (myProfile.energy ?? 0);
+                  const active = selectedAbilityId === ab.id;
+                  return (
+                    <button
+                      key={ab.id}
+                      type="button"
+                      disabled={icLocked || notEnough}
+                      onClick={() => setSelectedAbilityId(active ? null : ab.id)}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                        active
+                          ? 'border-violet-400/80 bg-violet-500/25 text-violet-100'
+                          : 'border-zinc-800 bg-zinc-950/80 text-zinc-300 hover:border-violet-500/45 hover:text-violet-200'
+                      }`}
+                      title={
+                        notEnough
+                          ? `Needs ${ab.cost} ${ruleset.resourceLabel}`
+                          : `${ab.name} (${ab.category} +${ab.bonus}, costs ${ab.cost} ${ruleset.resourceLabel})`
+                      }
+                    >
+                      <Sparkles className="h-3 w-3 text-violet-400" />
+                      {ab.name}
+                      {ab.cost > 0 && (
+                        <span className="font-mono text-[9px] text-sky-300">{ab.cost}</span>
+                      )}
+                    </button>
+                  );
+                })}
+
+                {targetOptions.length > 0 && (
+                  <div className="ml-auto flex flex-wrap items-center gap-1">
+                    {targetOptions.slice(0, 4).map((opt) => {
+                      const active =
+                        selectedTarget?.label === opt.label &&
+                        selectedTarget?.accountId === opt.accountId;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          disabled={icLocked}
+                          onClick={() =>
+                            setSelectedTarget(
+                              active ? null : { label: opt.label, accountId: opt.accountId }
+                            )
+                          }
+                          className={`inline-flex max-w-[140px] items-center gap-1 truncate rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
+                            active
+                              ? 'border-sky-400/80 bg-sky-500/20 text-sky-100'
+                              : opt.kind === 'ally'
+                                ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-200 hover:border-emerald-400/60'
+                                : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                          title={`Target: ${opt.label}`}
+                        >
+                          <Target className="h-2.5 w-2.5 shrink-0" />
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Free-Text Phantom Claim Warning */}
+            {capabilityPreview?.warning && text.trim().length > 0 && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/45 bg-amber-950/35 px-3 py-1.5 text-[11px] text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>{capabilityPreview.warning}</span>
+              </div>
+            )}
+
             {/* Mode Switcher + Live Auto-Roll Detector Pill */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -470,7 +674,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 className={`min-h-[54px] flex-1 rounded-xl border bg-zinc-900/90 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 ${
                   overCharCap
                     ? 'border-rose-500/70 focus:border-rose-500'
-                    : riskPreview.requiresRoll
+                    : effectiveNeedsRoll
                       ? 'border-rose-500/45 focus:border-rose-400'
                       : 'border-zinc-700/80 focus:border-amber-500/70'
                 }`}
@@ -480,17 +684,17 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 disabled={icLocked || !text.trim() || overCharCap}
                 onClick={handleSubmit}
                 className={`inline-flex h-[54px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                  riskPreview.requiresRoll
+                  effectiveNeedsRoll
                     ? 'bg-rose-500 text-zinc-950 hover:bg-rose-400'
                     : 'bg-amber-500 text-zinc-950 hover:bg-amber-400'
                 }`}
               >
-                {riskPreview.requiresRoll ? (
+                {effectiveNeedsRoll ? (
                   <Dices className="h-4 w-4" />
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                {riskPreview.requiresRoll ? `Throw ${activeDiceId}` : 'Send'}
+                {effectiveNeedsRoll ? `Throw ${activeDiceId}` : 'Send'}
               </button>
             </div>
           </>

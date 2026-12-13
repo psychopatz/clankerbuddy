@@ -28,8 +28,12 @@ const participants: CharacterProfile[] = [
     color: '#38bdf8',
     hp: 6,
     maxHp: 6,
+    energy: 4,
+    maxEnergy: 4,
     condition: 'Healthy',
     inventory: ['Deck', 'Lockpick'],
+    gear: [],
+    abilities: [],
   },
   {
     accountId: 'a2',
@@ -41,8 +45,12 @@ const participants: CharacterProfile[] = [
     color: '#a78bfa',
     hp: 4,
     maxHp: 6,
+    energy: 3,
+    maxEnergy: 4,
     condition: 'Bruised',
     inventory: ['Medkit'],
+    gear: [],
+    abilities: [],
   },
   {
     accountId: 'a3',
@@ -54,8 +62,12 @@ const participants: CharacterProfile[] = [
     color: '#34d399',
     hp: 6,
     maxHp: 6,
+    energy: 4,
+    maxEnergy: 4,
     condition: 'Healthy',
     inventory: [],
+    gear: [],
+    abilities: [],
   },
 ];
 
@@ -145,7 +157,7 @@ describe('buildRpgPrompt', () => {
 
     expect(built.prompt).toContain('Party roster (3 human players):');
     expect(built.prompt).toContain('Location: Helix Tower Loading Bay');
-    expect(built.prompt).toContain('HP 4/6 | Bruised | Items: Medkit');
+    expect(built.prompt).toContain('HP 4/6 | Charge 3/4 | Bruised | Items: Medkit');
     expect(built.prompt).toContain('2d6 Roll: 5 (2+3) = MISS');
     expect(built.prompt).toContain('Kael (@psychopatz)');
     expect(built.prompt).toContain('[Speech by Mira]: "Keep it quiet, two guards just walked past."');

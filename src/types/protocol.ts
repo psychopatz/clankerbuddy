@@ -87,6 +87,10 @@ export type WireMessage =
       diceId?: DicePresetId;
       calledNumber?: number;
       throwVector?: DiceThrowVector;
+      usedItemId?: string;
+      usedAbilityId?: string;
+      targetLabel?: string;
+      targetAccountId?: string;
     }
   | {
       type: 'DICE_BROADCAST';

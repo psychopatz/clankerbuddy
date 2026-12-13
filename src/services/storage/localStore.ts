@@ -5,8 +5,16 @@ import {
   DEFAULT_RAG_SETTINGS,
   type WorldPreset,
 } from '../../data/presets';
+import { createInitialSceneState } from '../rpg/director';
+import {
+  createStarterLoadout,
+  resolveWorldRuleset,
+  upgradeLegacyInventory,
+} from '../rpg/ruleset';
 import type {
+  CharacterAbility,
   CharacterProfile,
+  GearItem,
   ImageSettings,
   InterruptedGeneration,
   LlmSettings,
@@ -14,6 +22,7 @@ import type {
   RagSettings,
   RoomRecord,
   WorldConfig,
+  WorldRuleset,
 } from '../../types/rpg';
 
 const PREFIX = 'clankerbuddy:v1';
@@ -45,7 +54,7 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
       ? raw.triggerMode
       : 'all_acted';
 
-  return {
+  const baseWorld: WorldConfig = {
     title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title : 'Untitled Campaign',
     setting: typeof raw?.setting === 'string' ? raw.setting : '',
     openingScene: typeof raw?.openingScene === 'string' ? raw.openingScene : '',
@@ -74,26 +83,75 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
       raw?.dicePreset === '1d6'
         ? raw.dicePreset
         : '2d6',
+    ruleset: raw?.ruleset,
+    scene: raw?.scene,
     activeModelLabel: typeof raw?.activeModelLabel === 'string' ? raw.activeModelLabel : undefined,
   };
+
+  baseWorld.ruleset = resolveWorldRuleset(baseWorld);
+  baseWorld.scene =
+    raw?.scene &&
+    typeof raw.scene.objectiveLabel === 'string' &&
+    typeof raw.scene.threatLabel === 'string' &&
+    Array.isArray(raw.scene.entities)
+      ? raw.scene
+      : createInitialSceneState(baseWorld);
+
+  return baseWorld;
 }
 
 export function normalizeParticipantsMap(
-  raw: Record<string, Partial<CharacterProfile>> | undefined
+  raw: Record<string, Partial<CharacterProfile>> | undefined,
+  ruleset?: WorldRuleset
 ): Record<string, CharacterProfile> {
   if (!raw || typeof raw !== 'object') return {};
   const normalized: Record<string, CharacterProfile> = {};
+  let index = 0;
 
   for (const [key, item] of Object.entries(raw)) {
     if (!item || typeof item !== 'object') continue;
     const accountId =
       typeof item.accountId === 'string' && item.accountId.trim() ? item.accountId : key;
+    const persona = typeof item.persona === 'string' ? item.persona : '';
+    const legacyInv = Array.isArray(item.inventory)
+      ? item.inventory.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : [];
+    const hasGearArray = Array.isArray(item.gear);
+    const hasAbilitiesArray = Array.isArray(item.abilities);
+
+    let gear: GearItem[] = hasGearArray
+      ? (item.gear as GearItem[]).filter((g) => g && typeof g.name === 'string' && g.name.trim())
+      : legacyInv.length > 0
+        ? upgradeLegacyInventory(legacyInv)
+        : [];
+
+    let abilities: CharacterAbility[] = hasAbilitiesArray
+      ? (item.abilities as CharacterAbility[]).filter(
+          (a) => a && typeof a.name === 'string' && a.name.trim()
+        )
+      : [];
+
+    if (ruleset && !hasGearArray && gear.length === 0 && !hasAbilitiesArray && abilities.length === 0) {
+      const starter = createStarterLoadout(ruleset, persona, index);
+      gear = starter.gear;
+      abilities = starter.abilities;
+    }
+
+    const maxEnergy =
+      typeof item.maxEnergy === 'number' && Number.isFinite(item.maxEnergy)
+        ? Math.max(1, Math.round(item.maxEnergy))
+        : 4;
+    const energy =
+      typeof item.energy === 'number' && Number.isFinite(item.energy)
+        ? Math.max(0, Math.min(maxEnergy, Math.round(item.energy)))
+        : maxEnergy;
+
     normalized[accountId] = {
       accountId,
       peerId: typeof item.peerId === 'string' ? item.peerId : key,
       handle: typeof item.handle === 'string' ? item.handle : 'player',
       name: typeof item.name === 'string' && item.name.trim() ? item.name : 'Adventurer',
-      persona: typeof item.persona === 'string' ? item.persona : '',
+      persona,
       role: item.role === 'host' ? 'host' : 'guest',
       color: typeof item.color === 'string' && item.color ? item.color : '#38bdf8',
       avatarDataUrl:
@@ -105,12 +163,15 @@ export function normalizeParticipantsMap(
         typeof item.maxHp === 'number' && Number.isFinite(item.maxHp)
           ? Math.max(1, item.maxHp)
           : 6,
+      energy,
+      maxEnergy,
       condition:
         typeof item.condition === 'string' && item.condition.trim() ? item.condition : 'Healthy',
-      inventory: Array.isArray(item.inventory)
-        ? item.inventory.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-        : [],
+      inventory: gear.length > 0 ? gear.map((g) => g.name) : legacyInv,
+      gear,
+      abilities,
     };
+    index += 1;
   }
 
   return normalized;
@@ -118,10 +179,11 @@ export function normalizeParticipantsMap(
 
 export function normalizeRoomRecord(raw: RoomRecord): RoomRecord {
   const entries = Array.isArray(raw.entries) ? raw.entries : [];
+  const world = normalizeWorldConfig(raw.world);
   return {
     ...raw,
-    world: normalizeWorldConfig(raw.world),
-    participants: normalizeParticipantsMap(raw.participants),
+    world,
+    participants: normalizeParticipantsMap(raw.participants, world.ruleset),
     entries,
     lastSeq: entries.reduce((max, item) => Math.max(max, item.seq || 0), raw.lastSeq || 0),
   };

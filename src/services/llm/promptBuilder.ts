@@ -1,10 +1,12 @@
 import type {
   CharacterProfile,
+  MechanicalDelta,
   RecalledMemory,
   RoundState,
   StoryEntry,
   WorldConfig,
 } from '../../types/rpg';
+import { resolveWorldRuleset } from '../rpg/ruleset';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -134,12 +136,16 @@ export function buildSystemContext(
   speakerMap: Map<string, string>,
   roundState?: RoundState,
   recalledMemories?: RecalledMemory[],
-  compactMode = false
+  compactMode = false,
+  recentDeltas: MechanicalDelta[] = []
 ): string {
+  const ruleset = resolveWorldRuleset(world);
   const parts: string[] = [
     world.gmInstructions.trim(),
     '',
-    `Campaign: ${world.title.trim() || 'Untitled Campaign'}`,
+    `Campaign: ${world.title.trim() || 'Untitled Campaign'} (${ruleset.genre}, ${
+      ruleset.magicAllowed ? 'magic allowed' : 'no magic'
+    })`,
     `Setting: ${world.setting.trim()}`,
   ];
 
@@ -150,7 +156,19 @@ export function buildSystemContext(
   if (world.location.trim()) {
     sceneLines.push(`Location: ${world.location.trim()}`);
   }
-  if (world.sceneThreat.trim()) {
+  if (world.scene) {
+    sceneLines.push(
+      `Objective (Scene ${world.scene.sceneNumber}): ${world.scene.objectiveLabel} (${world.scene.objectiveProgress}/${world.scene.objectiveMax})`
+    );
+    sceneLines.push(
+      `Threat: ${world.scene.threatLabel} (${world.scene.threatProgress}/${world.scene.threatMax})`
+    );
+    if (world.scene.entities.length > 0) {
+      sceneLines.push(
+        `Visible objects & targets: ${world.scene.entities.map((e) => e.name).join(', ')}`
+      );
+    }
+  } else if (world.sceneThreat.trim()) {
     sceneLines.push(`Active threat: ${world.sceneThreat.trim()}`);
   }
   if (sceneLines.length > 0) {
@@ -172,15 +190,36 @@ export function buildSystemContext(
         p.handle.trim() && !label.includes(`@${p.handle.trim()}`)
           ? ` [@${p.handle.trim()}]`
           : '';
-      const statusParts = [`HP ${p.hp}/${p.maxHp}`];
+      const statusParts = [
+        `HP ${p.hp}/${p.maxHp}`,
+        `${ruleset.resourceLabel} ${p.energy ?? 4}/${p.maxEnergy ?? 4}`,
+      ];
       if (p.condition.trim() && p.condition.trim().toLowerCase() !== 'healthy') {
         statusParts.push(p.condition.trim());
       }
-      if (p.inventory.length > 0) {
-        statusParts.push(`Items: ${p.inventory.join(', ')}`);
+      const gearNames =
+        p.gear && p.gear.length > 0
+          ? p.gear.map((g) => (g.uses !== undefined ? `${g.name} (${g.uses})` : g.name))
+          : p.inventory;
+      if (gearNames.length > 0) {
+        statusParts.push(`Items: ${gearNames.join(', ')}`);
+      }
+      if (p.abilities && p.abilities.length > 0) {
+        statusParts.push(`Skills: ${p.abilities.map((a) => a.name).join(', ')}`);
       }
       const bio = p.persona.trim() ? ` — ${p.persona.trim()}` : '';
       parts.push(`- ${label}${handleNote} (${statusParts.join(' | ')})${bio}`);
+    }
+  }
+
+  // Canonical Pre-Adjudicated Outcome Ledger (already decided by Host engine!)
+  if (recentDeltas.length > 0) {
+    parts.push('', 'Resolved outcomes (already decided — narrate these exact facts):');
+    for (const d of recentDeltas) {
+      parts.push(`- ${d.actorName}: ${d.summary}`);
+      if (d.sceneEvent) {
+        parts.push(`- Triggered scene event: ${d.sceneEvent}`);
+      }
     }
   }
 
@@ -206,7 +245,7 @@ export function buildSystemContext(
 
   parts.push(
     '',
-    'Rules: Bracketed player entries are attempted actions only. Stay grounded in the current location, honor every dice roll outcome, address every active player by name, and never repeat these headers or meta notes.'
+    'Rules: Bracketed player entries are attempted actions only. Characters may ONLY use the items, skills, and visible objects listed above — never invent unowned weapons, gadgets, or magic. Stay grounded in the current location, honor every resolved outcome, address every active player by name, and never repeat these headers or meta notes.'
   );
 
   return parts.join('\n');
@@ -225,13 +264,31 @@ export function buildRpgPrompt({
   maxLength,
 }: BuildPromptInput): BuiltPrompt {
   const speakerMap = buildSpeakerMap(participants);
+
+  // Collect deterministic deltas since the last GM message so the LLM narrates settled facts
+  let lastGmIdx = -1;
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    if (entries[i].kind === 'gm') {
+      lastGmIdx = i;
+      break;
+    }
+  }
+  const recentDeltas: MechanicalDelta[] = [];
+  for (let i = lastGmIdx + 1; i < entries.length; i += 1) {
+    const entryDeltas = entries[i].deltas;
+    if (entryDeltas && entryDeltas.length > 0) {
+      recentDeltas.push(...entryDeltas);
+    }
+  }
+
   const systemContext = buildSystemContext(
     world,
     participants,
     speakerMap,
     roundState,
     recalledMemories,
-    compactMode
+    compactMode,
+    recentDeltas
   );
   const header = `${systemContext}\n\nRecent story:\n`;
 

@@ -122,6 +122,83 @@ export interface LocalAccount {
   createdAt: number;
 }
 
+export type WorldGenre = 'survival' | 'fantasy' | 'scifi' | 'horror';
+
+export interface WorldRuleset {
+  genre: WorldGenre;
+  resourceLabel: string; // e.g., "Stamina", "Mana", "Charge", "Resolve"
+  magicAllowed: boolean;
+  statLabels: {
+    body: string;
+    mind: string;
+    craft: string;
+  };
+}
+
+export type GearKind = 'tool' | 'weapon' | 'consumable' | 'key';
+export type GearEffect = 'heal' | 'boost' | 'calm_threat' | 'progress' | 'damage' | 'utility';
+
+export interface GearItem {
+  id: string;
+  name: string;
+  kind: GearKind;
+  effect: GearEffect;
+  /** Undefined = durable item; number = remaining charges (removed at 0). */
+  uses?: number;
+  bonus?: number;
+  tags: string[];
+}
+
+export type AbilityKind = 'skill' | 'spell' | 'perk';
+export type AbilityEffect = 'boost' | 'heal' | 'calm_threat' | 'progress' | 'utility';
+
+export interface CharacterAbility {
+  id: string;
+  name: string;
+  kind: AbilityKind;
+  cost: number;
+  category: string;
+  bonus: number;
+  effect: AbilityEffect;
+  tags: string[];
+}
+
+export interface SceneEntity {
+  id: string;
+  name: string;
+  kind: 'objective' | 'hazard' | 'lead' | 'npc';
+}
+
+export interface SceneState {
+  sceneNumber: number;
+  objectiveLabel: string;
+  objectiveProgress: number;
+  objectiveMax: number;
+  threatLabel: string;
+  threatProgress: number;
+  threatMax: number;
+  entities: SceneEntity[];
+  lastEvent?: string | null;
+}
+
+export type CapabilityCheckStatus = 'ok' | 'auto_linked' | 'unowned_improvised' | 'no_magic';
+
+export interface MechanicalDelta {
+  actorAccountId?: string;
+  actorName: string;
+  summary: string;
+  hpDelta?: number;
+  energyDelta?: number;
+  conditionSet?: string;
+  itemUsed?: string;
+  itemGained?: string;
+  abilityUsed?: string;
+  objectiveDelta?: number;
+  threatDelta?: number;
+  sceneEvent?: string;
+  capabilityStatus?: CapabilityCheckStatus;
+}
+
 export interface CharacterProfile {
   /** Canonical stable player identity across reconnects/refreshes. */
   accountId: string;
@@ -135,8 +212,13 @@ export interface CharacterProfile {
   avatarDataUrl?: string;
   hp: number;
   maxHp: number;
+  energy: number;
+  maxEnergy: number;
   condition: string;
+  /** Display names kept in sync with `gear` for backward compatibility. */
   inventory: string[];
+  gear: GearItem[];
+  abilities: CharacterAbility[];
 }
 
 export interface StoryEntry {
@@ -153,6 +235,13 @@ export interface StoryEntry {
   model?: string;
   roundNumber?: number;
   roll?: DiceRoll;
+  usedItemId?: string;
+  usedItemName?: string;
+  usedAbilityId?: string;
+  usedAbilityName?: string;
+  targetLabel?: string;
+  targetAccountId?: string;
+  deltas?: MechanicalDelta[];
   choices?: SuggestedChoice[];
   imageDataUrl?: string;
   imagePrompt?: string;
@@ -173,6 +262,8 @@ export interface WorldConfig {
   location: string;
   sceneThreat: string;
   dicePreset?: DicePresetId;
+  ruleset?: WorldRuleset;
+  scene?: SceneState;
   activeModelLabel?: string;
 }
 

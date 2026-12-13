@@ -13,13 +13,16 @@ import {
   Plus,
   RefreshCw,
   Server,
+  Sparkles,
   Unlock,
   UserX,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { PLAYER_COLORS } from '../../data/presets';
 import { generateCharacterBioFromIdea } from '../../services/llm/autoFill';
+import { resolveWorldRuleset } from '../../services/rpg/ruleset';
 import { confirmAction } from '../../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../../store/useRpgStore';
 import { AvatarBadge } from '../AvatarBadge';
@@ -55,6 +58,7 @@ export function PartyTab() {
   const isHost = role === 'host';
   const myAccountId = activeAccount?.id || selfPeerId;
   const onlineSet = new Set(onlineAccountIds);
+  const ruleset = resolveWorldRuleset(world);
 
   const handleAutoFillBio = async () => {
     if (!activeAccount || bioBusy) return;
@@ -178,19 +182,26 @@ export function PartyTab() {
 
               {p.persona && <p className="text-[11px] leading-snug text-zinc-400">{p.persona}</p>}
 
-              {/* Character Sheet (HP / Condition / Inventory) */}
+              {/* Character Sheet (HP / Energy / Condition / Gear / Abilities) */}
               <div className="space-y-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/65 p-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-300">
-                    <Heart className="h-3 w-3" />
-                    HP {p.hp}/{p.maxHp}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-300">
+                      <Heart className="h-3 w-3" />
+                      HP {p.hp}/{p.maxHp}
+                    </span>
+                    <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-sky-300">
+                      <Zap className="h-3 w-3" />
+                      {ruleset.resourceLabel} {p.energy ?? 4}/{p.maxEnergy ?? 4}
+                    </span>
+                  </div>
                   {isHost ? (
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => updateCharacterSheet(p.accountId, { hp: p.hp - 1 })}
                         className="rounded border border-zinc-800 bg-zinc-900 p-0.5 text-zinc-300 hover:bg-zinc-800"
+                        title="Decrease HP"
                       >
                         <Minus className="h-3 w-3" />
                       </button>
@@ -198,6 +209,7 @@ export function PartyTab() {
                         type="button"
                         onClick={() => updateCharacterSheet(p.accountId, { hp: p.hp + 1 })}
                         className="rounded border border-zinc-800 bg-zinc-900 p-0.5 text-zinc-300 hover:bg-zinc-800"
+                        title="Increase HP"
                       >
                         <Plus className="h-3 w-3" />
                       </button>
@@ -208,36 +220,74 @@ export function PartyTab() {
                           updateCharacterSheet(p.accountId, { condition: e.target.value })
                         }
                         placeholder="Condition"
-                        className="w-24 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-200 focus:border-amber-500 focus:outline-none"
+                        className="w-20 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-200 focus:border-amber-500 focus:outline-none"
                       />
                     </div>
                   ) : (
-                    <span className="text-[10px] text-zinc-400">{p.condition}</span>
+                    <span
+                      className={`text-[10px] font-medium ${
+                        p.condition.toLowerCase() === 'downed'
+                          ? 'text-rose-400'
+                          : p.condition.toLowerCase() === 'healthy'
+                            ? 'text-emerald-400'
+                            : 'text-amber-300'
+                      }`}
+                    >
+                      {p.condition}
+                    </span>
                   )}
                 </div>
 
+                {/* Owned Gear */}
                 <div className="flex flex-wrap items-center gap-1">
-                  {p.inventory.map((item, idx) => (
-                    <span
-                      key={`${item}-${idx}`}
-                      className="inline-flex items-center gap-1 rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] text-zinc-200"
-                    >
-                      {item}
-                      {isHost && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCharacterSheet(p.accountId, {
-                              inventory: p.inventory.filter((_, i) => i !== idx),
-                            })
-                          }
-                          className="text-zinc-500 hover:text-rose-300"
+                  {p.gear && p.gear.length > 0
+                    ? p.gear.map((item) => (
+                        <span
+                          key={item.id}
+                          className="inline-flex items-center gap-1 rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] text-zinc-200"
                         >
-                          <X className="h-2.5 w-2.5" />
-                        </button>
-                      )}
-                    </span>
-                  ))}
+                          <span>{item.name}</span>
+                          {item.uses !== undefined && (
+                            <span className="font-mono text-[9px] text-amber-300">
+                              ×{item.uses}
+                            </span>
+                          )}
+                          {isHost && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateCharacterSheet(p.accountId, {
+                                  gear: p.gear.filter((g) => g.id !== item.id),
+                                })
+                              }
+                              className="text-zinc-500 hover:text-rose-300"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                        </span>
+                      ))
+                    : p.inventory.map((item, idx) => (
+                        <span
+                          key={`${item}-${idx}`}
+                          className="inline-flex items-center gap-1 rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] text-zinc-200"
+                        >
+                          {item}
+                          {isHost && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateCharacterSheet(p.accountId, {
+                                  inventory: p.inventory.filter((_, i) => i !== idx),
+                                })
+                              }
+                              className="text-zinc-500 hover:text-rose-300"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                        </span>
+                      ))}
                   {isHost && p.inventory.length < 6 && (
                     <input
                       type="text"
@@ -256,6 +306,27 @@ export function PartyTab() {
                     />
                   )}
                 </div>
+
+                {/* Owned Skills / Spells */}
+                {p.abilities && p.abilities.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 border-t border-zinc-800/70 pt-1.5">
+                    {p.abilities.map((ab) => (
+                      <span
+                        key={ab.id}
+                        className="inline-flex items-center gap-1 rounded border border-violet-500/25 bg-violet-950/35 px-1.5 py-0.5 text-[10px] text-violet-200"
+                        title={`${ab.category} (+${ab.bonus}) · Costs ${ab.cost} ${ruleset.resourceLabel}`}
+                      >
+                        <Sparkles className="h-2.5 w-2.5 text-violet-400" />
+                        {ab.name}
+                        {ab.cost > 0 && (
+                          <span className="font-mono text-[9px] text-sky-300">
+                            {ab.cost}
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Compact Compute Badges */}

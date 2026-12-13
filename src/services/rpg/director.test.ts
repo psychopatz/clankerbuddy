@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import type { CharacterProfile, WorldConfig } from '../../types/rpg';
+import {
+  buildContextualChoices,
+  createInitialSceneState,
+  resolveTurnConsequences,
+} from './director';
+import { inspectActionCapabilities } from './loadout';
+import { buildWorldRuleset, createStarterLoadout, inferWorldGenre } from './ruleset';
+
+function makeTestWorld(genre: 'survival' | 'fantasy' | 'scifi' = 'survival'): WorldConfig {
+  const ruleset = buildWorldRuleset(genre);
+  const world: WorldConfig = {
+    title: genre === 'fantasy' ? 'Ashen Frontier' : 'Static Repair Dispatch',
+    location: 'Storm-wracked Pier',
+    sceneThreat: 'Live power cable snapping across the pier',
+    setting:
+      genre === 'fantasy'
+        ? 'Cursed borderlands filled with arcane wards and mercenaries.'
+        : 'Post-apocalyptic coastal town with failing power grids.',
+    openingScene: 'Rain hammers the pier.',
+    gmInstructions: 'Narrate cleanly.',
+    memoryNotes: '- Restore the Harbor Comms Relay',
+    gameMode: 'round_robin',
+    triggerMode: 'all_acted',
+    turnTimerSec: 90,
+    maxTurnChars: 350,
+    roomLocked: false,
+    ruleset,
+  };
+  world.scene = createInitialSceneState(world);
+  return world;
+}
+
+function makeTestPlayer(world: WorldConfig, overrides?: Partial<CharacterProfile>): CharacterProfile {
+  const loadout = createStarterLoadout(world.ruleset!, 'engineer', 0);
+  return {
+    accountId: 'p1',
+    peerId: 'peer1',
+    handle: 'patz',
+    name: 'Patrick',
+    persona: 'Radio engineer',
+    role: 'host',
+    color: '#38bdf8',
+    hp: 6,
+    maxHp: 6,
+    energy: 4,
+    maxEnergy: 4,
+    condition: 'Healthy',
+    inventory: loadout.gear.map((g) => g.name),
+    gear: loadout.gear,
+    abilities: loadout.abilities,
+    ...overrides,
+  };
+}
+
+describe('Scene Director, Ruleset & Owned Loadout Harness', () => {
+  it('infers adaptive genre rulesets (Mana for fantasy, Stamina for survival, Charge for scifi)', () => {
+    expect(
+      inferWorldGenre({
+        title: 'Ashen Frontier',
+        setting: 'Cursed borderlands with arcane wards and dragons.',
+        location: 'Crossroads Tavern',
+        sceneThreat: 'Moonrise curse',
+      })
+    ).toBe('fantasy');
+
+    expect(
+      inferWorldGenre({
+        title: 'Neon Debt',
+        setting: 'Cyberpunk megacorp sprawl with drones and hackers.',
+        location: 'Helix Tower',
+        sceneThreat: 'Drone net',
+      })
+    ).toBe('scifi');
+
+    expect(buildWorldRuleset('fantasy')).toMatchObject({
+      resourceLabel: 'Mana',
+      magicAllowed: true,
+    });
+    expect(buildWorldRuleset('survival')).toMatchObject({
+      resourceLabel: 'Stamina',
+      magicAllowed: false,
+    });
+  });
+
+  it('auto-links owned gear and blocks unowned firearm/magic phantom claims', () => {
+    const world = makeTestWorld('survival');
+    const player = makeTestPlayer(world);
+
+    const owned = inspectActionCapabilities({
+      content: 'I wrap my wounds with my Field Bandages quickly.',
+      player,
+      world,
+    });
+    expect(owned.status).toBe('auto_linked');
+    expect(owned.linkedItem?.name).toBe('Field Bandages');
+
+    const magicInSurvival = inspectActionCapabilities({
+      content: 'I cast fireball at the broken tower!',
+      player,
+      world,
+    });
+    expect(magicInSurvival.status).toBe('no_magic');
+    expect(magicInSurvival.warning).toContain('Magic');
+
+    const unownedGun = inspectActionCapabilities({
+      content: 'I spray the shadows with my AK-47 rifle!',
+      player,
+      world,
+    });
+    expect(unownedGun.status).toBe('unowned_improvised');
+    expect(unownedGun.warning).toContain("don't own");
+  });
+
+  it('deterministically applies HP damage, Conditions, Downed state, Healing, and Clock Threshold Events', () => {
+    const world = makeTestWorld('survival');
+    const player = makeTestPlayer(world, { hp: 2 });
+
+    // Miss at 2 HP -> -1 HP (1/6), inflicts condition, +2 Threat
+    const missRes = resolveTurnConsequences({
+      actor: player,
+      targetActor: null,
+      world,
+      roll: { dice: [1, 2], total: 3, band: 'miss', label: 'Miss' },
+      inspection: { status: 'ok', warning: null, linkedItem: null, linkedAbility: null, rollModifier: 0 },
+    });
+    expect(missRes.updatedActor.hp).toBe(1);
+    expect(missRes.updatedActor.condition).not.toBe('Healthy');
+    expect(missRes.updatedScene.threatProgress).toBe(2);
+
+    // Second miss -> drops to 0 HP (Downed) & crosses Threat 3/6 -> triggers Escalation Scene Event!
+    const worldAfter1 = { ...world, scene: missRes.updatedScene };
+    const miss2 = resolveTurnConsequences({
+      actor: missRes.updatedActor,
+      targetActor: null,
+      world: worldAfter1,
+      roll: { dice: [1, 1], total: 2, band: 'miss', label: 'Miss' },
+      inspection: { status: 'ok', warning: null, linkedItem: null, linkedAbility: null, rollModifier: 0 },
+    });
+    expect(miss2.updatedActor.hp).toBe(0);
+    expect(miss2.updatedActor.condition).toBe('Downed');
+    expect(miss2.updatedScene.threatProgress).toBe(4);
+    expect(miss2.deltas[0].sceneEvent).toBeTruthy();
+
+    // Ally heals Downed player with Field Bandages -> +2 HP, revives to Healthy, consumes 1 charge
+    const ally = makeTestPlayer(world, { accountId: 'p2', name: 'Mira' });
+    const healItem = ally.gear.find((g) => g.effect === 'heal')!;
+    const healRes = resolveTurnConsequences({
+      actor: ally,
+      targetActor: miss2.updatedActor,
+      world: { ...world, scene: miss2.updatedScene },
+      inspection: {
+        status: 'ok',
+        warning: null,
+        linkedItem: healItem,
+        linkedAbility: null,
+        rollModifier: 0,
+      },
+    });
+    expect(healRes.updatedTargetActor?.hp).toBe(2);
+    expect(healRes.updatedTargetActor?.condition).toBe('Healthy');
+    expect(healRes.updatedActor.gear.find((g) => g.id === healItem.id)?.uses).toBe(1);
+  });
+
+  it('generates contextual choices prioritizing downed teammates and active scene entities', () => {
+    const world = makeTestWorld('survival');
+    const downed = makeTestPlayer(world, { hp: 0, condition: 'Downed', name: 'Mira' });
+    const choices = buildContextualChoices(world.scene, [downed]);
+    expect(choices).toHaveLength(3);
+    expect(choices[0].text).toContain('Mira');
+    expect(choices[2].openEnded).toBe(true);
+  });
+});

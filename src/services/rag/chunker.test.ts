@@ -19,8 +19,12 @@ const participants: CharacterProfile[] = [
     color: '#38bdf8',
     hp: 6,
     maxHp: 6,
+    energy: 4,
+    maxEnergy: 4,
     condition: 'Healthy',
     inventory: [],
+    gear: [],
+    abilities: [],
   },
 ];
 

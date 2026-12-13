@@ -432,6 +432,10 @@ export function DiceRollModal() {
       diceId,
       calledNumber,
       throwVector: vector,
+      usedItemId: pendingLocalRoll.usedItemId,
+      usedAbilityId: pendingLocalRoll.usedAbilityId,
+      targetLabel: pendingLocalRoll.targetLabel,
+      targetAccountId: pendingLocalRoll.targetAccountId,
     });
     closeRollTray();
   };

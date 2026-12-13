@@ -2,10 +2,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  Backpack,
   Check,
   Dices,
   Edit3,
   FastForward,
+  Flame,
+  Heart,
   Image as ImageIcon,
   Lock,
   Radio,
@@ -13,11 +16,13 @@ import {
   RotateCcw,
   SkipForward,
   Sparkles,
+  Target,
   X,
+  Zap,
 } from 'lucide-react';
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
-import type { CharacterProfile, DiceRoll, Role, StoryEntry } from '../types/rpg';
+import type { CharacterProfile, DiceRoll, MechanicalDelta, Role, StoryEntry } from '../types/rpg';
 import { AvatarBadge } from './AvatarBadge';
 
 function formatTime(ts: number): string {
@@ -117,6 +122,93 @@ function RollResultCard({ roll }: { roll: DiceRoll }) {
       <p className="mt-1.5 text-[11px] leading-snug opacity-90">
         {roll.explanation || fallbackExplanation}
       </p>
+    </div>
+  );
+}
+
+function MechanicalDeltaStrip({ deltas }: { deltas: MechanicalDelta[] }) {
+  if (!deltas || deltas.length === 0) return null;
+  return (
+    <div className="mt-2.5 space-y-1.5 rounded-xl border border-zinc-800/90 bg-zinc-950/75 px-3 py-2 text-[11px]">
+      {deltas.map((d, idx) => (
+        <div key={idx} className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-zinc-200">{d.actorName}:</span>
+            {typeof d.hpDelta === 'number' && d.hpDelta !== 0 && (
+              <span
+                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                  d.hpDelta < 0
+                    ? 'bg-rose-500/20 text-rose-300'
+                    : 'bg-emerald-500/20 text-emerald-300'
+                }`}
+              >
+                <Heart className="h-2.5 w-2.5" />
+                {d.hpDelta > 0 ? `+${d.hpDelta}` : d.hpDelta} HP
+              </span>
+            )}
+            {typeof d.energyDelta === 'number' && d.energyDelta !== 0 && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+                <Zap className="h-2.5 w-2.5" />
+                {d.energyDelta > 0 ? `+${d.energyDelta}` : d.energyDelta}
+              </span>
+            )}
+            {d.conditionSet && (
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  d.conditionSet === 'Healthy'
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : d.conditionSet === 'Downed'
+                      ? 'bg-rose-500 text-zinc-950'
+                      : 'bg-amber-500/20 text-amber-200'
+                }`}
+              >
+                {d.conditionSet}
+              </span>
+            )}
+            {d.itemUsed && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                <Backpack className="h-2.5 w-2.5 text-amber-400" />
+                {d.itemUsed}
+              </span>
+            )}
+            {d.abilityUsed && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] text-violet-200">
+                <Sparkles className="h-2.5 w-2.5" />
+                {d.abilityUsed}
+              </span>
+            )}
+            {d.itemGained && (
+              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                +Loot: {d.itemGained}
+              </span>
+            )}
+            {typeof d.objectiveDelta === 'number' && d.objectiveDelta !== 0 && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                <Target className="h-2.5 w-2.5" />+{d.objectiveDelta} Obj
+              </span>
+            )}
+            {typeof d.threatDelta === 'number' && d.threatDelta !== 0 && (
+              <span
+                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  d.threatDelta > 0
+                    ? 'bg-rose-500/15 text-rose-300'
+                    : 'bg-emerald-500/15 text-emerald-300'
+                }`}
+              >
+                <Flame className="h-2.5 w-2.5" />
+                {d.threatDelta > 0 ? `+${d.threatDelta}` : d.threatDelta} Threat
+              </span>
+            )}
+            <span className="text-zinc-400">{d.summary}</span>
+          </div>
+          {d.sceneEvent && (
+            <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/35 px-2.5 py-1.5 text-[11px] font-medium text-amber-200">
+              <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>{d.sceneEvent}</span>
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -315,7 +407,33 @@ const StoryEntryCard = memo(function StoryEntryCard({
           </p>
         )}
 
+        {!isEditing && (entry.usedItemName || entry.usedAbilityName || entry.targetLabel) && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+            {entry.usedItemName && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-medium text-amber-200">
+                <Backpack className="h-2.5 w-2.5" />
+                {entry.usedItemName}
+              </span>
+            )}
+            {entry.usedAbilityName && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/15 px-2 py-0.5 font-medium text-violet-200">
+                <Sparkles className="h-2.5 w-2.5" />
+                {entry.usedAbilityName}
+              </span>
+            )}
+            {entry.targetLabel && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-medium text-sky-200">
+                <Target className="h-2.5 w-2.5" />
+                {entry.targetLabel}
+              </span>
+            )}
+          </div>
+        )}
+
         {!isEditing && entry.roll && <RollResultCard roll={entry.roll} />}
+        {!isEditing && entry.deltas && entry.deltas.length > 0 && (
+          <MechanicalDeltaStrip deltas={entry.deltas} />
+        )}
 
         {entry.imageDataUrl && (
           <div className="mt-3 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950/80">
