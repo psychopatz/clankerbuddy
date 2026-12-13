@@ -20,6 +20,7 @@ import type { ParsedInvite } from '../utils/invite';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
 import { AvatarGeneratorControl } from './AvatarGeneratorControl';
+import { ClankerBuddyLogo } from './ClankerBuddyLogo';
 
 interface AccountGateProps {
   pendingInvite: ParsedInvite | null;
@@ -115,6 +116,9 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
     <div className="flex min-h-full items-center justify-center bg-zinc-950 px-4 py-10 text-zinc-100">
       <div className="w-full max-w-lg space-y-5">
         <div className="text-center">
+          <div className="mb-3 flex justify-center">
+            <ClankerBuddyLogo size={52} />
+          </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
             <Sparkles className="h-3.5 w-3.5" />
             ClankerBuddy · Local Player Identity

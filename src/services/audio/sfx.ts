@@ -3,7 +3,10 @@ export type SoundEffectKind =
   | 'reconnected'
   | 'disconnected'
   | 'image_ready'
-  | 'turn';
+  | 'turn'
+  | 'dice_hit'
+  | 'dice_crit'
+  | 'dice_miss';
 
 interface NoteStep {
   freq: number;
@@ -39,6 +42,23 @@ const SOUND_PATTERNS: Record<SoundEffectKind, NoteStep[]> = {
   // Subtle single ping when it becomes your turn
   turn: [
     { freq: 659.25, offset: 0, duration: 0.14, type: 'sine', gain: 0.08 }, // E5
+  ],
+  // Clean upbeat two-note chime on Strong Hit / Mixed
+  dice_hit: [
+    { freq: 587.33, offset: 0, duration: 0.1, type: 'triangle', gain: 0.11 },
+    { freq: 880.0, offset: 0.08, duration: 0.18, type: 'sine', gain: 0.11 },
+  ],
+  // Fanfare arpeggio on Critical Hit / Exact Number Call
+  dice_crit: [
+    { freq: 523.25, offset: 0, duration: 0.09, type: 'triangle', gain: 0.12 },
+    { freq: 659.25, offset: 0.07, duration: 0.09, type: 'triangle', gain: 0.12 },
+    { freq: 783.99, offset: 0.14, duration: 0.1, type: 'triangle', gain: 0.13 },
+    { freq: 1046.5, offset: 0.22, duration: 0.28, type: 'sine', gain: 0.14 },
+  ],
+  // Low thud on Miss
+  dice_miss: [
+    { freq: 261.63, offset: 0, duration: 0.12, type: 'triangle', gain: 0.1 },
+    { freq: 196.0, offset: 0.1, duration: 0.22, type: 'sine', gain: 0.1 },
   ],
 };
 
@@ -116,14 +136,28 @@ export function playSoundEffect(kind: SoundEffectKind, enabled = true): void {
     }
   };
 
-  if (ctx.state === 'suspended') {
-    void ctx
-      .resume()
-      .then(schedule)
-      .catch(() => {
-        // Autoplay blocked before first user gesture
-      });
-  } else {
-    schedule();
-  }
+    ctx.state === 'suspended'
+      ? void ctx.resume().then(schedule).catch(() => {})
+      : schedule();
+}
+
+/** Synthesizes a short woody/plastic dice knock for real-time physics collisions. */
+export function playDiceBounceSound(intensity = 0.7, enabled = true): void {
+  if (!enabled) return;
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state !== 'running') return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const clamped = Math.max(0.15, Math.min(1, intensity));
+  osc.type = 'triangle';
+  const startFreq = 420 + Math.random() * 280;
+  osc.frequency.setValueAtTime(startFreq, now);
+  osc.frequency.exponentialRampToValueAtTime(140, now + 0.032);
+  gain.gain.setValueAtTime(0.08 * clamped, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.04);
 }

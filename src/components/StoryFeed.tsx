@@ -24,26 +24,100 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function RollBadge({ roll }: { roll: DiceRoll }) {
+function RollResultCard({ roll }: { roll: DiceRoll }) {
   const palette =
-    roll.band === 'hit'
-      ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
-      : roll.band === 'mixed'
-        ? 'border-amber-500/40 bg-amber-950/50 text-amber-200'
-        : 'border-rose-500/40 bg-rose-950/50 text-rose-200';
+    roll.band === 'crit'
+      ? 'border-amber-400/55 bg-amber-500/15 text-amber-100'
+      : roll.band === 'hit'
+        ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-100'
+        : roll.band === 'mixed'
+          ? 'border-amber-500/40 bg-amber-950/45 text-amber-100'
+          : 'border-rose-500/45 bg-rose-950/50 text-rose-100';
 
+  const pillColor =
+    roll.band === 'crit'
+      ? 'bg-amber-400 text-zinc-950'
+      : roll.band === 'hit'
+        ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/40'
+        : roll.band === 'mixed'
+          ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/40'
+          : 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/40';
+
+  const diceNotation = roll.diceId || `${roll.dice.length}d${roll.sides || 6}`;
   const bandLabel =
-    roll.band === 'hit' ? 'STRONG HIT' : roll.band === 'mixed' ? 'MIXED' : 'MISS';
+    roll.label ||
+    (roll.band === 'crit'
+      ? 'Critical Hit!'
+      : roll.band === 'hit'
+        ? 'Strong Hit'
+        : roll.band === 'mixed'
+          ? 'Mixed Success'
+          : 'Miss');
+
+  const fallbackExplanation =
+    roll.band === 'crit'
+      ? 'Extraordinary critical success with maximum momentum.'
+      : roll.band === 'hit'
+        ? 'Clean success — you pull it off cleanly.'
+        : roll.band === 'mixed'
+          ? 'Partial success — you succeed, but with a cost or complication.'
+          : 'Fails or backfires — the Game Master introduces danger or setback.';
 
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${palette}`}
-      title={roll.label}
-    >
-      <Dices className="h-3 w-3" />
-      {roll.category ? `${roll.category} · ` : ''}2d6 [{roll.dice[0]}+{roll.dice[1]}={roll.total}] ·{' '}
-      {bandLabel}
-    </span>
+    <div className={`mt-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${palette}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 font-semibold">
+            <Dices className="h-3.5 w-3.5 shrink-0" />
+            {roll.category ? `${roll.category} · ` : ''}
+            {diceNotation}
+          </span>
+
+          {/* Individual Rolled Die Faces */}
+          <div className="inline-flex items-center gap-1 font-mono">
+            {roll.dice.map((face, i) => (
+              <span
+                key={i}
+                className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-md border border-white/20 bg-zinc-950/75 px-1.5 text-xs font-extrabold text-zinc-50 shadow-xs"
+              >
+                {face}
+              </span>
+            ))}
+            <span className="px-0.5 text-zinc-400">=</span>
+            <span className="rounded-md bg-black/40 px-2 py-0.5 text-sm font-extrabold text-white">
+              {roll.total}
+            </span>
+          </div>
+
+          {roll.calledNumber !== undefined && (
+            <span
+              className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                roll.callMatch === 'exact'
+                  ? 'bg-amber-400 text-zinc-950'
+                  : roll.callMatch === 'close'
+                    ? 'bg-emerald-500/25 text-emerald-200'
+                    : 'bg-zinc-900/80 text-zinc-400'
+              }`}
+            >
+              Called {roll.calledNumber}
+              {roll.callMatch === 'exact'
+                ? ' · EXACT!'
+                : roll.callMatch === 'close'
+                  ? ' · Close (±1)'
+                  : ''}
+            </span>
+          )}
+        </div>
+
+        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${pillColor}`}>
+          {bandLabel}
+        </span>
+      </div>
+
+      <p className="mt-1.5 text-[11px] leading-snug opacity-90">
+        {roll.explanation || fallbackExplanation}
+      </p>
+    </div>
   );
 }
 
@@ -106,15 +180,15 @@ const StoryEntryCard = memo(function StoryEntryCard({
       )}
 
       <article
-        className={`group relative rounded-2xl border px-5 py-4 shadow-sm transition ${
+        className={`cb-animate-card group relative rounded-2xl border px-5 py-4 shadow-sm backdrop-blur-xs transition ${
           isGm
-            ? 'border-amber-500/30 border-l-2 border-l-amber-400/75 bg-gradient-to-b from-amber-950/25 via-zinc-900/80 to-zinc-900/75'
+            ? 'border-amber-500/30 border-l-2 border-l-amber-400/75 bg-gradient-to-b from-amber-950/30 via-zinc-900/85 to-zinc-900/80'
             : isSystemImage
               ? 'border-emerald-500/25 bg-zinc-900/85'
               : isPass
-                ? 'border-zinc-800/70 bg-zinc-900/45'
+                ? 'border-zinc-800/70 bg-zinc-900/55'
                 : isRisky
-                  ? 'border-rose-500/30 bg-zinc-900/90'
+                  ? 'border-rose-500/30 bg-zinc-900/88'
                   : 'border-zinc-800/90 bg-zinc-900/85'
         }`}
       >
@@ -152,7 +226,6 @@ const StoryEntryCard = memo(function StoryEntryCard({
                 Action
               </span>
             )}
-            {entry.roll && <RollBadge roll={entry.roll} />}
             {entry.kind === 'dialogue' && (
               <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-sky-300">
                 Says
@@ -241,6 +314,8 @@ const StoryEntryCard = memo(function StoryEntryCard({
             {entry.content}
           </p>
         )}
+
+        {!isEditing && entry.roll && <RollResultCard roll={entry.roll} />}
 
         {entry.imageDataUrl && (
           <div className="mt-3 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950/80">

@@ -2,6 +2,9 @@ import type {
   AiJobStatus,
   CharacterProfile,
   ComputePolicy,
+  DiceBroadcastEvent,
+  DicePresetId,
+  DiceThrowVector,
   GenerationTelemetry,
   ImageJobStatus,
   PeerCapabilities,
@@ -81,6 +84,13 @@ export type WireMessage =
       kind: SubmitEntryKind;
       content: string;
       forceRoll?: boolean;
+      diceId?: DicePresetId;
+      calledNumber?: number;
+      throwVector?: DiceThrowVector;
+    }
+  | {
+      type: 'DICE_BROADCAST';
+      event: DiceBroadcastEvent;
     }
   | {
       type: 'ENTRY_REJECTED';

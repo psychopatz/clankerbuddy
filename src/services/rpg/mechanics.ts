@@ -1,11 +1,44 @@
 import type {
+  CallMatchKind,
+  DicePresetId,
   DiceRoll,
+  DiceSpec,
   RiskAssessment,
   RollBand,
   RoundState,
   SubmitEntryKind,
   SuggestedChoice,
 } from '../../types/rpg';
+
+export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
+  '2d6': { id: '2d6', count: 2, sides: 6, min: 2, max: 12, label: '2d6 (2–12 · Classic PbtA)' },
+  '1d20': { id: '1d20', count: 1, sides: 20, min: 1, max: 20, label: '1d20 (1–20 · Tabletop D20)' },
+  '2d10': { id: '2d10', count: 2, sides: 10, min: 2, max: 20, label: '2d10 (2–20 · Bell Curve)' },
+  '1d12': { id: '1d12', count: 1, sides: 12, min: 1, max: 12, label: '1d12 (1–12 · Gritty)' },
+  '1d6': { id: '1d6', count: 1, sides: 6, min: 1, max: 6, label: '1d6 (1–6 · Quick Die)' },
+};
+
+export function getDiceSpec(id?: DicePresetId): DiceSpec {
+  return (id && DICE_PRESETS[id]) || DICE_PRESETS['2d6'];
+}
+
+export function cryptoRandomUnit(): number {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return arr[0] / 4294967296;
+  }
+  return Math.random();
+}
+
+export function generateRollSeed(): number {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return (arr[0] >>> 0) || 1337;
+  }
+  return Math.floor(Math.random() * 0xffffffff) >>> 0;
+}
 
 interface RiskRule {
   category: string;
@@ -119,31 +152,97 @@ export function assessActionRisk(
   };
 }
 
-export function roll2d6(category?: string | null, rng: () => number = Math.random): DiceRoll {
-  const d1 = Math.floor(rng() * 6) + 1;
-  const d2 = Math.floor(rng() * 6) + 1;
-  const total = d1 + d2;
+export function rollDiceWithCall(params?: {
+  diceId?: DicePresetId;
+  category?: string | null;
+  calledNumber?: number;
+  rng?: () => number;
+}): DiceRoll {
+  const spec = getDiceSpec(params?.diceId);
+  const rng = params?.rng ?? cryptoRandomUnit;
+  const dice: number[] = [];
+  for (let i = 0; i < spec.count; i += 1) {
+    dice.push(Math.floor(rng() * spec.sides) + 1);
+  }
+  const total = dice.reduce((sum, v) => sum + v, 0);
 
+  // Determine base outcome band scaled cleanly to the dice range
   let band: RollBand;
-  let label: string;
-  if (total <= 6) {
-    band = 'miss';
-    label = 'Miss — fails or backfires';
-  } else if (total <= 9) {
-    band = 'mixed';
-    label = 'Mixed — succeeds with a cost';
+  if (spec.id === '2d6') {
+    band = total <= 6 ? 'miss' : total <= 9 ? 'mixed' : 'hit';
+  } else if (spec.id === '1d20') {
+    band = total === 20 ? 'crit' : total <= 7 ? 'miss' : total <= 14 ? 'mixed' : 'hit';
+  } else if (spec.id === '1d6') {
+    band = total <= 2 ? 'miss' : total <= 4 ? 'mixed' : 'hit';
   } else {
-    band = 'hit';
-    label = 'Strong Hit — clean success';
+    const pct = (total - spec.min) / Math.max(1, spec.max - spec.min);
+    band = pct < 0.42 ? 'miss' : pct < 0.76 ? 'mixed' : 'hit';
+  }
+
+  // Evaluate player's Called Number (fair bonus without letting players rig the dice!)
+  let cleanCalled: number | undefined;
+  let callMatch: CallMatchKind | undefined;
+  if (
+    typeof params?.calledNumber === 'number' &&
+    Number.isFinite(params.calledNumber)
+  ) {
+    cleanCalled = Math.max(spec.min, Math.min(spec.max, Math.round(params.calledNumber)));
+    const diff = Math.abs(total - cleanCalled);
+    if (diff === 0) {
+      callMatch = 'exact';
+      // Calling the exact number upgrades the roll to a Critical Jackpot!
+      band = 'crit';
+    } else if (diff === 1) {
+      callMatch = 'close';
+      // Close call softens a Miss into a Mixed Success!
+      if (band === 'miss') {
+        band = 'mixed';
+      }
+    } else {
+      callMatch = 'none';
+    }
+  }
+
+  let label: string;
+  let explanation: string;
+  if (band === 'crit') {
+    label = callMatch === 'exact' ? 'Critical Call!' : 'Critical Hit!';
+    explanation =
+      callMatch === 'exact'
+        ? `Exact match on your called ${cleanCalled}! Extraordinary stroke of luck & bonus momentum.`
+        : 'Extraordinary critical success with maximum impact and advantage.';
+  } else if (band === 'hit') {
+    label = 'Strong Hit';
+    explanation =
+      callMatch === 'close'
+        ? `Clean success with a Lucky Edge (called ${cleanCalled}, off by just 1).`
+        : 'Clean success — you pull it off cleanly with momentum.';
+  } else if (band === 'mixed') {
+    label = 'Mixed Success';
+    explanation =
+      callMatch === 'close'
+        ? `Saved from failure by a Close Call (called ${cleanCalled}) — succeeds with a tradeoff or cost.`
+        : 'Partial success — you succeed, but with a cost, noise, or new complication.';
+  } else {
+    label = 'Miss';
+    explanation = 'Fails or backfires — the Game Master introduces concrete danger or setback.';
   }
 
   return {
-    dice: [d1, d2],
+    diceId: spec.id,
+    sides: spec.sides,
+    dice,
     total,
     band,
     label,
-    ...(category ? { category } : {}),
+    explanation,
+    ...(params?.category ? { category: params.category } : {}),
+    ...(cleanCalled !== undefined ? { calledNumber: cleanCalled, callMatch } : {}),
   };
+}
+
+export function roll2d6(category?: string | null, rng: () => number = Math.random): DiceRoll {
+  return rollDiceWithCall({ diceId: '2d6', category, rng });
 }
 
 export function buildSuggestedChoices(

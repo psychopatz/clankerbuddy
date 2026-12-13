@@ -92,7 +92,7 @@ export function ToastContainer() {
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 shadow-xl backdrop-blur-md transition-all ${style.border} ${style.bg}`}
+            className={`cb-animate-toast pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 shadow-xl backdrop-blur-md transition-all ${style.border} ${style.bg}`}
           >
             <ToastIcon variant={toast.variant} className={`mt-0.5 h-4 w-4 shrink-0 ${style.iconColor}`} />
             <div className="min-w-0 flex-1 text-xs">

@@ -170,6 +170,127 @@ export interface GenerateGmResult {
   model: string;
 }
 
+async function pollHordeTextJob(params: {
+  jobId: string;
+  apiKey: string;
+  modelLabel: string;
+  startedAt: number;
+  resumed?: boolean;
+  signal?: AbortSignal;
+  onStatus: (status: AiJobStatus) => void;
+}): Promise<GenerateGmResult> {
+  const { jobId, apiKey, modelLabel, startedAt, resumed, signal, onStatus } = params;
+
+  onStatus({
+    state: 'queued',
+    jobId,
+    model: modelLabel,
+    provider: 'horde',
+    phaseLabel: resumed
+      ? 'Resuming AI Horde job after reload...'
+      : 'Queued on AI Horde — waiting for worker...',
+    startedAt,
+    timeoutMs: MAX_WAIT_MS,
+  });
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await cancelHordeJob(jobId, apiKey);
+        throw new DOMException('Cancelled', 'AbortError');
+      }
+
+      if (Date.now() - startedAt > MAX_WAIT_MS) {
+        await cancelHordeJob(jobId, apiKey);
+        throw new Error('AI Horde request timed out after 3 minutes. Pick a faster model or retry.');
+      }
+
+      if (!resumed || Date.now() - startedAt > 500) {
+        await sleep(POLL_INTERVAL_MS, signal);
+      }
+
+      const pollRes = await fetch(
+        `${HORDE_API_BASE}/generate/text/status/${encodeURIComponent(jobId)}`,
+        {
+          headers: {
+            'Client-Agent': HORDE_CLIENT_AGENT,
+            Accept: 'application/json',
+          },
+          signal,
+        }
+      );
+
+      if (pollRes.status === 404) {
+        throw new Error('Previous AI Horde job expired on the server. Click Retry Fresh.');
+      }
+      if (!pollRes.ok) {
+        throw new Error(`AI Horde status poll failed (${pollRes.status})`);
+      }
+
+      const status = (await pollRes.json()) as HordeStatusResponse;
+      if (status.faulted) {
+        throw new Error('AI Horde worker faulted while generating. Please retry.');
+      }
+      if (status.is_possible === false) {
+        await cancelHordeJob(jobId, apiKey);
+        throw new Error(
+          'No active AI Horde workers can fulfill the selected model/context size right now. Switch model or clear the filter.'
+        );
+      }
+
+      if (status.done) {
+        const first = status.generations?.[0];
+        const text = first?.text?.trim() ?? '';
+        if (!text) {
+          throw new Error('AI Horde returned an empty response. Try regenerating.');
+        }
+        return {
+          text,
+          model: first?.model || 'AI Horde',
+        };
+      }
+
+      const isProcessing = status.processing > 0;
+      onStatus({
+        state: isProcessing ? 'generating' : 'queued',
+        jobId,
+        queuePosition: status.queue_position,
+        waitTime: status.wait_time,
+        model: modelLabel,
+        provider: 'horde',
+        phaseLabel: isProcessing
+          ? 'AI Horde worker is generating tokens...'
+          : `In AI Horde queue (#${status.queue_position} · ~${status.wait_time}s ETA)`,
+        startedAt,
+        timeoutMs: MAX_WAIT_MS,
+      });
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      await cancelHordeJob(jobId, apiKey);
+    }
+    throw err;
+  }
+}
+
+export async function resumeHordeTextJob(params: {
+  jobId: string;
+  hordeApiKey: string;
+  modelLabel: string;
+  signal?: AbortSignal;
+  onStatus: (status: AiJobStatus) => void;
+}): Promise<GenerateGmResult> {
+  return pollHordeTextJob({
+    jobId: params.jobId,
+    apiKey: normalizeHordeApiKey(params.hordeApiKey),
+    modelLabel: params.modelLabel || 'AI Horde',
+    startedAt: Date.now(),
+    resumed: true,
+    signal: params.signal,
+    onStatus: params.onStatus,
+  });
+}
+
 async function generateViaHorde({
   prompt,
   stopSequences,
@@ -233,90 +354,14 @@ async function generateViaHorde({
   }
 
   const submitted = (await submitRes.json()) as HordeAsyncResponse;
-  const jobId = submitted.id;
-  onStatus({
-    state: 'queued',
-    jobId,
-    model: modelLabel,
-    provider: 'horde',
-    phaseLabel: 'Queued on AI Horde — waiting for worker...',
+  return pollHordeTextJob({
+    jobId: submitted.id,
+    apiKey,
+    modelLabel,
     startedAt,
-    timeoutMs: MAX_WAIT_MS,
+    signal,
+    onStatus,
   });
-
-  try {
-    while (true) {
-      if (signal?.aborted) {
-        await cancelHordeJob(jobId, apiKey);
-        throw new DOMException('Cancelled', 'AbortError');
-      }
-
-      if (Date.now() - startedAt > MAX_WAIT_MS) {
-        await cancelHordeJob(jobId, apiKey);
-        throw new Error('AI Horde request timed out after 3 minutes. Pick a faster model or retry.');
-      }
-
-      await sleep(POLL_INTERVAL_MS, signal);
-
-      const pollRes = await fetch(
-        `${HORDE_API_BASE}/generate/text/status/${encodeURIComponent(jobId)}`,
-        {
-          headers: {
-            'Client-Agent': HORDE_CLIENT_AGENT,
-            Accept: 'application/json',
-          },
-          signal,
-        }
-      );
-
-      if (!pollRes.ok) {
-        throw new Error(`AI Horde status poll failed (${pollRes.status})`);
-      }
-
-      const status = (await pollRes.json()) as HordeStatusResponse;
-      if (status.faulted) {
-        throw new Error('AI Horde worker faulted while generating. Please retry.');
-      }
-      if (status.is_possible === false) {
-        await cancelHordeJob(jobId, apiKey);
-        throw new Error(
-          'No active AI Horde workers can fulfill the selected model/context size right now. Switch model or clear the filter.'
-        );
-      }
-
-      if (status.done) {
-        const first = status.generations?.[0];
-        const text = first?.text?.trim() ?? '';
-        if (!text) {
-          throw new Error('AI Horde returned an empty response. Try regenerating.');
-        }
-        return {
-          text,
-          model: first?.model || 'AI Horde',
-        };
-      }
-
-      const isProcessing = status.processing > 0;
-      onStatus({
-        state: isProcessing ? 'generating' : 'queued',
-        jobId,
-        queuePosition: status.queue_position,
-        waitTime: status.wait_time,
-        model: modelLabel,
-        provider: 'horde',
-        phaseLabel: isProcessing
-          ? 'AI Horde worker is generating tokens...'
-          : `In AI Horde queue (#${status.queue_position} · ~${status.wait_time}s ETA)`,
-        startedAt,
-        timeoutMs: MAX_WAIT_MS,
-      });
-    }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      await cancelHordeJob(jobId, apiKey);
-    }
-    throw err;
-  }
 }
 
 async function generateViaOpenAiCompat({

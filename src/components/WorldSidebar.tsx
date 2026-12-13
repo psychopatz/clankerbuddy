@@ -27,10 +27,11 @@ import {
 } from 'lucide-react';
 import { PLAYER_COLORS } from '../data/presets';
 import { generateCharacterBioFromIdea } from '../services/llm/autoFill';
+import { DICE_PRESETS } from '../services/rpg/mechanics';
 import { exportRoomToJson, getStorageUsageBytes } from '../services/storage/localStore';
 import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import type { GameMode, GmTriggerMode, RoomRecord } from '../types/rpg';
+import type { DicePresetId, GameMode, GmTriggerMode, RoomRecord } from '../types/rpg';
 import { AvatarBadge } from './AvatarBadge';
 import { AvatarGeneratorControl } from './AvatarGeneratorControl';
 
@@ -609,6 +610,22 @@ export function WorldSidebar() {
                 >
                   <option value="round_robin">Round-Robin RPG (Turn Queue)</option>
                   <option value="freeform">Freeform Classic (Open Chat)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">Dice System</label>
+                <select
+                  value={world.dicePreset || '2d6'}
+                  disabled={!isHost}
+                  onChange={(e) => updateWorld({ dicePreset: e.target.value as DicePresetId })}
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-amber-200 focus:border-amber-500 focus:outline-none disabled:opacity-60"
+                >
+                  {Object.values(DICE_PRESETS).map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 

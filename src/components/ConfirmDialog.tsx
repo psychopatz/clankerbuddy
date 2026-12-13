@@ -32,7 +32,7 @@ export function ConfirmDialog() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-md overflow-hidden rounded-2xl border bg-zinc-950 shadow-2xl ${
+        className={`cb-animate-modal w-full max-w-md overflow-hidden rounded-2xl border bg-zinc-950 shadow-2xl ${
           isDanger ? 'border-rose-500/45' : 'border-amber-500/45'
         }`}
       >

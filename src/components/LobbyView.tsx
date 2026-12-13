@@ -26,6 +26,7 @@ import {
   generateScenarioFromIdea,
   pickRandomScenarioIdea,
 } from '../services/llm/autoFill';
+import { DICE_PRESETS } from '../services/rpg/mechanics';
 import {
   deleteCustomPreset,
   getStorageUsageBytes,
@@ -34,10 +35,11 @@ import {
 } from '../services/storage/localStore';
 import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import type { AiJobStatus, GameMode, GmTriggerMode } from '../types/rpg';
+import type { AiJobStatus, DicePresetId, GameMode, GmTriggerMode } from '../types/rpg';
 import { generatePassphrase, generateRoomId, parseInviteInput } from '../utils/invite';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
+import { ClankerBuddyLogo } from './ClankerBuddyLogo';
 import { JobProgressCard } from './JobProgressCard';
 import { ModelQuickPicker } from './ModelQuickPicker';
 
@@ -75,6 +77,7 @@ export function LobbyView({
 
   // Host form state
   const [gameMode, setGameMode] = useState<GameMode>('round_robin');
+  const [dicePreset, setDicePreset] = useState<DicePresetId>('2d6');
   const [turnTimerSec, setTurnTimerSec] = useState<number>(90);
   const [maxTurnChars, setMaxTurnChars] = useState<number>(350);
   const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
@@ -324,6 +327,7 @@ export function LobbyView({
         turnTimerSec,
         maxTurnChars,
         roomLocked: false,
+        dicePreset,
       },
     });
   };
@@ -379,9 +383,7 @@ export function LobbyView({
         {/* Clean Single-Row Top Bar */}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/15 text-amber-300">
-              <Sparkles className="h-5 w-5" />
-            </div>
+            <ClankerBuddyLogo size={42} />
             <div>
               <h1 className="text-xl font-bold tracking-tight text-zinc-50 sm:text-2xl">
                 ClankerBuddy
@@ -855,6 +857,23 @@ export function LobbyView({
                     </select>
                   </div>
                 )}
+
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">
+                    Dice System (Interactive Physics Throw)
+                  </label>
+                  <select
+                    value={dicePreset}
+                    onChange={(e) => setDicePreset(e.target.value as DicePresetId)}
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-amber-200 focus:border-amber-500 focus:outline-none"
+                  >
+                    {Object.values(DICE_PRESETS).map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {/* 2. AI Engine */}

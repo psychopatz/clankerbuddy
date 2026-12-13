@@ -259,9 +259,9 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
       onClick={() => void handleRequestClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
     >
-      <div
+        <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl"
+        className="cb-animate-modal flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div>
@@ -295,7 +295,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
             }`}
           >
             <Cpu className="h-3.5 w-3.5" />
-            Text LLM &amp; Horde Key
+            Text LLM
           </button>
           <button
             type="button"
@@ -366,8 +366,9 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                 </button>
               </div>
 
-              {/* AI Horde API Key (Always editable for both Text & Image Horde jobs!) */}
-              <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-900/45 p-3.5">
+              {/* AI Horde API Key — strictly contained inside AI Horde provider */}
+              {isHordeText && (
+              <div className="space-y-2 rounded-xl border border-amber-500/25 bg-zinc-900/50 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-semibold text-zinc-200">
                     AI Horde API Key{' '}
@@ -429,6 +430,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                     : 'Registered Horde key detected — Auto-Balance will weight your kudos fairly across the party without ever sharing your key.'}
                 </p>
               </div>
+              )}
 
               {isOnnxText && (
                 <div className="space-y-3 rounded-xl border border-violet-500/30 bg-violet-950/15 p-3.5">
@@ -957,11 +959,65 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
 
               {isHordeImage ? (
                 <div className="space-y-4">
+                  <div className="space-y-2 rounded-xl border border-emerald-500/25 bg-zinc-900/50 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-zinc-200">
+                        AI Horde API Key{' '}
+                        <span className="font-normal text-zinc-400">
+                          (default: <code>00000</code> anonymous)
+                        </span>
+                      </label>
+                      {hordeAccountStatus && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                            hordeAccountStatus.anonymous
+                              ? 'bg-zinc-800 text-zinc-300'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {hordeAccountStatus.username} ·{' '}
+                          {hordeAccountStatus.anonymous
+                            ? 'Anon tier'
+                            : `${hordeAccountStatus.kudos.toLocaleString()} kudos`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type={showKey ? 'text' : 'password'}
+                        value={llmSettings.hordeApiKey}
+                        onChange={(e) => updateLlmSettings({ hordeApiKey: e.target.value })}
+                        placeholder="00000 (anonymous free play)"
+                        className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowKey((v) => !v)}
+                        className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-zinc-400 hover:text-zinc-100"
+                        title={showKey ? 'Hide key' : 'Show key'}
+                      >
+                        {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={checkingHordeAccount}
+                        onClick={() => void checkHordeAccount()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                      >
+                        {checkingHordeAccount ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Zap className="h-3.5 w-3.5" />
+                        )}
+                        Check Key
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3 text-xs text-emerald-200">
                     <strong>Parallel Multi-Lane Auto Mode:</strong> When no single model is forced,
-                    ClankerBuddy races <strong>Turbo/Flux (8 steps)</strong> and{' '}
-                    <strong>SD 1.5 (20 steps)</strong> across all live active Horde workers
-                    concurrently — fastest image wins and immediately cancels the slower lane!
+                    ClankerBuddy races the 2 fastest compatible Horde lanes concurrently — fastest
+                    image wins and immediately cancels the slower lane!
                   </div>
 
                   <div>

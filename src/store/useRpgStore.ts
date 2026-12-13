@@ -13,6 +13,7 @@ import {
   fetchAvailableModels,
   generateGmResponse,
   getActiveModelLabel,
+  resumeHordeTextJob,
 } from '../services/llm/client';
 import {
   getOnnxLlmStatus,
@@ -33,13 +34,17 @@ import {
   buildFallbackChoices,
   buildSuggestedChoices,
   createInitialRoundState,
+  generateRollSeed,
+  getDiceSpec,
   parseGmResponseWithChoices,
-  roll2d6,
+  rollDiceWithCall,
   startNextRound,
   syncRoundQueue,
 } from '../services/rpg/mechanics';
 import {
+  clearPendingJob,
   deleteRoomRecord,
+  getPendingJobsForRoom,
   loadAccounts,
   loadActiveAccountId,
   loadImageSettings,
@@ -54,6 +59,7 @@ import {
   saveActiveAccountId,
   saveImageSettings,
   saveLlmSettings,
+  savePendingJob,
   saveRagSettings,
   saveRoomRecord,
   saveSoundEnabled,
@@ -67,10 +73,14 @@ import type {
   CharacterProfile,
   ComputePolicy,
   ComputeRole,
+  DiceBroadcastEvent,
+  DicePresetId,
+  DiceThrowVector,
   GenerationTelemetry,
   HordeAccountStatus,
   ImageJobStatus,
   ImageSettings,
+  InterruptedGeneration,
   LlmSettings,
   LocalAccount,
   ModelOption,
@@ -283,6 +293,14 @@ interface JoinRoomParams {
   passphrase?: string;
 }
 
+export interface PendingLocalRoll {
+  kind: SubmitEntryKind;
+  content: string;
+  category: string;
+  forceRoll?: boolean;
+  diceId: DicePresetId;
+}
+
 interface PushToastInput {
   variant: ToastVariant;
   title: string;
@@ -351,6 +369,10 @@ interface RpgState {
   lastSeq: number;
   aiStatus: AiJobStatus;
   imageStatus: ImageJobStatus;
+  interruptedLlm: InterruptedGeneration | null;
+  interruptedImage: InterruptedGeneration | null;
+  pendingLocalRoll: PendingLocalRoll | null;
+  activeDiceEvent: DiceBroadcastEvent | null;
 
   // Audio & Toast actions
   toggleSound: () => void;
@@ -396,7 +418,19 @@ interface RpgState {
   skipActiveTurn: (reason?: string) => void;
   forceResolveRound: () => void;
   summarizeStoryToMemory: () => Promise<void>;
-  submitEntry: (kind: SubmitEntryKind, content: string, options?: { forceRoll?: boolean }) => void;
+  submitEntry: (
+    kind: SubmitEntryKind,
+    content: string,
+    options?: {
+      forceRoll?: boolean;
+      diceId?: DicePresetId;
+      calledNumber?: number;
+      throwVector?: DiceThrowVector;
+    }
+  ) => void;
+  openRollTray: (roll: PendingLocalRoll) => void;
+  closeRollTray: () => void;
+  clearActiveDiceEvent: () => void;
   editEntry: (id: string, content: string) => void;
   rewindFromSeq: (fromSeq: number) => void;
   updateWorld: (patch: Partial<WorldConfig>) => void;
@@ -406,6 +440,12 @@ interface RpgState {
   requestSceneImage: (customPrompt: string, targetEntryId?: string) => Promise<void>;
   illustrateEntry: (entryId: string) => Promise<void>;
   cancelImageGeneration: () => void;
+  commitInterruptedLlmDraft: () => void;
+  continueInterruptedLlmDraft: () => Promise<void>;
+  retryInterruptedLlm: () => Promise<void>;
+  dismissInterruptedLlm: () => void;
+  retryInterruptedImage: () => Promise<void>;
+  dismissInterruptedImage: () => void;
   setTyping: (isTyping: boolean, channel?: TypingChannel) => void;
   clearTransportError: () => void;
 }
@@ -612,6 +652,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
   let lastAiStatusBroadcastAt = 0;
   let lastAiStatusBroadcastState: AiJobStatus['state'] = 'idle';
+  let lastLlmCheckpointAt = 0;
+
+  const checkpointActiveLlmAsHost = (status: AiJobStatus, force = false) => {
+    const state = get();
+    if (state.role !== 'host' || !state.roomId) return;
+    if (status.state !== 'queued' && status.state !== 'generating') return;
+    const now = Date.now();
+    if (!force && now - lastLlmCheckpointAt < 1100) return;
+    lastLlmCheckpointAt = now;
+    savePendingJob({
+      id: status.jobId || createId(),
+      roomId: state.roomId,
+      kind: 'llm',
+      mode: activeLlmAttempt?.mode || 'respond',
+      provider: status.provider || state.llmSettings.provider,
+      model: status.model || getActiveModelLabel(state.llmSettings),
+      runnerName: status.runnerName,
+      hordeJobId: status.provider === 'horde' ? status.jobId : undefined,
+      partialText: status.partialText,
+      roundNumber: state.world?.gameMode === 'round_robin' ? state.roundState.roundNumber : undefined,
+      startedAt: status.startedAt || now,
+      interruptedAt: now,
+      reason: 'Browser reloaded or closed mid-generation.',
+    });
+  };
 
   const updateAndBroadcastAiStatus = (status: AiJobStatus) => {
     set({ aiStatus: status });
@@ -619,6 +684,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const now = Date.now();
       const stateChanged = status.state !== lastAiStatusBroadcastState;
       const isStreamingUpdate = status.state === 'generating' && Boolean(status.partialText);
+      if (status.state === 'queued' || status.state === 'generating') {
+        checkpointActiveLlmAsHost(status, stateChanged || Boolean(status.jobId && status.provider === 'horde'));
+      }
       if (stateChanged || !isStreamingUpdate || now - lastAiStatusBroadcastAt >= 320) {
         lastAiStatusBroadcastAt = now;
         lastAiStatusBroadcastState = status.state;
@@ -769,6 +837,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
     kind: SubmitEntryKind;
     content: string;
     forceRoll?: boolean;
+    diceId?: DicePresetId;
+    calledNumber?: number;
+    throwVector?: DiceThrowVector;
     clientMsgId?: string;
     rejectPeerId?: string;
   }) => {
@@ -822,7 +893,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const sender = state.participants[params.accountId];
     const nextSeq = get().lastSeq + 1;
     const risk = assessActionRisk(params.kind, clean, { forceRoll: params.forceRoll });
-    const roll = risk.requiresRoll ? roll2d6(risk.category) : undefined;
+    const diceId = params.diceId || state.world.dicePreset || '2d6';
+    const spec = getDiceSpec(diceId);
+    const defaultCall = Math.round((spec.min + spec.max) / 2);
+    const effectiveCall =
+      typeof params.calledNumber === 'number' && Number.isFinite(params.calledNumber)
+        ? Math.max(spec.min, Math.min(spec.max, Math.round(params.calledNumber)))
+        : defaultCall;
+    const roll = risk.requiresRoll
+      ? rollDiceWithCall({
+          diceId,
+          category: risk.category,
+          calledNumber: effectiveCall,
+        })
+      : undefined;
 
     const entry: StoryEntry = {
       id: createId(),
@@ -841,25 +925,64 @@ export const useRpgStore = create<RpgState>((set, get) => {
       roll,
     };
 
-    commitEntryAsHost(entry);
+    const finalizeCommit = () => {
+      if (!get().roomId) return;
+      commitEntryAsHost(entry);
 
-    if (isOoc) return;
+      if (isOoc) return;
 
-    if (state.world.gameMode === 'round_robin') {
-      const fresh = get();
-      const { roundState, roundComplete } = advanceTurnQueue(
-        fresh.roundState,
-        params.accountId,
-        fresh.onlineAccountIds,
-        fresh.world!.turnTimerSec
-      );
-      setAndBroadcastRoundState(roundState);
-      if (roundComplete) {
-        void get().triggerGm('respond');
+      if (get().world?.gameMode === 'round_robin') {
+        const fresh = get();
+        const { roundState, roundComplete } = advanceTurnQueue(
+          fresh.roundState,
+          params.accountId,
+          fresh.onlineAccountIds,
+          fresh.world!.turnTimerSec
+        );
+        setAndBroadcastRoundState(roundState);
+        if (roundComplete) {
+          void get().triggerGm('respond');
+        }
+      } else {
+        maybeAutoTriggerFreeformGm();
       }
-    } else {
-      maybeAutoTriggerFreeformGm();
+    };
+
+    // If this turn involves a dice roll, broadcast the physics throw to ALL players first
+    // so everyone watches the exact same seeded dice roll settle before the GM starts narrating!
+    if (roll) {
+      const event: DiceBroadcastEvent = {
+        rollId: createId(),
+        actorAccountId: params.accountId,
+        actorName: sender?.name || 'Adventurer',
+        actorColor: sender?.color || PLAYER_COLORS[0],
+        actorAvatarUrl: sender?.avatarDataUrl,
+        actionContent: clean,
+        category: risk.category || 'Check',
+        diceId,
+        calledNumber: effectiveCall,
+        seed: generateRollSeed(),
+        throwVector: params.throwVector ?? {
+          startX: 0.22,
+          startY: 0.72,
+          vx: 1.55,
+          vy: -1.15,
+          spin: 16,
+        },
+        roll,
+        createdAt: Date.now(),
+      };
+      set({ activeDiceEvent: event, pendingLocalRoll: null });
+      broadcast({ type: 'DICE_BROADCAST', event });
+      if (typeof window !== 'undefined') {
+        window.setTimeout(finalizeCommit, 2050);
+      } else {
+        finalizeCommit();
+      }
+      return;
     }
+
+    finalizeCommit();
   };
 
   const finalizeAiOutputAsHost = (params: {
@@ -882,6 +1005,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (params.runnerAccountId) {
       recordPeerJobOutcome(params.runnerAccountId, 'llm', true);
     }
+    clearPendingJob(fresh.roomId, 'llm');
 
     const telemetry: GenerationTelemetry = {
       kind: 'llm',
@@ -894,7 +1018,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       recalledCount: fresh.lastRagMeta?.recalledCount,
       timestamp: Date.now(),
     };
-    set({ lastLlmTelemetry: telemetry });
+    set({ lastLlmTelemetry: telemetry, interruptedLlm: null });
     broadcastComputeStateAsHost();
 
     activeLlmAttempt = null;
@@ -970,6 +1094,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (params.runnerAccountId) {
       recordPeerJobOutcome(params.runnerAccountId, 'image', true);
     }
+    clearPendingJob(fresh.roomId, 'image');
 
     const telemetry: GenerationTelemetry = {
       kind: 'image',
@@ -980,7 +1105,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       durationMs,
       timestamp: Date.now(),
     };
-    set({ lastImageTelemetry: telemetry });
+    set({ lastImageTelemetry: telemetry, interruptedImage: null });
     broadcastComputeStateAsHost();
 
     activeImageAttempt = null;
@@ -1340,6 +1465,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
           set({ aiStatus: IDLE_AI });
         }
       } else if (isAbort) {
+        const curStatus = get().aiStatus;
+        const partial = curStatus.partialText?.trim();
+        const curRoomId = get().roomId;
+        if (curRoomId && partial && partial.length >= 40 && params.mode !== 'digest') {
+          const recovered: InterruptedGeneration = {
+            id: params.jobId,
+            roomId: curRoomId,
+            kind: 'llm',
+            mode: params.mode,
+            provider: curStatus.provider || settings.provider,
+            model: curStatus.model || getActiveModelLabel(settings),
+            runnerName,
+            partialText: partial,
+            roundNumber: get().world?.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+            startedAt: curStatus.startedAt || Date.now(),
+            interruptedAt: Date.now(),
+            reason: 'Cancelled mid-stream — partial narration preserved.',
+          };
+          savePendingJob(recovered);
+          set({ interruptedLlm: recovered });
+        } else if (curRoomId) {
+          clearPendingJob(curRoomId, 'llm');
+        }
         activeLlmAttempt = null;
         updateAndBroadcastAiStatus(IDLE_AI);
       } else {
@@ -1347,6 +1495,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
           recordPeerJobOutcome(params.runnerAccountId, 'llm', false);
         }
         const message = err instanceof Error ? err.message : 'LLM generation failed.';
+        const curStatus = get().aiStatus;
+        const partial = curStatus.partialText?.trim();
+        const curRoomId = get().roomId;
+
         // Attempt automatic failover to another online contributing peer if available
         if (activeLlmAttempt && activeLlmAttempt.remainingCandidateAccountIds.length > 0) {
           const nextAcct = activeLlmAttempt.remainingCandidateAccountIds.shift()!;
@@ -1357,8 +1509,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
           });
           void launchLlmOnCandidateAsHost(nextAcct);
         } else {
+          if (curRoomId && partial && partial.length >= 40 && params.mode !== 'digest') {
+            const recovered: InterruptedGeneration = {
+              id: params.jobId,
+              roomId: curRoomId,
+              kind: 'llm',
+              mode: params.mode,
+              provider: curStatus.provider || settings.provider,
+              model: curStatus.model || getActiveModelLabel(settings),
+              runnerName,
+              partialText: partial,
+              roundNumber: get().world?.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+              startedAt: curStatus.startedAt || Date.now(),
+              interruptedAt: Date.now(),
+              reason: message,
+            };
+            savePendingJob(recovered);
+            set({ interruptedLlm: recovered });
+            updateAndBroadcastAiStatus(IDLE_AI);
+          } else {
+            if (curRoomId) clearPendingJob(curRoomId, 'llm');
+            updateAndBroadcastAiStatus({ state: 'error', error: message });
+          }
           activeLlmAttempt = null;
-          updateAndBroadcastAiStatus({ state: 'error', error: message });
         }
       }
     } finally {
@@ -1677,13 +1850,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
 
     const [primary, ...fallbacks] = candidates.map((c) => c.accountId);
+    const imgStartedAt = Date.now();
     activeImageAttempt = {
       renderPrompt,
       displayPrompt,
       targetEntryId,
       remainingCandidateAccountIds: fallbacks.slice(0, 2),
-      startedAt: Date.now(),
+      startedAt: imgStartedAt,
     };
+
+    savePendingJob({
+      id: createId(),
+      roomId: state.roomId,
+      kind: 'image',
+      provider: state.imageSettings.provider,
+      model:
+        state.imageSettings.provider === 'openai-compat'
+          ? state.imageSettings.openaiModel || 'OpenAI-Compat Image'
+          : state.imageSettings.hordeModel || 'AI Horde Multi-Lane',
+      targetEntryId,
+      imagePrompt: displayPrompt,
+      startedAt: imgStartedAt,
+      interruptedAt: imgStartedAt,
+      reason: 'Browser reloaded or closed while rendering scene illustration.',
+    });
+    set({ interruptedImage: null });
 
     await launchImageOnCandidateAsHost(primary || selfAccountId);
   };
@@ -2282,9 +2473,19 @@ export const useRpgStore = create<RpgState>((set, get) => {
           kind: message.kind,
           content: message.content,
           forceRoll: message.forceRoll,
+          diceId: message.diceId,
+          calledNumber: message.calledNumber,
+          throwVector: message.throwVector,
           clientMsgId: message.clientMsgId,
           rejectPeerId: fromPeerId,
         });
+        break;
+      }
+
+      case 'DICE_BROADCAST': {
+        if (state.role === 'guest') {
+          set({ activeDiceEvent: message.event, pendingLocalRoll: null });
+        }
         break;
       }
 
@@ -2726,6 +2927,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     lastSeq: 0,
     aiStatus: IDLE_AI,
     imageStatus: IDLE_IMAGE,
+    interruptedLlm: null,
+    interruptedImage: null,
+    pendingLocalRoll: null,
+    activeDiceEvent: null,
 
     toggleSound: () => {
       const next = !get().soundEnabled;
@@ -3102,33 +3307,131 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const record = get().savedRooms[roomId];
       if (!record) return;
 
+      const normalizedWorld = normalizeWorldConfig({
+        ...record.world,
+        activeModelLabel: getActiveModelLabel(get().llmSettings),
+      });
+      const pending = getPendingJobsForRoom(record.roomId);
+      let recoveredLlm = pending.llm;
+      const recoveredImage = pending.image;
+
+      // If no explicit pending job was saved, still detect a round stuck in `resolving` after an accidental refresh
+      if (
+        !recoveredLlm &&
+        normalizedWorld.gameMode === 'round_robin' &&
+        record.roundState?.phase === 'resolving'
+      ) {
+        recoveredLlm = {
+          id: createId(),
+          roomId: record.roomId,
+          kind: 'llm',
+          mode: 'respond',
+          provider: get().llmSettings.provider,
+          model: getActiveModelLabel(get().llmSettings),
+          roundNumber: record.roundState.roundNumber,
+          startedAt: record.updatedAt || Date.now(),
+          interruptedAt: Date.now(),
+          reason: `Round ${record.roundState.roundNumber} was awaiting GM resolution when the session closed.`,
+        };
+      }
+
       set({
         roomId: record.roomId,
         passphrase: passphrase.trim(),
         role: 'host',
         roomCreatedAt: record.createdAt,
         synced: true,
-        world: normalizeWorldConfig({
-          ...record.world,
-          activeModelLabel: getActiveModelLabel(get().llmSettings),
-        }),
+        world: normalizedWorld,
         participants: normalizeParticipantsMap(record.participants),
         roundState: record.roundState || EMPTY_ROUND,
         entries: record.entries || [],
         lastSeq: record.lastSeq || 0,
         aiStatus: IDLE_AI,
         imageStatus: IDLE_IMAGE,
+        interruptedLlm: recoveredLlm,
+        interruptedImage: recoveredImage,
         lastRagMeta: null,
         transportError: null,
       });
 
       connectTransport(record.roomId, passphrase.trim(), 'host');
       persistCurrentRoom();
-      get().pushToast({
-        variant: 'success',
-        title: `Resumed "${record.world.title}"`,
-        description: `Room ${record.roomId} is ready for players to reconnect.`,
-      });
+
+      // If an AI Horde text job was in flight within the last 15 min, try resuming it live!
+      const canAutoResumeHorde =
+        recoveredLlm &&
+        recoveredLlm.provider === 'horde' &&
+        recoveredLlm.hordeJobId &&
+        Date.now() - recoveredLlm.startedAt < 15 * 60 * 1000;
+
+      if (canAutoResumeHorde && recoveredLlm?.hordeJobId) {
+        const hordeJobId = recoveredLlm.hordeJobId;
+        const mode = recoveredLlm.mode || 'respond';
+        const modelLabel = recoveredLlm.model || 'AI Horde';
+        const selfAccountId = getActiveAccount(get())?.id || get().selfPeerId;
+
+        get().pushToast({
+          variant: 'info',
+          title: `Resumed "${record.world.title}"`,
+          description: 'Re-attaching to your in-flight AI Horde generation automatically...',
+        });
+
+        const abortController = new AbortController();
+        activeAbortController = abortController;
+        activeLocalJobId = hordeJobId;
+        set({ interruptedLlm: null });
+
+        void resumeHordeTextJob({
+          jobId: hordeJobId,
+          hordeApiKey: get().llmSettings.hordeApiKey,
+          modelLabel,
+          signal: abortController.signal,
+          onStatus: (st) => updateAndBroadcastAiStatus({ ...st, runnerName: 'Host (Resumed)' }),
+        })
+          .then((res) => {
+            if (get().roomId !== record.roomId || activeLocalJobId !== hordeJobId) return;
+            finalizeAiOutputAsHost({
+              mode,
+              rawText: res.text,
+              model: res.model,
+              runnerAccountId: selfAccountId,
+            });
+          })
+          .catch((err) => {
+            if (err instanceof DOMException && err.name === 'AbortError') {
+              clearPendingJob(record.roomId, 'llm');
+              updateAndBroadcastAiStatus(IDLE_AI);
+              return;
+            }
+            const msg = err instanceof Error ? err.message : 'Previous AI Horde job could not be resumed.';
+            updateAndBroadcastAiStatus(IDLE_AI);
+            set({
+              interruptedLlm: {
+                ...recoveredLlm!,
+                hordeJobId: undefined,
+                reason: msg,
+              },
+            });
+          })
+          .finally(() => {
+            if (activeAbortController === abortController) activeAbortController = null;
+            if (activeLocalJobId === hordeJobId) activeLocalJobId = null;
+          });
+      } else if (recoveredLlm || recoveredImage) {
+        get().pushToast({
+          variant: 'warning',
+          title: 'Interrupted generation detected',
+          description: recoveredLlm?.partialText
+            ? 'Partial GM output was recovered — keep, continue, or retry below.'
+            : 'You can resume or dismiss the interrupted job below.',
+        });
+      } else {
+        get().pushToast({
+          variant: 'success',
+          title: `Resumed "${record.world.title}"`,
+          description: `Room ${record.roomId} is ready for players to reconnect.`,
+        });
+      }
     },
 
     joinRoomAsGuest: ({ roomId, passphrase = '' }) => {
@@ -3204,6 +3507,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
         lastSeq: 0,
         aiStatus: IDLE_AI,
         imageStatus: IDLE_IMAGE,
+        interruptedLlm: null,
+        interruptedImage: null,
+        pendingLocalRoll: null,
+        activeDiceEvent: null,
         transportError: null,
       });
     },
@@ -3348,6 +3655,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
           kind,
           content: clean,
           forceRoll: options?.forceRoll,
+          diceId: options?.diceId,
+          calledNumber: options?.calledNumber,
+          throwVector: options?.throwVector,
         });
       } else {
         broadcast(
@@ -3357,11 +3667,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
             kind,
             content: clean,
             ...(options?.forceRoll ? { forceRoll: true } : {}),
+            ...(options?.diceId ? { diceId: options.diceId } : {}),
+            ...(options?.calledNumber !== undefined ? { calledNumber: options.calledNumber } : {}),
+            ...(options?.throwVector ? { throwVector: options.throwVector } : {}),
           },
           state.hostPeerId ?? undefined
         );
       }
     },
+
+    openRollTray: (roll) => set({ pendingLocalRoll: roll }),
+    closeRollTray: () => set({ pendingLocalRoll: null }),
+    clearActiveDiceEvent: () => set({ activeDiceEvent: null }),
 
     editEntry: (id, content) => {
       const state = get();
@@ -3588,6 +3905,108 @@ export const useRpgStore = create<RpgState>((set, get) => {
         );
         set({ imageStatus: IDLE_IMAGE });
       }
+    },
+
+    commitInterruptedLlmDraft: () => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId || !state.interruptedLlm?.partialText?.trim()) {
+        return;
+      }
+      const recovered = state.interruptedLlm;
+      finalizeAiOutputAsHost({
+        mode: recovered.mode || 'respond',
+        rawText: recovered.partialText!,
+        model: `${recovered.model} (Recovered)`,
+        runnerAccountId: getActiveAccount(state)?.id || state.selfPeerId,
+      });
+      get().pushToast({
+        variant: 'success',
+        title: 'Recovered draft committed',
+        description: 'Partial GM narration saved to the chronicle and synced to all players.',
+      });
+    },
+
+    continueInterruptedLlmDraft: async () => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId || !state.interruptedLlm?.partialText?.trim()) {
+        return;
+      }
+      const recovered = state.interruptedLlm;
+      const participantNames = Object.values(state.participants).map((p) => p.name);
+      const parsed = parseGmResponseWithChoices(recovered.partialText!, participantNames, {
+        location: state.world?.location,
+        sceneThreat: state.world?.sceneThreat,
+      });
+      const nextSeq = state.lastSeq + 1;
+      const gmEntry: StoryEntry = {
+        id: createId(),
+        seq: nextSeq,
+        kind: 'gm',
+        authorPeerId: 'gm',
+        authorName: 'Game Master',
+        content: parsed.content,
+        timestamp: Date.now(),
+        model: `${recovered.model} (Recovered)`,
+        roundNumber:
+          state.world?.gameMode === 'round_robin' ? state.roundState.roundNumber : undefined,
+        choices: parsed.choices,
+      };
+      commitEntryAsHost(gmEntry);
+      clearPendingJob(state.roomId, 'llm');
+      set({ interruptedLlm: null });
+      await get().triggerGm('continue');
+    },
+
+    retryInterruptedLlm: async () => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId) return;
+      const mode = state.interruptedLlm?.mode || 'respond';
+      clearPendingJob(state.roomId, 'llm');
+      set({ interruptedLlm: null });
+      if (mode === 'digest') {
+        await get().summarizeStoryToMemory();
+      } else {
+        await get().triggerGm(mode);
+      }
+    },
+
+    dismissInterruptedLlm: () => {
+      const state = get();
+      if (!state.roomId) return;
+      clearPendingJob(state.roomId, 'llm');
+      set({ interruptedLlm: null });
+      // Unlock Round-Robin if it was left stuck in `resolving` after a refresh
+      if (
+        state.role === 'host' &&
+        state.world?.gameMode === 'round_robin' &&
+        state.roundState.phase === 'resolving'
+      ) {
+        const unlocked = createInitialRoundState(state.onlineAccountIds, state.world.turnTimerSec);
+        setAndBroadcastRoundState({
+          ...unlocked,
+          roundNumber: Math.max(1, state.roundState.roundNumber),
+        });
+      }
+    },
+
+    retryInterruptedImage: async () => {
+      const state = get();
+      if (!state.roomId || !state.interruptedImage) return;
+      const pending = state.interruptedImage;
+      clearPendingJob(state.roomId, 'image');
+      set({ interruptedImage: null });
+      if (pending.targetEntryId) {
+        await get().illustrateEntry(pending.targetEntryId);
+      } else if (pending.imagePrompt) {
+        await get().requestSceneImage(pending.imagePrompt);
+      }
+    },
+
+    dismissInterruptedImage: () => {
+      const state = get();
+      if (!state.roomId) return;
+      clearPendingJob(state.roomId, 'image');
+      set({ interruptedImage: null });
     },
 
     setTyping: (isTyping, channel = 'ic') => {

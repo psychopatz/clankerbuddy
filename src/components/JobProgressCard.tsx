@@ -178,11 +178,11 @@ export function JobProgressCard({
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-900/90">
         {progressPct !== null ? (
           <div
-            className="h-full rounded-full bg-amber-400 transition-all duration-200"
+            className="cb-progress-sheen h-full rounded-full bg-amber-400 transition-all duration-200"
             style={{ width: `${progressPct}%` }}
           />
         ) : (
-          <div className="h-full w-2/5 animate-pulse rounded-full bg-amber-400/80" />
+          <div className="cb-progress-sheen h-full w-2/5 animate-pulse rounded-full bg-amber-400/80" />
         )}
       </div>
 

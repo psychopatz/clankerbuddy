@@ -17,6 +17,7 @@ import {
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import { buildInviteUrl } from '../utils/invite';
+import { ClankerBuddyLogo } from './ClankerBuddyLogo';
 import { ModelQuickPicker } from './ModelQuickPicker';
 
 interface RoomHeaderProps {
@@ -109,8 +110,10 @@ export function RoomHeader({
 
   return (
     <header className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/90 bg-zinc-950/95 px-4 py-2.5 backdrop-blur-md">
-      {/* Left: Campaign Title + Compact Metadata */}
-      <div className="min-w-0">
+      {/* Left: Brand Logo + Campaign Title + Compact Metadata */}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <ClankerBuddyLogo size={32} className="hidden sm:block" />
+        <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="truncate text-base font-bold tracking-tight text-zinc-100">
             {world.title}
@@ -177,6 +180,7 @@ export function RoomHeader({
             <Radio className="h-3 w-3" />
             {relayHealth.connected}/{relayHealth.total || 4}
           </span>
+        </div>
         </div>
       </div>
 

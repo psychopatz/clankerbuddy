@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -39,8 +39,10 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const role = useRpgStore((s) => s.role);
   const synced = useRpgStore((s) => s.synced);
   const aiStatus = useRpgStore((s) => s.aiStatus);
+  const activeDiceEvent = useRpgStore((s) => s.activeDiceEvent);
   const typingPeers = useRpgStore((s) => s.typingPeers);
   const submitEntry = useRpgStore((s) => s.submitEntry);
+  const openRollTray = useRpgStore((s) => s.openRollTray);
   const triggerGm = useRpgStore((s) => s.triggerGm);
   const setTyping = useRpgStore((s) => s.setTyping);
 
@@ -54,9 +56,22 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const typingTimerRef = useRef<number | null>(null);
 
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
+  const diceRolling = Boolean(activeDiceEvent);
   const disconnectedGuest = role === 'guest' && (!synced || connectedPeerIds.length === 0);
   const isRoundRobin = world?.gameMode === 'round_robin';
   const myAccountId = activeAccount?.id;
+  const activeDiceId = world?.dicePreset || '2d6';
+
+  // Clear the draft cleanly once our thrown dice broadcast begins
+  useEffect(() => {
+    if (activeDiceEvent && myAccountId && activeDiceEvent.actorAccountId === myAccountId) {
+      setText('');
+      setForceRoll(false);
+      setSelectedChoiceId(null);
+      setOpenPlaceholder(null);
+      setTyping(false, 'ic');
+    }
+  }, [activeDiceEvent, myAccountId, setTyping]);
 
   const isMyTurnInRoundRobin =
     !isRoundRobin ||
@@ -79,6 +94,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
   const icLocked =
     disconnectedGuest ||
+    diceRolling ||
     (isRoundRobin && (roundState.phase === 'resolving' || aiBusy || !isMyTurnInRoundRobin));
 
   const freeformTracker = computeFreeformTurnTracker(entries, participants, onlineAccountIds);
@@ -114,8 +130,25 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   };
 
   const handleSubmit = () => {
-    if (!text.trim() || icLocked || overCharCap) return;
-    submitEntry(kind, text, { forceRoll });
+    const clean = text.trim();
+    if (!clean || icLocked || overCharCap) return;
+    if (clean.toLowerCase() === '/gm') {
+      submitEntry(kind, clean);
+      setText('');
+      return;
+    }
+    // Open the interactive physics dice tray & called-number picker for any risky/forced roll
+    if (riskPreview.requiresRoll) {
+      openRollTray({
+        kind,
+        content: clean,
+        category: riskPreview.category || 'Check',
+        forceRoll,
+        diceId: activeDiceId,
+      });
+      return;
+    }
+    submitEntry(kind, clean, { forceRoll: false });
     setText('');
     setForceRoll(false);
     setSelectedChoiceId(null);
@@ -457,7 +490,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                {riskPreview.requiresRoll ? 'Roll & Act' : 'Send'}
+                {riskPreview.requiresRoll ? `Throw ${activeDiceId}` : 'Send'}
               </button>
             </div>
           </>

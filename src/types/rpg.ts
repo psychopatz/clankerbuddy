@@ -27,14 +27,56 @@ export type ComputeRole = 'llm' | 'image' | 'rag';
 
 export type BalancingMode = 'auto' | 'manual';
 
-export type RollBand = 'miss' | 'mixed' | 'hit';
+export type RollBand = 'miss' | 'mixed' | 'hit' | 'crit';
+
+export type DicePresetId = '2d6' | '1d20' | '2d10' | '1d12' | '1d6';
+
+export interface DiceSpec {
+  id: DicePresetId;
+  count: number;
+  sides: number;
+  min: number;
+  max: number;
+  label: string;
+}
+
+export type CallMatchKind = 'exact' | 'close' | 'none';
+
+export interface DiceThrowVector {
+  startX: number; // normalized 0..1 inside tray
+  startY: number; // normalized 0..1 inside tray
+  vx: number;     // normalized velocity per second (-3..3)
+  vy: number;     // normalized velocity per second (-3..3)
+  spin: number;   // radians/sec impulse
+}
 
 export interface DiceRoll {
-  dice: [number, number];
+  diceId?: DicePresetId;
+  sides?: number;
+  dice: number[];
   total: number;
   band: RollBand;
   label: string;
+  explanation?: string;
   category?: string;
+  calledNumber?: number;
+  callMatch?: CallMatchKind;
+}
+
+export interface DiceBroadcastEvent {
+  rollId: string;
+  actorAccountId: string;
+  actorName: string;
+  actorColor: string;
+  actorAvatarUrl?: string;
+  actionContent: string;
+  category: string;
+  diceId: DicePresetId;
+  calledNumber: number;
+  seed: number;
+  throwVector: DiceThrowVector;
+  roll: DiceRoll;
+  createdAt: number;
 }
 
 export interface RiskAssessment {
@@ -126,6 +168,7 @@ export interface WorldConfig {
   roomLocked: boolean;
   location: string;
   sceneThreat: string;
+  dicePreset?: DicePresetId;
   activeModelLabel?: string;
 }
 
@@ -344,6 +387,24 @@ export interface ImageJobStatus {
   runnerAccountId?: string;
   startedAt?: number;
   error?: string;
+}
+
+export interface InterruptedGeneration {
+  id: string;
+  roomId: string;
+  kind: 'llm' | 'image';
+  mode?: 'respond' | 'continue' | 'digest';
+  provider: string;
+  model: string;
+  runnerName?: string;
+  hordeJobId?: string;
+  partialText?: string;
+  targetEntryId?: string;
+  imagePrompt?: string;
+  roundNumber?: number;
+  startedAt: number;
+  interruptedAt: number;
+  reason: string;
 }
 
 export type PeerEventKind = 'connected' | 'reconnected' | 'disconnected';

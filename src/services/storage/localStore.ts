@@ -8,6 +8,7 @@ import {
 import type {
   CharacterProfile,
   ImageSettings,
+  InterruptedGeneration,
   LlmSettings,
   LocalAccount,
   RagSettings,
@@ -25,6 +26,7 @@ const KEYS = {
   sound: `${PREFIX}:sound`,
   rooms: `${PREFIX}:rooms`,
   customPresets: `${PREFIX}:customPresets`,
+  pendingJobs: `${PREFIX}:pendingJobs`,
 } as const;
 
 function hasLocalStorage(): boolean {
@@ -65,6 +67,13 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     roomLocked: Boolean(raw?.roomLocked),
     location: typeof raw?.location === 'string' ? raw.location : '',
     sceneThreat: typeof raw?.sceneThreat === 'string' ? raw.sceneThreat : '',
+    dicePreset:
+      raw?.dicePreset === '1d20' ||
+      raw?.dicePreset === '2d10' ||
+      raw?.dicePreset === '1d12' ||
+      raw?.dicePreset === '1d6'
+        ? raw.dicePreset
+        : '2d6',
     activeModelLabel: typeof raw?.activeModelLabel === 'string' ? raw.activeModelLabel : undefined,
   };
 }
@@ -428,6 +437,74 @@ export function deleteCustomPreset(presetId: string): WorldPreset[] {
   const next = loadCustomPresets().filter((p) => p.id !== presetId);
   saveCustomPresets(next);
   return next;
+}
+
+const PENDING_JOB_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+export function makePendingJobKey(roomId: string, kind: 'llm' | 'image'): string {
+  return `${roomId.trim().toLowerCase()}:${kind}`;
+}
+
+export function loadPendingJobs(): Record<string, InterruptedGeneration> {
+  if (!hasLocalStorage()) return {};
+  try {
+    const raw = window.localStorage.getItem(KEYS.pendingJobs);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, InterruptedGeneration>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    const out: Record<string, InterruptedGeneration> = {};
+    for (const [k, job] of Object.entries(parsed)) {
+      if (
+        job &&
+        typeof job === 'object' &&
+        typeof job.roomId === 'string' &&
+        (job.kind === 'llm' || job.kind === 'image') &&
+        now - (job.interruptedAt || job.startedAt || 0) <= PENDING_JOB_TTL_MS
+      ) {
+        out[k] = job;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function savePendingJob(job: InterruptedGeneration): void {
+  if (!hasLocalStorage()) return;
+  try {
+    const map = loadPendingJobs();
+    map[makePendingJobKey(job.roomId, job.kind)] = {
+      ...job,
+      interruptedAt: Date.now(),
+    };
+    window.localStorage.setItem(KEYS.pendingJobs, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearPendingJob(roomId: string, kind: 'llm' | 'image'): void {
+  if (!hasLocalStorage()) return;
+  try {
+    const map = loadPendingJobs();
+    delete map[makePendingJobKey(roomId, kind)];
+    window.localStorage.setItem(KEYS.pendingJobs, JSON.stringify(map));
+  } catch {
+    // Ignore
+  }
+}
+
+export function getPendingJobsForRoom(roomId: string): {
+  llm: InterruptedGeneration | null;
+  image: InterruptedGeneration | null;
+} {
+  const map = loadPendingJobs();
+  return {
+    llm: map[makePendingJobKey(roomId, 'llm')] ?? null,
+    image: map[makePendingJobKey(roomId, 'image')] ?? null,
+  };
 }
 
 export function getStorageUsageBytes(): number {

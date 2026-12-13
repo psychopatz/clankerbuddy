@@ -141,7 +141,7 @@ export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
                     key={acctId}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition ${
                       isActive
-                        ? 'border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100 shadow-xs'
+                        ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100 shadow-xs'
                         : acted
                           ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300'
                           : 'border-zinc-800 bg-zinc-950/80 text-zinc-400'

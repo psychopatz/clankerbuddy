@@ -76,6 +76,22 @@ export function resolveEntrySpeaker(entry: StoryEntry, speakerMap: Map<string, s
   return entry.authorName.trim() || entry.authorHandle?.trim() || 'Adventurer';
 }
 
+function formatRollPromptTag(roll: NonNullable<StoryEntry['roll']>): string {
+  const bandText = roll.band.toUpperCase();
+  const diceNotation = roll.diceId || `${roll.dice.length}d${roll.sides || 6}`;
+  const cat = roll.category ? ` (${roll.category})` : '';
+  const faces = roll.dice.join('+');
+  const callNote =
+    roll.calledNumber !== undefined
+      ? roll.callMatch === 'exact'
+        ? ` | EXACT CALL ${roll.calledNumber}`
+        : roll.callMatch === 'close'
+          ? ` | Close Call ${roll.calledNumber}`
+          : ` | Called ${roll.calledNumber}`
+      : '';
+  return `${diceNotation} Roll${cat}: ${roll.total} (${faces}) = ${bandText} (${roll.label}${callNote})`;
+}
+
 export function formatEntryForPrompt(
   entry: StoryEntry,
   speakerMap: Map<string, string>
@@ -90,9 +106,7 @@ export function formatEntryForPrompt(
       if (!body) return '';
       const quoted = body.startsWith('"') && body.endsWith('"') ? body : `"${body}"`;
       if (entry.roll) {
-        const bandText = entry.roll.band.toUpperCase();
-        const cat = entry.roll.category ? ` (${entry.roll.category})` : '';
-        return `[Speech by ${speaker} | 2d6 Roll${cat}: ${entry.roll.total} (${entry.roll.dice[0]}+${entry.roll.dice[1]}) = ${bandText} (${entry.roll.label})]: ${quoted}`;
+        return `[Speech by ${speaker} | ${formatRollPromptTag(entry.roll)}]: ${quoted}`;
       }
       return `[Speech by ${speaker}]: ${quoted}`;
     }
@@ -100,9 +114,7 @@ export function formatEntryForPrompt(
     case 'action': {
       if (!body) return '';
       if (entry.roll) {
-        const bandText = entry.roll.band.toUpperCase();
-        const cat = entry.roll.category ? ` (${entry.roll.category})` : '';
-        return `[Risky Attempt by ${speaker} | 2d6 Roll${cat}: ${entry.roll.total} (${entry.roll.dice[0]}+${entry.roll.dice[1]}) = ${bandText} (${entry.roll.label})]: "${body}"`;
+        return `[Risky Attempt by ${speaker} | ${formatRollPromptTag(entry.roll)}]: "${body}"`;
       }
       return `[Attempted Action by ${speaker}]: "${body}"`;
     }
