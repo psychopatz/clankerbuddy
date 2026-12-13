@@ -7,6 +7,7 @@ import {
   DEFAULT_UI_SETTINGS,
   type WorldPreset,
 } from '../../data/presets';
+import { buildProceduralCampaignMap } from '../rpg/campaignMap';
 import { createInitialSceneState } from '../rpg/director';
 import {
   createStarterLoadout,
@@ -93,6 +94,7 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
         : '2d6',
     ruleset: raw?.ruleset,
     scene: raw?.scene,
+    campaignMap: raw?.campaignMap,
     activeModelLabel: typeof raw?.activeModelLabel === 'string' ? raw.activeModelLabel : undefined,
   };
 
@@ -104,6 +106,13 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     Array.isArray(raw.scene.entities)
       ? raw.scene
       : createInitialSceneState(baseWorld);
+  baseWorld.campaignMap =
+    raw?.campaignMap &&
+    Array.isArray(raw.campaignMap.nodes) &&
+    raw.campaignMap.nodes.length > 0 &&
+    typeof raw.campaignMap.activeNodeId === 'string'
+      ? raw.campaignMap
+      : buildProceduralCampaignMap(baseWorld);
 
   return baseWorld;
 }

@@ -14,6 +14,7 @@ import {
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../../services/rpg/ruleset';
 import { useRpgStore } from '../../store/useRpgStore';
+import { SectorMapView } from './SectorMapView';
 
 export function WorldTab() {
   const role = useRpgStore((s) => s.role);
@@ -21,6 +22,7 @@ export function WorldTab() {
   const entries = useRpgStore((s) => s.entries);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const summarizeStoryToMemory = useRpgStore((s) => s.summarizeStoryToMemory);
+  const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
 
   const [loreOpen, setLoreOpen] = useState(false);
 
@@ -33,6 +35,15 @@ export function WorldTab() {
 
   return (
     <>
+      {/* FTL / Binding of Isaac Branching Sector Map */}
+      {world.campaignMap && (
+        <SectorMapView
+          map={world.campaignMap}
+          onTravel={travelToMapNode}
+          disabled={aiBusy}
+        />
+      )}
+
       {/* Locked Session Ruleset & Pacing Summary */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">

@@ -52,6 +52,13 @@ import {
 } from '../services/rpg/mechanics';
 import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
 import {
+  attachImageToActiveNode,
+  generateCampaignMapWithAi,
+  getActiveMapNode,
+  markActiveNodeCleared,
+  travelToCampaignNode,
+} from '../services/rpg/campaignMap';
+import {
   buildContextualChoices,
   extractGmSceneUpdate,
   resolveTurnConsequences,
@@ -398,6 +405,7 @@ interface RpgState {
   editEntry: (id: string, content: string) => void;
   rewindFromSeq: (fromSeq: number) => void;
   updateWorld: (patch: Partial<WorldConfig>) => void;
+  travelToMapNode: (nodeId: string) => void;
   triggerGm: (mode?: 'respond' | 'continue') => Promise<void>;
   regenerateLastGm: () => Promise<void>;
   cancelGmGeneration: () => void;
@@ -1033,6 +1041,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         const nextWorld: WorldConfig = {
           ...get().world!,
           scene: consequence.updatedScene,
+          ...(consequence.updatedMap ? { campaignMap: consequence.updatedMap } : {}),
         };
         set((s) => ({
           world: nextWorld,
@@ -1384,19 +1393,46 @@ export const useRpgStore = create<RpgState>((set, get) => {
         .then((postCheck) => {
           const cur = get();
           if (!cur.roomId || !cur.world?.scene) return;
+          let worldPatched = cur.world;
+          let changed = false;
+
           if (!sceneEvo.phase && postCheck.suggestedPhase && postCheck.suggestedPhase !== 'standard') {
-            const updatedWorld: WorldConfig = {
-              ...cur.world,
+            worldPatched = {
+              ...worldPatched,
               scene: {
-                ...cur.world.scene,
+                ...worldPatched.scene!,
                 phase: postCheck.suggestedPhase,
                 phaseNote:
-                  cur.world.scene.phaseNote ||
+                  worldPatched.scene!.phaseNote ||
                   `Decision Engine shifted beat to ${postCheck.suggestedPhase.replace('_', ' ')}.`,
               },
             };
-            set({ world: updatedWorld });
-            broadcast({ type: 'WORLD_UPDATE', world: updatedWorld });
+            changed = true;
+          }
+
+          const curNode = getActiveMapNode(worldPatched.campaignMap);
+          if (
+            postCheck.nodeCleared &&
+            worldPatched.campaignMap &&
+            curNode &&
+            !curNode.cleared &&
+            worldPatched.scene!.objectiveProgress >= Math.max(1, worldPatched.scene!.objectiveMax - 1)
+          ) {
+            worldPatched = {
+              ...worldPatched,
+              scene: {
+                ...worldPatched.scene!,
+                objectiveProgress: worldPatched.scene!.objectiveMax,
+              },
+              campaignMap: markActiveNodeCleared(worldPatched.campaignMap),
+            };
+            changed = true;
+          }
+
+          if (changed) {
+            set({ world: worldPatched });
+            persistCurrentRoom();
+            broadcast({ type: 'WORLD_UPDATE', world: worldPatched });
           }
           if (postCheck.contradictsLedger) {
             get().pushToast({
@@ -1572,6 +1608,22 @@ export const useRpgStore = create<RpgState>((set, get) => {
           fresh.world?.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
       };
       commitEntryAsHost(entry);
+    }
+
+    // Bind generated artwork strictly onto the active FTL Campaign Map node so room backdrops stay room-scoped!
+    const latestAfterImg = get();
+    if (latestAfterImg.world?.campaignMap) {
+      const updatedMap = attachImageToActiveNode(
+        latestAfterImg.world.campaignMap,
+        params.imageDataUrl
+      );
+      const nextWorld: WorldConfig = {
+        ...latestAfterImg.world,
+        campaignMap: updatedMap,
+      };
+      set({ world: nextWorld });
+      persistCurrentRoom();
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
     }
 
     updateAndBroadcastImageStatus(IDLE_IMAGE);
@@ -3075,6 +3127,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
         break;
       }
 
+      case 'MAP_TRAVEL_REQUEST': {
+        if (state.role === 'host') {
+          get().travelToMapNode(message.nodeId);
+        }
+        break;
+      }
+
       case 'PROFILE_UPDATE': {
         const accountId = message.profile.accountId || fromPeerId;
         const existing = state.participants[accountId];
@@ -3970,8 +4029,66 @@ export const useRpgStore = create<RpgState>((set, get) => {
       get().pushToast({
         variant: 'success',
         title: `Hosting "${normalizedWorld.title}"`,
-        description: `Room ${finalRoomId} is live — click Copy Invite to bring players in.`,
+        description: `Room ${finalRoomId} is live — charting FTL sector route...`,
       });
+
+      // Non-blocking agentic AI Sector Map blueprint generation for Layers 1..3 (instant procedural map is already live!)
+      if (normalizedWorld.campaignMap) {
+        const baseMap = normalizedWorld.campaignMap;
+        set((s) =>
+          s.roomId === finalRoomId && s.world?.campaignMap
+            ? {
+                world: {
+                  ...s.world,
+                  campaignMap: { ...s.world.campaignMap, generating: true },
+                },
+              }
+            : s
+        );
+
+        void generateCampaignMapWithAi({
+          world: normalizedWorld,
+          baseMap,
+          settings: get().llmSettings,
+        })
+          .then((aiMap) => {
+            const cur = get();
+            if (cur.roomId !== finalRoomId || !cur.world?.campaignMap) return;
+            // Preserve live visited/cleared/artwork flags on any node that players already interacted with
+            const liveById = new Map(cur.world.campaignMap.nodes.map((n) => [n.id, n]));
+            const mergedNodes = aiMap.nodes.map((n) => {
+              const live = liveById.get(n.id);
+              if (!live) return n;
+              if (live.visited || live.cleared || live.imageDataUrl) {
+                return { ...live };
+              }
+              return n;
+            });
+            const nextWorld: WorldConfig = {
+              ...cur.world,
+              campaignMap: {
+                ...aiMap,
+                activeNodeId: cur.world.campaignMap.activeNodeId,
+                completed: cur.world.campaignMap.completed,
+                generating: false,
+                nodes: mergedNodes,
+              },
+            };
+            set({ world: nextWorld });
+            persistCurrentRoom();
+            broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+          })
+          .catch(() => {
+            const cur = get();
+            if (cur.roomId !== finalRoomId || !cur.world?.campaignMap) return;
+            const nextWorld: WorldConfig = {
+              ...cur.world,
+              campaignMap: { ...cur.world.campaignMap, generating: false },
+            };
+            set({ world: nextWorld });
+            persistCurrentRoom();
+          });
+      }
     },
 
     resumeSavedRoom: (roomId, passphrase = '') => {
@@ -4466,6 +4583,76 @@ export const useRpgStore = create<RpgState>((set, get) => {
           roundNumber: Math.max(1, state.roundState.roundNumber),
         });
       }
+    },
+
+    travelToMapNode: (nodeId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      const aiBusy = state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating';
+      if (aiBusy) return;
+
+      if (state.role === 'guest') {
+        broadcast({ type: 'MAP_TRAVEL_REQUEST', nodeId }, state.hostPeerId ?? undefined);
+        return;
+      }
+
+      const moved = travelToCampaignNode(state.world, nodeId);
+      if (!moved) {
+        get().pushToast({
+          variant: 'warning',
+          title: 'Path locked',
+          description: 'Clear the current room objective before advancing to the next node.',
+        });
+        return;
+      }
+
+      const { world: nextWorld, enteredNode } = moved;
+      // Entering a camp restores +1 HP and +1 Resource for online characters immediately
+      let nextParticipants = state.participants;
+      if (enteredNode.kind === 'camp') {
+        const updatedMap: Record<string, CharacterProfile> = { ...state.participants };
+        for (const acctId of state.onlineAccountIds) {
+          const p = updatedMap[acctId];
+          if (!p) continue;
+          updatedMap[acctId] = {
+            ...p,
+            hp: Math.min(p.maxHp, p.hp + 1),
+            energy: Math.min(p.maxEnergy, p.energy + 1),
+            condition: p.condition === 'Downed' ? 'Downed' : 'Healthy',
+          };
+        }
+        nextParticipants = updatedMap;
+      }
+
+      set({ world: nextWorld, participants: nextParticipants });
+      persistCurrentRoom();
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      if (enteredNode.kind === 'camp') {
+        for (const p of Object.values(nextParticipants)) {
+          broadcast({ type: 'PROFILE_UPDATE', profile: p });
+        }
+      }
+
+      commitEntryAsHost({
+        id: createId(),
+        seq: get().lastSeq + 1,
+        kind: 'system',
+        authorPeerId: 'gm',
+        authorName: 'Sector Map',
+        content: `Party entered [${enteredNode.kind.toUpperCase()}] ${enteredNode.title} — ${enteredNode.summary}`,
+        timestamp: Date.now(),
+        roundNumber:
+          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+      });
+
+      get().pushToast({
+        variant: 'info',
+        title: `Entered: ${enteredNode.title}`,
+        description: `${enteredNode.kind.toUpperCase()} · ${enteredNode.objectiveLabel}`,
+        durationMs: 3600,
+      });
+
+      void get().triggerGm('continue');
     },
 
     triggerGm: async (mode = 'respond') => {

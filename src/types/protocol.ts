@@ -132,6 +132,10 @@ export type WireMessage =
       world: WorldConfig;
     }
   | {
+      type: 'MAP_TRAVEL_REQUEST';
+      nodeId: string;
+    }
+  | {
       type: 'PROFILE_UPDATE';
       profile: CharacterProfile;
     }

@@ -1,4 +1,5 @@
 import type {
+  CampaignMap,
   CharacterAbility,
   CharacterProfile,
   DiceRoll,
@@ -12,6 +13,7 @@ import type {
   WorldConfig,
 } from '../../types/rpg';
 import { inferDefaultMissConsequence } from '../decision/client';
+import { getActiveMapNode, markActiveNodeCleared } from './campaignMap';
 import type { CapabilityInspection } from './loadout';
 import { buildSuggestedChoices } from './mechanics';
 import { drawSceneRewardItem, resolveWorldRuleset } from './ruleset';
@@ -135,6 +137,7 @@ export interface ResolveConsequenceResult {
   updatedActor: CharacterProfile;
   updatedTargetActor: CharacterProfile | null;
   updatedScene: SceneState;
+  updatedMap?: CampaignMap;
   deltas: MechanicalDelta[];
   sceneCleared: boolean;
 }
@@ -485,30 +488,70 @@ export function resolveTurnConsequences(params: {
     scene.lastEvent = sceneEvent;
   }
 
-  // 7. Objective Completion -> Scene Clear Transition (triggers dynamic GM scene evolution!)
+  // 7. Objective Completion -> Room Clear (FTL Campaign Map unlocks next branching paths!)
   let sceneCleared = false;
+  let updatedMap: CampaignMap | undefined = world.campaignMap;
+  const activeNode = getActiveMapNode(world.campaignMap);
+
   if (scene.objectiveProgress >= scene.objectiveMax) {
     sceneCleared = true;
-    scene.sceneNumber += 1;
-    scene.objectiveProgress = 0;
-    scene.threatProgress = Math.max(0, scene.threatProgress - 2);
-    scene.pendingTransition = true;
-    if (actor.hp > 0 && actor.hp < actor.maxHp) {
-      actor.hp = Math.min(actor.maxHp, actor.hp + 1);
-      hpDelta += 1;
+    const alreadyCleared = Boolean(activeNode?.cleared);
+
+    if (world.campaignMap && activeNode) {
+      updatedMap = markActiveNodeCleared(world.campaignMap);
+      scene.objectiveProgress = scene.objectiveMax;
+      scene.threatProgress = Math.max(0, scene.threatProgress - 2);
+      scene.pendingTransition = false;
+
+      if (!alreadyCleared) {
+        if (actor.hp > 0 && actor.hp < actor.maxHp) {
+          actor.hp = Math.min(actor.maxHp, actor.hp + 1);
+          hpDelta += 1;
+        }
+        const bonusLoot =
+          actor.gear.length < 6
+            ? drawSceneRewardItem(ruleset, scene.sceneNumber, world.location)
+            : null;
+        if (bonusLoot) {
+          actor.gear.push(bonusLoot);
+          actor.inventory = actor.gear.map((g) => g.name);
+          itemGained = itemGained ? `${itemGained}, ${bonusLoot.name}` : bonusLoot.name;
+        }
+        const isBoss = activeNode.kind === 'boss' || activeNode.nextNodeIds.length === 0;
+        const clearMsg = isBoss
+          ? `CAMPAIGN COMPLETE! "${activeNode.title}" cleared — final goal achieved${
+              bonusLoot ? ` (claimed ${bonusLoot.name})` : ''
+            }!`
+          : `Room Cleared: "${activeNode.title}"!${
+              bonusLoot ? ` Scavenged ${bonusLoot.name}.` : ''
+            } Choose your next branching path on the Sector Map.`;
+        sceneEvent = sceneEvent ? `${sceneEvent} | ${clearMsg}` : clearMsg;
+        scene.lastEvent = clearMsg;
+      }
+    } else {
+      scene.sceneNumber += 1;
+      scene.objectiveProgress = 0;
+      scene.threatProgress = Math.max(0, scene.threatProgress - 2);
+      scene.pendingTransition = true;
+      if (actor.hp > 0 && actor.hp < actor.maxHp) {
+        actor.hp = Math.min(actor.maxHp, actor.hp + 1);
+        hpDelta += 1;
+      }
+      const bonusLoot =
+        actor.gear.length < 6
+          ? drawSceneRewardItem(ruleset, scene.sceneNumber, world.location)
+          : null;
+      if (bonusLoot) {
+        actor.gear.push(bonusLoot);
+        actor.inventory = actor.gear.map((g) => g.name);
+        itemGained = itemGained ? `${itemGained}, ${bonusLoot.name}` : bonusLoot.name;
+      }
+      const clearMsg = `Scene ${scene.sceneNumber - 1} Objective Cleared! Party regains momentum${
+        bonusLoot ? ` and scavenges ${bonusLoot.name}` : ''
+      } — entering Scene ${scene.sceneNumber}.`;
+      sceneEvent = sceneEvent ? `${sceneEvent} | ${clearMsg}` : clearMsg;
+      scene.lastEvent = clearMsg;
     }
-    const bonusLoot =
-      actor.gear.length < 6 ? drawSceneRewardItem(ruleset, scene.sceneNumber, world.location) : null;
-    if (bonusLoot) {
-      actor.gear.push(bonusLoot);
-      actor.inventory = actor.gear.map((g) => g.name);
-      itemGained = itemGained ? `${itemGained}, ${bonusLoot.name}` : bonusLoot.name;
-    }
-    const clearMsg = `Scene ${scene.sceneNumber - 1} Objective Cleared! Party regains momentum${
-      bonusLoot ? ` and scavenges ${bonusLoot.name}` : ''
-    } — entering Scene ${scene.sceneNumber}.`;
-    sceneEvent = sceneEvent ? `${sceneEvent} | ${clearMsg}` : clearMsg;
-    scene.lastEvent = clearMsg;
   }
 
   if (summaryParts.length > 0 || sceneEvent) {
@@ -533,6 +576,7 @@ export function resolveTurnConsequences(params: {
     updatedActor: actor,
     updatedTargetActor: targetActor,
     updatedScene: scene,
+    ...(updatedMap ? { updatedMap } : {}),
     deltas,
     sceneCleared,
   };

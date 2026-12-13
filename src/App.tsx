@@ -17,6 +17,7 @@ import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
+import { getActiveMapNode } from './services/rpg/campaignMap';
 import { collectAdventureGallery } from './services/storage/gallery';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
 import { buildDynamicDocumentTitle } from './utils/pageTitle';
@@ -58,13 +59,30 @@ export function App() {
     [savedRooms]
   );
 
-  // Strict IN-GAME scope: ONLY artwork generated inside THIS active room (never leaks other saved campaigns!)
-  const roomSlides = useMemo(
-    () => collectAdventureGallery({}, entries, world?.title || ''),
-    [entries, world?.title]
+  // Strict IN-GAME scope: strictly tied to the ACTIVE Campaign Map room node's own artwork!
+  // Entering a new unillustrated room never leaks an earlier room's background image.
+  const activeMapNode = useMemo(
+    () => getActiveMapNode(world?.campaignMap),
+    [world?.campaignMap]
   );
 
-  // Newest scene illustration in the active room (used when idle in-room)
+  const roomSlides = useMemo(() => {
+    if (world?.campaignMap) {
+      if (activeMapNode?.imageDataUrl) {
+        return [
+          {
+            id: `node-art-${activeMapNode.id}`,
+            src: activeMapNode.imageDataUrl,
+            campaignTitle: activeMapNode.title,
+            timestamp: Date.now(),
+          },
+        ];
+      }
+      return [];
+    }
+    return collectAdventureGallery({}, entries, world?.title || '');
+  }, [world?.campaignMap, activeMapNode?.id, activeMapNode?.imageDataUrl, activeMapNode?.title, entries, world?.title]);
+
   const latestSceneImageUrl = roomSlides[0]?.src ?? null;
 
   const isGeneratingNow =

@@ -268,6 +268,44 @@ export type SceneBeatPhase =
   | 'ambush'
   | 'climax';
 
+export type MapNodeKind =
+  | 'start'
+  | 'monster'
+  | 'incident'
+  | 'loot'
+  | 'camp'
+  | 'mystery'
+  | 'boss';
+
+export interface CampaignMapNode {
+  id: string;
+  layer: number; // 0 (Start) .. 3 (Final Goal / Boss)
+  lane: number;  // 0..2 vertical/horizontal visual lane
+  nextNodeIds: string[];
+  kind: MapNodeKind;
+  title: string;
+  summary: string;
+  objectiveLabel: string;
+  threatLabel: string;
+  entities: SceneEntity[];
+  progressMax: number;
+  rewardHint?: string;
+  visited: boolean;
+  cleared: boolean;
+  /** Room-specific generated scene illustration bound strictly to this map node. */
+  imageDataUrl?: string;
+}
+
+export interface CampaignMap {
+  source: 'ai' | 'procedural';
+  model?: string;
+  goalSummary: string;
+  activeNodeId: string;
+  nodes: CampaignMapNode[];
+  generating?: boolean;
+  completed?: boolean;
+}
+
 export interface SceneState {
   sceneNumber: number;
   objectiveLabel: string;
@@ -385,6 +423,7 @@ export interface WorldConfig {
   dicePreset?: DicePresetId;
   ruleset?: WorldRuleset;
   scene?: SceneState;
+  campaignMap?: CampaignMap;
   activeModelLabel?: string;
 }
 

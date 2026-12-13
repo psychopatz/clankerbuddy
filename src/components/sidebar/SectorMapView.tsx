@@ -1,0 +1,318 @@
+import {
+  Check,
+  Crown,
+  Flame,
+  HelpCircle,
+  Loader2,
+  MapPin,
+  Package,
+  Skull,
+  Sparkles,
+  Tent,
+} from 'lucide-react';
+import { getActiveMapNode, getAvailableNextNodes } from '../../services/rpg/campaignMap';
+import type { CampaignMap, CampaignMapNode, MapNodeKind } from '../../types/rpg';
+
+interface SectorMapViewProps {
+  map: CampaignMap;
+  onTravel?: (nodeId: string) => void;
+  disabled?: boolean;
+}
+
+const LAYER_X = [36, 118, 200, 282] as const;
+const LANE_Y = [34, 86, 138] as const;
+
+export function getNodeKindStyle(kind: MapNodeKind): {
+  label: string;
+  badge: string;
+  ring: string;
+  fill: string;
+} {
+  switch (kind) {
+    case 'monster':
+      return {
+        label: 'Monster',
+        badge: 'border-rose-500/45 bg-rose-950/60 text-rose-200',
+        ring: '#fb7185',
+        fill: '#4c0519',
+      };
+    case 'loot':
+      return {
+        label: 'Loot',
+        badge: 'border-amber-500/45 bg-amber-950/60 text-amber-200',
+        ring: '#fbbf24',
+        fill: '#451a03',
+      };
+    case 'camp':
+      return {
+        label: 'Camp',
+        badge: 'border-emerald-500/45 bg-emerald-950/60 text-emerald-200',
+        ring: '#34d399',
+        fill: '#022c22',
+      };
+    case 'incident':
+      return {
+        label: 'Incident',
+        badge: 'border-orange-500/45 bg-orange-950/60 text-orange-200',
+        ring: '#fb923c',
+        fill: '#431407',
+      };
+    case 'mystery':
+      return {
+        label: 'Mystery',
+        badge: 'border-sky-500/45 bg-sky-950/60 text-sky-200',
+        ring: '#38bdf8',
+        fill: '#082f49',
+      };
+    case 'boss':
+      return {
+        label: 'Final Goal',
+        badge: 'border-violet-400/60 bg-violet-950/70 text-violet-200',
+        ring: '#a78bfa',
+        fill: '#2e1065',
+      };
+    case 'start':
+    default:
+      return {
+        label: 'Start',
+        badge: 'border-zinc-600/60 bg-zinc-900 text-zinc-200',
+        ring: '#e4e4e7',
+        fill: '#18181b',
+      };
+  }
+}
+
+export function NodeKindIcon({ kind, className = 'h-3.5 w-3.5' }: { kind: MapNodeKind; className?: string }) {
+  switch (kind) {
+    case 'monster':
+      return <Skull className={className} />;
+    case 'loot':
+      return <Package className={className} />;
+    case 'camp':
+      return <Tent className={className} />;
+    case 'incident':
+      return <Flame className={className} />;
+    case 'mystery':
+      return <HelpCircle className={className} />;
+    case 'boss':
+      return <Crown className={className} />;
+    case 'start':
+    default:
+      return <MapPin className={className} />;
+  }
+}
+
+function getNodePos(node: CampaignMapNode): { x: number; y: number } {
+  const x = LAYER_X[Math.max(0, Math.min(3, node.layer))] ?? 36;
+  const y = LANE_Y[Math.max(0, Math.min(2, node.lane))] ?? 86;
+  return { x, y };
+}
+
+/**
+ * Interactive FTL / Binding of Isaac sector graph showing all 4 campaign layers,
+ * visited trail, active room pulse, and clickable unlocked branching rooms.
+ */
+export function SectorMapView({ map, onTravel, disabled = false }: SectorMapViewProps) {
+  const active = getActiveMapNode(map);
+  const availableNext = getAvailableNextNodes(map);
+  const availableIds = new Set(availableNext.map((n) => n.id));
+  const nodeById = new Map(map.nodes.map((n) => [n.id, n]));
+
+  return (
+    <div className="space-y-2 rounded-xl border border-zinc-800/85 bg-zinc-950/75 p-2.5">
+      <div className="flex items-center justify-between gap-2 text-[10px]">
+        <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-amber-300">
+          <Sparkles className="h-3 w-3" />
+          Sector Route ({active ? `Stage ${active.layer + 1}/4` : 'Map'})
+        </span>
+        {map.generating ? (
+          <span className="inline-flex items-center gap-1 text-sky-300">
+            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+            Charting with AI...
+          </span>
+        ) : map.completed ? (
+          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
+            GOAL REACHED
+          </span>
+        ) : (
+          <span className="font-mono text-[9px] text-zinc-500">
+            {map.source === 'ai' ? 'AI Charted' : 'Procedural'}
+          </span>
+        )}
+      </div>
+
+      {/* SVG Node Graph */}
+      <div className="relative overflow-hidden rounded-lg border border-zinc-800/70 bg-zinc-950/90">
+        <svg viewBox="0 0 318 172" className="block h-[142px] w-full select-none">
+          {/* Connecting Edges */}
+          {map.nodes.map((from) => {
+            const p1 = getNodePos(from);
+            return from.nextNodeIds.map((toId) => {
+              const to = nodeById.get(toId);
+              if (!to) return null;
+              const p2 = getNodePos(to);
+              const isWalked = from.visited && to.visited;
+              const isUnlockedEdge =
+                from.id === active?.id && availableIds.has(to.id);
+              const mx = (p1.x + p2.x) / 2;
+
+              return (
+                <path
+                  key={`${from.id}->${to.id}`}
+                  d={`M ${p1.x} ${p1.y} C ${mx} ${p1.y}, ${mx} ${p2.y}, ${p2.x} ${p2.y}`}
+                  fill="none"
+                  stroke={
+                    isUnlockedEdge
+                      ? '#fbbf24'
+                      : isWalked
+                        ? '#34d399'
+                        : 'rgba(113, 113, 122, 0.35)'
+                  }
+                  strokeWidth={isUnlockedEdge ? 2.4 : isWalked ? 2 : 1.3}
+                  strokeDasharray={isUnlockedEdge ? '4 3' : undefined}
+                />
+              );
+            });
+          })}
+
+          {/* Nodes */}
+          {map.nodes.map((node) => {
+            const { x, y } = getNodePos(node);
+            const style = getNodeKindStyle(node.kind);
+            const isCurrent = node.id === active?.id;
+            const isAvailable = availableIds.has(node.id);
+            const canClick = Boolean(isAvailable && onTravel && !disabled);
+
+            return (
+              <g
+                key={node.id}
+                onClick={() => {
+                  if (canClick) onTravel?.(node.id);
+                }}
+                className={canClick ? 'cursor-pointer' : 'cursor-default'}
+              >
+                <title>
+                  {`${node.title} (${style.label})\n${node.summary}\nThreat: ${node.threatLabel}`}
+                </title>
+
+                {/* Active or Unlocked Halo */}
+                {(isCurrent || isAvailable) && (
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r={isCurrent ? 19 : 17}
+                    fill="none"
+                    stroke={isCurrent ? '#fbbf24' : style.ring}
+                    strokeWidth={isCurrent ? 2 : 1.5}
+                    strokeOpacity={isCurrent ? 0.9 : 0.65}
+                    strokeDasharray={isAvailable ? '3 2' : undefined}
+                  />
+                )}
+
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={13}
+                  fill={style.fill}
+                  stroke={
+                    isCurrent
+                      ? '#fef3c7'
+                      : node.cleared
+                        ? '#34d399'
+                        : isAvailable
+                          ? style.ring
+                          : 'rgba(161, 161, 170, 0.45)'
+                  }
+                  strokeWidth={isCurrent ? 2.4 : 1.6}
+                  opacity={node.visited || isAvailable || node.kind === 'boss' ? 1 : 0.55}
+                />
+
+                <text
+                  x={x}
+                  y={y + 3.5}
+                  textAnchor="middle"
+                  fill={isCurrent ? '#fef3c7' : '#f4f4f5'}
+                  fontSize="9.5"
+                  fontWeight="800"
+                  fontFamily="ui-monospace, monospace"
+                >
+                  {node.cleared
+                    ? '✓'
+                    : node.kind === 'boss'
+                      ? '★'
+                      : node.kind === 'monster'
+                        ? '!'
+                        : node.kind === 'loot'
+                          ? '$'
+                          : node.kind === 'camp'
+                            ? '+'
+                            : node.kind === 'mystery'
+                              ? '?'
+                              : node.kind === 'start'
+                                ? 'S'
+                                : '▲'}
+                </text>
+
+                <text
+                  x={x}
+                  y={y + 24}
+                  textAnchor="middle"
+                  fill={isCurrent ? '#fde68a' : isAvailable ? '#e4e4e7' : '#71717a'}
+                  fontSize="7.5"
+                  fontWeight={isCurrent || isAvailable ? '700' : '500'}
+                >
+                  {node.title.length > 13 ? `${node.title.slice(0, 12)}…` : node.title}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      {/* Clickable Unlocked Paths Preview */}
+      {availableNext.length > 0 && onTravel && (
+        <div className="space-y-1.5 pt-0.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+            Path Unlocked — Choose Next Room:
+          </div>
+          <div className="grid grid-cols-1 gap-1.5">
+            {availableNext.map((next) => {
+              const st = getNodeKindStyle(next.kind);
+              return (
+                <button
+                  key={next.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onTravel(next.id)}
+                  className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-zinc-900/90 px-2.5 py-1.5 text-left text-[11px] transition hover:border-amber-400 hover:bg-amber-950/25 disabled:opacity-45"
+                >
+                  <span className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}>
+                    <NodeKindIcon kind={next.kind} className="h-2.5 w-2.5" />
+                    {st.label}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-semibold text-zinc-100">{next.title}</div>
+                    <div className="truncate text-[10px] text-zinc-400">{next.threatLabel}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Legend */}
+      <div className="flex flex-wrap items-center gap-2 text-[9px] text-zinc-500">
+        <span className="inline-flex items-center gap-0.5 text-emerald-400">
+          <Check className="h-2.5 w-2.5" /> Cleared
+        </span>
+        <span>! Monster</span>
+        <span>$ Loot</span>
+        <span>▲ Incident</span>
+        <span>+ Camp</span>
+        <span>? Mystery</span>
+        <span className="text-violet-300">★ Goal</span>
+      </div>
+    </div>
+  );
+}

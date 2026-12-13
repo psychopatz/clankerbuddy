@@ -6,6 +6,7 @@ import type {
   StoryEntry,
   WorldConfig,
 } from '../../types/rpg';
+import { getActiveMapNode, getAvailableNextNodes } from '../rpg/campaignMap';
 import { resolveWorldRuleset } from '../rpg/ruleset';
 
 export interface ChatMessage {
@@ -149,9 +150,27 @@ export function buildSystemContext(
     `Setting: ${world.setting.trim()}`,
   ];
 
+  const activeNode = getActiveMapNode(world.campaignMap);
+  const unlockedExits = getAvailableNextNodes(world.campaignMap);
+
   const sceneLines: string[] = [];
   if (world.gameMode === 'round_robin' && roundState) {
     sceneLines.push(`Round ${roundState.roundNumber} resolution`);
+  }
+  if (activeNode) {
+    sceneLines.push(
+      `Active Map Room [Stage ${activeNode.layer + 1}/4 · ${activeNode.kind.toUpperCase()}]: ${activeNode.title} — ${activeNode.summary}`
+    );
+    if (world.campaignMap?.goalSummary) {
+      sceneLines.push(`Campaign Final Goal: ${world.campaignMap.goalSummary}`);
+    }
+    if (unlockedExits.length > 0) {
+      sceneLines.push(
+        `Unlocked paths ahead (room cleared): ${unlockedExits
+          .map((n) => `[${n.kind.toUpperCase()}] ${n.title}`)
+          .join(' OR ')}`
+      );
+    }
   }
   if (world.location.trim()) {
     sceneLines.push(`Location: ${world.location.trim()}`);
