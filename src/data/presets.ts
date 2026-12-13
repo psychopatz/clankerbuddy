@@ -1,4 +1,11 @@
-import type { ImageSettings, LlmSettings, RagSettings, UiSettings, WorldConfig } from '../types/rpg';
+import type {
+  DecisionSettings,
+  ImageSettings,
+  LlmSettings,
+  RagSettings,
+  UiSettings,
+  WorldConfig,
+} from '../types/rpg';
 
 export const DEFAULT_GM_INSTRUCTIONS = `You are the Game Master & Scene Director of a multiplayer tabletop RPG with human players.
 - Narrative craft & direction: Write 2 to 3 tight, grounded in-world paragraphs that move the story forward with clear cause-and-effect: (1) resolve every player's attempted move and dice result concretely inside the current location, (2) advance the plot toward or complicate the active Objective with vivid sensory detail, and (3) end on an immediate decision point. Never control player characters, never teleport abruptly, and never invent unowned weapons or magic.
@@ -472,6 +479,67 @@ export const DEFAULT_RAG_SETTINGS: RagSettings = {
   recentWindowEntries: 10,
   shareCompute: true,
   volunteerServerManager: false,
+};
+
+export interface OnnxDecisionModelPreset {
+  id: string;
+  label: string;
+  sizeLabel: string;
+  note: string;
+}
+
+export const ONNX_DECISION_MODEL_PRESETS: OnnxDecisionModelPreset[] = [
+  {
+    id: 'Xenova/mobilebert-uncased-mnli',
+    label: 'MobileBERT MNLI (Fastest)',
+    sizeLabel: '~25 MB',
+    note: 'Ultra-light default — ~200ms CPU/WASM decision judge, matches bge-micro footprint.',
+  },
+  {
+    id: 'Xenova/nli-deberta-v3-xsmall',
+    label: 'DeBERTa-v3 XSmall NLI (Balanced)',
+    sizeLabel: '~85 MB',
+    note: 'Sharper difficulty, consequence, and contradiction reasoning while still lightweight.',
+  },
+  {
+    id: 'Xenova/nli-deberta-v3-small',
+    label: 'DeBERTa-v3 Small NLI (Quality)',
+    sizeLabel: '~145 MB',
+    note: 'Highest local NLI accuracy for desktop WebGPU / multi-core WASM.',
+  },
+];
+
+export const SYSTEMONE_DECISION_PRESETS = [
+  {
+    id: 'openrouter-kev-4b',
+    label: 'OpenRouter · Kev-4B',
+    baseUrl: 'https://openrouter.ai/api/alpha/decisions',
+    model: 'jaredpalmer/kev-4b',
+    note: 'Fast Apache 2.0 System One model (~$0.042/1M input, $0 output).',
+  },
+  {
+    id: 'openrouter-jev',
+    label: 'OpenRouter · Jev 1.14',
+    baseUrl: 'https://openrouter.ai/api/alpha/decisions',
+    model: 'typesafe/jev-1.14',
+    note: 'TypeSafe hosted Jev System One decision model on OpenRouter.',
+  },
+  {
+    id: 'local-kev',
+    label: 'Self-Hosted Kev (/v1/systemone)',
+    baseUrl: 'http://localhost:8000/v1/systemone',
+    model: 'jaredpalmer/kev-4b',
+    note: 'Local or Modal self-hosted System One server.',
+  },
+] as const;
+
+export const DEFAULT_DECISION_SETTINGS: DecisionSettings = {
+  provider: 'onnx',
+  onnxModel: 'Xenova/mobilebert-uncased-mnli',
+  apiBaseUrl: 'https://openrouter.ai/api/alpha/decisions',
+  apiKey: '',
+  apiModel: 'jaredpalmer/kev-4b',
+  driftGateEnabled: true,
 };
 
 export const DEFAULT_UI_SETTINGS: UiSettings = {

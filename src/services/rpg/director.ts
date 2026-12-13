@@ -4,12 +4,14 @@ import type {
   DiceRoll,
   GearItem,
   MechanicalDelta,
+  MissConsequenceKind,
   SceneBeatPhase,
   SceneEntity,
   SceneState,
   SuggestedChoice,
   WorldConfig,
 } from '../../types/rpg';
+import { inferDefaultMissConsequence } from '../decision/client';
 import type { CapabilityInspection } from './loadout';
 import { buildSuggestedChoices } from './mechanics';
 import { drawSceneRewardItem, resolveWorldRuleset } from './ruleset';
@@ -148,6 +150,7 @@ export function resolveTurnConsequences(params: {
   world: WorldConfig;
   actionContent?: string;
   roll?: DiceRoll;
+  missConsequence?: MissConsequenceKind;
   inspection: CapabilityInspection;
   isPass?: boolean;
 }): ResolveConsequenceResult {
@@ -315,33 +318,85 @@ export function resolveTurnConsequences(params: {
     const isClimax = activePhase === 'climax';
 
     if (roll.band === 'miss') {
-      const dmg = isLootRound ? 0 : scene.threatProgress >= 4 || activePhase === 'ambush' ? 2 : 1;
-      if (dmg > 0) {
+      // D&D Context-Aware Miss Consequence: never blindly subtract HP on failed stealth/social/scavenge/arcane checks!
+      const effectiveMissKind: MissConsequenceKind =
+        params.missConsequence ??
+        inferDefaultMissConsequence(roll.category, actionContent, activePhase);
+
+      if (effectiveMissKind === 'hp_damage' && !isLootRound) {
+        const dmg = scene.threatProgress >= 4 || activePhase === 'ambush' ? 2 : 1;
         actor.hp = Math.max(0, actor.hp - dmg);
         hpDelta -= dmg;
-      }
-      const threatAdd = isLootRound ? 1 : 2;
-      scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + threatAdd);
-      threatDelta += scene.threatProgress - prevThreat;
+        scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 2);
+        threatDelta += scene.threatProgress - prevThreat;
 
-      if (actor.hp === 0) {
-        actor.condition = 'Downed';
-        conditionSet = 'Downed';
-        summaryParts.push(`took -${dmg} HP (0/${actor.maxHp} — DOWNED!)`);
-      } else if (dmg > 0 && actor.condition === 'Healthy') {
+        if (actor.hp === 0) {
+          actor.condition = 'Downed';
+          conditionSet = 'Downed';
+          summaryParts.push(`took -${dmg} HP (0/${actor.maxHp} — DOWNED!)`);
+        } else if (actor.condition === 'Healthy') {
+          const nextCond = deriveContextualCondition(
+            actionContent,
+            scene.threatLabel,
+            roll.category,
+            roll.total + scene.threatProgress
+          );
+          actor.condition = nextCond;
+          conditionSet = nextCond;
+          summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp}) and became ${nextCond}`);
+        } else {
+          summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp})`);
+        }
+      } else if (effectiveMissKind === 'social_fallout') {
+        scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
+        threatDelta += scene.threatProgress - prevThreat;
+        summaryParts.push(
+          `social fallout — lost leverage/trust (0 HP lost, Threat -> ${scene.threatProgress}/${scene.threatMax})`
+        );
+      } else if (effectiveMissKind === 'resource_drain') {
+        if (actor.energy > 0) {
+          actor.energy = Math.max(0, actor.energy - 1);
+          energyDelta -= 1;
+        }
+        scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
+        threatDelta += scene.threatProgress - prevThreat;
+        summaryParts.push(
+          `attempt fizzled (-1 ${ruleset.resourceLabel}, 0 HP lost, Threat -> ${scene.threatProgress}/${scene.threatMax})`
+        );
+      } else if (effectiveMissKind === 'condition_only') {
         const nextCond = deriveContextualCondition(
           actionContent,
           scene.threatLabel,
           roll.category,
           roll.total + scene.threatProgress
         );
-        actor.condition = nextCond;
-        conditionSet = nextCond;
-        summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp}) and became ${nextCond}`);
-      } else if (isLootRound) {
-        summaryParts.push(`scavenge came up empty (+1 Threat -> ${scene.threatProgress}/${scene.threatMax})`);
+        if (actor.condition === 'Healthy') {
+          actor.condition = nextCond;
+          conditionSet = nextCond;
+        }
+        scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
+        threatDelta += scene.threatProgress - prevThreat;
+        summaryParts.push(
+          `lost footing — became ${actor.condition} (0 HP lost, Threat -> ${scene.threatProgress}/${scene.threatMax})`
+        );
       } else {
-        summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp})`);
+        // threat_spike (stealth blown, lock jammed, scavenge noise, alarm tripped)
+        const threatAdd = isLootRound ? 1 : 2;
+        scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + threatAdd);
+        threatDelta += scene.threatProgress - prevThreat;
+        if (!isLootRound && actor.condition === 'Healthy' && /stealth|sneak|hide/i.test(`${roll.category || ''} ${actionContent}`)) {
+          actor.condition = 'Exposed';
+          conditionSet = 'Exposed';
+          summaryParts.push(
+            `cover blown — Exposed (0 HP lost, +${threatDelta} Threat -> ${scene.threatProgress}/${scene.threatMax})`
+          );
+        } else {
+          summaryParts.push(
+            isLootRound
+              ? `scavenge came up empty (+${threatDelta} Threat -> ${scene.threatProgress}/${scene.threatMax})`
+              : `setback raised danger (0 HP lost, +${threatDelta} Threat -> ${scene.threatProgress}/${scene.threatMax})`
+          );
+        }
       }
     } else if (roll.band === 'mixed') {
       const objGain = ability?.effect === 'progress' || isBonusRound ? 2 : 1;

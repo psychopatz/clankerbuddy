@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Brain, Cpu, Image as ImageIcon, Palette, Settings, ShieldCheck, X } from 'lucide-react';
+import { Brain, Cpu, Gauge, Image as ImageIcon, Palette, Settings, ShieldCheck, X } from 'lucide-react';
 import {
   deleteCachedOnnxModel,
   listCachedOnnxModels,
@@ -8,11 +8,12 @@ import {
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import { AppearanceTab } from './settings/AppearanceTab';
+import { DecisionTab } from './settings/DecisionTab';
 import { ImageGenTab } from './studio/ImageGenTab';
 import { RagSharingTab } from './studio/RagSharingTab';
 import { TextLlmTab } from './studio/TextLlmTab';
 
-export type SettingsTabId = 'appearance' | 'text' | 'image' | 'rag';
+export type SettingsTabId = 'appearance' | 'text' | 'image' | 'decision' | 'rag';
 
 interface SettingsModalProps {
   open: boolean;
@@ -32,6 +33,7 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
   const refreshImageModels = useRpgStore((s) => s.refreshImageModels);
 
   const ragWorkerStatus = useRpgStore((s) => s.ragWorkerStatus);
+  const decisionWorkerStatus = useRpgStore((s) => s.decisionWorkerStatus);
   const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
   const pushToast = useRpgStore((s) => s.pushToast);
 
@@ -50,10 +52,15 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
   }, [open, initialTab]);
 
   useEffect(() => {
-    if (open && (onnxLlmStatus.state === 'ready' || ragWorkerStatus.state === 'ready')) {
+    if (
+      open &&
+      (onnxLlmStatus.state === 'ready' ||
+        ragWorkerStatus.state === 'ready' ||
+        decisionWorkerStatus.state === 'ready')
+    ) {
       refreshCachedModels();
     }
-  }, [open, onnxLlmStatus.state, ragWorkerStatus.state]);
+  }, [open, onnxLlmStatus.state, ragWorkerStatus.state, decisionWorkerStatus.state]);
 
   useEffect(() => {
     if (
@@ -80,7 +87,9 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
   if (!open) return null;
 
   const isAnyOnnxDownloading =
-    onnxLlmStatus.state === 'loading' || ragWorkerStatus.state === 'loading';
+    onnxLlmStatus.state === 'loading' ||
+    ragWorkerStatus.state === 'loading' ||
+    decisionWorkerStatus.state === 'loading';
 
   const handleRequestClose = async () => {
     if (isAnyOnnxDownloading) {
@@ -187,6 +196,18 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
           </button>
           <button
             type="button"
+            onClick={() => setSection('decision')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              section === 'decision'
+                ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
+                : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100'
+            }`}
+          >
+            <Gauge className="h-3.5 w-3.5" />
+            Decision
+          </button>
+          <button
+            type="button"
             onClick={() => setSection('rag')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               section === 'rag'
@@ -209,6 +230,11 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
             />
           ) : section === 'image' ? (
             <ImageGenTab />
+          ) : section === 'decision' ? (
+            <DecisionTab
+              cachedModels={cachedModels}
+              onDeleteCachedModel={handleDeleteCachedModel}
+            />
           ) : (
             <RagSharingTab
               cachedModels={cachedModels}

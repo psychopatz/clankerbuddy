@@ -1,8 +1,9 @@
-import type { DebugLlmExchange, DebugWireEvent } from '../../types/rpg';
+import type { DebugDecisionExchange, DebugLlmExchange, DebugWireEvent } from '../../types/rpg';
 
 export const DEBUG_KEYS = ['debug', 'clankerbuddy:debug'] as const;
 const MAX_WIRE_LOG = 80;
 const MAX_LLM_EXCHANGES = 12;
+const MAX_DECISION_EXCHANGES = 16;
 
 let wireLog: DebugWireEvent[] = [];
 let wireSeq = 0;
@@ -10,6 +11,9 @@ const wireListeners = new Set<() => void>();
 
 let llmExchanges: DebugLlmExchange[] = [];
 const llmListeners = new Set<() => void>();
+
+let decisionExchanges: DebugDecisionExchange[] = [];
+const decisionListeners = new Set<() => void>();
 
 export function isDebugModeEnabled(): boolean {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
@@ -129,4 +133,31 @@ export function clearLlmExchanges(): void {
 export function subscribeLlmExchanges(listener: () => void): () => void {
   llmListeners.add(listener);
   return () => llmListeners.delete(listener);
+}
+
+/**
+ * Records a Decision Engine pass (ONNX NLI, Jev/Kev System One API, or Heuristic)
+ * with full questions, answers, probabilities, and latency for DebugPanel inspection.
+ */
+export function recordDecisionExchange(exchange: DebugDecisionExchange): void {
+  decisionExchanges = [...decisionExchanges.slice(-(MAX_DECISION_EXCHANGES - 1)), exchange];
+  for (const fn of decisionListeners) {
+    fn();
+  }
+}
+
+export function getDecisionExchanges(): DebugDecisionExchange[] {
+  return decisionExchanges;
+}
+
+export function clearDecisionExchanges(): void {
+  decisionExchanges = [];
+  for (const fn of decisionListeners) {
+    fn();
+  }
+}
+
+export function subscribeDecisionExchanges(listener: () => void): () => void {
+  decisionListeners.add(listener);
+  return () => decisionListeners.delete(listener);
 }

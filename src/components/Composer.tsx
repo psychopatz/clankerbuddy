@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Dices,
   Heart,
+  Loader2,
   Lock,
   MessageCircle,
   MessageSquare,
@@ -18,6 +19,7 @@ import {
   Target,
   Zap,
 } from 'lucide-react';
+import { judgePreRollAction } from '../services/decision/client';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { assessActionRisk, getDiceSpec } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
@@ -42,6 +44,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
   const activeAccount = useRpgStore(getActiveAccount);
   const world = useRpgStore((s) => s.world);
+  const decisionSettings = useRpgStore((s) => s.decisionSettings);
   const roundState = useRpgStore((s) => s.roundState);
   const role = useRpgStore((s) => s.role);
   const synced = useRpgStore((s) => s.synced);
@@ -65,6 +68,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const [openPlaceholder, setOpenPlaceholder] = useState<string | null>(null);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [choicesExpanded, setChoicesExpanded] = useState(false);
+  const [judging, setJudging] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
 
@@ -214,16 +218,56 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     }, 2400);
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     const clean = text.trim();
-    if (!clean || icLocked || overCharCap) return;
+    if (!clean || icLocked || overCharCap || judging) return;
     if (clean.toLowerCase() === '/gm') {
       submitEntry(kind, clean);
       setText('');
       return;
     }
-    // Open the interactive physics dice tray & called-number picker for any risky/forced/LLM-directed roll
-    if (effectiveNeedsRoll) {
+
+    if (world) {
+      setJudging(true);
+      try {
+        const linkedItem = selectedItemId
+          ? myProfile?.gear.find((g) => g.id === selectedItemId) ?? null
+          : null;
+        const linkedAbility = selectedAbilityId
+          ? myProfile?.abilities.find((a) => a.id === selectedAbilityId) ?? null
+          : null;
+        const judgment = await judgePreRollAction({
+          world,
+          player: myProfile ?? null,
+          kind,
+          content: clean,
+          forceRoll,
+          selectedChoice,
+          linkedItem,
+          linkedAbility,
+          settings: decisionSettings,
+        });
+
+        if (judgment.requiresRoll) {
+          openRollTray({
+            kind,
+            content: clean,
+            category: judgment.category,
+            forceRoll: forceRoll || true,
+            diceId: judgment.diceId,
+            diceCount: judgment.diceCount,
+            missConsequence: judgment.missConsequence,
+            usedItemId: selectedItemId ?? undefined,
+            usedAbilityId: selectedAbilityId ?? undefined,
+            targetLabel: selectedTarget?.label,
+            targetAccountId: selectedTarget?.accountId,
+          });
+          return;
+        }
+      } finally {
+        setJudging(false);
+      }
+    } else if (effectiveNeedsRoll) {
       openRollTray({
         kind,
         content: clean,
@@ -238,6 +282,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       });
       return;
     }
+
     submitEntry(kind, clean, {
       forceRoll: false,
       usedItemId: selectedItemId ?? undefined,
@@ -725,7 +770,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    handleSubmit();
+                    void handleSubmit();
                   }
                 }}
                 placeholder={
@@ -741,20 +786,22 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               />
               <button
                 type="button"
-                disabled={icLocked || !text.trim() || overCharCap}
-                onClick={handleSubmit}
+                disabled={icLocked || !text.trim() || overCharCap || judging}
+                onClick={() => void handleSubmit()}
                 className={`inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                   effectiveNeedsRoll
                     ? 'bg-rose-500 text-zinc-950 hover:bg-rose-400'
                     : 'bg-amber-500 text-zinc-950 hover:bg-amber-400'
                 }`}
               >
-                {effectiveNeedsRoll ? (
+                {judging ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : effectiveNeedsRoll ? (
                   <Dices className="h-4 w-4" />
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                {effectiveNeedsRoll ? `Throw ${effectiveDiceNotation}` : 'Send'}
+                {judging ? 'Judging...' : effectiveNeedsRoll ? `Throw ${effectiveDiceNotation}` : 'Send'}
               </button>
             </div>
             </div>

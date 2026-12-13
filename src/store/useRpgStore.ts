@@ -25,6 +25,12 @@ import {
 import { buildDigestPrompt, buildRpgPrompt } from '../services/llm/promptBuilder';
 import { buildRagQueryText, splitRecentAndArchive } from '../services/rag/chunker';
 import {
+  getDecisionWorkerStatus,
+  judgePostNarration,
+  subscribeDecisionWorkerStatus,
+  warmupDecisionModel as warmupOnnxDecisionModel,
+} from '../services/decision/client';
+import {
   getRagWorkerStatus,
   retrieveRelevantMemories,
   subscribeRagWorkerStatus,
@@ -60,6 +66,7 @@ import {
   getPendingJobsForRoom,
   loadAccounts,
   loadActiveAccountId,
+  loadDecisionSettings,
   loadImageSettings,
   loadLlmSettings,
   loadRagSettings,
@@ -71,6 +78,7 @@ import {
   parseImportedRoomJson,
   saveAccounts,
   saveActiveAccountId,
+  saveDecisionSettings,
   saveImageSettings,
   saveLlmSettings,
   savePendingJob,
@@ -90,6 +98,8 @@ import type {
   CharacterTrait,
   ComputePolicy,
   ComputeRole,
+  DecisionSettings,
+  DecisionWorkerStatus,
   DiceBroadcastEvent,
   DicePresetId,
   DiceRoll,
@@ -103,6 +113,7 @@ import type {
   InterruptedGeneration,
   LlmSettings,
   LocalAccount,
+  MissConsequenceKind,
   ModelOption,
   OnnxLlmWorkerStatus,
   PeerCapabilities,
@@ -214,6 +225,7 @@ export interface PendingLocalRoll {
   forceRoll?: boolean;
   diceId: DicePresetId;
   diceCount?: number;
+  missConsequence?: MissConsequenceKind;
   usedItemId?: string;
   usedAbilityId?: string;
   targetLabel?: string;
@@ -253,6 +265,8 @@ interface RpgState {
 
   ragSettings: RagSettings;
   ragWorkerStatus: RagWorkerStatus;
+  decisionSettings: DecisionSettings;
+  decisionWorkerStatus: DecisionWorkerStatus;
   onnxLlmStatus: OnnxLlmWorkerStatus;
 
   // Persisted campaigns
@@ -330,6 +344,8 @@ interface RpgState {
   refreshImageModels: () => Promise<void>;
   updateRagSettings: (patch: Partial<RagSettings>) => void;
   warmupRagModel: () => Promise<void>;
+  updateDecisionSettings: (patch: Partial<DecisionSettings>) => void;
+  warmupDecisionModel: () => Promise<void>;
 
   // Compute balancing & role pinning actions (Host)
   setBalancingMode: (mode: BalancingMode) => void;
@@ -369,6 +385,7 @@ interface RpgState {
       calledNumber?: number;
       sweetSpot?: DiceSweetSpot;
       throwVector?: DiceThrowVector;
+      missConsequence?: MissConsequenceKind;
       usedItemId?: string;
       usedAbilityId?: string;
       targetLabel?: string;
@@ -813,6 +830,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     calledNumber?: number;
     sweetSpot?: DiceSweetSpot;
     throwVector?: DiceThrowVector;
+    missConsequence?: MissConsequenceKind;
     usedItemId?: string;
     usedAbilityId?: string;
     targetLabel?: string;
@@ -973,6 +991,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             world: state.world,
             actionContent: clean,
             roll,
+            missConsequence: params.missConsequence,
             inspection,
             isPass,
           })
@@ -1340,6 +1359,59 @@ export const useRpgStore = create<RpgState>((set, get) => {
       : rawParsed.choices;
 
     const cleanNarrative = sceneEvo.cleanedProse || rawParsed.content;
+
+    // Non-blocking Post-Narration Drift & Beat Gatekeeper (runs ONNX / Jev-Kev audit in background when enabled)
+    const decSettings = fresh.decisionSettings;
+    if (decSettings.driftGateEnabled && decSettings.provider !== 'heuristic') {
+      let lastGmIdx = -1;
+      for (let i = fresh.entries.length - 1; i >= 0; i -= 1) {
+        if (fresh.entries[i].kind === 'gm') {
+          lastGmIdx = i;
+          break;
+        }
+      }
+      const recentDeltas = fresh.entries
+        .slice(lastGmIdx + 1)
+        .flatMap((e) => e.deltas ?? []);
+
+      void judgePostNarration({
+        world: activeWorld,
+        recentDeltas,
+        gmProse: cleanNarrative,
+        parsedPhase: sceneEvo.phase,
+        settings: decSettings,
+      })
+        .then((postCheck) => {
+          const cur = get();
+          if (!cur.roomId || !cur.world?.scene) return;
+          if (!sceneEvo.phase && postCheck.suggestedPhase && postCheck.suggestedPhase !== 'standard') {
+            const updatedWorld: WorldConfig = {
+              ...cur.world,
+              scene: {
+                ...cur.world.scene,
+                phase: postCheck.suggestedPhase,
+                phaseNote:
+                  cur.world.scene.phaseNote ||
+                  `Decision Engine shifted beat to ${postCheck.suggestedPhase.replace('_', ' ')}.`,
+              },
+            };
+            set({ world: updatedWorld });
+            broadcast({ type: 'WORLD_UPDATE', world: updatedWorld });
+          }
+          if (postCheck.contradictsLedger) {
+            get().pushToast({
+              variant: 'warning',
+              title: 'Potential GM Drift Detected',
+              description: `Decision Engine flagged a ledger contradiction (${Math.round(
+                postCheck.contradictionConfidence * 100
+              )}%). Click Regenerate if the GM ignored your roll.`,
+              durationMs: 5200,
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
     if (params.jobId) {
       patchLlmExchange(params.jobId, {
         model: params.model,
@@ -2895,6 +2967,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           calledNumber: message.calledNumber,
           sweetSpot: message.sweetSpot,
           throwVector: message.throwVector,
+          missConsequence: message.missConsequence,
           usedItemId: message.usedItemId,
           usedAbilityId: message.usedAbilityId,
           targetLabel: message.targetLabel,
@@ -3297,6 +3370,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   });
 
+  subscribeDecisionWorkerStatus((status) => {
+    set({ decisionWorkerStatus: status });
+  });
+
   return {
     accounts: initialAccounts,
     activeAccountId: initialActiveAccountId,
@@ -3320,6 +3397,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     ragSettings: loadRagSettings(),
     ragWorkerStatus: getRagWorkerStatus(),
+    decisionSettings: loadDecisionSettings(),
+    decisionWorkerStatus: getDecisionWorkerStatus(),
     onnxLlmStatus: getOnnxLlmStatus(),
 
     savedRooms: initialSavedRooms,
@@ -3747,6 +3826,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
           variant: 'error',
           title: 'ONNX model failed to load',
           description: err instanceof Error ? err.message : 'Falling back to instant BM25.',
+        });
+      }
+    },
+
+    updateDecisionSettings: (patch) => {
+      const next: DecisionSettings = { ...get().decisionSettings, ...patch };
+      saveDecisionSettings(next);
+      set({ decisionSettings: next });
+    },
+
+    warmupDecisionModel: async () => {
+      const modelId =
+        get().decisionSettings.onnxModel.trim() || 'Xenova/mobilebert-uncased-mnli';
+      try {
+        await warmupOnnxDecisionModel(modelId);
+        get().pushToast({
+          variant: 'success',
+          title: 'ONNX Decision model ready',
+          description: `${modelId} loaded in background Web Worker and cached locally.`,
+        });
+      } catch (err) {
+        get().pushToast({
+          variant: 'error',
+          title: 'ONNX Decision model failed to load',
+          description: err instanceof Error ? err.message : 'Falling back to instant heuristics.',
         });
       }
     },
@@ -4263,6 +4367,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           calledNumber: options?.calledNumber,
           sweetSpot: options?.sweetSpot,
           throwVector: options?.throwVector,
+          missConsequence: options?.missConsequence,
           usedItemId: options?.usedItemId,
           usedAbilityId: options?.usedAbilityId,
           targetLabel: options?.targetLabel,
@@ -4281,6 +4386,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             ...(options?.calledNumber !== undefined ? { calledNumber: options.calledNumber } : {}),
             ...(options?.sweetSpot ? { sweetSpot: options.sweetSpot } : {}),
             ...(options?.throwVector ? { throwVector: options.throwVector } : {}),
+            ...(options?.missConsequence ? { missConsequence: options.missConsequence } : {}),
             ...(options?.usedItemId ? { usedItemId: options.usedItemId } : {}),
             ...(options?.usedAbilityId ? { usedAbilityId: options.usedAbilityId } : {}),
             ...(options?.targetLabel ? { targetLabel: options.targetLabel } : {}),

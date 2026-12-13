@@ -23,6 +23,15 @@ export type ImageProviderKind = 'horde' | 'openai-compat';
 
 export type RagProviderKind = 'onnx' | 'openai-compat' | 'bm25';
 
+export type DecisionProviderKind = 'onnx' | 'systemone-api' | 'heuristic';
+
+export type MissConsequenceKind =
+  | 'hp_damage'
+  | 'threat_spike'
+  | 'condition_only'
+  | 'resource_drain'
+  | 'social_fallout';
+
 export type ComputeRole = 'llm' | 'image' | 'rag';
 
 export type BalancingMode = 'auto' | 'manual';
@@ -433,6 +442,53 @@ export interface RagSettings {
   shareCompute: boolean;
   /** Volunteer this machine as the party's dedicated Server Manager (preferred primary compute host). */
   volunteerServerManager: boolean;
+}
+
+export interface DecisionSettings {
+  provider: DecisionProviderKind;
+  /** HuggingFace ONNX zero-shot NLI model (default: Xenova/mobilebert-uncased-mnli ~25 MB). */
+  onnxModel: string;
+  /** System One / OpenRouter Decisions endpoint (e.g. https://openrouter.ai/api/alpha/decisions). */
+  apiBaseUrl: string;
+  apiKey: string;
+  apiModel: string;
+  /** Enable post-narration drift check before committing GM prose. */
+  driftGateEnabled: boolean;
+}
+
+export interface DecisionWorkerStatus {
+  state: 'idle' | 'loading' | 'ready' | 'error';
+  model?: string;
+  progress?: number;
+  backend?: string;
+  error?: string;
+}
+
+export interface DebugDecisionExchange {
+  id: string;
+  timestamp: number;
+  stage: 'pre_roll' | 'post_narration';
+  provider: DecisionProviderKind;
+  model: string;
+  latencyMs: number;
+  stateSummary: Record<string, unknown>;
+  questions: {
+    key: string;
+    type: 'noul' | 'choice' | 'score';
+    question: string;
+    options?: string[];
+  }[];
+  answers: Record<
+    string,
+    {
+      value: string | number | boolean;
+      confidence: number;
+      probabilities?: Record<string, number>;
+    }
+  >;
+  verdict: Record<string, unknown>;
+  fallbackUsed?: boolean;
+  error?: string;
 }
 
 export interface HordeAccountStatus {

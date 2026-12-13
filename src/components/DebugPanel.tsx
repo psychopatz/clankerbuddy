@@ -6,6 +6,7 @@ import {
   Copy,
   Cpu,
   FileCode2,
+  Gauge,
   HardDrive,
   Network,
   Radio,
@@ -15,12 +16,15 @@ import {
 } from 'lucide-react';
 import { detectLocalHardware } from '../services/compute/hardware';
 import {
+  clearDecisionExchanges,
   clearLlmExchanges,
   clearWireEvents,
+  getDecisionExchanges,
   getLlmExchanges,
   getWireEvents,
   isDebugModeEnabled,
   setDebugModeEnabled,
+  subscribeDecisionExchanges,
   subscribeLlmExchanges,
   subscribeWireEvents,
 } from '../services/debug/debugMode';
@@ -31,6 +35,7 @@ import {
   useRpgStore,
 } from '../store/useRpgStore';
 import type {
+  DebugDecisionExchange,
   DebugLlmExchange,
   DebugWireEvent,
   PeerNetworkStats,
@@ -60,12 +65,18 @@ function formatClock(ts: number): string {
 export function DebugPanel() {
   const [enabled, setEnabled] = useState<boolean>(() => isDebugModeEnabled());
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'payload' | 'network' | 'wire'>('overview');
+  const [tab, setTab] = useState<'overview' | 'payload' | 'decisions' | 'network' | 'wire'>(
+    'overview'
+  );
   const [relays, setRelays] = useState<RelaySocketDetail[]>([]);
   const [peerStats, setPeerStats] = useState<PeerNetworkStats[]>([]);
   const [wireEvents, setWireEvents] = useState<DebugWireEvent[]>(() => getWireEvents());
   const [llmExchanges, setLlmExchanges] = useState<DebugLlmExchange[]>(() => getLlmExchanges());
+  const [decisionExchanges, setDecisionExchanges] = useState<DebugDecisionExchange[]>(() =>
+    getDecisionExchanges()
+  );
   const [selectedExchangeId, setSelectedExchangeId] = useState<string | null>(null);
+  const [selectedDecisionId, setSelectedDecisionId] = useState<string | null>(null);
   const [payloadSubTab, setPayloadSubTab] = useState<'prompt' | 'messages' | 'response' | 'parsed'>(
     'prompt'
   );
@@ -88,6 +99,8 @@ export function DebugPanel() {
   const lastImageTelemetry = useRpgStore((s) => s.lastImageTelemetry);
   const lastRagMeta = useRpgStore((s) => s.lastRagMeta);
   const ragWorkerStatus = useRpgStore((s) => s.ragWorkerStatus);
+  const decisionSettings = useRpgStore((s) => s.decisionSettings);
+  const decisionWorkerStatus = useRpgStore((s) => s.decisionWorkerStatus);
   const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
   const activeAccount = useRpgStore(getActiveAccount);
 
@@ -123,13 +136,18 @@ export function DebugPanel() {
     const timer = window.setInterval(() => void refresh(), 2000);
     const unsubWire = subscribeWireEvents(() => setWireEvents([...getWireEvents()]));
     const unsubLlm = subscribeLlmExchanges(() => setLlmExchanges([...getLlmExchanges()]));
+    const unsubDec = subscribeDecisionExchanges(() =>
+      setDecisionExchanges([...getDecisionExchanges()])
+    );
     setLlmExchanges([...getLlmExchanges()]);
+    setDecisionExchanges([...getDecisionExchanges()]);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
       unsubWire();
       unsubLlm();
+      unsubDec();
     };
   }, [enabled, open]);
 
@@ -154,11 +172,13 @@ export function DebugPanel() {
       lastImageTelemetry,
       lastRagMeta,
       ragWorkerStatus,
+      decisionWorkerStatus,
       onnxLlmStatus,
       peerCapabilities,
       peerNetworkStats: peerStats,
       relays,
       llmExchanges,
+      decisionExchanges,
       storageBreakdown: storageRows,
     };
     try {
@@ -254,7 +274,19 @@ export function DebugPanel() {
           }`}
         >
           <FileCode2 className="h-3 w-3" />
-          Payload / Prompt ({llmExchanges.length})
+          Prompt ({llmExchanges.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('decisions')}
+          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+            tab === 'decisions'
+              ? 'bg-sky-500/20 text-sky-200'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Gauge className="h-3 w-3" />
+          Decisions ({decisionExchanges.length})
         </button>
         <button
           type="button"
@@ -321,6 +353,18 @@ export function DebugPanel() {
                   <span className="text-violet-300">
                     {ragWorkerStatus.state}
                     {ragWorkerStatus.backend ? ` (${ragWorkerStatus.backend})` : ''}
+                  </span>
+                </div>
+                <div className="col-span-2 truncate">
+                  <span className="text-zinc-500">Decision Judge:</span>{' '}
+                  <span className="text-sky-300">
+                    {decisionSettings.provider === 'onnx'
+                      ? `ONNX ${decisionWorkerStatus.state}${
+                          decisionWorkerStatus.backend ? ` (${decisionWorkerStatus.backend})` : ''
+                        } · ${decisionSettings.onnxModel}`
+                      : decisionSettings.provider === 'systemone-api'
+                        ? `API · ${decisionSettings.apiModel}`
+                        : 'Heuristic (0 MB)'}
                   </span>
                 </div>
               </div>
@@ -632,6 +676,125 @@ export function DebugPanel() {
                                   null,
                                   2
                                 )}
+                      </pre>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {tab === 'decisions' && (() => {
+          const newestFirst = [...decisionExchanges].reverse();
+          const activeDec =
+            newestFirst.find((d) => d.id === selectedDecisionId) ?? newestFirst[0] ?? null;
+
+          const copyActiveDecision = async () => {
+            if (!activeDec) return;
+            try {
+              await navigator.clipboard.writeText(JSON.stringify(activeDec, null, 2));
+              setCopiedPayload(true);
+              setTimeout(() => setCopiedPayload(false), 1600);
+            } catch {
+              // ignore
+            }
+          };
+
+          return (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] uppercase tracking-wider text-sky-300">
+                  Decision Engine Passes (ONNX NLI / Jev-Kev / Heuristic)
+                </span>
+                <div className="flex items-center gap-1">
+                  {activeDec && (
+                    <button
+                      type="button"
+                      onClick={() => void copyActiveDecision()}
+                      className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-200 hover:border-sky-500/50 hover:text-sky-200"
+                    >
+                      <Copy className="h-2.5 w-2.5" />
+                      {copiedPayload ? 'Copied!' : 'Copy JSON'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearDecisionExchanges();
+                      setSelectedDecisionId(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              {newestFirst.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-zinc-800 p-5 text-center text-zinc-500">
+                  Submit an action or resolve a GM turn to inspect Pre-Roll Difficulty/Consequence
+                  and Post-Narration Drift decisions here.
+                </div>
+              ) : (
+                <>
+                  <div className="flex gap-1 overflow-x-auto pb-1">
+                    {newestFirst.map((dec, i) => {
+                      const isSel = activeDec?.id === dec.id;
+                      return (
+                        <button
+                          key={dec.id}
+                          type="button"
+                          onClick={() => setSelectedDecisionId(dec.id)}
+                          className={`shrink-0 rounded-md border px-2 py-1 text-left text-[10px] transition ${
+                            isSel
+                              ? 'border-sky-400/70 bg-sky-500/15 text-sky-100'
+                              : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <div className="font-semibold">
+                            #{newestFirst.length - i}{' '}
+                            {dec.stage === 'pre_roll' ? 'PRE-ROLL' : 'DRIFT'} ·{' '}
+                            {formatClock(dec.timestamp)}
+                          </div>
+                          <div className="text-[9px] opacity-80">
+                            {dec.provider} · {formatDuration(dec.latencyMs)}
+                            {dec.fallbackUsed ? ' · FB' : ''}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {activeDec && (
+                    <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/60 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                        <span className="truncate font-semibold text-zinc-100">
+                          {activeDec.model} [{activeDec.provider}]
+                        </span>
+                        <span className="text-zinc-400">
+                          {formatDuration(activeDec.latencyMs)}
+                          {activeDec.fallbackUsed ? ' · fallback' : ''}
+                        </span>
+                      </div>
+
+                      {activeDec.error && (
+                        <div className="rounded border border-rose-500/40 bg-rose-950/40 px-2 py-1 text-[10px] text-rose-200">
+                          Error: {activeDec.error}
+                        </div>
+                      )}
+
+                      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800/90 bg-zinc-950 p-2.5 text-[10px] leading-relaxed text-zinc-200">
+                        {JSON.stringify(
+                          {
+                            verdict: activeDec.verdict,
+                            answers: activeDec.answers,
+                            stateSummary: activeDec.stateSummary,
+                          },
+                          null,
+                          2
+                        )}
                       </pre>
                     </div>
                   )}

@@ -106,6 +106,7 @@ export function DiceRollModal() {
         calledNumber,
         sweetSpot: aimSweetSpot,
         throwVector: vector,
+        missConsequence: pendingLocalRoll.missConsequence,
         usedItemId: pendingLocalRoll.usedItemId,
         usedAbilityId: pendingLocalRoll.usedAbilityId,
         targetLabel: pendingLocalRoll.targetLabel,

@@ -8,6 +8,7 @@ import type {
   DiceThrowVector,
   GenerationTelemetry,
   ImageJobStatus,
+  MissConsequenceKind,
   PeerCapabilities,
   PeerEventKind,
   RagRecallMeta,
@@ -90,6 +91,7 @@ export type WireMessage =
       calledNumber?: number;
       sweetSpot?: DiceSweetSpot;
       throwVector?: DiceThrowVector;
+      missConsequence?: MissConsequenceKind;
       usedItemId?: string;
       usedAbilityId?: string;
       targetLabel?: string;

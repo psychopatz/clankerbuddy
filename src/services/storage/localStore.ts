@@ -1,4 +1,5 @@
 import {
+  DEFAULT_DECISION_SETTINGS,
   DEFAULT_GM_INSTRUCTIONS,
   DEFAULT_IMAGE_SETTINGS,
   DEFAULT_LLM_SETTINGS,
@@ -15,6 +16,7 @@ import {
 import type {
   CharacterAbility,
   CharacterProfile,
+  DecisionSettings,
   GearItem,
   ImageSettings,
   InterruptedGeneration,
@@ -34,6 +36,7 @@ const KEYS = {
   llm: `${PREFIX}:llm`,
   image: `${PREFIX}:image`,
   rag: `${PREFIX}:rag`,
+  decision: `${PREFIX}:decision`,
   ui: `${PREFIX}:ui`,
   sound: `${PREFIX}:sound`,
   rooms: `${PREFIX}:rooms`,
@@ -391,6 +394,52 @@ export function saveRagSettings(settings: RagSettings): void {
   if (!hasLocalStorage()) return;
   try {
     window.localStorage.setItem(KEYS.rag, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadDecisionSettings(): DecisionSettings {
+  if (!hasLocalStorage()) return { ...DEFAULT_DECISION_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(KEYS.decision);
+    if (!raw) return { ...DEFAULT_DECISION_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<DecisionSettings>;
+    const provider =
+      parsed.provider === 'systemone-api' || parsed.provider === 'heuristic'
+        ? parsed.provider
+        : 'onnx';
+    return {
+      ...DEFAULT_DECISION_SETTINGS,
+      ...parsed,
+      provider,
+      onnxModel:
+        typeof parsed.onnxModel === 'string' && parsed.onnxModel.trim()
+          ? parsed.onnxModel.trim()
+          : DEFAULT_DECISION_SETTINGS.onnxModel,
+      apiBaseUrl:
+        typeof parsed.apiBaseUrl === 'string' && parsed.apiBaseUrl.trim()
+          ? parsed.apiBaseUrl.trim()
+          : DEFAULT_DECISION_SETTINGS.apiBaseUrl,
+      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
+      apiModel:
+        typeof parsed.apiModel === 'string' && parsed.apiModel.trim()
+          ? parsed.apiModel.trim()
+          : DEFAULT_DECISION_SETTINGS.apiModel,
+      driftGateEnabled:
+        typeof parsed.driftGateEnabled === 'boolean'
+          ? parsed.driftGateEnabled
+          : DEFAULT_DECISION_SETTINGS.driftGateEnabled,
+    };
+  } catch {
+    return { ...DEFAULT_DECISION_SETTINGS };
+  }
+}
+
+export function saveDecisionSettings(settings: DecisionSettings): void {
+  if (!hasLocalStorage()) return;
+  try {
+    window.localStorage.setItem(KEYS.decision, JSON.stringify(settings));
   } catch {
     // Ignore
   }

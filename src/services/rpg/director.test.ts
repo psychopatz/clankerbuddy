@@ -118,25 +118,27 @@ describe('Scene Director, Ruleset & Owned Loadout Harness', () => {
     const world = makeTestWorld('survival');
     const player = makeTestPlayer(world, { hp: 2 });
 
-    // Miss at 2 HP -> -1 HP (1/6), inflicts condition, +2 Threat
+    // Combat miss at 2 HP -> -1 HP (1/6), inflicts condition, +2 Threat
     const missRes = resolveTurnConsequences({
       actor: player,
       targetActor: null,
       world,
-      roll: { dice: [1, 2], total: 3, band: 'miss', label: 'Miss' },
+      actionContent: 'I strike the creature with my crowbar',
+      roll: { dice: [1, 2], total: 3, band: 'miss', label: 'Miss', category: 'Combat' },
       inspection: { status: 'ok', warning: null, linkedItem: null, linkedAbility: null, rollModifier: 0 },
     });
     expect(missRes.updatedActor.hp).toBe(1);
     expect(missRes.updatedActor.condition).not.toBe('Healthy');
     expect(missRes.updatedScene.threatProgress).toBe(2);
 
-    // Second miss -> drops to 0 HP (Downed) & crosses Threat 3/6 -> triggers Escalation Scene Event!
+    // Second combat miss -> drops to 0 HP (Downed) & crosses Threat 3/6 -> triggers Escalation Scene Event!
     const worldAfter1 = { ...world, scene: missRes.updatedScene };
     const miss2 = resolveTurnConsequences({
       actor: missRes.updatedActor,
       targetActor: null,
       world: worldAfter1,
-      roll: { dice: [1, 1], total: 2, band: 'miss', label: 'Miss' },
+      actionContent: 'I swing again to hold it back',
+      roll: { dice: [1, 1], total: 2, band: 'miss', label: 'Miss', category: 'Combat' },
       inspection: { status: 'ok', warning: null, linkedItem: null, linkedAbility: null, rollModifier: 0 },
     });
     expect(miss2.updatedActor.hp).toBe(0);
