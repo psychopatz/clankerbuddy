@@ -307,6 +307,9 @@ export function loadLlmSettings(): LlmSettings {
       provider,
       onnxModel,
       onnxDtype,
+      // Never lock users into stale localStorage token budgets — always use full runtime headroom
+      maxLength: DEFAULT_LLM_SETTINGS.maxLength,
+      maxContextLength: DEFAULT_LLM_SETTINGS.maxContextLength,
       hordeFastMode:
         typeof parsed.hordeFastMode === 'boolean'
           ? parsed.hordeFastMode
@@ -323,7 +326,11 @@ export function loadLlmSettings(): LlmSettings {
 export function saveLlmSettings(settings: LlmSettings): void {
   if (!hasLocalStorage()) return;
   try {
-    window.localStorage.setItem(KEYS.llm, JSON.stringify(settings));
+    // Strip token budget ceilings from localStorage so updates never get trapped by old values
+    const { maxLength: _ml, maxContextLength: _mc, ...persisted } = settings;
+    void _ml;
+    void _mc;
+    window.localStorage.setItem(KEYS.llm, JSON.stringify(persisted));
   } catch {
     // Ignore
   }

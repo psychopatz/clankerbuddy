@@ -1,5 +1,6 @@
 import type {
   CampaignMap,
+  CampaignMapNode,
   CharacterAbility,
   CharacterProfile,
   DiceRoll,
@@ -628,25 +629,41 @@ function normalizePhaseToken(raw: string): SceneBeatPhase | undefined {
 }
 
 /**
- * Extracts and strips an optional trailing `DIRECTOR:` (or legacy `SCENE_UPDATE:`) block
- * emitted by the GM in a single lightweight pass, letting the LLM agentically shift scene
- * phase (loot_round, bonus_round, breather, ambush, climax), grant earned rewards, and evolve
- * location/objective/threat/targets dynamically across long campaigns.
+ * Extracts and strips a `DIRECTOR:` / `SCENE_UPDATE:` block OR a headerless trailing
+ * metadata block (`**PHASE:** ambush`, `**LOCATION:** ...`, `**OBJECTIVE:** ...`) emitted
+ * by the GM so raw schema keys NEVER leak into visible story prose.
  */
 export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
-  const rx =
+  const explicitRx =
     /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
-  const match = rx.exec(rawProse);
-  if (!match) {
-    return { cleanedProse: rawProse };
-  }
+  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED:
+  const headerlessRx =
+    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
 
-  const block = match[1];
-  const cleanedProse = (
-    rawProse.slice(0, match.index).trimEnd() +
-    '\n\n' +
-    rawProse.slice(match.index + match[0].length).trimStart()
-  ).trim();
+  let block = '';
+  let cleanedProse = rawProse;
+
+  const explicitMatch = explicitRx.exec(rawProse);
+  if (explicitMatch) {
+    block = explicitMatch[1];
+    cleanedProse = (
+      rawProse.slice(0, explicitMatch.index).trimEnd() +
+      '\n\n' +
+      rawProse.slice(explicitMatch.index + explicitMatch[0].length).trimStart()
+    ).trim();
+  } else {
+    const hlMatch = headerlessRx.exec(rawProse);
+    if (hlMatch && hlMatch.index >= Math.min(20, rawProse.length - 1)) {
+      block = hlMatch[1];
+      cleanedProse = (
+        rawProse.slice(0, hlMatch.index).trimEnd() +
+        '\n\n' +
+        rawProse.slice(hlMatch.index + hlMatch[0].length).trimStart()
+      ).trim();
+    } else {
+      return { cleanedProse: rawProse };
+    }
+  }
 
   let phase: SceneBeatPhase | undefined;
   let phaseNote: string | undefined;
@@ -660,12 +677,13 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
 
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
-    const m = /^(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?)\s*:\s*(.+)$/i.exec(
-      line
-    );
+    const m =
+      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
+        line
+      );
     if (!m) continue;
     const key = m[1].toUpperCase();
-    const val = m[2].trim();
+    const val = m[2].trim().replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
     if (
       !val ||
       val.length < 1 ||
@@ -729,32 +747,75 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
 }
 
 /**
- * Deterministically builds 2 grounded concrete choices + 1 open-ended prompt from the active
- * Scene Entities & Party state (used as rock-solid fallback and in Fast Mode <7B).
+ * Builds varied, room-aware dynamic fallback choices with explicit Nd6 difficulty tags
+ * whenever an LLM omits CHOICES (never repeats the same static 2 sentences forever).
  */
 export function buildContextualChoices(
   scene: SceneState | undefined,
   participants: CharacterProfile[],
-  fallbackContext?: { location?: string; sceneThreat?: string }
+  fallbackContext?: {
+    location?: string;
+    sceneThreat?: string;
+    activeNode?: CampaignMapNode | null;
+  }
 ): SuggestedChoice[] {
   const downedAlly = participants.find((p) => p.hp <= 0 || p.condition.toLowerCase() === 'downed');
   const objectiveEntity = scene?.entities.find((e) => e.kind === 'objective');
   const hazardEntity = scene?.entities.find((e) => e.kind === 'hazard');
   const leadEntity = scene?.entities.find((e) => e.kind === 'lead');
+  const nodeKind = fallbackContext?.activeNode?.kind ?? 'start';
+  const turns = scene?.turnsInRoom ?? 0;
+  const highThreat = (scene?.threatProgress ?? 0) >= 3;
 
-  const c1 = downedAlly
-    ? `Rush to stabilize and shield ${downedAlly.name} before the danger closes in`
-    : objectiveEntity
-      ? `Push toward the objective: work on ${objectiveEntity.name}`
-      : fallbackContext?.sceneThreat
-        ? `Confront the immediate threat: ${trimAtWordBoundary(fallbackContext.sceneThreat, 50)}`
-        : 'Press forward and confront the immediate threat head-on';
+  const objName =
+    objectiveEntity?.name ||
+    trimAtWordBoundary(scene?.objectiveLabel || 'the objective', 40) ||
+    'the objective';
+  const hazName =
+    hazardEntity?.name ||
+    trimAtWordBoundary(scene?.threatLabel || fallbackContext?.sceneThreat || 'the danger', 42) ||
+    'the danger';
+  const locName =
+    leadEntity?.name ||
+    trimAtWordBoundary(fallbackContext?.location || 'this area', 36) ||
+    'this area';
 
-  const c2 = hazardEntity
-    ? `Find cover or counter the hazard (${hazardEntity.name})`
-    : leadEntity
-      ? `Scout ${leadEntity.name} for tools, cover, or a safer route`
-      : 'Search the surroundings for cover, leverage, or useful gear';
+  let c1: string;
+  let c2: string;
+
+  if (downedAlly) {
+    c1 = `[ROLL: 2d6 | Support] Drag ${downedAlly.name} into cover and stabilize their wounds`;
+    c2 = `[ROLL: 3d6 | Combat] Draw ${hazName}'s attention away from ${downedAlly.name}`;
+  } else if (nodeKind === 'camp') {
+    c1 = `[SAFE] Tend wounds, share supplies, and catch your breath at ${locName}`;
+    c2 = `[ROLL: 1d6 | Scout] Keep watch by the exit and scout the next route ahead`;
+  } else if (nodeKind === 'loot') {
+    c1 = `[ROLL: 2d6 | Scavenge] Pry open the cache around ${objName} for useful gear`;
+    c2 = `[ROLL: 2d6 | Stealth] Check ${locName} quietly for traps or hidden compartments`;
+  } else if (nodeKind === 'monster' || nodeKind === 'boss') {
+    const diff = nodeKind === 'boss' || highThreat ? '4d6' : '3d6';
+    c1 =
+      turns % 2 === 0
+        ? `[ROLL: ${diff} | Combat] Strike directly at ${hazName} to force an opening toward ${objName}`
+        : `[ROLL: ${diff} | Athletics] Exploit the terrain around ${locName} to outmaneuver ${hazName}`;
+    c2 =
+      turns % 2 === 0
+        ? `[ROLL: 2d6 | Stealth] Use debris and cover to slip past ${hazName} toward ${objName}`
+        : `[ROLL: 2d6 | Tech] Trigger or rig an obstacle in ${locName} to slow ${hazName}`;
+  } else if (nodeKind === 'incident' || nodeKind === 'mystery') {
+    c1 = `[ROLL: 2d6 | Social] Confront or negotiate through ${hazName} to secure ${objName}`;
+    c2 = `[ROLL: 2d6 | Investigation] Study ${locName} closely for a clever workaround or hidden clue`;
+  } else {
+    const diff = highThreat ? '3d6' : '2d6';
+    c1 =
+      turns % 2 === 0
+        ? `[ROLL: ${diff} | Action] Push past ${hazName} to secure ${objName}`
+        : `[ROLL: ${diff} | Athletics] Make a decisive break through ${locName} toward ${objName}`;
+    c2 =
+      turns % 2 === 0
+        ? `[ROLL: 2d6 | Stealth] Flank around ${hazName} and search ${locName} for leverage`
+        : `[SAFE] Assess ${objName} and coordinate your next move with the party`;
+  }
 
   return buildSuggestedChoices(
     [c1, c2],

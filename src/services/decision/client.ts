@@ -830,17 +830,29 @@ export async function judgePostNarration(params: {
 
   let suggestedPhase = parsedPhase;
   const phaseAns = answers.next_beat_phase;
+  const activeNodeKind = world.campaignMap?.nodes.find(
+    (n) => n.id === world.campaignMap?.activeNodeId
+  )?.kind;
+  const highThreat = (world.scene?.threatProgress ?? 0) >= 3;
+
+  // Require high confidence (>= 0.78) so tiny NLI models never hallucinate LOOT ROUND during an ambush!
   if (
     !suggestedPhase &&
     source !== 'heuristic' &&
     phaseAns &&
-    phaseAns.confidence >= 0.52 &&
+    phaseAns.confidence >= 0.78 &&
     typeof phaseAns.value === 'string' &&
     ['standard', 'loot_round', 'bonus_round', 'breather', 'ambush', 'climax'].includes(
       phaseAns.value
     )
   ) {
-    suggestedPhase = phaseAns.value as SceneBeatPhase;
+    const candidate = phaseAns.value as SceneBeatPhase;
+    const blockedCalmPhase =
+      (candidate === 'loot_round' || candidate === 'breather') &&
+      (highThreat || activeNodeKind === 'monster' || activeNodeKind === 'boss');
+    if (!blockedCalmPhase) {
+      suggestedPhase = candidate;
+    }
   }
 
   const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));

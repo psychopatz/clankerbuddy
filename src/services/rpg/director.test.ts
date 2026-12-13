@@ -225,6 +225,22 @@ TARGETS: Supply Cache, Creaking Stairwell, Back Alley Door`;
     expect(lootMixed.updatedScene.threatProgress).toBe(0);
   });
 
+  it('strips headerless **PHASE:** / **LOCATION:** / **OBJECTIVE:** blocks so metadata never leaks into prose', () => {
+    const rawHeaderless = `The floor shifts beneath your boots as the void-leech coils around the gallery beams.
+
+**PHASE:** ambush
+**LOCATION:** Blackrock Lighthouse Gallery
+**OBJECTIVE:** Decipher the lighthouse keeper's log`;
+
+    const evo = extractGmSceneUpdate(rawHeaderless);
+    expect(evo.cleanedProse).toBe(
+      'The floor shifts beneath your boots as the void-leech coils around the gallery beams.'
+    );
+    expect(evo.phase).toBe('ambush');
+    expect(evo.location).toBe('Blackrock Lighthouse Gallery');
+    expect(evo.objectiveLabel).toBe("Decipher the lighthouse keeper's log");
+  });
+
   it('generates contextual choices prioritizing downed teammates and active scene entities', () => {
     const world = makeTestWorld('survival');
     const downed = makeTestPlayer(world, { hp: 0, condition: 'Downed', name: 'Mira' });

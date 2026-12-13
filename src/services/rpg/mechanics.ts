@@ -830,12 +830,15 @@ export function sanitizeGmOutput(rawText: string, participantNames: string[]): s
 export interface ParsedGmResponse {
   content: string;
   choices: SuggestedChoice[];
+  /** True when the LLM itself emitted >= 2 valid concrete choices (false when using fallback). */
+  hasModelChoices?: boolean;
 }
 
 /**
- * Extracts the trailing 3-choice block (2 concrete actions + 3rd open-ended prompt)
- * from GM output, strips it from the narrative body, and falls back gracefully
- * if a smaller model omits the block.
+ * Extracts the 3-choice block (2 concrete actions + 3rd open-ended prompt)
+ * from GM output regardless of whether `DIRECTOR:` appears before or after `CHOICES:`,
+ * strips `CHOICES:` from the narrative body (preserving any `DIRECTOR:` block for
+ * `extractGmSceneUpdate` to parse & strip cleanly), and falls back gracefully if omitted.
  */
 export function parseGmResponseWithChoices(
   rawText: string,
@@ -847,26 +850,32 @@ export function parseGmResponseWithChoices(
     return {
       content: '',
       choices: buildFallbackChoices(fallbackContext?.location, fallbackContext?.sceneThreat),
+      hasModelChoices: false,
     };
   }
 
-  // Look for an explicit CHOICES / OPTIONS / WHAT DO YOU DO header near the end
+  // Match CHOICES block stopping before a trailing DIRECTOR / SCENE_UPDATE or headerless PHASE: metadata block
   const headerRegex =
-    /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS|SUGGESTED\s+ACTIONS|WHAT\s+DO\s+YOU\s+DO\??)(?:\*{0,2})\s*:?\s*\n([\s\S]+)$/i;
+    /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS|SUGGESTED\s+ACTIONS|WHAT\s+DO\s+YOU\s+DO\??)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE|PHASE)\b(?:\*{0,2})\s*:)|$)/i;
 
   let narrative = sanitized;
   let choiceBlock: string | null = null;
 
   const headerMatch = headerRegex.exec(sanitized);
   if (headerMatch && headerMatch.index > 20) {
-    narrative = sanitized.slice(0, headerMatch.index).trim();
+    const before = sanitized.slice(0, headerMatch.index).trimEnd();
+    const after = sanitized.slice(headerMatch.index + headerMatch[0].length).trimStart();
+    narrative = after ? `${before}\n\n${after}`.trim() : before.trim();
     choiceBlock = headerMatch[1].trim();
   } else {
-    // Also detect an unlabeled trailing 1. / 2. / 3. list at the very end of the narration
-    const trailingListRegex = /\n\s*1[.)]\s+[^\n]+\n\s*2[.)]\s+[^\n]+(?:\n\s*3[.)]\s+[^\n]+)?\s*$/;
+    // Also detect an unlabeled trailing 1. / 2. / 3. list (optionally followed by DIRECTOR:)
+    const trailingListRegex =
+      /\n\s*1[.)]\s+[^\n]+\n\s*2[.)]\s+[^\n]+(?:\n\s*3[.)]\s+[^\n]+)?(?=(?:\n+\s*(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE|PHASE)\b)|$)/i;
     const listMatch = trailingListRegex.exec(sanitized);
     if (listMatch && listMatch.index > 40) {
-      narrative = sanitized.slice(0, listMatch.index).trim();
+      const before = sanitized.slice(0, listMatch.index).trimEnd();
+      const after = sanitized.slice(listMatch.index + listMatch[0].length).trimStart();
+      narrative = after ? `${before}\n\n${after}`.trim() : before.trim();
       choiceBlock = listMatch[0].trim();
     }
   }
@@ -881,25 +890,59 @@ export function parseGmResponseWithChoices(
       const concrete = numberedLines.slice(0, 2);
       const openHint = numberedLines[2];
       const built = buildSuggestedChoices(concrete, openHint);
-      // Only accept parsed choices if both concrete moves survived placeholder/meta filtering
       if (built.filter((c) => !c.openEnded).length >= 2) {
         return {
           content: narrative || sanitized,
           choices: built,
+          hasModelChoices: true,
         };
       }
     }
 
-    // Even if maxLength clipped the CHOICES block after 0-1 items, ALWAYS strip the partial
-    // CHOICES header from the story prose so raw "CHOICES:\n1. ..." never leaks into story cards!
+    // Even if cut off mid-list, ALWAYS strip the partial CHOICES block from visible story prose!
     return {
       content: narrative || sanitized,
       choices: buildFallbackChoices(fallbackContext?.location, fallbackContext?.sceneThreat),
+      hasModelChoices: false,
     };
   }
 
   return {
     content: sanitized,
     choices: buildFallbackChoices(fallbackContext?.location, fallbackContext?.sceneThreat),
+    hasModelChoices: false,
   };
+}
+
+/**
+ * Stitches a `Continue GM` fragment cleanly onto an existing cut-off GM entry in place:
+ * strips any overlapping repeated tail phrase from the start of `continuation`, joins with
+ * a single space if the previous text stopped mid-sentence or a paragraph break if it ended
+ * cleanly on punctuation.
+ */
+export function mergeContinuedProse(existing: string, continuation: string): string {
+  const prev = existing.trimEnd();
+  let next = continuation.trimStart().replace(/^\.{3}\s*/, '');
+  if (!prev) return next;
+  if (!next) return prev;
+
+  // Detect and strip repeated overlapping tail phrase (e.g. "The void-leech recoils slightly as your")
+  const prevLower = prev.toLowerCase();
+  const nextLower = next.toLowerCase();
+  const maxCheck = Math.min(180, prev.length, next.length);
+  for (let len = maxCheck; len >= 14; len -= 1) {
+    const suffix = prevLower.slice(-len);
+    if (nextLower.startsWith(suffix)) {
+      next = next.slice(len).trimStart();
+      break;
+    }
+  }
+
+  if (!next) return prev;
+  const endedSentence = /[.!?…"'”’*]$/.test(prev);
+  const startsLower = /^[a-z,;:]/.test(next);
+  if (!endedSentence || startsLower) {
+    return `${prev} ${next}`;
+  }
+  return `${prev}\n\n${next}`;
 }

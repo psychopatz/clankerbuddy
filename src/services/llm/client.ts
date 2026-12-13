@@ -5,6 +5,7 @@ import { isOnnxModelCached } from '../storage/onnxCache';
 import { generateViaOnnxLlm } from './onnxClient';
 import type { ChatMessage } from './promptBuilder';
 
+const HORDE_OAI_BASE = 'https://oai.aihorde.net/v1';
 const POLL_INTERVAL_MS = 2500;
 const MAX_WAIT_MS = 180_000;
 const OPENAI_TIMEOUT_MS = 120_000;
@@ -395,8 +396,182 @@ export async function resumeHordeTextJob(params: {
   });
 }
 
+async function generateViaHordeOaiStream(params: {
+  messages: ChatMessage[];
+  stopSequences: string[];
+  settings: LlmSettings;
+  apiKey: string;
+  targetModels: string[];
+  allowDowngrade: boolean;
+  modelLabel: string;
+  startedAt: number;
+  signal?: AbortSignal;
+  onStatus: (status: AiJobStatus) => void;
+}): Promise<GenerateGmResult> {
+  const {
+    messages,
+    stopSequences,
+    settings,
+    apiKey,
+    targetModels,
+    allowDowngrade,
+    modelLabel,
+    startedAt,
+    signal,
+    onStatus,
+  } = params;
+
+  const payload: Record<string, unknown> = {
+    model: targetModels[0] || 'auto',
+    messages,
+    max_tokens: settings.maxLength,
+    temperature: settings.temperature,
+    top_p: settings.topP,
+    stream: true,
+    horde: {
+      include_reasoning: false,
+      allow_downgrade: allowDowngrade,
+      trusted_workers: false,
+      slow_workers: true,
+      ...(targetModels.length > 0 ? { models: targetModels.slice(0, 5) } : {}),
+    },
+  };
+  if (stopSequences.length > 0) {
+    payload.stop = stopSequences.slice(0, 4);
+  }
+
+  const timeoutCtrl = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => timeoutCtrl.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    timeoutCtrl.abort();
+  }, MAX_WAIT_MS);
+
+  let res: Response;
+  try {
+    res = await fetch(`${HORDE_OAI_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'Client-Agent': HORDE_CLIENT_AGENT,
+      },
+      body: JSON.stringify(payload),
+      signal: timeoutCtrl.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    if (signal?.aborted || (!timedOut && err instanceof DOMException && err.name === 'AbortError')) {
+      throw new DOMException('Cancelled', 'AbortError');
+    }
+    throw err;
+  }
+
+  if (!res.ok) {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    throw new Error(`Horde OAI HTTP ${res.status}`);
+  }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/event-stream') && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = '';
+    let accumulated = '';
+    let resolvedModel = targetModels[0] || modelLabel || 'AI Horde';
+    let chunkCount = 0;
+    let firstTokenAt: number | null = null;
+    let lastEmitAt = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payloadStr = line.slice(5).trim();
+          if (!payloadStr || payloadStr === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payloadStr) as {
+              model?: string;
+              choices?: { delta?: { content?: string }; text?: string }[];
+            };
+            if (parsed.model) resolvedModel = parsed.model;
+            const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.text ?? '';
+            if (delta) {
+              if (firstTokenAt === null) firstTokenAt = Date.now();
+              accumulated += delta;
+              chunkCount += 1;
+              const now = Date.now();
+              if (now - lastEmitAt >= 90) {
+                lastEmitAt = now;
+                const elapsedSec = Math.max(0.15, (now - firstTokenAt) / 1000);
+                const approxTokens = Math.max(chunkCount, Math.ceil(accumulated.length / 3.8));
+                onStatus({
+                  state: 'generating',
+                  model: resolvedModel,
+                  provider: 'horde',
+                  phaseLabel: `Streaming from AI Horde (${resolvedModel})...`,
+                  partialText: accumulated,
+                  tokensGenerated: approxTokens,
+                  maxTokens: settings.maxLength,
+                  tokensPerSec: Number((approxTokens / elapsedSec).toFixed(1)),
+                  progress: Math.min(
+                    96,
+                    Math.round((approxTokens / Math.max(1, settings.maxLength)) * 100)
+                  ),
+                  startedAt,
+                  timeoutMs: MAX_WAIT_MS,
+                });
+              }
+            }
+          } catch {
+            // Ignore SSE keep-alives / partial frames
+          }
+        }
+      }
+    } catch (err) {
+      if (signal?.aborted || (!timedOut && err instanceof DOMException && err.name === 'AbortError')) {
+        throw new DOMException('Cancelled', 'AbortError');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    const finalText = accumulated.trim();
+    if (!finalText) {
+      throw new Error('AI Horde streaming returned an empty response.');
+    }
+    return { text: finalText, model: resolvedModel };
+  }
+
+  clearTimeout(timer);
+  signal?.removeEventListener('abort', onExternalAbort);
+  const data = (await res.json()) as {
+    model?: string;
+    choices?: { message?: { content?: string }; text?: string }[];
+  };
+  const text = (data.choices?.[0]?.message?.content ?? data.choices?.[0]?.text ?? '').trim();
+  if (!text) {
+    throw new Error('AI Horde OAI returned an empty response.');
+  }
+  return { text, model: data.model || targetModels[0] || 'AI Horde' };
+}
+
 async function generateViaHorde({
   prompt,
+  messages,
   stopSequences,
   settings,
   preferredModel,
@@ -409,7 +584,7 @@ async function generateViaHorde({
 
   let targetModels: string[] = [];
   let allowDowngrade = Boolean(settings.hordeFastMode);
-  let phaseLabel = 'Submitting request to AI Horde...';
+  let phaseLabel = 'Connecting to AI Horde stream...';
   let modelLabel = getActiveModelLabel(settings);
 
   if (settings.hordeModels.length > 0) {
@@ -432,7 +607,7 @@ async function generateViaHorde({
         phaseLabel = 'No 7B+ Horde workers online — falling back to available worker...';
         allowDowngrade = true;
       } else if (preferredModel && targetModels[0] === preferredModel) {
-        phaseLabel = `Requesting sticky session model (${preferredModel})...`;
+        phaseLabel = `Streaming sticky session model (${preferredModel})...`;
       }
     }
   }
@@ -445,6 +620,37 @@ async function generateViaHorde({
     startedAt,
     timeoutMs: MAX_WAIT_MS,
   });
+
+  // Primary AI Horde path: official OpenAI-compatible SSE streaming endpoint (native chat templates + include_reasoning: false)
+  if (messages && messages.length > 0) {
+    try {
+      return await generateViaHordeOaiStream({
+        messages,
+        stopSequences,
+        settings,
+        apiKey,
+        targetModels,
+        allowDowngrade,
+        modelLabel,
+        startedAt,
+        signal,
+        onStatus,
+      });
+    } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw new DOMException('Cancelled', 'AbortError');
+      }
+      // Transparent fallback to legacy v2 async polling if oai.aihorde.net is unreachable or rejects
+      onStatus({
+        state: 'queued',
+        model: modelLabel,
+        provider: 'horde',
+        phaseLabel: 'Switching to AI Horde async queue...',
+        startedAt,
+        timeoutMs: MAX_WAIT_MS,
+      });
+    }
+  }
 
   const body: Record<string, unknown> = {
     prompt,

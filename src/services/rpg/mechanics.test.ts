@@ -3,6 +3,7 @@ import {
   advanceTurnQueue,
   assessActionRisk,
   createInitialRoundState,
+  mergeContinuedProse,
   parseGmResponseWithChoices,
   roll2d6,
   sanitizeGmOutput,
@@ -225,6 +226,52 @@ Kael: I grab the key and kick the door open.`;
     const cleaned = sanitizeGmOutput(raw, ['Kael', 'Mira']);
     expect(cleaned).toBe(
       'Rain drums against the tavern shutters as the innkeeper slides a brass key across the bar.'
+    );
+  });
+
+  it('extracts CHOICES before a trailing DIRECTOR block while keeping DIRECTOR intact for stripping', () => {
+    const raw = `The lighthouse gallery groans as the void-leech coils around the iron support beams.
+
+CHOICES:
+1. [ROLL: 3d6 | Combat] Jam the humming counterweight rod into the creature's maw
+2. [ROLL: 2d6 | Stealth] Snatch the keeper's log and slide through the broken door
+3. [SAFE] Open-ended: Signal your teammate or use your gear
+
+DIRECTOR:
+PHASE: ambush
+PROGRESS: +1`;
+
+    const parsed = parseGmResponseWithChoices(raw, ['Patrick']);
+    expect(parsed.hasModelChoices).toBe(true);
+    expect(parsed.choices).toHaveLength(3);
+    expect(parsed.choices[0]).toMatchObject({
+      diceId: '3d6',
+      rollCategory: 'Combat',
+      autoRoll: true,
+    });
+    expect(parsed.content).toContain('lighthouse gallery groans');
+    expect(parsed.content).not.toContain('CHOICES:');
+    expect(parsed.content).toContain('DIRECTOR:');
+    expect(parsed.content).toContain('PHASE: ambush');
+  });
+
+  it('stitches Continue GM fragments in place and strips overlapping repeated phrases', () => {
+    const existing =
+      'You slide across the wet tiles. The void-leech recoils slightly as your';
+    const continuation =
+      'The void-leech recoils slightly as your tide-gauge dagger clicks frantically against the glass.';
+
+    const merged = mergeContinuedProse(existing, continuation);
+    expect(merged).toBe(
+      'You slide across the wet tiles. The void-leech recoils slightly as your tide-gauge dagger clicks frantically against the glass.'
+    );
+
+    const paragraphMerged = mergeContinuedProse(
+      'The storm shutters slam shut.',
+      'A lantern flickers to life at the top of the stairs.'
+    );
+    expect(paragraphMerged).toBe(
+      'The storm shutters slam shut.\n\nA lantern flickers to life at the top of the stairs.'
     );
   });
 });

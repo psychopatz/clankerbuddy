@@ -46,6 +46,7 @@ import {
   evaluateDiceOutcome,
   generateRollSeed,
   getDiceSpec,
+  mergeContinuedProse,
   parseGmResponseWithChoices,
   startNextRound,
   syncRoundQueue,
@@ -120,6 +121,7 @@ import type {
   InterruptedGeneration,
   LlmSettings,
   LocalAccount,
+  MechanicalDelta,
   MissConsequenceKind,
   ModelOption,
   OnnxLlmWorkerStatus,
@@ -1300,6 +1302,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         location: fresh.world.location,
         sceneThreat: fresh.world.sceneThreat,
       },
+      minWords: params.mode === 'continue' ? 6 : 18,
     });
 
     if (!params.skipValidation && !validation.valid) {
@@ -1512,11 +1515,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     const useEngineChoices =
       Boolean(fresh.llmSettings.hordeFastMode) ||
+      !rawParsed.hasModelChoices ||
       rawParsed.choices.filter((c) => !c.openEnded).length < 2;
     const finalChoices = useEngineChoices
       ? buildContextualChoices(activeWorld.scene, Object.values(fresh.participants), {
           location: activeWorld.location,
           sceneThreat: activeWorld.sceneThreat,
+          activeNode: getActiveMapNode(activeWorld.campaignMap),
         })
       : rawParsed.choices;
 
@@ -1633,6 +1638,56 @@ export const useRpgStore = create<RpgState>((set, get) => {
           choices: finalChoices,
         },
       });
+    }
+
+    // Seamless in-place Continue GM: if continuing directly after a GM entry (e.g. cut-off sentence),
+    // merge onto that existing GM card instead of creating a duplicate card or advancing the round!
+    const latestNonOoc = [...fresh.entries].reverse().find((e) => e.kind !== 'ooc');
+    const shouldMergeIntoLastGm =
+      params.mode === 'continue' && Boolean(latestNonOoc && latestNonOoc.kind === 'gm');
+
+    if (shouldMergeIntoLastGm && latestNonOoc) {
+      const mergedContent = mergeContinuedProse(latestNonOoc.content, cleanNarrative);
+      const editedAt = Date.now();
+      const extraDelta: MechanicalDelta[] = directorRewardSummary
+        ? [
+            {
+              actorName: 'Game Master',
+              summary: directorRewardSummary,
+              itemGained: sceneEvo.rewardItem,
+            },
+          ]
+        : [];
+      set((s) => ({
+        entries: s.entries.map((e) =>
+          e.id === latestNonOoc.id
+            ? {
+                ...e,
+                content: mergedContent,
+                editedAt,
+                model: params.model || e.model,
+                choices: finalChoices,
+                ...(extraDelta.length > 0
+                  ? { deltas: [...(e.deltas ?? []), ...extraDelta] }
+                  : {}),
+              }
+            : e
+        ),
+      }));
+      persistCurrentRoom();
+      broadcast({
+        type: 'ENTRY_UPDATE',
+        id: latestNonOoc.id,
+        content: mergedContent,
+        editedAt,
+        choices: finalChoices,
+        model: params.model,
+      });
+      if (extraDelta.length > 0) {
+        notifyMechanicalDeltas({ ...latestNonOoc, deltas: extraDelta });
+      }
+      updateAndBroadcastAiStatus(IDLE_AI);
+      return;
     }
 
     const nextSeq = fresh.lastSeq + 1;
@@ -1971,9 +2026,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const effectiveSettings: LlmSettings = compactMode
       ? {
           ...settings,
-          maxLength: Math.min(settings.maxLength, 280),
+          maxLength: Math.max(512, Math.min(settings.maxLength, 512)),
         }
-      : settings;
+      : {
+          ...settings,
+          maxLength: Math.max(768, settings.maxLength),
+        };
 
     const participantList = Object.values(params.participants);
     const runnerName =
@@ -3240,7 +3298,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
         set((s) => ({
           entries: s.entries.map((e) =>
             e.id === message.id
-              ? { ...e, content: message.content, editedAt: message.editedAt }
+              ? {
+                  ...e,
+                  content: message.content,
+                  editedAt: message.editedAt,
+                  ...(message.choices ? { choices: message.choices } : {}),
+                  ...(message.model ? { model: message.model } : {}),
+                }
               : e
           ),
         }));

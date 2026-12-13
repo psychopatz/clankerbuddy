@@ -358,14 +358,24 @@ export function buildRpgPrompt({
             : ' Keep strong narrative momentum toward the room Objective; emit PROGRESS: +1 inside DIRECTOR: when clever non-combat roleplay meaningfully advances the goal, or ROOM_CLEARED: yes once the room is overcome.';
 
   const schemaReminder =
-    ' End with a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional PROGRESS: +1, ROOM_CLEARED: yes, NOTE:, REWARD:, LOCATION:, OBJECTIVE:, THREAT:, TARGETS:) followed by CHOICES: listing 2 concrete moves tagged [ROLL: Nd6|Category] where N=1..6 is the difficulty gauge (1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]) and 1 "[SAFE] Open-ended:" custom hook.';
+    ' Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: listing 2 concrete moves tagged [ROLL: Nd6|Category] (N=1..6 difficulty gauge: 1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]) and 1 "[SAFE] Open-ended:" hook, followed by a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional PROGRESS: +1, ROOM_CLEARED: yes, NOTE:, REWARD:).';
+
+  const latestInChar = entries
+    .filter((e) => e.kind !== 'ooc' && e.content.trim().length > 0)
+    .slice(-1)[0];
+  const lastGmTail =
+    mode === 'continue' && latestInChar?.kind === 'gm'
+      ? latestInChar.content.trim().slice(-140)
+      : null;
 
   const roundDirective =
-    mode === 'continue'
-      ? `Continue narrating the scene directly in-world as GM without acting for any player.${multiActorNote}${sceneShiftHint}${schemaReminder}`
-      : world.gameMode === 'round_robin' && roundState
-        ? `Resolve Round ${roundState.roundNumber} in 2 to 3 vivid in-world paragraphs honoring every dice roll result, then set up the immediate situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${sceneShiftHint}${schemaReminder}`
-        : `Respond directly in-world in 2 to 3 vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${sceneShiftHint}${schemaReminder}`;
+    mode === 'continue' && lastGmTail
+      ? `The previous GM narration cut off at: "...${lastGmTail}". Continue seamlessly from those exact words WITHOUT repeating earlier sentences. Finish the scene concisely in 1 short paragraph, then output CHOICES: and DIRECTOR:.${sceneShiftHint}${schemaReminder}`
+      : mode === 'continue'
+        ? `Continue narrating the scene directly in-world as GM in 2 concise paragraphs without acting for any player.${multiActorNote}${sceneShiftHint}${schemaReminder}`
+        : world.gameMode === 'round_robin' && roundState
+          ? `Resolve Round ${roundState.roundNumber} in 2 concise, vivid in-world paragraphs honoring every dice roll result, then set up the immediate situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${sceneShiftHint}${schemaReminder}`
+          : `Respond directly in-world in 2 concise, vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${sceneShiftHint}${schemaReminder}`;
 
   const footer = `\n[${roundDirective}]\nGM:`;
 

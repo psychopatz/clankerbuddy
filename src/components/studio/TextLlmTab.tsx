@@ -569,40 +569,8 @@ export function TextLlmTab({ cachedModels, onDeleteCachedModel }: TextLlmTabProp
         </div>
       )}
 
-      {/* Generation Sliders */}
+      {/* Sampling Sliders (Token budgets are managed dynamically for full unclipped responses) */}
       <div className="grid grid-cols-1 gap-4 border-t border-zinc-800 pt-4 sm:grid-cols-2">
-        <div>
-          <div className="mb-1 flex justify-between text-xs text-zinc-300">
-            <span>Max Response Tokens</span>
-            <span className="font-mono text-amber-300">{llmSettings.maxLength}</span>
-          </div>
-          <input
-            type="range"
-            min={80}
-            max={1024}
-            step={16}
-            value={llmSettings.maxLength}
-            onChange={(e) => updateLlmSettings({ maxLength: Number(e.target.value) })}
-            className="w-full accent-amber-500"
-          />
-        </div>
-
-        <div>
-          <div className="mb-1 flex justify-between text-xs text-zinc-300">
-            <span>Context Ceiling (Tokens)</span>
-            <span className="font-mono text-amber-300">{llmSettings.maxContextLength}</span>
-          </div>
-          <input
-            type="range"
-            min={1024}
-            max={16384}
-            step={512}
-            value={llmSettings.maxContextLength}
-            onChange={(e) => updateLlmSettings({ maxContextLength: Number(e.target.value) })}
-            className="w-full accent-amber-500"
-          />
-        </div>
-
         <div>
           <div className="mb-1 flex justify-between text-xs text-zinc-300">
             <span>Temperature</span>

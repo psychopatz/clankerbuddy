@@ -162,7 +162,7 @@ describe('buildRpgPrompt', () => {
     expect(built.prompt).toContain('Kael (@psychopatz)');
     expect(built.prompt).toContain('[Speech by Mira]: "Keep it quiet, two guards just walked past."');
     expect(built.prompt).toContain('[Kael (@sam) holds position and watches cautiously]');
-    expect(built.prompt).toContain('Resolve Round 2 in 2 to 3 vivid in-world paragraphs');
+    expect(built.prompt).toContain('Resolve Round 2 in 2 concise, vivid in-world paragraphs');
     expect(built.prompt).toContain('React to all active players (Kael (@psychopatz), Mira, Kael (@sam))');
     expect(built.prompt).not.toContain('brb grabbing water lol');
     expect(built.includedEntries).toBe(4);

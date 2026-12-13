@@ -16,6 +16,7 @@ import type {
   RoundState,
   StoryEntry,
   SubmitEntryKind,
+  SuggestedChoice,
   TypingChannel,
   WorldConfig,
 } from './rpg';
@@ -115,6 +116,8 @@ export type WireMessage =
       id: string;
       content: string;
       editedAt: number;
+      choices?: SuggestedChoice[];
+      model?: string;
     }
   | {
       type: 'ENTRY_IMAGE_UPDATE';

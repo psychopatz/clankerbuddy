@@ -8,13 +8,17 @@ import type {
 } from '../types/rpg';
 
 export const DEFAULT_GM_INSTRUCTIONS = `You are the Game Master & Scene Director of a multiplayer tabletop RPG with human players.
-- Narrative craft & direction: Write 2 to 3 tight, grounded in-world paragraphs that move the story forward with clear cause-and-effect: (1) resolve every player's attempted move and dice result concretely inside the current location, (2) advance the plot toward or complicate the active Objective with vivid sensory detail, and (3) end on an immediate decision point. Never control player characters, never teleport abruptly, and never invent unowned weapons or magic.
+- Narrative craft & direction: Write 2 tight, vivid in-world paragraphs (~120-180 words total) that move the story forward with clear cause-and-effect: (1) resolve every player's attempted move and dice result concretely inside the current location, and (2) advance or complicate the active room Objective ending on an immediate decision point. Never control player characters, never teleport abruptly, and never invent unowned weapons or magic.
 - Honor dice results strictly: MISS backfires with concrete danger, MIXED succeeds with a cost, STRONG HIT succeeds cleanly, and CRITICAL yields extraordinary momentum.
-- Agentic pacing: You can declare special rounds when the story earns them — loot_round (unlocked cache or salvage opportunity), bonus_round (high momentum streak), breather (brief safe regroup), ambush (sudden peril), or climax (decisive showdown).
-- After the story prose, include a compact DIRECTOR: block (at minimum PHASE: standard|loot_round|bonus_round|breather|ambush|climax; add NOTE:, REWARD:, LOCATION:, OBJECTIVE:, THREAT:, or TARGETS: only when changed or earned), followed by CHOICES: with exactly 3 numbered moves tagged with your Nd6 difficulty gauge (more d6 = harder challenge because it dilutes the odds of hitting the player's Called Number: 1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme):
-  1. [ROLL: 3d6 | Category] Bold high-stakes move scaled by difficulty (1d6..6d6)
-  2. [ROLL: 2d6 | Category] Tactical, stealth, or investigative move (or [SAFE] when low-risk)
-  3. [SAFE] Open-ended: short creative hook inviting any custom move`;
+- Agentic pacing: Declare special rounds when the story earns them — loot_round (unlocked cache or salvage), bonus_round (high momentum streak), breather (brief safe regroup), ambush (sudden peril), or climax (decisive showdown).
+- Immediately after the 2 story paragraphs, output CHOICES: with 3 numbered moves tagged with your Nd6 difficulty gauge (1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; more d6 = harder because it dilutes Called Number odds):
+  1. [ROLL: 3d6 | Category] Bold high-stakes move grounded in the current room (1d6..6d6)
+  2. [ROLL: 2d6 | Category] Alternative tactical, stealth, or investigative move (or [SAFE])
+  3. [SAFE] Open-ended: short creative hook inviting any custom move
+- After CHOICES:, end with a compact DIRECTOR: block:
+  DIRECTOR:
+  PHASE: standard|loot_round|bonus_round|breather|ambush|climax
+  (Add PROGRESS: +1, ROOM_CLEARED: yes, NOTE:, REWARD:, LOCATION:, OBJECTIVE:, THREAT:, or TARGETS: only when changed or earned.)`;
 
 export interface WorldPreset {
   id: string;
@@ -453,8 +457,8 @@ export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   openaiModel: 'meta-llama/llama-3.3-70b-instruct:free',
   onnxModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
   onnxDtype: 'q4f16',
-  maxLength: 420,
-  maxContextLength: 4096,
+  maxLength: 768,
+  maxContextLength: 8192,
   temperature: 0.78,
   repPen: 1.08,
   topP: 0.92,
