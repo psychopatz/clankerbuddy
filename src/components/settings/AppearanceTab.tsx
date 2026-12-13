@@ -1,4 +1,6 @@
-import { Eye, Image as ImageIcon, Music, Sparkles, Volume2, VolumeX, Wand2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Eye, Image as ImageIcon, Music, Play, Sparkles, Square, Swords, Volume2, VolumeX, Wand2 } from 'lucide-react';
+import { unifiedAudio } from '../../services/audio/audioEngine';
 import { useRpgStore } from '../../store/useRpgStore';
 
 const VISIBILITY_PRESETS = [
@@ -12,8 +14,28 @@ const VISIBILITY_PRESETS = [
 export function AppearanceTab() {
   const uiSettings = useRpgStore((s) => s.uiSettings);
   const soundEnabled = useRpgStore((s) => s.soundEnabled);
+  const worldGenre = useRpgStore((s) => s.world?.ruleset?.genre);
   const updateUiSettings = useRpgStore((s) => s.updateUiSettings);
   const toggleSound = useRpgStore((s) => s.toggleSound);
+  const [previewingBattle, setPreviewingBattle] = useState(false);
+
+  const battleMusicEnabled = uiSettings.battleMusicEnabled ?? true;
+  const battleMusicVolume = uiSettings.battleMusicVolume ?? 55;
+  const sfxVolume = uiSettings.sfxVolume ?? 80;
+
+  useEffect(() => {
+    return () => {
+      if (previewingBattle) {
+        unifiedAudio.setBattlePreview(false);
+      }
+    };
+  }, [previewingBattle]);
+
+  const toggleBattlePreview = () => {
+    const next = !previewingBattle;
+    setPreviewingBattle(next);
+    unifiedAudio.setBattlePreview(next, battleMusicVolume, worldGenre);
+  };
 
   return (
     <div className="space-y-5">
@@ -212,6 +234,89 @@ export function AppearanceTab() {
                 onChange={(e) => updateUiSettings({ ambientVolume: Number(e.target.value) })}
                 className="w-full accent-violet-500"
               />
+            </div>
+          )}
+        </div>
+
+        {/* Dedicated JRPG Battle Music Bus & Preview */}
+        <div className="space-y-2.5 border-t border-zinc-800/80 pt-3.5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                <Swords className="h-3.5 w-3.5 text-rose-400" />
+                JRPG Combat Battle Music
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Crossfades automatically into a driving procedural battle synth track when combat
+                begins, then fades back to room ambience on victory or retreat.
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleBattlePreview}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  previewingBattle
+                    ? 'border-rose-400/70 bg-rose-500/20 text-rose-200'
+                    : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-rose-500/40 hover:text-rose-200'
+                }`}
+                title="Preview procedural battle track"
+              >
+                {previewingBattle ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                {previewingBattle ? 'Stop' : 'Preview'}
+              </button>
+              <button
+                type="button"
+                onClick={() => updateUiSettings({ battleMusicEnabled: !battleMusicEnabled })}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                  battleMusicEnabled
+                    ? 'border-rose-400/60 bg-rose-500 text-zinc-950'
+                    : 'border-zinc-700 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {battleMusicEnabled ? 'Battle ON' : 'Battle OFF'}
+              </button>
+            </div>
+          </div>
+
+          {battleMusicEnabled && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-300">
+                  <span>Battle Music Volume</span>
+                  <span className="font-mono text-rose-300">{battleMusicVolume}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={100}
+                  step={5}
+                  value={battleMusicVolume}
+                  onChange={(e) => {
+                    const vol = Number(e.target.value);
+                    updateUiSettings({ battleMusicVolume: vol });
+                    if (previewingBattle) {
+                      unifiedAudio.setBattlePreview(true, vol, worldGenre);
+                    }
+                  }}
+                  className="w-full accent-rose-500"
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-300">
+                  <span>SFX Volume</span>
+                  <span className="font-mono text-sky-300">{sfxVolume}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={100}
+                  step={5}
+                  value={sfxVolume}
+                  onChange={(e) => updateUiSettings({ sfxVolume: Number(e.target.value) })}
+                  className="w-full accent-sky-500"
+                />
+              </div>
             </div>
           )}
         </div>

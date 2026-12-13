@@ -46,13 +46,13 @@ export function DiceRollModal() {
   const isThrower = Boolean(pendingLocalRoll && !activeDiceEvent);
   const open = isPlayback || isThrower;
 
-  // Reset difficulty pool & require a fresh Called Number selection on every roll
+  // Default to the bell-curve midpoint so the 3D dice tray is IMMEDIATELY ready for 1-click/slingshot rolls!
   useEffect(() => {
     if (!pendingLocalRoll) return;
     const spec = getDiceSpec(pendingLocalRoll.diceId, pendingLocalRoll.diceCount);
     setDiceId(spec.id);
     setDiceCount(spec.count);
-    setCalledNumber(null);
+    setCalledNumber(Math.round((spec.min + spec.max) / 2));
     setAimSweetSpot(createSweetSpot(generateRollSeed()));
   }, [pendingLocalRoll]);
 
@@ -151,6 +151,30 @@ export function DiceRollModal() {
       highlightCrit: activeDiceEvent.roll.band === 'crit',
     };
   }, [activeDiceEvent]);
+
+  // Spacebar / Enter shortcut: quick-roll in aim mode, or instant dismiss once dice settle
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      if (isPlayback && settledEventId === activeDiceEvent?.rollId) {
+        clearActiveDiceEvent();
+      } else if (isThrower && calledNumber !== null) {
+        handleFireThrow({
+          startX: 0.2,
+          startY: 0.62,
+          vx: (aimSweetSpot.x - 0.2) * 3.1 + (Math.random() - 0.5) * 0.35,
+          vy: (aimSweetSpot.y - 0.62) * 3.1 + (Math.random() - 0.5) * 0.35,
+          spin: (Math.random() > 0.5 ? 1 : -1) * (15 + Math.random() * 6),
+        });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, isPlayback, isThrower, settledEventId, activeDiceEvent?.rollId, calledNumber, aimSweetSpot, handleFireThrow, clearActiveDiceEvent]);
 
   if (!open) return null;
 
@@ -263,12 +287,15 @@ export function DiceRollModal() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
                   <Target className="h-3.5 w-3.5 text-sky-400" />
-                  {hasCalledNumber
-                    ? `Called Natural Total: #${calledNumber} (range ${activeSpec.min}–${activeSpec.max})`
-                    : `Step 1: Choose Your Called Number (${activeSpec.min}–${activeSpec.max})`}
+                  Lucky Call: #{calledNumber ?? Math.round((activeSpec.min + activeSpec.max) / 2)}{' '}
+                  <span className="font-normal text-zinc-400">(tap any number to change)</span>
                 </span>
                 <span className="font-mono text-[10px] text-zinc-400">
-                  {activeSpec.count}d6 · {activeSpec.max - activeSpec.min + 1} possible totals
+                  {activeSpec.count === 2
+                    ? 'Miss ≤6 · Mixed 7–9 · Hit 10–11 · Crit 12+'
+                    : activeSpec.count === 1
+                      ? 'Miss 1–2 · Mixed 3–4 · Hit 5 · Crit 6'
+                      : `${activeSpec.count}d6 (${activeSpec.min}–${activeSpec.max})`}
                 </span>
               </div>
 

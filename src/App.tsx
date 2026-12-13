@@ -8,6 +8,7 @@ import { GmStatusBanner } from './components/GmStatusBanner';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
 import type { SettingsTabId } from './components/SettingsModal';
+import { CombatStageBanner } from './components/CombatStageBanner';
 import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
@@ -125,21 +126,31 @@ export function App() {
     imageStatus.state === 'generating' ||
     lobbyHasActiveWork;
 
-  // Sync procedural Web Audio room ambience with active room type, genre, and volume
+  // Sync unified Web Audio pipeline (SFX, shelter-aware room ambience & JRPG battle music crossfade)
   useEffect(() => {
     roomAmbience.sync({
       enabled: Boolean(roomId && soundEnabled && uiSettings.ambientAudioEnabled),
       volumePct: uiSettings.ambientVolume,
       nodeKind: activeMapNode?.kind,
       genre: world?.ruleset?.genre,
+      shelter: activeMapNode?.shelter,
+      inCombat: Boolean(roomId && world?.combat?.active),
+      battleEnabled: Boolean(roomId && soundEnabled && (uiSettings.battleMusicEnabled ?? true)),
+      battleVolumePct: uiSettings.battleMusicVolume ?? 55,
+      sfxVolumePct: uiSettings.sfxVolume ?? 80,
     });
   }, [
     roomId,
     soundEnabled,
     uiSettings.ambientAudioEnabled,
     uiSettings.ambientVolume,
+    uiSettings.battleMusicEnabled,
+    uiSettings.battleMusicVolume,
+    uiSettings.sfxVolume,
     activeMapNode?.kind,
+    activeMapNode?.shelter,
     world?.ruleset?.genre,
+    world?.combat?.active,
   ]);
 
   useEffect(() => () => roomAmbience.stop(), []);
@@ -323,6 +334,7 @@ export function App() {
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <main className="flex min-w-0 flex-1 flex-col">
+            <CombatStageBanner />
             <StoryFeed />
             <GmStatusBanner />
             <WritingIndicatorBar />

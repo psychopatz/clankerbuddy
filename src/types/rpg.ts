@@ -470,7 +470,8 @@ export type SkillId =
   | 'mechanics'
   | 'endurance'
   | 'perception'
-  | 'persuasion';
+  | 'persuasion'
+  | 'scouting';
 
 export interface SkillProgress {
   /** 0..5 grounded proficiency tier. */
@@ -777,9 +778,13 @@ export type MapNodeKind =
 
 export type RoomLockType = 'key' | 'code' | 'barricade' | 'power';
 
+export type RoomShelterKind = 'indoor_sealed' | 'covered_open' | 'outdoor';
+
 export interface RoomExit {
   toNodeId: string;
   label: string;
+  /** Spoiler-free directional passage lead shown before the target room is visited or scouted. */
+  passageLabel?: string;
   /** Undiscovered forward exits stay hidden until players inspect/search the room! */
   discovered: boolean;
   locked?: boolean;
@@ -813,6 +818,16 @@ export interface RoomCorpse {
   loot: GearItem[];
 }
 
+export type EnemyIntentKind = 'heavy' | 'quick' | 'prowl' | 'debuff';
+export type EnemyStance = 'aggressive' | 'guarding' | 'staggered';
+export type CombatActionKind = 'strike' | 'tactical' | 'guard' | 'item' | 'flee';
+
+export interface EnemyIntent {
+  label: string;
+  kind: EnemyIntentKind;
+  dangerDice: 2 | 3 | 4;
+}
+
 export interface RoomEnemy {
   id: string;
   name: string;
@@ -820,6 +835,24 @@ export interface RoomEnemy {
   vitality: number;
   maxVitality: number;
   defeated?: boolean;
+  /** Telegraphed next move displayed in the JRPG Combat Stage Banner. */
+  intent?: EnemyIntent;
+  /** Current tactical posture (staggered enemies deal reduced damage and lose heavy windups). */
+  stance?: EnemyStance;
+}
+
+export interface CombatEncounter {
+  active: boolean;
+  nodeId: string;
+  round: number;
+  enemyIds: string[];
+  /** Account IDs currently bracing/guarding this combat round. */
+  guardingAccountIds: string[];
+  /** Per-account tactical momentum (+1 next strike from Guard/Tactical setup). */
+  momentumByAccount: Record<string, number>;
+  /** Short tactical recap of the last combat exchange. */
+  lastExchangeSummary?: string;
+  startedAt: number;
 }
 
 export type ScavengeLootTag =
@@ -845,6 +878,8 @@ export interface CampaignMapNode {
   progressMax: number;
   rewardHint?: string;
   visited: boolean;
+  /** True once a successful Very Hard Scouting check has revealed this unvisited room's identity. */
+  scouted?: boolean;
   cleared: boolean;
   /** True once AI frontier charting has authored this room's bespoke title/summary. */
   aiCharted?: boolean;
@@ -852,6 +887,14 @@ export interface CampaignMapNode {
   imageDataUrl?: string;
   /** Grounded simulation properties for Phase R2 World Graph. */
   indoor?: boolean;
+  /** 3-tier physical shelter: fully enclosed indoor, roofed open-air canopy, or open outdoor sky. */
+  shelter?: RoomShelterKind;
+  /** True when overhead roof/canopy is intact (false = rain leaks/drips through). */
+  roofIntact?: boolean;
+  /** True when windows/shutters are broken (cold drafts / rain spray near openings). */
+  windowsBroken?: boolean;
+  /** Bounded list (max 4) of settled physical continuity facts inside this room. */
+  roomFacts?: string[];
   heatSource?: boolean;
   lightLevel?: 'bright' | 'dim' | 'dark';
   /** 0..100 acoustic disturbance; high noise risks drawing wandering encounters. */
@@ -1081,6 +1124,8 @@ export interface WorldConfig {
   weather?: WorldWeather;
   /** Persistent recurring NPCs & factions tracked across rooms. */
   npcs?: CampaignNpc[];
+  /** Active JRPG-style tactical combat encounter (synced to all peers). */
+  combat?: CombatEncounter | null;
   activeModelLabel?: string;
 }
 
@@ -1130,6 +1175,12 @@ export interface UiSettings {
   ambientAudioEnabled: boolean;
   /** 0..100 — volume level for procedural room ambience (default 35). */
   ambientVolume: number;
+  /** Enable procedural Web Audio JRPG battle music when CombatEncounter is active. */
+  battleMusicEnabled?: boolean;
+  /** 0..100 — dedicated volume level for procedural battle music (default 55). */
+  battleMusicVolume?: number;
+  /** 0..100 — volume level for tabletop & combat SFX (default 80). */
+  sfxVolume?: number;
 }
 
 export interface RagSettings {

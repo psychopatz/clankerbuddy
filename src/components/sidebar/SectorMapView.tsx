@@ -12,7 +12,7 @@ import {
   Tent,
 } from 'lucide-react';
 import { getActiveMapNode, getAvailableNextNodes } from '../../services/rpg/campaignMap';
-import { getPlayerVisibleExits } from '../../services/sim/worldGraph';
+import { getFogSafeNodeDisplay, getPlayerVisibleExits } from '../../services/sim/worldGraph';
 import type { CampaignMap, CampaignMapNode, CharacterProfile, MapNodeKind } from '../../types/rpg';
 
 interface SectorMapViewProps {
@@ -299,14 +299,18 @@ export function SectorMapView({
             });
           })}
 
-          {/* Visible Nodes Only (Explored + Immediate Next Nodes) */}
+          {/* Visible Nodes Only (Explored + Immediate Next Nodes — Unvisited stay Fogged!) */}
           {visibleNodes.map((node) => {
             const { x, y } = getNodePos(node);
+            const exitForNode = active?.exits?.find((ex) => ex.toNodeId === node.id);
+            const fog = getFogSafeNodeDisplay(node, exitForNode);
             const style = getNodeKindStyle(node.kind);
             const isCurrent = node.id === active?.id;
             const isAvailable = availableIds.has(node.id);
             const isFrontierLocked = !node.visited && !isAvailable;
             const canClick = Boolean(isAvailable && onTravel && !disabled);
+            const ringColor = fog.revealed ? style.ring : '#94a3b8';
+            const fillColor = fog.revealed ? style.fill : '#18181b';
 
             return (
               <g
@@ -317,9 +321,11 @@ export function SectorMapView({
                 className={canClick ? 'cursor-pointer' : 'cursor-default'}
               >
                 <title>
-                  {isFrontierLocked
-                    ? `${node.title} (${style.label}) — Next path ahead. Clear the current room to unlock.`
-                    : `${node.title} (${style.label})\n${node.summary}\nThreat: ${node.threatLabel}`}
+                  {!fog.revealed
+                    ? `${fog.title} (Unexplored) — Step inside or attempt a Very Hard Scout (4d6) check to reveal.`
+                    : isFrontierLocked
+                      ? `${node.title} (${style.label}) — Next path ahead. Clear the current room to unlock.`
+                      : `${node.title} (${style.label})\n${node.summary}\nThreat: ${node.threatLabel}`}
                 </title>
 
                 {/* Active or Unlocked Halo */}
@@ -329,7 +335,7 @@ export function SectorMapView({
                     cy={y}
                     r={isCurrent ? 19 : 17}
                     fill="none"
-                    stroke={isCurrent ? '#fbbf24' : style.ring}
+                    stroke={isCurrent ? '#fbbf24' : ringColor}
                     strokeWidth={isCurrent ? 2 : 1.5}
                     strokeOpacity={isCurrent ? 0.9 : 0.7}
                     strokeDasharray={isAvailable ? '3 2' : undefined}
@@ -340,14 +346,14 @@ export function SectorMapView({
                   cx={x}
                   cy={y}
                   r={13}
-                  fill={style.fill}
+                  fill={fillColor}
                   stroke={
                     isCurrent
                       ? '#fef3c7'
                       : node.cleared
                         ? '#34d399'
                         : isAvailable
-                          ? style.ring
+                          ? ringColor
                           : 'rgba(161, 161, 170, 0.55)'
                   }
                   strokeWidth={isCurrent ? 2.4 : 1.6}
@@ -358,26 +364,28 @@ export function SectorMapView({
                   x={x}
                   y={y + 3.5}
                   textAnchor="middle"
-                  fill={isCurrent ? '#fef3c7' : '#f4f4f5'}
+                  fill={isCurrent ? '#fef3c7' : fog.revealed ? '#f4f4f5' : '#a1a1aa'}
                   fontSize="9.5"
                   fontWeight="800"
                   fontFamily="ui-monospace, monospace"
                 >
-                  {node.cleared
-                    ? '✓'
-                    : node.kind === 'boss'
-                      ? '★'
-                      : node.kind === 'monster'
-                        ? '!'
-                        : node.kind === 'loot'
-                          ? '$'
-                          : node.kind === 'camp'
-                            ? '+'
-                            : node.kind === 'mystery'
-                              ? '?'
-                              : node.kind === 'start'
-                                ? 'S'
-                                : '▲'}
+                  {!fog.revealed
+                    ? '?'
+                    : node.cleared
+                      ? '✓'
+                      : node.kind === 'boss'
+                        ? '★'
+                        : node.kind === 'monster'
+                          ? '!'
+                          : node.kind === 'loot'
+                            ? '$'
+                            : node.kind === 'camp'
+                              ? '+'
+                              : node.kind === 'mystery'
+                                ? '?'
+                                : node.kind === 'start'
+                                  ? 'S'
+                                  : '▲'}
                 </text>
 
                 <text
@@ -388,7 +396,7 @@ export function SectorMapView({
                   fontSize="7.5"
                   fontWeight={isCurrent || isAvailable ? '700' : '500'}
                 >
-                  {node.title.length > 13 ? `${node.title.slice(0, 12)}…` : node.title}
+                  {fog.title.length > 13 ? `${fog.title.slice(0, 12)}…` : fog.title}
                 </text>
 
                 {/* Split-Party Player Location Pins */}
@@ -444,6 +452,8 @@ export function SectorMapView({
           </div>
           <div className="grid grid-cols-1 gap-1.5">
             {availableNext.map((next) => {
+              const exitForNext = active?.exits?.find((ex) => ex.toNodeId === next.id);
+              const fog = getFogSafeNodeDisplay(next, exitForNext);
               const st = getNodeKindStyle(next.kind);
               const voteCount = votesByNode.get(next.id) ?? 0;
               const votedByMe = myVote === next.id;
@@ -462,22 +472,29 @@ export function SectorMapView({
                     onClick={() => handleSelectNode(next.id)}
                     className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left text-[11px] disabled:opacity-45"
                   >
-                    <span
-                      className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
-                    >
-                      <NodeKindIcon kind={next.kind} className="h-2.5 w-2.5" />
-                      {st.label}
-                    </span>
+                    {fog.revealed ? (
+                      <span
+                        className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
+                      >
+                        <NodeKindIcon kind={next.kind} className="h-2.5 w-2.5" />
+                        {st.label}
+                      </span>
+                    ) : (
+                      <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-zinc-600/60 bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-zinc-300">
+                        <HelpCircle className="h-2.5 w-2.5" />
+                        Unexplored
+                      </span>
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-semibold text-zinc-100">{next.title}</span>
+                        <span className="truncate font-semibold text-zinc-100">{fog.title}</span>
                         {isMultiplayerVote && voteCount > 0 && (
                           <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
                             {voteCount}/{onlineCount}
                           </span>
                         )}
                       </div>
-                      <div className="truncate text-[10px] text-zinc-400">{next.threatLabel}</div>
+                      <div className="truncate text-[10px] text-zinc-400">{fog.subtitle}</div>
                     </div>
                   </button>
                   {isMultiplayerVote && isHost && onTravel && (

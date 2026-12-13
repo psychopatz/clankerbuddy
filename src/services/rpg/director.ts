@@ -19,8 +19,9 @@ import type {
 import { BODY_PART_ORDER } from '../sim/body';
 import { inferDefaultMissConsequence } from '../decision/client';
 import { getActiveMapNode, markActiveNodeCleared } from './campaignMap';
-import type { CapabilityInspection } from './loadout';
+import { inspectActionCapabilities, type CapabilityInspection } from './loadout';
 import { buildSuggestedChoices } from './mechanics';
+import { getFogSafeNodeDisplay } from '../sim/worldGraph';
 import { drawSceneRewardItem, resolveWorldRuleset } from './ruleset';
 import { trimAtWordBoundary } from './validator';
 
@@ -272,7 +273,8 @@ export function resolveTurnConsequences(params: {
   if (healTriggered) {
     const recipient = targetActor ?? actor;
     const prevHp = recipient.hp;
-    recipient.hp = Math.min(recipient.maxHp, recipient.hp + 2);
+    const healAmt = recipient.maxHp >= 50 ? Math.max(8, Math.round(recipient.maxHp * 0.15)) : 2;
+    recipient.hp = Math.min(recipient.maxHp, recipient.hp + healAmt);
     const healed = recipient.hp - prevHp;
     const clearedCond = recipient.condition !== 'Healthy' ? recipient.condition : undefined;
     if (clearedCond) {
@@ -339,7 +341,8 @@ export function resolveTurnConsequences(params: {
         inferDefaultMissConsequence(roll.category, actionContent, activePhase);
 
       if (effectiveMissKind === 'hp_damage' && !isLootRound) {
-        const dmg = scene.threatProgress >= 4 || activePhase === 'ambush' ? 2 : 1;
+        const baseStep = actor.maxHp >= 50 ? Math.max(6, Math.round(actor.maxHp * 0.1)) : 1;
+        const dmg = scene.threatProgress >= 4 || activePhase === 'ambush' ? baseStep * 2 : baseStep;
         actor.hp = Math.max(0, actor.hp - dmg);
         hpDelta -= dmg;
         scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 2);
@@ -963,23 +966,66 @@ export function buildContextualChoices(
     trimAtWordBoundary(fallbackContext?.location || 'this area', 36) ||
     'this area';
 
+  const primaryActor = participants[0];
+  const activeNode = fallbackContext?.activeNode;
+  const activeEnemies = (activeNode?.enemies ?? []).filter((e) => !e.defeated);
+  const ownedWeapon = primaryActor?.gear.find(
+    (g) => (g.kind === 'weapon' || g.kind === 'tool') && (g.uses === undefined || g.uses > 0)
+  );
+  const ownedMed = primaryActor?.gear.find(
+    (g) => (g.kind === 'medical' || g.effect === 'heal') && (g.uses === undefined || g.uses > 0)
+  );
+  const isInjured = Boolean(
+    primaryActor &&
+      (primaryActor.hp < primaryActor.maxHp * 0.8 ||
+        (primaryActor.body &&
+          BODY_PART_ORDER.some((id) => primaryActor.body!.parts[id].wounds.length > 0)))
+  );
+  const discoveredForwardExit = (activeNode?.exits ?? []).find((ex) => ex.discovered && (!ex.locked || ex.unlocked));
+  const fogExitLabel = discoveredForwardExit?.passageLabel || 'the discovered passage ahead';
+
   let c1: string;
   let c2: string;
 
   if (downedAlly) {
-    c1 = `[ROLL: 2d6 | Support] Drag ${downedAlly.name} into cover and stabilize their wounds`;
+    c1 = ownedMed
+      ? `[ROLL: 2d6 | First Aid] Use ${ownedMed.name} to stabilize ${downedAlly.name} in cover`
+      : `[ROLL: 2d6 | Support] Drag ${downedAlly.name} into cover and stabilize their wounds`;
     c2 = `[ROLL: 3d6 | Combat] Draw ${hazName}'s attention away from ${downedAlly.name}`;
+  } else if (activeEnemies.length > 0) {
+    const enemyName = activeEnemies[0].name;
+    const diff = nodeKind === 'boss' || highThreat ? '3d6' : '2d6';
+    c1 = ownedWeapon
+      ? `[ROLL: ${diff} | Combat] Strike ${enemyName} with your ${ownedWeapon.name}`
+      : `[ROLL: ${diff} | Combat] Rush ${enemyName} with a desperate close-quarters strike`;
+    c2 = isInjured && ownedMed
+      ? `[SAFE] Fall back behind cover and apply ${ownedMed.name}`
+      : `[ROLL: 2d6 | Stealth] Circle for cover and study ${enemyName}'s opening`;
+  } else if (activeNode?.cleared) {
+    // Room is ALREADY cleared — suggest moving forward, scouting (Very Hard 4d6), or tending wounds/scavenging!
+    c1 = discoveredForwardExit
+      ? `[SAFE] Move out through ${fogExitLabel} into the next area`
+      : `[ROLL: 2d6 | Perception] Search ${locName} carefully for an unspotted exit`;
+    c2 = isInjured && ownedMed
+      ? `[SAFE] Catch your breath and use ${ownedMed.name} before moving on`
+      : discoveredForwardExit
+        ? `[ROLL: 4d6 | Scouting] Carefully scout ${fogExitLabel} before stepping inside`
+        : `[ROLL: 2d6 | Scavenge] Sweep ${locName} for leftover supplies before leaving`;
   } else if (nodeKind === 'camp') {
-    c1 = `[SAFE] Tend wounds, share supplies, and catch your breath at ${locName}`;
-    c2 = `[ROLL: 1d6 | Scout] Keep watch by the exit and scout the next route ahead`;
+    c1 = isInjured && ownedMed
+      ? `[SAFE] Tend your wounds with ${ownedMed.name} and rest at ${locName}`
+      : `[SAFE] Tend wounds, share supplies, and catch your breath at ${locName}`;
+    c2 = `[ROLL: 4d6 | Scouting] Keep watch by ${fogExitLabel} and scout what lies beyond`;
   } else if (nodeKind === 'loot') {
-    c1 = `[ROLL: 2d6 | Scavenge] Pry open the cache around ${objName} for useful gear`;
+    c1 = ownedWeapon
+      ? `[ROLL: 2d6 | Scavenge] Use your ${ownedWeapon.name} to open the cache around ${objName}`
+      : `[ROLL: 2d6 | Scavenge] Search and pry open the cache around ${objName} for useful gear`;
     c2 = `[ROLL: 2d6 | Stealth] Check ${locName} quietly for traps or hidden compartments`;
   } else if (nodeKind === 'monster' || nodeKind === 'boss') {
     const diff = nodeKind === 'boss' || highThreat ? '4d6' : '3d6';
     c1 =
       turns % 2 === 0
-        ? `[ROLL: ${diff} | Combat] Strike directly at ${hazName} to force an opening toward ${objName}`
+        ? `[ROLL: ${diff} | Combat] ${ownedWeapon ? `Use ${ownedWeapon.name} against` : 'Strike directly at'} ${hazName} to force an opening toward ${objName}`
         : `[ROLL: ${diff} | Athletics] Exploit the terrain around ${locName} to outmaneuver ${hazName}`;
     c2 =
       turns % 2 === 0
@@ -1004,4 +1050,94 @@ export function buildContextualChoices(
     [c1, c2],
     'Improvise your own move, activate a skill/item below, or coordinate with the party'
   );
+}
+
+/**
+ * Stage 3 Choice Grounding Guard:
+ * Validates LLM-authored choices against the active player's real inventory, world magic rules,
+ * and room-cleared state — replacing any phantom-gear or stale-objective choices deterministically.
+ */
+export function sanitizeAndGroundChoices(params: {
+  rawChoices: SuggestedChoice[];
+  world: WorldConfig;
+  participants: CharacterProfile[];
+  activeNode?: CampaignMapNode | null;
+}): SuggestedChoice[] {
+  const { rawChoices, world, participants, activeNode } = params;
+  const primaryActor = participants[0];
+  const fallbackGrounded = buildContextualChoices(world.scene, participants, {
+    location: world.location,
+    sceneThreat: world.sceneThreat,
+    activeNode,
+  });
+
+  if (!rawChoices || rawChoices.length === 0) return fallbackGrounded;
+
+  const fallbackConcrete = fallbackGrounded.filter((c) => !c.openEnded);
+  const openEndedChoice =
+    rawChoices.find((c) => c.openEnded) ??
+    fallbackGrounded.find((c) => c.openEnded);
+
+  const concreteOut: SuggestedChoice[] = [];
+  let fallbackIdx = 0;
+
+  for (const choice of rawChoices.filter((c) => !c.openEnded).slice(0, 2)) {
+    let invalid = false;
+
+    // 1. Reject choices referencing unowned weapons/items or forbidden magic
+    if (primaryActor) {
+      const cap = inspectActionCapabilities({
+        content: choice.text,
+        player: primaryActor,
+        world,
+      });
+      if (cap.status === 'no_magic' || cap.status === 'unowned_improvised') {
+        invalid = true;
+      }
+    }
+
+    // 2. Reject choices that spoil an unvisited, unscouted room's secret title
+    if (!invalid && world.campaignMap) {
+      const lower = choice.text.toLowerCase();
+      for (const node of world.campaignMap.nodes) {
+        if (!node.visited && !node.scouted && node.title.length >= 5) {
+          const fog = getFogSafeNodeDisplay(node);
+          if (!fog.revealed && lower.includes(node.title.toLowerCase())) {
+            invalid = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // 3. When room is cleared, reject choices that stall on prying/forcing the already-cleared objective
+    if (!invalid && activeNode?.cleared && activeNode.objectiveLabel) {
+      const objTokens = activeNode.objectiveLabel
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 5);
+      const lower = choice.text.toLowerCase();
+      const mentionsMoveOrRest = /\b(move|head|exit|leave|passage|door|alley|stair|scout|rest|bandage|heal|scavenge|camp)\b/i.test(lower);
+      if (!mentionsMoveOrRest && objTokens.length > 0 && objTokens.some((tok) => lower.includes(tok))) {
+        invalid = true;
+      }
+    }
+
+    if (invalid) {
+      const replacement = fallbackConcrete[fallbackIdx % fallbackConcrete.length];
+      fallbackIdx += 1;
+      if (replacement) {
+        concreteOut.push({ ...replacement, id: choice.id });
+      }
+    } else {
+      concreteOut.push(choice);
+    }
+  }
+
+  while (concreteOut.length < 2 && fallbackIdx < fallbackConcrete.length) {
+    concreteOut.push({ ...fallbackConcrete[fallbackIdx], id: `choice-${concreteOut.length + 1}` });
+    fallbackIdx += 1;
+  }
+
+  return openEndedChoice ? [...concreteOut, openEndedChoice] : concreteOut;
 }

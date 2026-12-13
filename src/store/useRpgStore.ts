@@ -25,6 +25,7 @@ import {
 import { buildDigestPrompt, buildRpgPrompt } from '../services/llm/promptBuilder';
 import { buildRagQueryText, splitRecentAndArchive } from '../services/rag/chunker';
 import {
+  auditNarrationConsistencyFast,
   getDecisionWorkerStatus,
   judgePostNarration,
   subscribeDecisionWorkerStatus,
@@ -58,6 +59,7 @@ import {
   generateCampaignMapWithAi,
   getActiveMapNode,
   getFrontierNodesToChart,
+  mapNodeKindToPhase,
   markActiveNodeCleared,
   travelToCampaignNode,
 } from '../services/rpg/campaignMap';
@@ -65,12 +67,19 @@ import {
   buildContextualChoices,
   extractGmSceneUpdate,
   resolveTurnConsequences,
+  sanitizeAndGroundChoices,
   upsertCampaignNpc,
 } from '../services/rpg/director';
 import { clampCharacterStats } from '../services/rpg/aiAdjudicator';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { resolveWorldRuleset, upgradeLegacyInventory } from '../services/rpg/ruleset';
 import { validateGmOutput } from '../services/rpg/validator';
+import {
+  enterCombat,
+  getActiveRoomEnemies,
+  inferCombatActionKind,
+  resolveCombatTurn,
+} from '../services/sim/combat';
 import { hydrateRoomMediaFromStorage } from '../services/storage/mediaDb';
 import {
   clearPendingJob,
@@ -149,6 +158,7 @@ import type {
   RoomRecord,
   RoundState,
   SceneBeatPhase,
+  SceneState,
   StoryEntry,
   SubmitEntryKind,
   ToastItem,
@@ -213,6 +223,7 @@ import {
   SKILL_CATALOG,
 } from '../services/sim/skills';
 import {
+  computeCoopRoomBonus,
   dropCorpseInRoom,
   ensureWorldGraph,
   getPlayerNode,
@@ -2081,7 +2092,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
       state.world.clock,
       state.world.weather,
-      moved.minutesSpent
+      moved.minutesSpent,
+      Math.random,
+      state.world.schema
     );
     const ticked = tickCharacterSimulation({
       profile: moved.actor,
@@ -2091,6 +2104,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         weather: nextWeather.kind,
         wind: nextWeather.wind,
         indoor: moved.enteredNode.indoor ?? true,
+        shelter: moved.enteredNode.shelter,
+        roofIntact: moved.enteredNode.roofIntact,
         heatSource: moved.enteredNode.heatSource,
         activity: 'moderate',
       },
@@ -2107,13 +2122,39 @@ export const useRpgStore = create<RpgState>((set, get) => {
     finalActor = deathCheck.actor;
     finalMap = deathCheck.map ?? finalMap;
 
-    const nextWorld: WorldConfig = {
+    const enteredPhase = mapNodeKindToPhase(moved.enteredNode.kind);
+    const nextSceneForRoom: SceneState = {
+      sceneNumber: (state.world.scene?.sceneNumber ?? 1) + 1,
+      objectiveLabel: moved.enteredNode.objectiveLabel,
+      objectiveProgress: moved.enteredNode.cleared ? moved.enteredNode.progressMax : 0,
+      objectiveMax: moved.enteredNode.progressMax,
+      threatLabel: moved.enteredNode.threatLabel,
+      threatProgress: moved.enteredNode.kind === 'monster' || moved.enteredNode.kind === 'boss' ? 1 : 0,
+      threatMax: state.world.scene?.threatMax ?? 6,
+      entities: moved.enteredNode.entities.map((e) => ({ ...e })),
+      lastEvent: null,
+      phase: enteredPhase,
+      phaseNote:
+        enteredPhase === 'breather'
+          ? 'Safe shelter — catch your breath, tend wounds, or craft.'
+          : enteredPhase === 'loot_round'
+            ? 'Unsearched supplies nearby — scavenge carefully.'
+            : enteredPhase === 'ambush' || enteredPhase === 'climax'
+              ? moved.enteredNode.threatLabel
+              : null,
+      turnsInRoom: 0,
+      pendingTransition: false,
+    };
+
+    let nextWorld: WorldConfig = {
       ...state.world,
       location: moved.enteredNode.title,
       sceneThreat: moved.enteredNode.threatLabel,
       clock: nextClock,
       weather: nextWeather,
+      scene: nextSceneForRoom,
       campaignMap: finalMap,
+      combat: null,
       ...(state.world.npcs
         ? {
             npcs: restockNpcsOverMinutes(
@@ -2123,6 +2164,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
           }
         : {}),
     };
+
+    const combatEntry = enterCombat(nextWorld, moved.enteredNode.id);
+    if (combatEntry.entered) {
+      nextWorld = combatEntry.world;
+      playSoundEffect('combat_start', get().soundEnabled);
+    }
 
     set((s) => ({
       world: nextWorld,
@@ -2759,6 +2806,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
             weather: nextWeather.kind,
             wind: nextWeather.wind,
             indoor: isIndoor,
+            shelter: activeNode?.shelter,
+            roofIntact: activeNode?.roofIntact,
             heatSource: hasHeat,
             activity: actTime.activity,
           },
@@ -2802,13 +2851,68 @@ export const useRpgStore = create<RpgState>((set, get) => {
           updatedMap = deathCheck.map;
         }
 
-        const nextWorld: WorldConfig = {
+        let nextWorld: WorldConfig = {
           ...curWorld,
           clock: nextClock,
           weather: finalWeather,
           scene: consequence.updatedScene,
           ...(updatedMap ? { campaignMap: updatedMap } : {}),
         };
+
+        // JRPG Tactical Combat Pipeline: auto-enter combat when engaging room hostiles, or resolve active battle turn
+        if (!isPass && activeNode) {
+          const roomHasEnemies = getActiveRoomEnemies(nextWorld, activeNode.id).length > 0;
+          const isCombatTrigger =
+            roomHasEnemies &&
+            (nextWorld.combat?.active ||
+              roll?.category === 'Combat' ||
+              /\b(attack|strike|slash|shoot|fight|charge|ambush|tactical|stagger)\b/i.test(clean));
+
+          if (isCombatTrigger) {
+            if (!nextWorld.combat?.active) {
+              const entered = enterCombat(nextWorld, activeNode.id);
+              nextWorld = entered.world;
+              if (entered.entered) {
+                playSoundEffect('combat_start', get().soundEnabled);
+              }
+            }
+            if (nextWorld.combat?.active) {
+              const coop = computeCoopRoomBonus(get().participants, activeNode.id, nextWorld.npcs);
+              const actionKind = inferCombatActionKind(
+                clean,
+                inspection.linkedItem?.effect === 'heal'
+              );
+              const combatRes = resolveCombatTurn({
+                world: nextWorld,
+                actor: simActor,
+                actionKind,
+                roll,
+                coopBonus: coop.bonus,
+                weaponBonus: inspection.linkedItem?.bonus ?? 0,
+                itemName: inspection.linkedItem?.name,
+              });
+              nextWorld = combatRes.world;
+              simActor = combatRes.actor;
+              playSoundEffect(combatRes.sfxKind, get().soundEnabled);
+              entry.deltas = [...(entry.deltas ?? []), combatRes.delta];
+              if (combatRes.victory) {
+                get().pushToast({
+                  variant: 'success',
+                  title: 'Battle Victory!',
+                  description: combatRes.delta.summary,
+                  durationMs: 4600,
+                });
+              } else if (combatRes.fled) {
+                get().pushToast({
+                  variant: 'info',
+                  title: 'Disengaged from Combat',
+                  description: combatRes.delta.summary,
+                  durationMs: 3800,
+                });
+              }
+            }
+          }
+        }
         const mergedPeerUpdates: Record<string, CharacterProfile> = {
           ...(compiledIntent?.updatedPeers ?? {}),
           ...(consequence.updatedTargetActor
@@ -3015,6 +3119,44 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return;
     }
 
+    // 0ms Pre-Commit Consistency Guard (catches indoor rain, phantom weapons, phantom ailments, failed Crits BEFORE commit!)
+    if (!params.skipValidation && validation.valid && validation.parsed.content) {
+      let lastGmIdxPre = -1;
+      for (let i = fresh.entries.length - 1; i >= 0; i -= 1) {
+        if (fresh.entries[i].kind === 'gm') {
+          lastGmIdxPre = i;
+          break;
+        }
+      }
+      const preDeltas = fresh.entries.slice(lastGmIdxPre + 1).flatMap((e) => e.deltas ?? []);
+      const fastAudit = auditNarrationConsistencyFast({
+        world: fresh.world,
+        participants: Object.values(fresh.participants),
+        recentDeltas: preDeltas,
+        gmProse: validation.parsed.content,
+      });
+      if (
+        fastAudit.hasDrift &&
+        roomRuntime.activeLlmAttempt &&
+        roomRuntime.activeLlmAttempt.validationRetries < 1
+      ) {
+        roomRuntime.activeLlmAttempt.validationRetries += 1;
+        roomRuntime.activeLlmAttempt.correctionNote = fastAudit.correctionNote;
+        const selfAccountId = getActiveAccount(fresh)?.id || fresh.selfPeerId;
+        const nextAcct =
+          roomRuntime.activeLlmAttempt.remainingCandidateAccountIds.shift() ||
+          params.runnerAccountId ||
+          selfAccountId;
+        get().pushToast({
+          variant: 'warning',
+          title: 'Caught GM Consistency Drift',
+          description: `${fastAudit.reasons[0]} Auto-retrying with grounded correction...`,
+        });
+        void launchLlmOnCandidateAsHost(nextAcct);
+        return;
+      }
+    }
+
     // Lock sticky Horde model on first valid response so voice/coherence stay consistent across rounds
     if (
       activeProvider === 'horde' &&
@@ -3150,7 +3292,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       activeWorld = {
         ...activeWorld,
-        ...(sceneEvo.location ? { location: sceneEvo.location } : {}),
+        // Never allow LLM DIRECTOR: LOCATION: to silently teleport/desync away from an active CampaignMap node!
+        ...(!activeWorld.campaignMap && sceneEvo.location ? { location: sceneEvo.location } : {}),
         ...(sceneEvo.threatLabel ? { sceneThreat: sceneEvo.threatLabel } : {}),
         ...(nextClock ? { clock: nextClock } : {}),
         ...(nextWeather ? { weather: nextWeather } : {}),
@@ -3313,7 +3456,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
           latestState.onlineAccountIds[0] ||
           Object.keys(latestState.participants)[0];
         const recipient = recipientId ? latestState.participants[recipientId] : undefined;
-        if (recipient && recipient.gear.length < 6) {
+        const nonClothingCount = recipient
+          ? recipient.gear.filter((g) => !(g.equipped && g.clothing)).length
+          : 99;
+        if (recipient && nonClothingCount < 8) {
           const updatedRecipient: CharacterProfile = {
             ...recipient,
             gear: [...recipient.gear, converted],
@@ -3331,17 +3477,24 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     }
 
+    const liveParticipantsList = Object.values(get().participants);
+    const activeNodeNow = getActiveMapNode(activeWorld.campaignMap);
     const useEngineChoices =
       Boolean(fresh.llmSettings.hordeFastMode) ||
       !rawParsed.hasModelChoices ||
       rawParsed.choices.filter((c) => !c.openEnded).length < 2;
     const finalChoices = useEngineChoices
-      ? buildContextualChoices(activeWorld.scene, Object.values(fresh.participants), {
+      ? buildContextualChoices(activeWorld.scene, liveParticipantsList, {
           location: activeWorld.location,
           sceneThreat: activeWorld.sceneThreat,
-          activeNode: getActiveMapNode(activeWorld.campaignMap),
+          activeNode: activeNodeNow,
         })
-      : rawParsed.choices;
+      : sanitizeAndGroundChoices({
+          rawChoices: rawParsed.choices,
+          world: activeWorld,
+          participants: liveParticipantsList,
+          activeNode: activeNodeNow,
+        });
 
     const cleanNarrative = sceneEvo.cleanedProse || rawParsed.content;
 
@@ -3944,15 +4097,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const compactMode =
       (settings.provider === 'horde' && Boolean(settings.hordeFastMode)) ||
       (settings.provider === 'onnx' && isSmallOrDebugHordeModel(settings.onnxModel));
+    const modelLabelForBudget = (
+      roomRuntime.stickyHordeModel ||
+      settings.openaiModel ||
+      settings.onnxModel ||
+      ''
+    ).toLowerCase();
+    const isReasoningModel = /\b(r1|qwq|thinking|reasoner|o1|o3|deepseek-r)\b/i.test(
+      modelLabelForBudget
+    );
     const effectiveSettings: LlmSettings = compactMode
       ? {
           ...settings,
           maxLength: Math.max(512, Math.min(settings.maxLength, 512)),
         }
-      : {
-          ...settings,
-          maxLength: Math.max(1536, settings.maxLength),
-        };
+      : isReasoningModel || settings.maxContextLength >= 8192
+        ? {
+            ...settings,
+            maxLength: Math.max(1536, settings.maxLength),
+          }
+        : {
+            ...settings,
+            maxLength: Math.max(640, Math.min(settings.maxLength, 768)),
+          };
 
     const participantList = Object.values(params.participants);
     const runnerName =
@@ -3985,6 +4152,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         mode: params.mode,
         maxContextLength: effectiveSettings.maxContextLength,
         maxLength: effectiveSettings.maxLength,
+        correctionNote: roomRuntime.activeLlmAttempt?.correctionNote,
       });
       prompt = built.prompt;
       messages = built.messages;

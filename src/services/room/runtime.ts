@@ -16,6 +16,8 @@ export interface ActiveLlmAttemptContext {
   remainingCandidateAccountIds: string[];
   startedAt: number;
   validationRetries: number;
+  /** Optional 1-line surgical correction directive injected when retrying drifted GM prose. */
+  correctionNote?: string;
 }
 
 export interface ActiveImageAttemptContext {

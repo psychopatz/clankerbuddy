@@ -21,9 +21,9 @@ const MAGIC_CLAIM_REGEX =
 
 const EXPLICIT_GEAR_CLAIMS: { pattern: RegExp; label: string; tags: string[] }[] = [
   {
-    pattern: /\b(ak-?47|assault rifle|machine gun|sniper rifle|shotgun|rifle|pistol|revolver|handgun|gun|shoot|fire my)\b/i,
+    pattern: /\b(ak-?4[57]|ak-?74|ar-?15|assault rifle|machine gun|smg|submachine gun|sniper rifle|shotgun|rifle|pistol|revolver|handgun|glock|gun|shoot|fire my)\b/i,
     label: 'firearm',
-    tags: ['gun', 'pistol', 'rifle', 'firearm', 'sidearm', 'ak47', 'shotgun', 'ranged'],
+    tags: ['gun', 'pistol', 'rifle', 'firearm', 'sidearm', 'ak47', 'ak45', 'shotgun', 'ranged'],
   },
   {
     pattern: /\b(grenade|c4|explosive|rocket launcher|dynamite)\b/i,
@@ -31,9 +31,14 @@ const EXPLICIT_GEAR_CLAIMS: { pattern: RegExp; label: string; tags: string[] }[]
     tags: ['grenade', 'explosive', 'bomb', 'emp'],
   },
   {
-    pattern: /\b(sword|katana|greatsword|battleaxe|warhammer|crossbow|longbow)\b/i,
+    pattern: /\b(sword|katana|greatsword|battleaxe|warhammer|machete|crossbow|longbow)\b/i,
     label: 'weapon',
-    tags: ['sword', 'blade', 'weapon', 'axe', 'bow', 'melee'],
+    tags: ['sword', 'blade', 'weapon', 'axe', 'bow', 'melee', 'katana', 'machete'],
+  },
+  {
+    pattern: /\b(crowbar|sledgehammer|chainsaw|bolt cutters|lockpick set)\b/i,
+    label: 'heavy tool',
+    tags: ['crowbar', 'tool', 'pry', 'hammer', 'axe', 'lockpick', 'wrench'],
   },
   {
     pattern: /\b(medkit|healing potion|stimpack|defibrillator)\b/i,

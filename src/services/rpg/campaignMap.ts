@@ -315,6 +315,93 @@ const GENRE_TEMPLATES: Record<'survival' | 'fantasy' | 'scifi' | 'horror', Genre
   },
 };
 
+const UNIQUE_QUALIFIERS = [
+  'North Wing',
+  'East Annex',
+  'Back Wing',
+  'Upper Level',
+  'Lower Vault',
+  'South Wing',
+  'West Wing',
+  'Service Wing',
+];
+
+function normalizePlaceTitleKey(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/\b(the|a|an|shuttered|abandoned|collapsed|flooded|old|broken)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Guarantees every room on a CampaignMap has a unique title (never duplicating `node-start`
+ * or any sibling room, catching both exact matches and normalized overlaps like
+ * "Shuttered Ranger Supply Depot" vs "Ranger Supply Depot").
+ */
+export function deduplicateMapNodeTitles(
+  nodes: CampaignMapNode[],
+  fallbackPool: string[] = []
+): CampaignMapNode[] {
+  const usedExact = new Set<string>();
+  const usedNorm = new Set<string>();
+  let fallbackCursor = 0;
+
+  return nodes.map((node, idx) => {
+    const exactKey = node.title.trim().toLowerCase();
+    const normKey = normalizePlaceTitleKey(node.title);
+
+    // Keep layer-0 / already-visited nodes verbatim and register them first
+    if (idx === 0 || node.layer === 0 || node.visited) {
+      usedExact.add(exactKey);
+      if (normKey) usedNorm.add(normKey);
+      return node;
+    }
+
+    const isCollision =
+      usedExact.has(exactKey) || (normKey.length >= 4 && usedNorm.has(normKey));
+
+    if (!isCollision) {
+      usedExact.add(exactKey);
+      if (normKey) usedNorm.add(normKey);
+      return node;
+    }
+
+    // Try an unused candidate from fallbackPool first
+    let chosen: string | null = null;
+    while (fallbackCursor < fallbackPool.length) {
+      const cand = trimAtWordBoundary(fallbackPool[fallbackCursor], 40);
+      fallbackCursor += 1;
+      const cExact = cand.toLowerCase();
+      const cNorm = normalizePlaceTitleKey(cand);
+      if (cand && !usedExact.has(cExact) && (!cNorm || !usedNorm.has(cNorm))) {
+        chosen = cand;
+        break;
+      }
+    }
+
+    // Otherwise append a grounded wing/level qualifier
+    if (!chosen) {
+      for (const q of UNIQUE_QUALIFIERS) {
+        const cand = trimAtWordBoundary(`${node.title} — ${q}`, 40);
+        if (!usedExact.has(cand.toLowerCase())) {
+          chosen = cand;
+          break;
+        }
+      }
+    }
+    const finalTitle = chosen || trimAtWordBoundary(`${node.title} #${idx + 1}`, 40);
+    usedExact.add(finalTitle.toLowerCase());
+    const finalNorm = normalizePlaceTitleKey(finalTitle);
+    if (finalNorm) usedNorm.add(finalNorm);
+
+    return {
+      ...node,
+      title: finalTitle,
+    };
+  });
+}
+
 /**
  * Builds an instant, zero-dead-end configurable N-room branching World Graph (5..24 rooms)
  * supporting both `expedition` (converging on a final Boss/Goal room) and `sandbox`
@@ -483,12 +570,21 @@ export function buildProceduralCampaignMap(
       },
     ];
 
+    const dedupedNodes = deduplicateMapNodeTitles(nodes, [
+      tpl.l1a.title,
+      tpl.l1b.title,
+      tpl.l2a.title,
+      tpl.l2b.title,
+      tpl.l2c.title,
+      tpl.boss.title,
+    ]);
+
     return {
       source: 'procedural',
       mapMode: 'expedition',
       goalSummary,
       activeNodeId: 'node-start',
-      nodes,
+      nodes: dedupedNodes,
       completed: false,
     };
   }
@@ -655,7 +751,10 @@ export function buildProceduralCampaignMap(
     }
   }
 
-  const flatNodes = layers.flat();
+  const flatNodes = deduplicateMapNodeTitles(
+    layers.flat(),
+    [tpl.l1a.title, tpl.l1b.title, tpl.l2a.title, tpl.l2b.title, tpl.l2c.title, tpl.boss.title]
+  );
 
   return {
     source: 'procedural',
@@ -760,25 +859,30 @@ export function parseAiCampaignMapOutput(
     return { ...baseMap, generating: false };
   }
 
-  const nodes = baseMap.nodes.map((node) => {
+  const rawNodes = baseMap.nodes.map((node) => {
     // Never overwrite already-visited nodes (keeps active room & its artwork intact!)
     if (node.visited || node.layer === 0) return node;
     const patch = updates.get(node.id);
     if (!patch) return node;
     return { ...node, ...patch };
   });
+  const nodes = deduplicateMapNodeTitles(rawNodes);
 
-  // Keep discovered/undiscovered exit labels aligned with newly AI-charted room titles
-  const titleById = new Map(nodes.map((n) => [n.id, n.title]));
+  // Keep discovered exit labels aligned ONLY for visited/scouted targets (never spoil fogged rooms!)
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const syncedNodes = nodes.map((node) => {
     if (!node.exits || node.exits.length === 0) return node;
     return {
       ...node,
       exits: node.exits.map((ex) => {
-        const t = titleById.get(ex.toNodeId);
-        if (!t) return ex;
+        const target = nodeById.get(ex.toNodeId);
+        if (!target) return ex;
         const isBack = ex.label.toLowerCase().startsWith('back to ');
-        return { ...ex, label: isBack ? `Back to ${t}` : `Route to ${t}` };
+        if (isBack) return { ...ex, label: `Back to ${target.title}` };
+        if (target.visited || target.scouted) {
+          return { ...ex, label: `Route to ${target.title}` };
+        }
+        return { ...ex, label: ex.passageLabel || ex.label };
       }),
     };
   });

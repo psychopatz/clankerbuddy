@@ -13,10 +13,11 @@ import { formatRoomNpcsForPrompt } from '../sim/npcs';
 import { formatExceptionOnlyStatus } from '../sim/physiology';
 import { SKILL_CATALOG, SKILL_ORDER } from '../sim/skills';
 import {
-  getPlayerNode,
+  getFogSafeNodeDisplay,
   getPlayerNodeId,
   getPlayerVisibleExits,
   hasActiveLightInRoom,
+  inferNodeShelter,
 } from '../sim/worldGraph';
 import { resolveActiveWeatherDef } from '../sim/worldSchema';
 
@@ -36,6 +37,8 @@ export interface BuildPromptInput {
   mode: 'respond' | 'continue';
   maxContextLength: number;
   maxLength: number;
+  /** Optional 1-line surgical correction directive injected on a consistency retry. */
+  correctionNote?: string;
 }
 
 export interface BuiltPrompt {
@@ -187,12 +190,16 @@ function formatExceptionOnlyCharacterLine(
       chunks.push(exceptionText);
     } else if (p.condition.trim().toLowerCase() !== 'healthy') {
       chunks.push(p.condition.trim());
+    } else {
+      chunks.push('Healthy (no injuries)');
     }
   } else {
     // Fallback for lightweight/test profiles without initialized 17-part body
     const baseParts = [`HP ${p.hp}/${p.maxHp}`];
     if (p.condition.trim() && p.condition.trim().toLowerCase() !== 'healthy') {
       baseParts.push(p.condition.trim());
+    } else {
+      baseParts.push('Healthy (no injuries)');
     }
     chunks.push(baseParts.join(' | '));
   }
@@ -217,6 +224,8 @@ function formatExceptionOnlyCharacterLine(
       : p.inventory;
   if (carried.length > 0) {
     chunks.push(`Pack: ${carried.join(', ')}`);
+  } else {
+    chunks.push('Pack: none (unarmed)');
   }
 
   // Only list trained skills (Lv >= 1)
@@ -375,29 +384,48 @@ export function buildLiveWorldTruthBlock(params: {
       const node = map.nodes.find((n) => n.id === nodeId);
       if (!node) continue;
       const light = hasActiveLightInRoom(partMap, node, daylight);
+      const shelter = inferNodeShelter(node);
+      const roofIntact = node.roofIntact !== false;
+      const shelterTag =
+        shelter === 'indoor_sealed'
+          ? roofIntact
+            ? 'INDOOR (intact roof & walls — DRY, outdoor rain/wind stays outside)'
+            : 'INDOOR (BREACHED ROOF — rain drips inside)'
+          : shelter === 'covered_open'
+            ? 'COVERED ROOF (overhead canopy blocks rain, open sides exposed to wind/cold)'
+            : 'OUTDOOR (open sky — directly exposed to rain & wind)';
       const envTags = [
-        node.indoor ? 'INDOOR' : 'OUTDOOR',
+        shelterTag,
+        node.windowsBroken ? 'BROKEN WINDOWS (drafty)' : '',
         node.heatSource ? 'HEATED' : '',
         light.isDark ? (light.hasLight ? 'DARK (lit by torch/flashlight)' : 'PITCH DARK (needs light)') : '',
         (node.noiseLevel ?? 0) >= 25 ? `NOISE ${node.noiseLevel}%` : '',
+        node.cleared ? 'ROOM CLEARED' : '',
       ].filter(Boolean);
 
       lines.push(
-        `- ROOM [${node.title}${envTags.length ? ` · ${envTags.join(', ')}` : ''}]: ${node.summary}`
+        `- ROOM [${node.title} · ${envTags.join(' | ')}]: ${node.summary}`
       );
 
-      // Strictly ONLY discovered exits & visited backtracks (NEVER spoil hidden exits!)
+      if (node.roomFacts && node.roomFacts.length > 0) {
+        lines.push(`  Settled room facts: ${node.roomFacts.join('; ')}`);
+      }
+
+      // Strictly ONLY discovered exits & visited backtracks — fogged exits use passageLabel ONLY (NEVER spoil unvisited room names!)
       const visibleExits = getPlayerVisibleExits(map, node.id);
       if (visibleExits.length > 0) {
         const exitList = visibleExits
           .map((ex) => {
+            const fog = getFogSafeNodeDisplay(ex.targetNode, ex);
             const lockTag =
               ex.locked && !ex.unlocked
                 ? ` [LOCKED: needs ${ex.requiredKeyName || 'key'}]`
                 : ex.isBacktrack
                   ? ' [visited]'
-                  : '';
-            return `${ex.targetNode.title}${lockTag}`;
+                  : !fog.revealed
+                    ? ' [unexplored — do NOT name destination]'
+                    : '';
+            return `${fog.title}${lockTag}`;
           })
           .join(', ');
         lines.push(`  Known exits: ${exitList}`);
@@ -416,7 +444,14 @@ export function buildLiveWorldTruthBlock(params: {
       const activeEnemies = (node.enemies ?? []).filter((e) => !e.defeated);
       if (activeEnemies.length > 0) {
         lines.push(
-          `  Active hostiles: ${activeEnemies.map((e) => `${e.name} (Vit ${e.vitality}/${e.maxVitality})`).join(', ')}`
+          `  Active hostiles: ${activeEnemies
+            .map(
+              (e) =>
+                `${e.name} (Vit ${e.vitality}/${e.maxVitality}${
+                  e.intent ? `, Intent: ${e.intent.label}` : ''
+                }${e.stance && e.stance !== 'aggressive' ? `, ${e.stance.toUpperCase()}` : ''})`
+            )
+            .join(', ')}`
         );
       }
 
@@ -476,8 +511,14 @@ export function buildLiveWorldTruthBlock(params: {
     }
   }
 
+  if (world.combat?.active) {
+    lines.push(
+      `- ACTIVE COMBAT (Round ${world.combat.round}): Narrate tactical combat blow-by-blow; respect guarding allies and telegraphed enemy intent.`
+    );
+  }
+
   if (recentDeltas.length > 0) {
-    lines.push('SETTLED THIS TURN (already resolved by engine — narrate these exact facts):');
+    lines.push('SETTLED THIS TURN (MUST HONOR — NEVER contradict these engine outcomes):');
     for (const d of recentDeltas) {
       lines.push(`- ${d.actorName}: ${d.summary}`);
       if (d.sceneEvent) {
@@ -525,6 +566,7 @@ export function buildRpgPrompt({
   mode,
   maxContextLength,
   maxLength,
+  correctionNote,
 }: BuildPromptInput): BuiltPrompt {
   const speakerMap = buildSpeakerMap(participants);
 
@@ -581,45 +623,59 @@ export function buildRpgPrompt({
     ? ' A fresh wound landed this turn — include WOUND_DETAIL: PartId | Vivid Clinical Name | lodged object or none inside DIRECTOR:.'
     : '';
 
-  const activeNode = getPlayerNode(world.campaignMap, participants[0]) ?? getActiveMapNode(world.campaignMap);
+  const occupiedNodeIds = new Set(
+    participants.map((p) => getPlayerNodeId(world.campaignMap, p))
+  );
+  const occupiedNodes = (world.campaignMap?.nodes ?? []).filter((n) => occupiedNodeIds.has(n.id));
+  const allOccupiedCleared =
+    occupiedNodes.length > 0 && occupiedNodes.every((n) => Boolean(n.cleared));
+  const activeNode = occupiedNodes[0] ?? getActiveMapNode(world.campaignMap);
   const turnsInRoom = world.scene?.turnsInRoom ?? 0;
-  const pacingHint = activeNode?.cleared
-    ? ' This room is clear — spotlight the discovered routes forward.'
+  const pacingHint = allOccupiedCleared
+    ? ' Current room is CLEARED — spotlight the discovered exits forward, resting, or scouting; do NOT stall on the cleared objective.'
     : turnsInRoom >= 2
-      ? ` The party has spent ${turnsInRoom} turns in "${activeNode?.title || world.location}" — escalate concrete environmental consequences (weather, darkness, noise, or enemy movement) without lecturing.`
-      : ' Keep physical continuity tight (light, temperature, injuries, and real items).';
+      ? ` The party has spent ${turnsInRoom} turns in "${activeNode?.title || world.location}" — escalate concrete environmental consequences (shelter, darkness, noise, or enemy movement) without lecturing.`
+      : ' Keep physical continuity tight (shelter/roof, light, injuries, and ONLY owned items).';
 
   const hasCustomMeters = Boolean(world.schema?.meters && world.schema.meters.length > 0);
   const hasCustomWeathers = Boolean(world.schema?.weathers && world.schema.weathers.length > 0);
   const extraDirectorTags = [
-    hasCustomMeters ? 'METER: Actor | meter_id | +/-N | reason' : '',
-    hasCustomWeathers
-      ? `WEATHER: ${world.schema!.weathers.map((w) => w.id).slice(0, 4).join('|')}`
-      : '',
+    hasCustomMeters ? 'METER:' : '',
+    hasCustomWeathers ? 'WEATHER:' : '',
   ]
     .filter(Boolean)
     .join(', ');
 
-  const schemaReminder = ` Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: with 2 concrete moves tagged [ROLL: Nd6|Category] (or [SAFE]) and 1 "[SAFE] Open-ended:" hook. Only emit a compact DIRECTOR: block if state changed (optional: WOUND_DETAIL:, CRAFT:, TIME_MINS:, NPC_TRUST: Name|+/-N|note, NPC_STANCE:, ${
-    extraDirectorTags ? `${extraDirectorTags}, ` : ''
-  }PHASE: standard|breather|ambush|climax, PROGRESS: +1, ROOM_CLEARED: yes).`;
+  // Slim per-turn format anchor (full schema lives once in the KV-cached static system prompt!)
+  const schemaReminder = ` End with CHOICES: (2 grounded moves using ONLY owned gear + 1 "[SAFE] Open-ended:" hook) and optional DIRECTOR: only if state changed${
+    extraDirectorTags ? ` (${extraDirectorTags}, ROOM_FACT:)` : ' (ROOM_FACT:)'
+  }.`;
 
   const latestInChar = entries
     .filter((e) => e.kind !== 'ooc' && e.content.trim().length > 0)
     .slice(-1)[0];
+  const isRoomArrival = Boolean(
+    latestInChar?.kind === 'system' && /\bmoved to\b/i.test(latestInChar.content)
+  );
   const lastGmTail =
     mode === 'continue' && latestInChar?.kind === 'gm'
       ? latestInChar.content.trim().slice(-140)
       : null;
 
+  const correctionLine = correctionNote?.trim()
+    ? ` CORRECTION (CRITICAL): ${correctionNote.trim()}`
+    : '';
+
   const roundDirective =
     mode === 'continue' && lastGmTail
-      ? `The previous GM narration cut off at: "...${lastGmTail}". Continue seamlessly from those exact words WITHOUT repeating earlier sentences. Finish concisely, then output CHOICES: and any needed DIRECTOR: lines.${woundFlavorHint}${schemaReminder}`
-      : mode === 'continue'
-        ? `Continue narrating the scene directly in-world as GM in 2 concise paragraphs without acting for any player.${multiActorNote}${pacingHint}${woundFlavorHint}${schemaReminder}`
-        : world.gameMode === 'round_robin' && roundState
-          ? `Resolve Round ${roundState.roundNumber} in 2 concise, vivid in-world paragraphs honoring every settled fact and dice roll result, then set up the immediate physical situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${pacingHint}${woundFlavorHint}${schemaReminder}`
-          : `Respond directly in-world in 2 concise, vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${pacingHint}${woundFlavorHint}${schemaReminder}`;
+      ? `The previous GM narration cut off at: "...${lastGmTail}". Continue seamlessly from those exact words WITHOUT repeating earlier sentences.${woundFlavorHint}${correctionLine}${schemaReminder}`
+      : isRoomArrival
+        ? `ROOM ARRIVAL: Describe the party stepping into "${activeNode?.title || world.location}" for the first time in 2 concise, vivid paragraphs grounded in its exact shelter, lighting, and active threats.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+        : mode === 'continue'
+          ? `Continue narrating the scene directly in-world as GM in 2 concise paragraphs without acting for any player.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+          : world.gameMode === 'round_robin' && roundState
+            ? `Resolve Round ${roundState.roundNumber} in 2 concise, vivid in-world paragraphs honoring every settled fact and dice roll result, then set up the immediate physical situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+            : `Respond directly in-world in 2 concise, vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`;
 
   const header = `${staticSystemContext}\n\nRecent story:\n`;
   const footer = `\n\n${liveWorldTruth}\n\n[${roundDirective}]\nGM:`;
@@ -649,7 +705,17 @@ export function buildRpgPrompt({
       ? inCharacterAll.slice(-effectiveWindow)
       : inCharacterAll;
 
-  // Asymmetric History Compression: keep the newest 2 GM replies verbatim, compress older GM replies
+  // Room-Boundary + Asymmetric History Compression:
+  // Aggressively compress entries from *previous* rooms before the latest room-travel boundary
+  // so old-room weather/hazards don't bleed into the newly entered room!
+  let latestTravelIdx = -1;
+  for (let i = inCharacterWindow.length - 1; i >= 0; i -= 1) {
+    if (inCharacterWindow[i].kind === 'system' && /\bmoved to\b/i.test(inCharacterWindow[i].content)) {
+      latestTravelIdx = i;
+      break;
+    }
+  }
+
   let gmSeenFromEnd = 0;
   const formattedReversed: { entry: StoryEntry; line: string }[] = [];
   for (let i = inCharacterWindow.length - 1; i >= 0; i -= 1) {
@@ -657,7 +723,7 @@ export function buildRpgPrompt({
     let compressGm = false;
     if (entry.kind === 'gm') {
       gmSeenFromEnd += 1;
-      compressGm = gmSeenFromEnd > 2;
+      compressGm = gmSeenFromEnd > 2 || (latestTravelIdx >= 0 && i < latestTravelIdx);
     }
     const line = formatEntryForPrompt(entry, speakerMap, compressGm);
     if (line.length > 0) {

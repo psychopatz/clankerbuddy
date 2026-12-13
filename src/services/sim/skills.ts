@@ -3,7 +3,9 @@ import type {
   GearItem,
   OccupationId,
   SkillId,
+  WorldGenre,
 } from '../../types/rpg';
+import { toCoreGenreKey } from '../rpg/ruleset';
 
 export interface SkillDefinition {
   id: SkillId;
@@ -21,6 +23,7 @@ export const SKILL_ORDER: SkillId[] = [
   'endurance',
   'perception',
   'persuasion',
+  'scouting',
 ];
 
 export const SKILL_CATALOG: Record<SkillId, SkillDefinition> = {
@@ -72,7 +75,53 @@ export const SKILL_CATALOG: Record<SkillId, SkillDefinition> = {
     shortLabel: 'Social',
     description: 'Negotiating with NPCs, calming panic, and bartering without violence.',
   },
+  scouting: {
+    id: 'scouting',
+    label: 'Scouting',
+    shortLabel: 'Scout',
+    description: 'Very Hard reconnaissance — reading tracks, sounds, and threats beyond unentered passages.',
+  },
 };
+
+const GENRE_OCCUPATION_LABELS: Record<'survival' | 'fantasy' | 'scifi' | 'horror', Record<OccupationId, string>> = {
+  survival: {
+    paramedic: 'Paramedic',
+    ranger: 'Park Ranger',
+    mechanic: 'Mechanic',
+    security: 'Security Officer',
+    archivist: 'Archivist / Investigator',
+    drifter: 'Scavenger / Drifter',
+  },
+  fantasy: {
+    paramedic: 'Field Apothecary',
+    ranger: 'Wilds Ranger',
+    mechanic: 'Artificer / Tinker',
+    security: 'City Warden',
+    archivist: 'Arcane Archivist',
+    drifter: 'Wandering Drifter',
+  },
+  scifi: {
+    paramedic: 'Bio-Med Tech',
+    ranger: 'Frontier Pathfinder',
+    mechanic: 'Systems Engineer',
+    security: 'Tactical Enforcer',
+    archivist: 'Data Investigator',
+    drifter: 'Scrap Runner',
+  },
+  horror: {
+    paramedic: 'Country Physician',
+    ranger: 'Gamekeeper',
+    mechanic: 'Clockmaker / Tinker',
+    security: 'Constable',
+    archivist: 'Occult Investigator',
+    drifter: 'Vagrant',
+  },
+};
+
+export function getGenreOccupationLabel(id: OccupationId, genre?: WorldGenre): string {
+  const core = toCoreGenreKey(genre || 'survival');
+  return GENRE_OCCUPATION_LABELS[core]?.[id] ?? OCCUPATION_PRESETS.find((o) => o.id === id)?.label ?? id;
+}
 
 export interface OccupationPreset {
   id: OccupationId;
@@ -211,7 +260,7 @@ export const OCCUPATION_PRESETS: OccupationPreset[] = [
     id: 'ranger',
     label: 'Park Ranger',
     tagline: 'Cold-weather endurance, foraging, and wilderness navigation.',
-    startingSkills: { endurance: 2, scavenging: 1, stealth: 1 },
+    startingSkills: { endurance: 2, scavenging: 1, stealth: 1, scouting: 2 },
     starterGear: () => [
       {
         id: makeUid('cloth-fur'),
@@ -454,7 +503,7 @@ export const OCCUPATION_PRESETS: OccupationPreset[] = [
     id: 'drifter',
     label: 'Scavenger / Drifter',
     tagline: 'Resourceful improviser who travels light and spots salvage.',
-    startingSkills: { scavenging: 2, stealth: 1, mechanics: 1 },
+    startingSkills: { scavenging: 2, stealth: 1, mechanics: 1, scouting: 1 },
     starterGear: () => [
       {
         id: makeUid('cloth-hoodie'),
@@ -555,13 +604,14 @@ export function ensureCharacterSkills(
 
 export function mapCategoryToSkill(category?: string | null): SkillId {
   const c = (category || '').toLowerCase();
+  if (/(scout|recon|peek|survey)/.test(c)) return 'scouting';
   if (/(first|med|heal|triage|bandage|stitch|splint)/.test(c)) return 'firstAid';
   if (/(combat|fight|attack|strike|shoot|melee)/.test(c)) return 'combat';
   if (/(stealth|sneak|hide|athlet|climb|dodge|escape|flee)/.test(c)) return 'stealth';
   if (/(scavenge|loot|forage|search)/.test(c)) return 'scavenging';
   if (/(craft|tech|breach|mech|lock|repair|wire|hack)/.test(c)) return 'mechanics';
   if (/(social|persuad|bluff|negoti|intimidat|talk)/.test(c)) return 'persuasion';
-  if (/(inspect|investigat|percept|clue|puzzle|scout)/.test(c)) return 'perception';
+  if (/(inspect|investigat|percept|clue|puzzle)/.test(c)) return 'perception';
   return 'endurance';
 }
 

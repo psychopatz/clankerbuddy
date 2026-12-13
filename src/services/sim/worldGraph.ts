@@ -11,11 +11,12 @@ import type {
   RoomEnemy,
   RoomExit,
   RoomFeature,
+  RoomShelterKind,
   ScavengeLootTag,
   WorldConfig,
   WorldSchema,
 } from '../../types/rpg';
-import { computeCharacterRollModifiers, rollDiceWithCall } from '../rpg/mechanics';
+import { computeCharacterRollModifiers, diceIdForCount, rollDiceWithCall } from '../rpg/mechanics';
 import { resolveWorldRuleset, toCoreGenreKey } from '../rpg/ruleset';
 import {
   computeBodyImpairment,
@@ -24,20 +25,143 @@ import {
   selectContextualBodyPart,
 } from './body';
 import { damageClothingOnPart, getPartClothingProtection } from './equipment';
-import { ensureCharacterSkills } from './skills';
+import { awardSkillXp, ensureCharacterSkills } from './skills';
 import { DEFAULT_WORLD_ODDS, resolveAfflictionDisplayName } from './worldSchema';
 
 function makeUid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36).slice(-4)}-${Math.floor(Math.random() * 9999).toString(36)}`;
 }
 
-function inferNodeIndoor(node: CampaignMapNode): boolean {
-  if (typeof node.indoor === 'boolean') return node.indoor;
+export function inferNodeShelter(node: CampaignMapNode): RoomShelterKind {
+  if (node.shelter) return node.shelter;
   const hay = `${node.title} ${node.summary}`.toLowerCase();
-  if (/\b(roof|helipad|bridge|courtyard|street|alley|convoy|underpass|road|crossing|cliff|deck)\b/.test(hay)) {
-    return false;
+  if (
+    /\b(underpass|canopy|awning|porch|overhang|loading bay|bus shelter|gas station|pavilion|arcade|portico|dock shed|gazebo|carport)\b/.test(
+      hay
+    )
+  ) {
+    return 'covered_open';
   }
-  return true;
+  if (
+    typeof node.indoor === 'boolean' && !node.indoor
+  ) {
+    return 'outdoor';
+  }
+  if (
+    /\b(roof|helipad|bridge|courtyard|street|alley|convoy|road|crossing|cliff|deck|plaza|yard|highway)\b/.test(
+      hay
+    )
+  ) {
+    return 'outdoor';
+  }
+  return 'indoor_sealed';
+}
+
+const PASSAGE_LEADS: Record<'survival' | 'fantasy' | 'scifi' | 'horror', string[]> = {
+  survival: [
+    'Rusted Service Door',
+    'Wet Alleyway Ahead',
+    'Dim Side Stairwell',
+    'Chain-Link Side Gate',
+    'Maintenance Corridor',
+    'Cracked Concrete Passage',
+  ],
+  fantasy: [
+    'Cracked Stone Archway',
+    'Torchlit Side Passage',
+    'Moss-Slick Stairwell',
+    'Iron-Bound Cloister Door',
+    'Narrow Vault Corridor',
+    'Shadowed Under-Arch',
+  ],
+  scifi: [
+    'Pressurized Bulkhead Hatch',
+    'Dim Maintenance Conduit',
+    'Flickering Service Corridor',
+    'Side Access Airlock',
+    'Sub-Deck Catwalk',
+    'Unmarked Lift Shaft',
+  ],
+  horror: [
+    'Creaking Timber Door',
+    'Fog-Drifted Hallway',
+    'Narrow Cellar Steps',
+    'Barred Side Passage',
+    'Drafty Back Stairwell',
+    'Shutter-Lit Corridor',
+  ],
+};
+
+export function buildPassageLeadLabel(
+  coreGenre: 'survival' | 'fantasy' | 'scifi' | 'horror',
+  nodeId: string,
+  idx: number
+): string {
+  const pool = PASSAGE_LEADS[coreGenre] ?? PASSAGE_LEADS.survival;
+  let hash = idx * 7;
+  for (let i = 0; i < nodeId.length; i += 1) {
+    hash = (hash * 31 + nodeId.charCodeAt(i)) >>> 0;
+  }
+  return pool[hash % pool.length];
+}
+
+/**
+ * Single source of truth for Fog-of-War display on Map, Composer, and Prompt:
+ * Unvisited & unscouted rooms NEVER expose their real title, kind, summary, or threat!
+ */
+export function getFogSafeNodeDisplay(
+  node: CampaignMapNode,
+  exit?: Pick<RoomExit, 'passageLabel' | 'label'> | null
+): {
+  revealed: boolean;
+  title: string;
+  subtitle: string;
+  badgeLabel: string;
+} {
+  const revealed = Boolean(node.visited || node.scouted);
+  if (revealed) {
+    return {
+      revealed: true,
+      title: node.title,
+      subtitle: node.threatLabel,
+      badgeLabel: node.kind === 'boss' ? 'Final Goal' : node.kind,
+    };
+  }
+  const lead =
+    exit?.passageLabel?.trim() ||
+    (exit?.label && !/^route to /i.test(exit.label) ? exit.label : '') ||
+    'Unexplored Passage';
+  return {
+    revealed: false,
+    title: lead,
+    subtitle: 'Unexplored — step inside or Scout (4d6) to reveal',
+    badgeLabel: 'Unexplored',
+  };
+}
+
+/**
+ * Records a concise settled physical continuity fact on a room (deduped, capped at 4).
+ */
+export function appendRoomFact(
+  map: CampaignMap,
+  nodeId: string,
+  rawFact: string
+): CampaignMap {
+  const clean = rawFact.replace(/\s+/g, ' ').trim().slice(0, 84);
+  if (clean.length < 4) return map;
+  const lower = clean.toLowerCase();
+  return {
+    ...map,
+    nodes: map.nodes.map((n) => {
+      if (n.id !== nodeId) return n;
+      const existing = n.roomFacts ?? [];
+      if (existing.some((f) => f.toLowerCase() === lower)) return n;
+      return {
+        ...n,
+        roomFacts: [...existing, clean].slice(-4),
+      };
+    }),
+  };
 }
 
 function inferNodeLootTags(node: CampaignMapNode): ScavengeLootTag[] {
@@ -83,7 +207,9 @@ export function ensureWorldGraph(
     (n) =>
       Array.isArray(n.exits) &&
       Array.isArray(n.features) &&
-      typeof n.scavengeResource === 'number'
+      typeof n.scavengeResource === 'number' &&
+      Boolean(n.shelter) &&
+      n.exits.every((ex) => Boolean(ex.passageLabel) || ex.toNodeId === n.id)
   );
   if (alreadyEnriched) return map;
 
@@ -125,7 +251,9 @@ export function ensureWorldGraph(
     : map.nodes.find((n) => n.kind === 'boss') ?? map.nodes[map.nodes.length - 1];
 
   const enrichedNodes: CampaignMapNode[] = map.nodes.map((node) => {
-    const indoor = inferNodeIndoor(node);
+    const shelter = inferNodeShelter(node);
+    const indoor = shelter !== 'outdoor';
+    const roofIntact = node.roofIntact ?? shelter !== 'outdoor';
     const heatSource = node.heatSource ?? node.kind === 'camp';
     const lightLevel: 'bright' | 'dim' | 'dark' =
       node.lightLevel ??
@@ -144,12 +272,19 @@ export function ensureWorldGraph(
     const forwardExits: RoomExit[] = node.nextNodeIds.map((toId, idx) => {
       const target = byId.get(toId);
       const isLockedDoor = Boolean(lockedTargetNode && toId === lockedTargetNode.id);
+      const passageLabel = buildPassageLeadLabel(coreGenre, `${node.id}->${toId}`, idx);
       const existingExit = node.exits?.find((e) => e.toNodeId === toId);
-      if (existingExit) return existingExit;
+      if (existingExit) {
+        return {
+          ...existingExit,
+          passageLabel: existingExit.passageLabel || passageLabel,
+        };
+      }
 
       return {
         toNodeId: toId,
-        label: target ? `Route to ${target.title}` : `Passage ${idx + 1}`,
+        label: target && (target.visited || target.scouted) ? `Route to ${target.title}` : passageLabel,
+        passageLabel,
         // First exit from a Camp is obvious; all other forward routes must be discovered by inspecting!
         discovered: node.kind === 'camp' || Boolean(target?.visited),
         locked: isLockedDoor,
@@ -158,7 +293,7 @@ export function ensureWorldGraph(
               lockType: 'key' as const,
               requiredKeyId: masterKeyId,
               requiredKeyName: masterKeyName,
-              puzzleHint: `Sealed entrance — requires ${masterKeyName} (rumored to be stashed at ${keyCarrierNode.title}) or a tough tool bypass.`,
+              puzzleHint: `Sealed entrance — requires ${masterKeyName} or a tough tool bypass.`,
               unlocked: false,
             }
           : {}),
@@ -173,6 +308,7 @@ export function ensureWorldGraph(
         return {
           toNodeId: pid,
           label: parent ? `Back to ${parent.title}` : 'Previous Area',
+          passageLabel: parent ? `Back to ${parent.title}` : 'Previous Area',
           discovered: Boolean(parent?.visited),
           locked: false,
           unlocked: true,
@@ -198,7 +334,7 @@ export function ensureWorldGraph(
                 revealsExitTo: firstForward.toNodeId,
                 clueText: firstForward.locked
                   ? firstForward.puzzleHint
-                  : `Reveals a passable route toward ${byId.get(firstForward.toNodeId)?.title || 'the next area'}.`,
+                  : `Uncovers an unexplored passage: ${firstForward.passageLabel || 'Passage Ahead'}.`,
               });
             }
 
@@ -209,7 +345,7 @@ export function ensureWorldGraph(
                 kind: 'door',
                 inspected: secondForward.discovered,
                 revealsExitTo: secondForward.toNodeId,
-                clueText: `Uncovers an alternate route toward ${byId.get(secondForward.toNodeId)?.title || 'the side room'}.`,
+                clueText: `Uncovers an alternate passage: ${secondForward.passageLabel || 'Side Route'}.`,
               });
             }
 
@@ -256,6 +392,10 @@ export function ensureWorldGraph(
     return {
       ...node,
       indoor,
+      shelter,
+      roofIntact,
+      windowsBroken: node.windowsBroken ?? false,
+      roomFacts: node.roomFacts ?? [],
       heatSource,
       lightLevel,
       noiseLevel: node.noiseLevel ?? 0,
@@ -1141,4 +1281,153 @@ export function lootCorpseInRoom(params: {
   };
 
   return { ok: true, map: nextMap, actor: nextActor, taken };
+}
+
+export interface ScoutRoomResult {
+  ok: boolean;
+  revealed: boolean;
+  map: CampaignMap;
+  actor: CharacterProfile;
+  roll?: DiceRoll;
+  minutesSpent: number;
+  noiseAdded: number;
+  summary: string;
+}
+
+/**
+ * Very Hard (`4d6` base) Scouting skill reconnaissance on an unvisited adjacent room.
+ * - Base difficulty is 4d6 (Brutal/Very Hard); trained Scouting Lv3+ drops it to 3d6,
+ *   while pitch darkness adds +1d6 (up to 5d6).
+ * - Hit/Crit: reveals the target room (`scouted: true`) with title, kind, and threat read.
+ * - Mixed: reveals the room kind only, adding +15 acoustic noise.
+ * - Miss: reveals nothing and spikes +25 acoustic noise.
+ */
+export function scoutAdjacentRoom(params: {
+  map: CampaignMap;
+  actor: CharacterProfile;
+  targetNodeId: string;
+  isDarkWithoutLight?: boolean;
+  rng?: () => number;
+}): ScoutRoomResult {
+  const currentId = getPlayerNodeId(params.map, params.actor);
+  const current = params.map.nodes.find((n) => n.id === currentId);
+  const target = params.map.nodes.find((n) => n.id === params.targetNodeId);
+
+  if (!current || !target) {
+    return {
+      ok: false,
+      revealed: false,
+      map: params.map,
+      actor: params.actor,
+      minutesSpent: 0,
+      noiseAdded: 0,
+      summary: 'No adjacent passage to scout.',
+    };
+  }
+
+  const isAdjacent =
+    current.nextNodeIds.includes(target.id) ||
+    (current.exits ?? []).some((ex) => ex.toNodeId === target.id && ex.discovered);
+  if (!isAdjacent) {
+    return {
+      ok: false,
+      revealed: false,
+      map: params.map,
+      actor: params.actor,
+      minutesSpent: 0,
+      noiseAdded: 0,
+      summary: 'That passage is not reachable from your current room.',
+    };
+  }
+
+  if (target.visited || target.scouted) {
+    return {
+      ok: true,
+      revealed: true,
+      map: params.map,
+      actor: params.actor,
+      minutesSpent: 0,
+      noiseAdded: 0,
+      summary: `${target.title} is already known.`,
+    };
+  }
+
+  const skills = ensureCharacterSkills(params.actor.skills, params.actor.occupation);
+  const scoutLvl = skills.scouting?.level ?? 0;
+  const perceptLvl = skills.perception?.level ?? 0;
+
+  let diceCount = 4; // Very Hard baseline
+  if (scoutLvl >= 3) diceCount = 3;
+  if (params.isDarkWithoutLight) diceCount = Math.min(5, diceCount + 1);
+
+  const mods: { label: string; value: number }[] = [];
+  if (scoutLvl > 0) mods.push({ label: `Scouting Lv${scoutLvl}`, value: scoutLvl });
+  else if (perceptLvl >= 2) mods.push({ label: `Perception Lv${perceptLvl}`, value: 1 });
+  if (params.isDarkWithoutLight) mods.push({ label: 'Pitch Dark', value: -1 });
+
+  const roll = rollDiceWithCall({
+    diceId: diceIdForCount(diceCount),
+    diceCount,
+    category: 'Scouting',
+    modifiers: mods,
+    rng: params.rng,
+  });
+
+  const xpGain = roll.band === 'crit' ? 35 : roll.band === 'hit' ? 24 : roll.band === 'mixed' ? 16 : 10;
+  const xpRes = awardSkillXp(skills, 'scouting', xpGain);
+  const nextActor: CharacterProfile = {
+    ...params.actor,
+    skills: xpRes.skills,
+  };
+
+  let revealed = false;
+  let noiseAdded = 0;
+  let summary = '';
+
+  if (roll.band === 'crit' || roll.band === 'hit') {
+    revealed = true;
+    summary = `${params.actor.name} scouted ahead (${roll.diceId} ${roll.total} = ${roll.label}): identified "${target.title}" [${target.kind.toUpperCase()}] — ${target.threatLabel}.`;
+  } else if (roll.band === 'mixed') {
+    revealed = true;
+    noiseAdded = 15;
+    summary = `${params.actor.name} caught a risky glimpse (${roll.diceId} ${roll.total} = Mixed): spotted "${target.title}" [${target.kind.toUpperCase()}], but made noise (+15%).`;
+  } else {
+    revealed = false;
+    noiseAdded = 25;
+    summary = `${params.actor.name} failed to scout the passage (${roll.diceId} ${roll.total} = Miss) — made noise (+25%) without spotting what lies ahead.`;
+  }
+
+  let nextMap: CampaignMap = {
+    ...params.map,
+    nodes: params.map.nodes.map((n) => {
+      if (n.id === target.id && revealed) {
+        return { ...n, scouted: true };
+      }
+      if (n.id === current.id) {
+        const nextNoise = Math.min(100, (n.noiseLevel ?? 0) + noiseAdded);
+        const nextExits = (n.exits ?? []).map((ex) =>
+          ex.toNodeId === target.id && revealed
+            ? { ...ex, label: `Route to ${target.title}` }
+            : ex
+        );
+        return { ...n, noiseLevel: nextNoise, exits: nextExits };
+      }
+      return n;
+    }),
+  };
+
+  if (revealed) {
+    nextMap = appendRoomFact(nextMap, current.id, `Scouted passage leads to ${target.title}`);
+  }
+
+  return {
+    ok: true,
+    revealed,
+    map: nextMap,
+    actor: nextActor,
+    roll,
+    minutesSpent: 10,
+    noiseAdded,
+    summary,
+  };
 }

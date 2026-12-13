@@ -38,7 +38,7 @@ import {
 } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import { parseWishList, resolveWishLoadout } from '../services/rpg/wishRoll';
-import { OCCUPATION_PRESETS, SKILL_CATALOG } from '../services/sim/skills';
+import { getGenreOccupationLabel, OCCUPATION_PRESETS, SKILL_CATALOG } from '../services/sim/skills';
 import { useRpgStore } from '../store/useRpgStore';
 import type {
   CharacterAuditResult,
@@ -175,10 +175,10 @@ export function SessionCharacterModal() {
 
   const activeSpec = useMemo(() => getDiceSpec(undefined, wishDifficultyCount), [wishDifficultyCount]);
 
-  // Reset Called Number if changing wishes/mode changes the valid Nd6 range
+  // Auto-select bell-curve midpoint so 3D dice are immediately visible & ready (still 1-click customizable)
   useEffect(() => {
-    if (calledNumber !== null && (calledNumber < activeSpec.min || calledNumber > activeSpec.max)) {
-      setCalledNumber(null);
+    if (calledNumber === null || calledNumber < activeSpec.min || calledNumber > activeSpec.max) {
+      setCalledNumber(Math.round((activeSpec.min + activeSpec.max) / 2));
     }
   }, [activeSpec.min, activeSpec.max, calledNumber]);
 
@@ -202,9 +202,32 @@ export function SessionCharacterModal() {
     setBioBusy(true);
     const nextTake = bioTakes + 1;
     try {
+      const selectedOcc = OCCUPATION_PRESETS.find((o) => o.id === occupation);
+      const occLabel = getGenreOccupationLabel(occupation, ruleset.genre);
+      const startingSkills = selectedOcc
+        ? Object.entries(selectedOcc.startingSkills).map(
+            ([k, v]) => `${SKILL_CATALOG[k as keyof typeof SKILL_CATALOG].label} +${v}`
+          )
+        : [];
+      const statsSummary = `${ruleset.statLabels.body} ${stats.body >= 0 ? '+' : ''}${stats.body}, ${ruleset.statLabels.mind} ${stats.mind >= 0 ? '+' : ''}${stats.mind}, ${ruleset.statLabels.craft} ${stats.craft >= 0 ? '+' : ''}${stats.craft}`;
+
       const res = await generateCharacterBioFromIdea({
         characterName: charName.trim() || activeAccount?.handle || 'Adventurer',
-        idea: `${bioSeed.trim() || persona.trim()} (${ruleset.genre} world: ${world.title})`,
+        idea: bioSeed.trim() || persona.trim(),
+        context: {
+          gender: gender === 'female' ? 'Female' : 'Male',
+          occupation: occLabel,
+          startingSkills,
+          statsSummary,
+          strength: strengthInput.trim() || undefined,
+          flaw: flawInput.trim() || undefined,
+          wishedItems: parsedWishes,
+          worldTitle: world.title,
+          worldSetting: world.setting,
+          genre: ruleset.genre,
+          magicAllowed: ruleset.magicAllowed,
+          resourceLabel: ruleset.resourceLabel,
+        },
         settings: llmSettings,
         variationSeed: nextTake,
       });
@@ -532,7 +555,9 @@ export function SessionCharacterModal() {
                           : 'border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:border-zinc-700'
                       }`}
                     >
-                      <div className="truncate text-[11px] font-semibold">{occ.label}</div>
+                      <div className="truncate text-[11px] font-semibold">
+                        {getGenreOccupationLabel(occ.id, ruleset?.genre)}
+                      </div>
                       <div className="truncate font-mono text-[9px] text-zinc-400">{skillTags}</div>
                     </button>
                   );

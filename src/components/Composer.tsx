@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { judgePreRollAction } from '../services/decision/client';
 import { getAvailableNextNodes } from '../services/rpg/campaignMap';
+import { getFogSafeNodeDisplay, getPlayerNode } from '../services/sim/worldGraph';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { assessActionRisk, getDiceSpec } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
@@ -394,6 +395,83 @@ export function Composer({ onOpenOoc }: ComposerProps) {
           </div>
         ) : (
           <>
+            {/* JRPG Combat Command Strip — quick tactical actions alongside freeform input */}
+            {!disconnectedGuest && world?.combat?.active && myProfile && (
+              <div className="cb-animate-card flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-950/35 px-2.5 py-1.5 shadow-md backdrop-blur-md">
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                  <Swords className="h-3 w-3 text-rose-400" />
+                  Battle Commands:
+                </span>
+                {(() => {
+                  const enemy = world.campaignMap?.nodes
+                    .find((n) => n.id === world.combat?.nodeId)
+                    ?.enemies?.find((e) => !e.defeated && e.vitality > 0);
+                  const eName = enemy?.name || 'the hostile';
+                  const weapon = myProfile.gear.find(
+                    (g) => (g.kind === 'weapon' || g.kind === 'tool') && (g.uses === undefined || g.uses > 0)
+                  );
+                  const med = myProfile.gear.find(
+                    (g) => (g.kind === 'medical' || g.effect === 'heal') && (g.uses === undefined || g.uses > 0)
+                  );
+                  const cmds = [
+                    {
+                      label: 'Strike',
+                      tone: 'border-rose-500/50 bg-rose-950/60 text-rose-100 hover:bg-rose-900/70',
+                      fill: weapon
+                        ? `Strike ${eName} directly with my ${weapon.name}`
+                        : `Strike ${eName} with a fierce close-quarters attack`,
+                      itemId: weapon?.id ?? null,
+                    },
+                    {
+                      label: 'Tactical',
+                      tone: 'border-amber-500/50 bg-amber-950/55 text-amber-100 hover:bg-amber-900/65',
+                      fill: `Execute an aimed tactical move to stagger ${eName} and break their stance`,
+                      itemId: null,
+                    },
+                    {
+                      label: 'Guard',
+                      tone: 'border-sky-500/50 bg-sky-950/55 text-sky-100 hover:bg-sky-900/65',
+                      fill: `Brace in Guard behind cover, watching ${eName}'s attack to counter`,
+                      itemId: null,
+                    },
+                    ...(med
+                      ? [
+                          {
+                            label: `Item (${med.name})`,
+                            tone: 'border-emerald-500/50 bg-emerald-950/55 text-emerald-100 hover:bg-emerald-900/65',
+                            fill: `Use ${med.name} to patch myself up mid-combat`,
+                            itemId: med.id,
+                          },
+                        ]
+                      : []),
+                    {
+                      label: 'Flee',
+                      tone: 'border-zinc-600/60 bg-zinc-900/80 text-zinc-200 hover:bg-zinc-800',
+                      fill: `Disengage and flee from ${eName} back toward safety`,
+                      itemId: null,
+                    },
+                  ];
+                  return cmds.map((cmd) => (
+                    <button
+                      key={cmd.label}
+                      type="button"
+                      disabled={icLocked}
+                      onClick={() => {
+                        setKind('action');
+                        setText(cmd.fill);
+                        setSelectedItemId(cmd.itemId);
+                        setSelectedChoiceId(null);
+                        textareaRef.current?.focus();
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${cmd.tone}`}
+                    >
+                      {cmd.label}
+                    </button>
+                  ));
+                })()}
+              </div>
+            )}
+
             {/* FTL Branching Path Selector — appears automatically when the current room is cleared (or at a Camp) */}
             {!disconnectedGuest && availableNextNodes.length > 0 && (
               <div className="cb-animate-card rounded-xl border border-emerald-500/45 bg-zinc-950/94 p-2.5 shadow-xl backdrop-blur-md">
@@ -410,6 +488,9 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   {availableNextNodes.map((node) => {
+                    const currentNode = getPlayerNode(world?.campaignMap, myProfile);
+                    const exitForNode = currentNode?.exits?.find((ex) => ex.toNodeId === node.id);
+                    const fog = getFogSafeNodeDisplay(node, exitForNode);
                     const st = getNodeKindStyle(node.kind);
                     const multiVote = onlineAccountIds.length > 1;
                     const voteCount = Object.values(world?.campaignMap?.pathVotes ?? {}).filter(
@@ -425,16 +506,22 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                         }
                         className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-zinc-900/90 px-2.5 py-2 text-left transition hover:border-amber-400 hover:bg-amber-950/30 disabled:opacity-45"
                       >
-                        <span
-                          className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
-                        >
-                          <NodeKindIcon kind={node.kind} className="h-2.5 w-2.5" />
-                          {st.label}
-                        </span>
+                        {fog.revealed ? (
+                          <span
+                            className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
+                          >
+                            <NodeKindIcon kind={node.kind} className="h-2.5 w-2.5" />
+                            {st.label}
+                          </span>
+                        ) : (
+                          <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-zinc-600/60 bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-zinc-300">
+                            Unexplored
+                          </span>
+                        )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-1">
                             <span className="truncate text-xs font-semibold text-zinc-100">
-                              {node.title}
+                              {fog.title}
                             </span>
                             {multiVote && voteCount > 0 && (
                               <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
@@ -443,7 +530,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                             )}
                           </div>
                           <div className="truncate text-[10px] text-zinc-400">
-                            {node.threatLabel}
+                            {fog.subtitle}
                           </div>
                         </div>
                       </button>

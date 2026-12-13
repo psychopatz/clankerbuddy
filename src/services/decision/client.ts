@@ -18,6 +18,7 @@ import { recordDecisionExchange } from '../debug/debugMode';
 import { inspectActionCapabilities } from '../rpg/loadout';
 import { assessActionRisk, diceIdForCount, getDiceSpec } from '../rpg/mechanics';
 import { resolveWorldRuleset } from '../rpg/ruleset';
+import { getPlayerNode, inferNodeShelter } from '../sim/worldGraph';
 
 export interface DecisionQuestionSpec {
   key: string;
@@ -557,20 +558,30 @@ export async function judgePreRollAction(params: {
   const choiceDirected = Boolean(
     selectedChoice && !selectedChoice.openEnded && selectedChoice.llmDirected && kind === 'action'
   );
+  const isScoutIntent =
+    kind === 'action' &&
+    /\b(scout|recon|peek (?:through|beyond|into|past)|listen at the (?:door|hatch|passage)|gauge what'?s (?:beyond|ahead|inside))\b/i.test(
+      clean
+    );
 
   // Build baseline heuristic judgment (always ready in 0ms as safety floor & fallback)
   let requiresRoll =
     hasCapabilityIssue ||
+    isScoutIntent ||
     Boolean(forceRoll) ||
     (choiceDirected ? Boolean(selectedChoice?.autoRoll) : localRisk.requiresRoll);
   let category =
     selectedChoice?.rollCategory ||
+    (isScoutIntent ? 'Scouting' : null) ||
     localRisk.category ||
     params.linkedAbility?.category ||
     'Check';
+  const scoutSkillLvl = player?.skills?.scouting?.level ?? 0;
   let diceCount =
     selectedChoice?.diceCount ??
-    computeHeuristicDifficulty({ world, category, content: clean, hasCapabilityIssue });
+    (isScoutIntent
+      ? Math.max(3, 4 - (scoutSkillLvl >= 3 ? 1 : 0))
+      : computeHeuristicDifficulty({ world, category, content: clean, hasCapabilityIssue }));
   let missConsequence = inferDefaultMissConsequence(category, clean, world.scene?.phase);
   let source: DecisionProviderKind = 'heuristic';
   let modelLabel = 'local-heuristic';
@@ -721,7 +732,8 @@ const POST_NARRATION_QUESTIONS: DecisionQuestionSpec[] = [
   {
     key: 'contradicts_ledger',
     type: 'noul',
-    question: 'the narration contradicts the dice failure or teleports away from the current location',
+    question:
+      'the narration contradicts the settled dice outcome (e.g. failing on a Critical/Hit, succeeding cleanly on a Miss) or teleports away from the current room',
     hypothesisTemplate: 'In this tabletop RPG response, {}.',
   },
   {
@@ -809,18 +821,20 @@ export async function judgePostNarration(params: {
     errorMsg = err instanceof Error ? err.message : 'Post-narration decision check failed';
   }
 
-  const hadFailureInLedger = recentDeltas.some(
-    (d) => (d.hpDelta && d.hpDelta < 0) || /miss|backfire|bleed|downed|exposed/i.test(d.summary)
+  const hadRollOutcomeInLedger = recentDeltas.some(
+    (d) =>
+      (d.hpDelta && d.hpDelta < 0) ||
+      /miss|backfire|bleed|downed|exposed|crit|critical|strong hit|hit/i.test(d.summary)
   );
   const contraAns = answers.contradicts_ledger;
   const contradictionConfidence = contraAns ? contraAns.confidence : 0;
-  // Require high confidence (>= 0.84) AND an actual failure/location anchor before triggering a retry
+  // Bidirectional gate: catches BOTH failed-Crit/Hit AND succeeded-Miss contradictions!
   const contradictsLedger = Boolean(
     source !== 'heuristic' &&
-      hadFailureInLedger &&
+      hadRollOutcomeInLedger &&
       contraAns &&
       contraAns.value === true &&
-      contradictionConfidence >= 0.84
+      contradictionConfidence >= 0.82
   );
 
   const clearAns = answers.node_cleared;
@@ -893,6 +907,106 @@ export async function judgePostNarration(params: {
     source,
     model: modelLabel,
     latencyMs,
+  };
+}
+
+export interface FastConsistencyAuditResult {
+  hasDrift: boolean;
+  reasons: string[];
+  correctionNote: string;
+}
+
+const PHANTOM_OWNED_WEAPON_RX =
+  /\b(?:your|his|her|their)\s+(katana|ak-?4[57]|ak-?74|ar-?15|assault rifle|shotgun|sniper rifle|machine gun|greatsword|chainsaw|rocket launcher)\b/gi;
+
+const INDOOR_RAIN_SOAK_RX =
+  /\b(?:rain\s+(?:needles|lashes|soaks|pours|stings|pelts)\s+(?:against\s+)?(?:your|his|her|their)|soaked\s+by\s+the\s+rain|rain\s+runs\s+down\s+your)\b/i;
+
+const PHANTOM_AILMENT_RX =
+  /\b(?:your|his|her)\s+(bad back|broken ribs|shattered knee|old gunshot wound)\b/i;
+
+const CRIT_CONTRADICTION_RX =
+  /\b(?:won'?t\s+budge|refuses?\s+to\s+budge|doesn'?t\s+budge|stays?\s+sealed\s+shut|fails?\s+to\s+open|jammed\s+tight\s+and\s+won'?t)\b/i;
+
+/**
+ * 0ms Synchronous Pre-Commit Consistency Guard:
+ * Catches concrete environmental, inventory, injury, and Critical-Hit contradictions
+ * BEFORE the GM entry is committed to the chronicle, producing a surgical 1-line CORRECTION note.
+ */
+export function auditNarrationConsistencyFast(params: {
+  world: WorldConfig;
+  participants: CharacterProfile[];
+  recentDeltas: MechanicalDelta[];
+  gmProse: string;
+}): FastConsistencyAuditResult {
+  const { world, participants, recentDeltas, gmProse } = params;
+  const reasons: string[] = [];
+  const fixes: string[] = [];
+
+  // 1. Check indoor/covered rain soak contradictions
+  if (INDOOR_RAIN_SOAK_RX.test(gmProse) && world.campaignMap && participants.length > 0) {
+    const allShelteredFromRain = participants.every((p) => {
+      const node = getPlayerNode(world.campaignMap, p);
+      if (!node) return false;
+      const shelter = inferNodeShelter(node);
+      return (shelter === 'indoor_sealed' || shelter === 'covered_open') && node.roofIntact !== false;
+    });
+    if (allShelteredFromRain) {
+      reasons.push('Narrated rain directly hitting players who are under an intact indoor/covered roof.');
+      fixes.push('The party is sheltered under an intact roof (DRY) — outdoor rain stays outside.');
+    }
+  }
+
+  // 2. Check phantom high-profile weapons attributed to "your <weapon>"
+  const allOwnedText = participants
+    .flatMap((p) => [...p.gear.map((g) => `${g.name} ${g.tags.join(' ')}`), ...p.inventory])
+    .join(' ')
+    .toLowerCase();
+
+  let wMatch: RegExpExecArray | null;
+  PHANTOM_OWNED_WEAPON_RX.lastIndex = 0;
+  const flaggedWeapons = new Set<string>();
+  while ((wMatch = PHANTOM_OWNED_WEAPON_RX.exec(gmProse)) !== null) {
+    const weapon = wMatch[1].toLowerCase();
+    if (!allOwnedText.includes(weapon)) {
+      flaggedWeapons.add(wMatch[1]);
+    }
+  }
+  if (flaggedWeapons.size > 0) {
+    const list = Array.from(flaggedWeapons).join(', ');
+    reasons.push(`Invented unowned weapon(s): ${list}.`);
+    fixes.push(`Do NOT mention unowned weapons (${list}); characters ONLY have the gear listed in LIVE WORLD TRUTH.`);
+  }
+
+  // 3. Check phantom ailments when nobody has wounds or matching flaw traits
+  const ailmentMatch = PHANTOM_AILMENT_RX.exec(gmProse);
+  if (ailmentMatch) {
+    const anyInjuredOrMatchingTrait = participants.some((p) => {
+      const hasTrait = (p.traits ?? []).some((t) =>
+        t.name.toLowerCase().includes(ailmentMatch[1].toLowerCase().split(' ')[1] || '')
+      );
+      const hasWound = p.body
+        ? Object.values(p.body.parts).some((part) => part.wounds.length > 0)
+        : p.condition.toLowerCase() !== 'healthy';
+      return hasTrait || hasWound;
+    });
+    if (!anyInjuredOrMatchingTrait) {
+      reasons.push(`Invented phantom ailment ("${ailmentMatch[1]}").`);
+      fixes.push(`Do NOT invent "${ailmentMatch[1]}" — the character is Healthy with no such injury.`);
+    }
+  }
+
+  // 4. Check Critical Call / Critical Hit contradicted by "won't budge" / "fails to open"
+  const hadCritSuccess = recentDeltas.some((d) => /crit|critical/i.test(d.summary));
+  if (hadCritSuccess && CRIT_CONTRADICTION_RX.test(gmProse)) {
+    reasons.push('Narrated blockage/failure despite a Critical Success roll.');
+    fixes.push('A CRITICAL SUCCESS was rolled — the attempted action MUST succeed decisively!');
+  }
+
+  return {
+    hasDrift: reasons.length > 0,
+    reasons,
+    correctionNote: fixes.join(' '),
   };
 }
 

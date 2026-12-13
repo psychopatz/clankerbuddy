@@ -4,6 +4,7 @@ import { inferAdaptiveRuleset } from '../rpg/ruleset';
 import { isBrokenChoiceText, trimAtWordBoundary } from '../rpg/validator';
 import { generateGmResponse } from './client';
 import type { ChatMessage } from './promptBuilder';
+import { extractReasoningAndContent } from './reasoning';
 
 export interface GeneratedScenario {
   title: string;
@@ -56,7 +57,8 @@ export function parseGeneratedScenario(
   idea: string,
   model: string
 ): GeneratedScenario {
-  const cleaned = rawText
+  const { content: strippedRaw } = extractReasoningAndContent(rawText);
+  const cleaned = strippedRaw
     .replace(/^```[a-z]*\s*/i, '')
     .replace(/```$/i, '')
     .trim();
@@ -257,9 +259,25 @@ CHOICE3: one short open-ended prompt inviting custom moves`;
   return parseGeneratedScenario(normalizedRaw, cleanIdea, result.model);
 }
 
+export interface CharacterBioContext {
+  gender?: string;
+  occupation?: string;
+  startingSkills?: string[];
+  statsSummary?: string;
+  strength?: string;
+  flaw?: string;
+  wishedItems?: string[];
+  worldTitle?: string;
+  worldSetting?: string;
+  genre?: string;
+  magicAllowed?: boolean;
+  resourceLabel?: string;
+}
+
 export async function generateCharacterBioFromIdea(params: {
   characterName: string;
   idea: string;
+  context?: CharacterBioContext;
   settings: LlmSettings;
   variationSeed?: number;
   signal?: AbortSignal;
@@ -267,16 +285,40 @@ export async function generateCharacterBioFromIdea(params: {
 }): Promise<{ bio: string; model: string }> {
   const cleanName = params.characterName.trim() || 'Adventurer';
   const cleanIdea = params.idea.trim();
+  const ctx = params.context;
   const twist =
     params.variationSeed && params.variationSeed > 1
       ? ` Make it noticeably different from earlier drafts (take #${params.variationSeed}).`
       : '';
 
-  const system = `You write concise, vivid tabletop RPG character bios (1 to 2 sentences, max 220 characters). Include class/role, one memorable quirk or flaw, and one signature piece of gear. Output ONLY the bio text with no quotes, no character name prefix, and no extra notes.${twist}`;
+  const system = `You write concise, vivid tabletop RPG character bios (1 to 2 sentences, max 240 characters). Strictly honor every selected character sheet detail (gender, background/occupation, stats, world genre, magic availability, traits, and wished gear) — NEVER invent conflicting gear, magic in a no-magic world, or contradict the chosen occupation/gender. Output ONLY the bio text with no quotes, no character name prefix, no thinking tags, and no extra notes.${twist}`;
 
-  const user = cleanIdea
-    ? `Character Name: ${cleanName}\nRough Concept: ${cleanIdea}\nWrite a detailed 1-2 sentence RPG persona:`
-    : `Character Name: ${cleanName}\nInvent a compelling 1-2 sentence RPG persona for this character:`;
+  const detailLines: string[] = [`Character Name: ${cleanName}`];
+  if (ctx?.gender) detailLines.push(`Gender: ${ctx.gender}`);
+  if (ctx?.occupation) {
+    const sk = ctx.startingSkills?.length ? ` (${ctx.startingSkills.join(', ')})` : '';
+    detailLines.push(`Background / Occupation: ${ctx.occupation}${sk}`);
+  }
+  if (ctx?.statsSummary) detailLines.push(`Stats: ${ctx.statsSummary}`);
+  if (ctx?.strength) detailLines.push(`Strength Trait: ${ctx.strength}`);
+  if (ctx?.flaw) detailLines.push(`Flaw / Drawback: ${ctx.flaw}`);
+  if (ctx?.wishedItems && ctx.wishedItems.length > 0) {
+    detailLines.push(`Wished Gear: ${ctx.wishedItems.join(', ')}`);
+  }
+  if (ctx?.worldTitle || ctx?.genre) {
+    detailLines.push(
+      `Campaign World: ${ctx.worldTitle || 'Custom'} (${ctx.genre || 'RPG'}, ${
+        ctx.magicAllowed ? `magic enabled, resource: ${ctx.resourceLabel || 'Mana'}` : 'no magic'
+      })`
+    );
+  }
+  if (ctx?.worldSetting) {
+    detailLines.push(`World Setting: ${ctx.worldSetting.slice(0, 220)}`);
+  }
+  if (cleanIdea) detailLines.push(`Player Concept Notes: ${cleanIdea}`);
+  detailLines.push('Write a grounded 1-2 sentence RPG persona matching all details above:');
+
+  const user = detailLines.join('\n');
 
   const messages: ChatMessage[] = [
     { role: 'system', content: system },
@@ -284,25 +326,29 @@ export async function generateCharacterBioFromIdea(params: {
   ];
   const prompt = `${system}\n\n${user}\nBio:`;
 
+  const isLocalOnnx = params.settings.provider === 'onnx';
   const adjustedSettings: LlmSettings = {
     ...params.settings,
-    maxLength: 140,
-    temperature: Math.min(1.1, Math.max(0.8, params.settings.temperature)),
+    // Give remote/reasoning models headroom so <think> blocks never truncate the actual bio!
+    maxLength: isLocalOnnx ? 160 : Math.max(380, Math.min(640, params.settings.maxLength)),
+    temperature: Math.min(1.05, Math.max(0.7, params.settings.temperature)),
   };
 
   const result = await generateGmResponse({
     prompt,
     messages,
-    stopSequences: ['\n\n', '\nCharacter', '\nUser:'],
+    stopSequences: ['\nCharacter', '\nUser:'],
     settings: adjustedSettings,
     signal: params.signal,
     onStatus: params.onStatus ?? (() => {}),
   });
 
-  const bio = result.text
+  const extracted = extractReasoningAndContent(result.text, result.reasoning || '');
+  const bio = (extracted.content || result.text)
     .trim()
     .replace(/^(?:Bio|Persona)\s*:\s*/i, '')
     .replace(/^["']|["']$/g, '')
+    .split(/\n{2,}/)[0]
     .trim();
 
   return { bio, model: result.model };

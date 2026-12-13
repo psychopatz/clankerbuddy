@@ -5,6 +5,7 @@ import type {
   GearItem,
   MoodleId,
   PhysiologyNeeds,
+  RoomShelterKind,
   WeatherKind,
   WorldSchema,
 } from '../../types/rpg';
@@ -58,6 +59,10 @@ export interface ThermalContext {
   weather: WeatherKind;
   wind: number; // 0..100
   indoor: boolean;
+  /** 3-tier shelter: 'indoor_sealed' | 'covered_open' (roofed canopy, open sides) | 'outdoor'. */
+  shelter?: RoomShelterKind;
+  /** False if roof is breached/leaking rain indoors. */
+  roofIntact?: boolean;
   heatSource?: boolean;
   activity: 'idle' | 'light' | 'moderate' | 'heavy' | 'sleeping';
 }
@@ -158,14 +163,32 @@ export function tickPhysiologyOverMinutes(params: {
     nextNeeds.sickness = clamp(nextNeeds.sickness - 4 * hours, 0, 100);
   }
 
-  // 5. Local & Core Body Temperature (°C) + Wetness per 17 body parts
+  // 5. Local & Core Body Temperature (°C) + Wetness per 17 body parts (3-tier shelter aware!)
+  const resolvedShelter: RoomShelterKind =
+    thermal.shelter ?? (thermal.indoor ? 'indoor_sealed' : 'outdoor');
+  const roofIntact = thermal.roofIntact !== false;
+  const shelterTempBonus =
+    resolvedShelter === 'indoor_sealed' ? 4.5 : resolvedShelter === 'covered_open' ? 1.0 : 0;
+  const windExposure =
+    resolvedShelter === 'indoor_sealed' ? 0 : resolvedShelter === 'covered_open' ? 0.7 : 1.0;
+
   const effectiveAirTemp =
     thermal.ambientTempC +
-    (thermal.indoor ? 4.5 : 0) +
+    shelterTempBonus +
     (thermal.heatSource ? 9.0 : 0) -
-    (thermal.indoor ? 0 : (thermal.wind / 100) * 6.5);
+    (thermal.wind / 100) * 6.5 * windExposure;
 
-  const isRainingOut = !thermal.indoor && (thermal.weather === 'rain' || thermal.weather === 'storm');
+  const isRainWeather = thermal.weather === 'rain' || thermal.weather === 'storm';
+  const rainExposure =
+    !isRainWeather
+      ? 0
+      : resolvedShelter === 'outdoor'
+        ? 1.0
+        : !roofIntact
+          ? 0.25
+          : resolvedShelter === 'covered_open' && thermal.weather === 'storm'
+            ? 0.12
+            : 0;
   let sumPartTemp = 0;
   let sumPartWet = 0;
 
@@ -173,10 +196,10 @@ export function tickPhysiologyOverMinutes(params: {
     const prevPart = nextBody.parts[partId];
     const { insulation, waterproof } = getPartThermalGear(gear, partId);
 
-    // Local wetness update (rain soaks unless waterproof; heavy activity in heavy insulation causes sweat!)
+    // Local wetness update (rain soaks according to shelter exposure; heavy activity in heavy insulation causes sweat!)
     let partWet = prevPart.wetness;
-    if (isRainingOut) {
-      const rainRate = thermal.weather === 'storm' ? 42 : 24;
+    if (rainExposure > 0) {
+      const rainRate = (thermal.weather === 'storm' ? 42 : 24) * rainExposure;
       partWet += rainRate * (1 - waterproof / 110) * hours;
     } else {
       const dryRate = (thermal.heatSource ? 34 : 16) + Math.max(0, effectiveAirTemp - 16) * 0.8;

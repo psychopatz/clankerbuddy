@@ -8,9 +8,16 @@ export interface ExtractedReasoning {
 }
 
 const CLOSED_THINK_RX =
-  /<(?:think|thought|reasoning|\|thought\|)>([\s\S]*?)<\/(?:think|thought|reasoning|\|thought\|)>/gi;
+  /<(?:think|thinking|thought|reasoning|\|thought\||\|think\||\|begin_of_thought\|)>([\s\S]*?)<\/?(?:\/?(?:think|thinking|thought|reasoning|\|thought\||\|think\||\|end_of_thought\|))>/gi;
 
-const OPEN_THINK_RX = /<(?:think|thought|reasoning|\|thought\|)>/i;
+const OPEN_THINK_RX =
+  /<(?:think|thinking|thought|reasoning|\|thought\||\|think\||\|begin_of_thought\|)>/i;
+
+const ORPHAN_CLOSE_RX =
+  /<(?:\/(?:think|thinking|thought|reasoning|\|thought\||\|think\|)|\|end_of_thought\|)>/i;
+
+const PLAIN_THINK_PREFIX_RX =
+  /^\s*(?:\*{0,2})(?:Thinking Process|Internal Reasoning|Chain of Thought|Thought)(?:\*{0,2})\s*:\s*([\s\S]*?)(?:\n{2,}(?:Final Response|Response|Answer|Story|GM|Bio|TITLE)\s*:\s*|\n{2,}(?=[A-Z]))/i;
 
 /**
  * First-class `<think>` / `<thought>` / `reasoning_content` separator.
@@ -46,8 +53,7 @@ export function extractReasoningAndContent(
   }
 
   // 3. Strip any stray orphan closing tag (some models emit reasoning without opening <think>, then close with </think>)
-  const orphanCloseRx = /<\/(?:think|thought|reasoning|\|thought\|)>/i;
-  const orphanMatch = orphanCloseRx.exec(cleaned);
+  const orphanMatch = ORPHAN_CLOSE_RX.exec(cleaned);
   if (orphanMatch) {
     const beforeClose = cleaned.slice(0, orphanMatch.index).trim();
     const afterClose = cleaned.slice(orphanMatch.index + orphanMatch[0].length).trim();
@@ -55,8 +61,15 @@ export function extractReasoningAndContent(
       traces.push(beforeClose);
       cleaned = afterClose;
     } else {
-      cleaned = cleaned.replace(orphanCloseRx, '');
+      cleaned = cleaned.replace(ORPHAN_CLOSE_RX, '');
     }
+  }
+
+  // 4. Handle plain-text "Thinking Process: ..." preamble emitted by some small/reasoning models
+  const plainMatch = PLAIN_THINK_PREFIX_RX.exec(cleaned);
+  if (plainMatch && plainMatch[1]?.trim()) {
+    traces.push(plainMatch[1].trim());
+    cleaned = cleaned.slice(plainMatch[0].length);
   }
 
   return {

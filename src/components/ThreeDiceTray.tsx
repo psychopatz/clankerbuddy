@@ -234,7 +234,7 @@ export default function ThreeDiceTray({
   sweetSpot,
   accentColor = '#f59e0b',
   soundEnabled = true,
-  idleHint = 'Grab & flick anywhere on the felt — land in the Sweet Spot for +1 Precision!',
+  idleHint = 'Pull back to slingshot-aim (or tap felt to toss) — land in the Sweet Spot for +1!',
   playback = null,
   onThrow,
   onSettled,
@@ -261,6 +261,12 @@ export default function ThreeDiceTray({
   } | null>(null);
 
   const [dragPower, setDragPower] = useState<number>(0);
+  const [aimPreview, setAimPreview] = useState<{
+    originX: number;
+    originY: number;
+    tipX: number;
+    tipY: number;
+  } | null>(null);
   const [precisionLit, setPrecisionLit] = useState<boolean>(false);
 
   // Sync Three.js scene lifecycle cleanly per tray configuration / playback
@@ -712,11 +718,21 @@ export default function ThreeDiceTray({
     d.curY = pos.y;
     d.lastTime = now;
 
-    const pwr = Math.min(
-      100,
-      Math.max(8, Math.round((Math.hypot(pos.x - d.startX, pos.y - d.startY) / 190) * 100))
-    );
+    const pullX = d.startX - pos.x;
+    const pullY = d.startY - pos.y;
+    const pullDist = Math.hypot(pullX, pullY);
+    const pwr = Math.min(100, Math.max(8, Math.round((pullDist / 180) * 100)));
     setDragPower(pwr);
+    if (pullDist > 8) {
+      setAimPreview({
+        originX: (d.startX / TRAY_W) * 100,
+        originY: (d.startY / TRAY_H) * 100,
+        tipX: Math.max(4, Math.min(96, ((d.startX + pullX * 1.45) / TRAY_W) * 100)),
+        tipY: Math.max(6, Math.min(94, ((d.startY + pullY * 1.45) / TRAY_H) * 100)),
+      });
+    } else {
+      setAimPreview(null);
+    }
   };
 
   const handlePointerUp = () => {
@@ -724,28 +740,30 @@ export default function ThreeDiceTray({
     if (!d || !d.active || mode !== 'aim' || !onThrowRef.current) return;
     dragRef.current = null;
     setDragPower(0);
+    setAimPreview(null);
 
-    const dx = d.curX - d.startX;
-    const dy = d.curY - d.startY;
-    const normVx = (d.vx * 0.55 + dx * 3.8) / TRAY_W;
-    const normVy = (d.vy * 0.55 + dy * 3.8) / TRAY_H;
+    // Intuitive slingshot physics: pull back from origin -> launches opposite the pull toward your aim arrow!
+    const pullX = d.startX - d.curX;
+    const pullY = d.startY - d.curY;
+    const normVx = (pullX * 5.2) / TRAY_W;
+    const normVy = (pullY * 5.2) / TRAY_H;
     const mag = Math.hypot(normVx, normVy);
 
-    // Even a quick tap/click throws toward the Sweet Spot with lively tabletop physics!
+    // Quick tap/click tosses cleanly toward the Sweet Spot with lively tabletop physics!
     const vector: DiceThrowVector =
-      mag > 0.22
+      mag > 0.2
         ? {
-            startX: Math.max(0.1, Math.min(0.9, d.curX / TRAY_W)),
-            startY: Math.max(0.12, Math.min(0.88, d.curY / TRAY_H)),
-            vx: Math.max(-2.8, Math.min(2.8, normVx)),
-            vy: Math.max(-2.8, Math.min(2.8, normVy)),
-            spin: (normVx >= 0 ? 1 : -1) * Math.min(28, 10 + mag * 7),
+            startX: Math.max(0.1, Math.min(0.9, d.startX / TRAY_W)),
+            startY: Math.max(0.12, Math.min(0.88, d.startY / TRAY_H)),
+            vx: Math.max(-2.6, Math.min(2.6, normVx)),
+            vy: Math.max(-2.6, Math.min(2.6, normVy)),
+            spin: (normVx >= 0 ? 1 : -1) * Math.min(26, 10 + mag * 7),
           }
         : {
             startX: 0.2,
             startY: 0.62,
-            vx: (sweetSpot.x - 0.2) * 3.2 + (Math.random() - 0.5) * 0.4,
-            vy: (sweetSpot.y - 0.62) * 3.2 + (Math.random() - 0.5) * 0.4,
+            vx: (sweetSpot.x - 0.2) * 3.1 + (Math.random() - 0.5) * 0.35,
+            vy: (sweetSpot.y - 0.62) * 3.1 + (Math.random() - 0.5) * 0.35,
             spin: (Math.random() > 0.5 ? 1 : -1) * (15 + Math.random() * 6),
           };
 
@@ -763,6 +781,46 @@ export default function ThreeDiceTray({
       } ${className}`}
     >
       <div ref={hostRef} className="h-full w-full" />
+
+      {/* Live Slingshot Aim Vector Overlay */}
+      {mode === 'aim' && aimPreview && (
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        >
+          <defs>
+            <marker
+              id="cb-aim-head"
+              markerWidth="6"
+              markerHeight="6"
+              refX="3"
+              refY="3"
+              orient="auto"
+            >
+              <path d="M 0 0 L 6 3 L 0 6 z" fill="#34d399" />
+            </marker>
+          </defs>
+          <circle
+            cx={aimPreview.originX}
+            cy={aimPreview.originY}
+            r="2.2"
+            fill="rgba(251, 191, 36, 0.35)"
+            stroke="#fbbf24"
+            strokeWidth="0.6"
+          />
+          <line
+            x1={aimPreview.originX}
+            y1={aimPreview.originY}
+            x2={aimPreview.tipX}
+            y2={aimPreview.tipY}
+            stroke="#34d399"
+            strokeWidth="0.9"
+            strokeDasharray="2 1.2"
+            markerEnd="url(#cb-aim-head)"
+          />
+        </svg>
+      )}
 
       {/* Crisp HTML HUD overlays on top of WebGL */}
       {mode === 'aim' && dragPower > 0 && (
