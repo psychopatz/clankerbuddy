@@ -38,12 +38,15 @@ import {
 } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import { parseWishList, resolveWishLoadout } from '../services/rpg/wishRoll';
+import { OCCUPATION_PRESETS, SKILL_CATALOG } from '../services/sim/skills';
 import { useRpgStore } from '../store/useRpgStore';
 import type {
   CharacterAuditResult,
   CharacterStats,
   DiceSweetSpot,
   DiceThrowVector,
+  Gender,
+  OccupationId,
   WishRollMode,
   WishRollOutcome,
 } from '../types/rpg';
@@ -92,6 +95,8 @@ export function SessionCharacterModal() {
   );
 
   const [charName, setCharName] = useState('');
+  const [gender, setGender] = useState<Gender>('male');
+  const [occupation, setOccupation] = useState<OccupationId>('ranger');
   const [persona, setPersona] = useState('');
   const [bioSeed, setBioSeed] = useState('');
   const [bioBusy, setBioBusy] = useState(false);
@@ -367,16 +372,25 @@ export function SessionCharacterModal() {
 
     const finalStats = clampCharacterStats(outcome.grantedStats ?? stats);
     const finalTraits = outcome.grantedTraits ?? [activeAudit.strength, activeAudit.flaw];
-    const statTag = `${ruleset.statLabels.body} ${finalStats.body >= 0 ? `+${finalStats.body}` : finalStats.body}, ${ruleset.statLabels.mind} ${finalStats.mind >= 0 ? `+${finalStats.mind}` : finalStats.mind}, ${ruleset.statLabels.craft} ${finalStats.craft >= 0 ? `+${finalStats.craft}` : finalStats.craft}`;
+    const occPreset = OCCUPATION_PRESETS.find((o) => o.id === occupation) ?? OCCUPATION_PRESETS[0];
+    const occGear = occPreset.starterGear();
+    // Merge occupation base clothing & survival supplies with any unique rolled wishlist items
+    const existingNames = new Set(occGear.map((g) => g.name.toLowerCase()));
+    const mergedGear = [
+      ...occGear,
+      ...outcome.grantedGear.filter((g) => !existingNames.has(g.name.toLowerCase())),
+    ];
 
     completeSessionCharacter({
       name: cleanName,
-      persona: persona.trim(),
+      gender,
+      occupation,
+      persona: persona.trim() || occPreset.tagline,
       stats: finalStats,
       traits: finalTraits,
-      gear: outcome.grantedGear,
+      gear: mergedGear,
       abilities: outcome.grantedAbilities,
-      wishSummary: `${outcome.summary} (${statTag})`,
+      wishSummary: `${occPreset.label} (${gender === 'female' ? 'F' : 'M'}) · ${outcome.summary}`,
     });
   };
 
@@ -457,6 +471,72 @@ export function SessionCharacterModal() {
                   <Shuffle className="h-3 w-3" />
                   Pure RNG
                 </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 1B. Body Silhouette Gender & Grounded Occupation */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-4">
+              <label className="mb-1 block font-medium text-zinc-300">
+                Body Silhouette (Gender)
+              </label>
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1 text-[11px]">
+                <button
+                  type="button"
+                  disabled={Boolean(outcome)}
+                  onClick={() => setGender('male')}
+                  className={`rounded-md py-1.5 font-semibold transition disabled:opacity-50 ${
+                    gender === 'male'
+                      ? 'bg-sky-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Male
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(outcome)}
+                  onClick={() => setGender('female')}
+                  className={`rounded-md py-1.5 font-semibold transition disabled:opacity-50 ${
+                    gender === 'female'
+                      ? 'bg-rose-400 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Female
+                </button>
+              </div>
+            </div>
+
+            <div className="sm:col-span-8">
+              <label className="mb-1 block font-medium text-zinc-300">
+                Background / Occupation (Starting Skills &amp; Clothing)
+              </label>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {OCCUPATION_PRESETS.map((occ) => {
+                  const selected = occupation === occ.id;
+                  const skillTags = Object.entries(occ.startingSkills)
+                    .map(([k, v]) => `${SKILL_CATALOG[k as keyof typeof SKILL_CATALOG].shortLabel} +${v}`)
+                    .join(' · ');
+                  return (
+                    <button
+                      key={occ.id}
+                      type="button"
+                      disabled={Boolean(outcome)}
+                      onClick={() => setOccupation(occ.id)}
+                      title={`${occ.tagline} (${skillTags})`}
+                      className={`rounded-lg border px-2 py-1.5 text-left transition disabled:opacity-50 ${
+                        selected
+                          ? 'border-amber-400/75 bg-amber-500/15 text-amber-100'
+                          : 'border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="truncate text-[11px] font-semibold">{occ.label}</div>
+                      <div className="truncate font-mono text-[9px] text-zinc-400">{skillTags}</div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

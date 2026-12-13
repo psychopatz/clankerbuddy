@@ -14,6 +14,10 @@ import {
   resolveWorldRuleset,
   upgradeLegacyInventory,
 } from '../rpg/ruleset';
+import { ensureBodyState } from '../sim/body';
+import { createInitialClock, inferInitialWeather } from '../sim/clock';
+import { ensurePhysiologyNeeds } from '../sim/physiology';
+import { ensureCharacterSkills } from '../sim/skills';
 import {
   clearAllMediaDb,
   collectRoomMediaIds,
@@ -120,6 +124,14 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     typeof raw.campaignMap.activeNodeId === 'string'
       ? raw.campaignMap
       : buildProceduralCampaignMap(baseWorld);
+  baseWorld.clock =
+    raw?.clock && typeof raw.clock.totalMinutes === 'number'
+      ? raw.clock
+      : createInitialClock(8, 30);
+  baseWorld.weather =
+    raw?.weather && typeof raw.weather.ambientTempC === 'number'
+      ? raw.weather
+      : inferInitialWeather(baseWorld);
 
   return baseWorld;
 }
@@ -202,27 +214,43 @@ export function normalizeParticipantsMap(
             item.name.trim().length > 0 &&
             item.name.trim() !== 'Adventurer');
 
+    const body = ensureBodyState(item.body);
+    const needs = ensurePhysiologyNeeds(item.needs);
+    const occupation = item.occupation;
+    const skills = ensureCharacterSkills(item.skills, occupation);
+    const gender = item.gender === 'female' ? 'female' : 'male';
+    const bodyTempC =
+      typeof item.bodyTempC === 'number' && Number.isFinite(item.bodyTempC)
+        ? item.bodyTempC
+        : 37.0;
+
     normalized[accountId] = {
       accountId,
       peerId: typeof item.peerId === 'string' ? item.peerId : key,
       handle: typeof item.handle === 'string' ? item.handle : 'player',
       name: typeof item.name === 'string' && item.name.trim() ? item.name : 'Adventurer',
       persona,
+      gender,
+      ...(occupation ? { occupation } : {}),
+      ...(typeof item.currentNodeId === 'string' && item.currentNodeId.trim()
+        ? { currentNodeId: item.currentNodeId.trim() }
+        : {}),
       role: item.role === 'host' ? 'host' : 'guest',
       color: typeof item.color === 'string' && item.color ? item.color : '#38bdf8',
       avatarDataUrl:
         typeof item.avatarDataUrl === 'string' && item.avatarDataUrl.startsWith('data:image/')
           ? item.avatarDataUrl
           : undefined,
-      hp: typeof item.hp === 'number' && Number.isFinite(item.hp) ? item.hp : 6,
-      maxHp:
-        typeof item.maxHp === 'number' && Number.isFinite(item.maxHp)
-          ? Math.max(1, item.maxHp)
-          : 6,
+      hp: Math.round(body.overallHealth),
+      maxHp: 100,
       energy,
       maxEnergy,
       condition:
         typeof item.condition === 'string' && item.condition.trim() ? item.condition : 'Healthy',
+      body,
+      needs,
+      bodyTempC,
+      skills,
       ...(stats ? { stats } : {}),
       ...(traits && traits.length > 0 ? { traits } : {}),
       setupComplete: derivedSetupComplete,

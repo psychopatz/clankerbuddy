@@ -226,8 +226,101 @@ export interface CharacterAuditResult {
   suggestedAbilities: CharacterAbility[];
 }
 
-export type GearKind = 'tool' | 'weapon' | 'consumable' | 'key';
+export type GearKind =
+  | 'tool'
+  | 'weapon'
+  | 'consumable'
+  | 'key'
+  | 'food'
+  | 'water'
+  | 'medical'
+  | 'clothing'
+  | 'material'
+  | 'light';
+
 export type GearEffect = 'heal' | 'boost' | 'calm_threat' | 'progress' | 'damage' | 'utility';
+
+export type Gender = 'male' | 'female';
+
+export type BodyPartId =
+  | 'Head'
+  | 'Neck'
+  | 'Torso_Upper'
+  | 'Torso_Lower'
+  | 'Groin'
+  | 'UpperArm_L'
+  | 'UpperArm_R'
+  | 'ForeArm_L'
+  | 'ForeArm_R'
+  | 'Hand_L'
+  | 'Hand_R'
+  | 'UpperLeg_L'
+  | 'UpperLeg_R'
+  | 'LowerLeg_L'
+  | 'LowerLeg_R'
+  | 'Foot_L'
+  | 'Foot_R';
+
+export type BodyRegionKey =
+  | 'head_neck'
+  | 'torso'
+  | 'pelvis_groin'
+  | 'upper_limb'
+  | 'lower_limb';
+
+export type ClothingSlot =
+  | 'head'
+  | 'neck'
+  | 'torso'
+  | 'hands'
+  | 'waist'
+  | 'legs'
+  | 'feet'
+  | 'back';
+
+export type WoundArchetype =
+  | 'scratch'
+  | 'laceration'
+  | 'deep_wound'
+  | 'bite'
+  | 'fracture'
+  | 'burn'
+  | 'embedded'
+  | 'projectile'
+  | 'blunt';
+
+export type MedicalActionKind =
+  | 'bandage'
+  | 'disinfect'
+  | 'extract'
+  | 'stitch'
+  | 'splint'
+  | 'painkiller';
+
+export interface ClothingStats {
+  slot: ClothingSlot;
+  /** Body parts covered by this garment (drives protection & local thermal insulation). */
+  covers: BodyPartId[];
+  /** 0..100 cold insulation (e.g., T-Shirt 15, Fur Jacket 88). */
+  insulation: number;
+  /** 0..100 rain/wetness resistance. */
+  waterproof: number;
+  /** 0..100 scratch/slash/impact absorption before skin. */
+  protection: number;
+  /** Extra kg carry capacity when worn (e.g., Backpack on `back` slot). */
+  carryBonusKg?: number;
+}
+
+export interface NutritionStats {
+  /** Negative reduces hunger (e.g., -30 reduces Hunger by 30). */
+  hungerDelta: number;
+  /** Negative reduces thirst (e.g., -35 reduces Thirst by 35). */
+  thirstDelta: number;
+  /** Negative reduces boredom/stress slightly (e.g., warm meal or book). */
+  boredomDelta?: number;
+  /** True if unsafe/unboiled water (risks nausea/illness). */
+  tainted?: boolean;
+}
 
 export interface GearItem {
   id: string;
@@ -238,6 +331,179 @@ export interface GearItem {
   uses?: number;
   bonus?: number;
   tags: string[];
+  /** Realistic item weight in kilograms (default ~0.5 kg). */
+  weightKg?: number;
+  /** 0..100 physical integrity (torn jackets / dulled tools lose effectiveness). */
+  condition?: number;
+  /** Whether a clothing/container/light item is currently worn or active. */
+  equipped?: boolean;
+  clothing?: ClothingStats;
+  nutrition?: NutritionStats;
+  medicalAction?: MedicalActionKind;
+  /** Canonical puzzle/door key identifier matched by the World Graph engine. */
+  keyId?: string;
+  /** Remaining operating minutes for flashlights/lanterns/torches. */
+  lightMinutes?: number;
+}
+
+export interface BodyWound {
+  id: string;
+  partId: BodyPartId;
+  baseType: WoundArchetype;
+  /** Grounded clinical or LLM-authored wound title (e.g., "Rusted Rebar Gash"). */
+  displayName: string;
+  cause: string;
+  /** Embedded foreign body (e.g., "amber glass shard", "9mm slug") blocking full healing until extracted. */
+  lodgedObject?: string | null;
+  /** Contamination vector (e.g., "rust", "sewage", "saliva") accelerating infection. */
+  contamination?: string | null;
+  severity: 1 | 2 | 3 | 4;
+  /** Health lost per simulated hour while unbandaged. */
+  bleedingRate: number;
+  /** 0..100 local pain contribution. */
+  painLevel: number;
+  /** 0..100 infection severity. */
+  infectionLevel: number;
+  bandaged: boolean;
+  bandageDirty: boolean;
+  /** Simulated hours elapsed since current bandage was applied (turns dirty around 6h). */
+  bandageHours: number;
+  disinfected: boolean;
+  stitched: boolean;
+  splinted: boolean;
+  /** Remaining simulated hours to heal once properly treated. */
+  hoursToHeal: number;
+  createdAtMinute: number;
+}
+
+export interface BodyPartState {
+  partId: BodyPartId;
+  /** 0..100 part integrity. */
+  health: number;
+  /** Local skin temperature (°C, target 37.0). */
+  tempC: number;
+  /** 0..100 local wetness. */
+  wetness: number;
+  wounds: BodyWound[];
+  /** Archived severe healed scars for long-campaign character history. */
+  scars?: string[];
+}
+
+export interface BodyState {
+  /** 0..100 derived aggregate health across all 17 parts. */
+  overallHealth: number;
+  /** Current total bleeding rate (health/hour across open wounds). */
+  bleedingRate: number;
+  openWoundCount: number;
+  bandagedWoundCount: number;
+  incapacitated: boolean;
+  deceased: boolean;
+  deathCause?: string;
+  parts: Record<BodyPartId, BodyPartState>;
+}
+
+export interface PhysiologyNeeds {
+  /** 0 (sated) .. 100 (starving). */
+  hunger: number;
+  /** 0 (hydrated) .. 100 (dehydrated). */
+  thirst: number;
+  /** 0 (rested) .. 100 (collapsing sleepy). */
+  fatigue: number;
+  /** 0 (fresh) .. 100 (winded/exhausted). */
+  exertion: number;
+  /** 0 (engaged) .. 100 (severely bored). */
+  boredom: number;
+  /** 0 (calm) .. 100 (panicked/stressed). */
+  stress: number;
+  /** 0 (none) .. 100 (agony, derived from wounds). */
+  pain: number;
+  /** 0 (dry) .. 100 (soaked). */
+  wetness: number;
+  /** 0 (healthy) .. 100 (fever/illness from infections or tainted water). */
+  sickness: number;
+}
+
+export type MoodleId =
+  | 'hunger'
+  | 'thirst'
+  | 'tired'
+  | 'exertion'
+  | 'bored'
+  | 'stress'
+  | 'pain'
+  | 'bleeding'
+  | 'injured'
+  | 'cold'
+  | 'hot'
+  | 'wet'
+  | 'heavy_load'
+  | 'sick'
+  | 'dead';
+
+export interface ActiveMoodle {
+  id: MoodleId;
+  label: string;
+  /** 1 (mild) .. 4 (critical/lethal). */
+  severity: 1 | 2 | 3 | 4;
+  iconPath: string;
+  effect: string;
+  tone: 'warning' | 'danger' | 'info';
+}
+
+export type SkillId =
+  | 'firstAid'
+  | 'combat'
+  | 'stealth'
+  | 'scavenging'
+  | 'mechanics'
+  | 'endurance'
+  | 'perception'
+  | 'persuasion';
+
+export interface SkillProgress {
+  /** 0..5 grounded proficiency tier. */
+  level: number;
+  /** XP accrued toward next level (100 XP per level). */
+  xp: number;
+}
+
+export type CharacterSkills = Record<SkillId, SkillProgress>;
+
+export type OccupationId =
+  | 'paramedic'
+  | 'mechanic'
+  | 'ranger'
+  | 'security'
+  | 'archivist'
+  | 'drifter';
+
+export type WeatherKind =
+  | 'clear'
+  | 'overcast'
+  | 'rain'
+  | 'storm'
+  | 'snow'
+  | 'fog'
+  | 'heatwave';
+
+export type DaylightPhase = 'dawn' | 'day' | 'dusk' | 'night';
+
+export interface WorldClock {
+  /** Elapsed minutes since Day 1 00:00 (e.g., 480 = Day 1 08:00 AM). */
+  totalMinutes: number;
+  day: number;
+  hour: number;
+  minute: number;
+}
+
+export interface WorldWeather {
+  kind: WeatherKind;
+  /** Baseline midday outdoor temperature (°C) for this campaign's climate. */
+  baseTempC: number;
+  /** Live outdoor ambient temperature (°C) including time-of-day curve & weather offset. */
+  ambientTempC: number;
+  /** 0..100 wind strength (amplifies windchill outdoors). */
+  wind: number;
 }
 
 export type AbilityKind = 'skill' | 'spell' | 'perk';
@@ -382,9 +648,14 @@ export interface CharacterProfile {
   handle: string;
   name: string;
   persona: string;
+  gender?: Gender;
+  occupation?: OccupationId;
+  /** Split-party room node ID on the World Graph (defaults to node-start). */
+  currentNodeId?: string;
   role: Role;
   color: string;
   avatarDataUrl?: string;
+  /** Derived 0..100 overall health synced from `body.overallHealth` (legacy fields kept aligned during cutover). */
   hp: number;
   maxHp: number;
   energy: number;
@@ -394,6 +665,14 @@ export interface CharacterProfile {
   bleedOutTicks?: number;
   /** Name of an ally who assisted this character's next roll (+1 Assist bonus, consumed on roll). */
   assistFrom?: string | null;
+  /** Grounded 17-part PZ anatomical body & wound state. */
+  body?: BodyState;
+  /** Survival physiology needs (0..100 each). */
+  needs?: PhysiologyNeeds;
+  /** Core body temperature (°C, healthy target 37.0°C). */
+  bodyTempC?: number;
+  /** 8 learn-by-doing practical skills (0..5 + XP). */
+  skills?: CharacterSkills;
   stats?: CharacterStats;
   traits?: CharacterTrait[];
   /** Explicit flag marking that this character has completed session setup (prevents false modal re-triggers on Resume). */
@@ -448,6 +727,10 @@ export interface WorldConfig {
   ruleset?: WorldRuleset;
   scene?: SceneState;
   campaignMap?: CampaignMap;
+  /** Activity-driven world simulation clock (Day / Hour / Minute). */
+  clock?: WorldClock;
+  /** Live world climate & weather driving ambient temperature and wetness. */
+  weather?: WorldWeather;
   /** Persistent recurring NPCs & factions tracked across rooms. */
   npcs?: CampaignNpc[];
   activeModelLabel?: string;

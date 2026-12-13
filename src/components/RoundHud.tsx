@@ -2,18 +2,24 @@ import { useEffect, useState } from 'react';
 import {
   Check,
   Clock,
+  CloudRain,
   Flame,
   MapPin,
+  Moon,
   PauseCircle,
   PenLine,
   Play,
   SkipForward,
   Sparkles,
+  Sun,
   Swords,
   Target,
+  Thermometer,
 } from 'lucide-react';
+import { formatWorldClock, getDaylightPhase } from '../services/sim/clock';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { AvatarBadge } from './AvatarBadge';
+import { MoodleStrip } from './MoodleStrip';
 
 function formatCountdown(deadlineAt: number | null, now: number): string | null {
   if (!deadlineAt) return null;
@@ -61,15 +67,18 @@ export function RoundHud() {
       : null;
 
   const myAccountId = activeAccount?.id;
+  const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const isMyTurn =
     isRoundRobin &&
     roundState.phase === 'collecting' &&
     roundState.activeTurnAccountId === myAccountId;
+  const daylight = getDaylightPhase(world.clock);
+  const weather = world.weather;
 
   return (
     <div className="shrink-0 border-b border-zinc-800/75 bg-zinc-950/55 px-3.5 py-1.5 backdrop-blur-md">
       <div className="mx-auto flex max-w-4xl flex-col gap-1.5">
-        {/* Compact Row 1: Round + Location + Inline Objective & Threat Clocks */}
+        {/* Compact Row 1: Round + World Clock + Weather + Location + Inline Clocks */}
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {isRoundRobin ? (
@@ -82,6 +91,27 @@ export function RoundHud() {
                 Freeform
               </span>
             )}
+
+            {/* Activity-Based World Clock & Weather */}
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 font-mono text-[10px] text-zinc-200"
+              title={`Daylight: ${daylight} · Weather: ${weather?.kind ?? 'overcast'} (${weather?.ambientTempC ?? 17}°C)`}
+            >
+              {daylight === 'night' ? (
+                <Moon className="h-3 w-3 text-indigo-300" />
+              ) : weather?.kind === 'rain' || weather?.kind === 'storm' ? (
+                <CloudRain className="h-3 w-3 text-sky-300" />
+              ) : (
+                <Sun className="h-3 w-3 text-amber-300" />
+              )}
+              {formatWorldClock(world.clock)}
+              {weather && (
+                <span className="ml-0.5 inline-flex items-center text-sky-300">
+                  <Thermometer className="h-2.5 w-2.5" />
+                  {Math.round(weather.ambientTempC)}°C
+                </span>
+              )}
+            </span>
 
             {world.location.trim() && (
               <span
@@ -163,6 +193,9 @@ export function RoundHud() {
             </div>
           )}
         </div>
+
+        {/* Live PZ Moodles Row (renders only when the active character has active moodles) */}
+        <MoodleStrip profile={myProfile} compact />
 
         {/* Compact Row 2 (Round-Robin only): Turn Queue + Host Pacing Controls */}
         {isRoundRobin && (

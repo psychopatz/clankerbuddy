@@ -1,5 +1,6 @@
 import type {
   AiJobStatus,
+  BodyPartId,
   CharacterProfile,
   ComputePolicy,
   DecisionProviderKind,
@@ -10,6 +11,7 @@ import type {
   GenerationTelemetry,
   ImageJobStatus,
   MechanicalDelta,
+  MedicalActionKind,
   MissConsequenceKind,
   PeerCapabilities,
   PeerEventKind,
@@ -153,6 +155,25 @@ export type WireMessage =
       type: 'ITEM_TRANSFER_REQUEST';
       itemId: string;
       targetAccountId: string;
+    }
+  | {
+      type: 'TREAT_WOUND_REQUEST';
+      targetAccountId: string;
+      partId: BodyPartId;
+      action: MedicalActionKind;
+      itemId?: string;
+    }
+  | {
+      type: 'TOGGLE_EQUIP_REQUEST';
+      itemId: string;
+    }
+  | {
+      type: 'CONSUME_ITEM_REQUEST';
+      itemId: string;
+    }
+  | {
+      type: 'TEAR_CLOTHING_REQUEST';
+      itemId: string;
     }
   | {
       type: 'PROFILE_UPDATE';

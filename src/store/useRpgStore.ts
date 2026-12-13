@@ -66,7 +66,7 @@ import {
   resolveTurnConsequences,
   upsertCampaignNpc,
 } from '../services/rpg/director';
-import { clampCharacterStats, deriveCharacterPools } from '../services/rpg/aiAdjudicator';
+import { clampCharacterStats } from '../services/rpg/aiAdjudicator';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { resolveWorldRuleset, upgradeLegacyInventory } from '../services/rpg/ruleset';
 import { validateGmOutput } from '../services/rpg/validator';
@@ -105,6 +105,7 @@ import type { WireMessage } from '../types/protocol';
 import type {
   AiJobStatus,
   BalancingMode,
+  BodyPartId,
   CharacterAbility,
   CharacterProfile,
   CharacterStats,
@@ -120,6 +121,7 @@ import type {
   DiceSweetSpot,
   DiceThrowVector,
   GearItem,
+  Gender,
   GenerationTelemetry,
   HordeAccountStatus,
   ImageJobStatus,
@@ -128,8 +130,10 @@ import type {
   LlmSettings,
   LocalAccount,
   MechanicalDelta,
+  MedicalActionKind,
   MissConsequenceKind,
   ModelOption,
+  OccupationId,
   OnnxLlmWorkerStatus,
   PeerCapabilities,
   PeerEventKind,
@@ -163,6 +167,36 @@ import {
   stripHeavyMedia,
 } from '../services/room/helpers';
 import { extractReasoningAndContent } from '../services/llm/reasoning';
+import {
+  createHealthyBody,
+  ensureBodyState,
+  inflictWound,
+  selectContextualBodyPart,
+  treatBodyWound,
+} from '../services/sim/body';
+import {
+  advanceWorldClock,
+  parseActionDurationMinutes,
+  tickCharacterSimulation,
+} from '../services/sim/clock';
+import {
+  damageClothingOnPart,
+  getPartClothingProtection,
+  tearClothingToRags,
+  toggleEquipItem,
+} from '../services/sim/equipment';
+import {
+  consumeNutritionItem,
+  createInitialNeeds,
+  ensurePhysiologyNeeds,
+} from '../services/sim/physiology';
+import {
+  awardSkillXp,
+  createInitialSkills,
+  ensureCharacterSkills,
+  mapCategoryToSkill,
+  SKILL_CATALOG,
+} from '../services/sim/skills';
 import {
   buildInviteUrl,
   generateRoomId,
@@ -344,6 +378,8 @@ interface RpgState {
   dismissPendingInvite: () => void;
   completeSessionCharacter: (input: {
     name: string;
+    gender?: Gender;
+    occupation?: OccupationId;
     persona: string;
     stats: CharacterStats;
     traits: CharacterTrait[];
@@ -425,6 +461,15 @@ interface RpgState {
   voteForMapNode: (nodeId: string) => void;
   assistAlly: (targetAccountId: string) => void;
   transferItemToAlly: (itemId: string, targetAccountId: string) => void;
+  treatBodyWoundAction: (params: {
+    targetAccountId: string;
+    partId: BodyPartId;
+    action: MedicalActionKind;
+    itemId?: string;
+  }) => void;
+  toggleEquipItemAction: (itemId: string) => void;
+  consumeItemAction: (itemId: string) => void;
+  tearClothingAction: (itemId: string) => void;
   advanceToNextSector: () => void;
   retreatToCamp: () => void;
   triggerGm: (mode?: 'respond' | 'continue') => Promise<void>;
@@ -1154,6 +1199,266 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  /** Host-authoritative PZ medical treatment on self or teammate in the same room. */
+  const applyTreatWoundAsHost = (
+    actorAccountId: string,
+    targetAccountId: string,
+    partId: BodyPartId,
+    action: MedicalActionKind,
+    itemId?: string
+  ) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+    const actor = state.participants[actorAccountId];
+    const target = state.participants[targetAccountId];
+    if (!actor || !target) return;
+
+    const actorNode = actor.currentNodeId || state.world.campaignMap?.activeNodeId || 'node-start';
+    const targetNode = target.currentNodeId || state.world.campaignMap?.activeNodeId || 'node-start';
+    if (actorNode !== targetNode) {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Out of reach',
+        description: `${target.name} is in a different room.`,
+      });
+      return;
+    }
+
+    const item = itemId ? actor.gear.find((g) => g.id === itemId) ?? null : null;
+    const actorSkills = ensureCharacterSkills(actor.skills, actor.occupation);
+    const res = treatBodyWound({
+      body: ensureBodyState(target.body),
+      partId,
+      action,
+      item,
+      firstAidLevel: actorSkills.firstAid.level,
+    });
+    if (!res.ok) {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Medical care unavailable',
+        description: res.error || 'Cannot apply that treatment right now.',
+      });
+      return;
+    }
+
+    // Consume 1 charge if item is consumable
+    let nextActorGear = actor.gear;
+    if (item && item.uses !== undefined) {
+      nextActorGear = actor.gear
+        .map((g) => (g.id === item.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
+        .filter((g) => g.uses === undefined || g.uses > 0);
+    }
+
+    const xpRes = awardSkillXp(actorSkills, 'firstAid', 22);
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      res.minutesSpent
+    );
+
+    const samePerson = actor.accountId === target.accountId;
+    const updatedTarget: CharacterProfile = {
+      ...(samePerson ? actor : target),
+      body: res.body,
+      hp: Math.round(res.body.overallHealth),
+      maxHp: 100,
+      condition: res.body.deceased
+        ? 'Deceased'
+        : res.body.incapacitated
+          ? 'Downed'
+          : res.body.bleedingRate > 0
+            ? 'Bleeding'
+            : res.body.openWoundCount > 0 || res.body.bandagedWoundCount > 0
+              ? 'Injured'
+              : 'Healthy',
+      ...(samePerson
+        ? {
+            gear: nextActorGear,
+            inventory: nextActorGear.map((g) => g.name),
+            skills: xpRes.skills,
+          }
+        : {}),
+    };
+
+    const updatedActor: CharacterProfile = samePerson
+      ? updatedTarget
+      : {
+          ...actor,
+          gear: nextActorGear,
+          inventory: nextActorGear.map((g) => g.name),
+          skills: xpRes.skills,
+        };
+
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      clock: nextClock,
+      weather: nextWeather,
+    };
+
+    set((s) => ({
+      world: nextWorld,
+      participants: {
+        ...s.participants,
+        [updatedActor.accountId]: updatedActor,
+        [updatedTarget.accountId]: updatedTarget,
+      },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: updatedActor });
+    if (!samePerson) {
+      broadcast({ type: 'PROFILE_UPDATE', profile: updatedTarget });
+    }
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${samePerson ? actor.name : `${actor.name} treated ${target.name}`}: ${res.summary} (+${res.minutesSpent}m)`,
+      timestamp: Date.now(),
+      deltas: [
+        {
+          actorAccountId: target.accountId,
+          actorName: target.name,
+          summary: res.summary,
+          ...(item ? { itemUsed: item.name } : {}),
+        },
+      ],
+    });
+
+    if (xpRes.leveledUp) {
+      get().pushToast({
+        variant: 'success',
+        title: `${actor.name} · First Aid Lv ${xpRes.newLevel}!`,
+        description: 'Field triage improved your First Aid skill.',
+      });
+    }
+  };
+
+  /** Host-authoritative wear/remove clothing or toggle flashlight/lantern. */
+  const applyToggleEquipAsHost = (actorAccountId: string, itemId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor) return;
+
+    const { gear: nextGear, toggledItem, nowEquipped } = toggleEquipItem(actor.gear, itemId);
+    if (!toggledItem) return;
+
+    const updated: CharacterProfile = {
+      ...actor,
+      gear: nextGear,
+      inventory: nextGear.map((g) => g.name),
+    };
+    set((s) => ({
+      participants: { ...s.participants, [actor.accountId]: updated },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'PROFILE_UPDATE', profile: updated });
+    get().pushToast({
+      variant: 'info',
+      title: `${actor.name} · ${nowEquipped ? 'Equipped' : 'Removed'} ${toggledItem.name}`,
+      description: toggledItem.clothing
+        ? `Insulation ${toggledItem.clothing.insulation}% · Protection ${toggledItem.clothing.protection}%`
+        : toggledItem.kind === 'light'
+          ? nowEquipped
+            ? 'Light source switched ON.'
+            : 'Light source switched OFF.'
+          : undefined,
+      durationMs: 2800,
+    });
+  };
+
+  /** Host-authoritative food/water consumption updating Hunger/Thirst/Clock. */
+  const applyConsumeItemAsHost = (actorAccountId: string, itemId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor) return;
+    const item = actor.gear.find((g) => g.id === itemId);
+    if (!item || (item.kind !== 'food' && item.kind !== 'water')) return;
+
+    const { needs: nextNeeds, summary } = consumeNutritionItem(
+      ensurePhysiologyNeeds(actor.needs),
+      item
+    );
+    const nextGear = actor.gear
+      .map((g) => (g.id === item.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
+      .filter((g) => g.uses === undefined || g.uses > 0);
+
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      6
+    );
+    const updated: CharacterProfile = {
+      ...actor,
+      needs: nextNeeds,
+      gear: nextGear,
+      inventory: nextGear.map((g) => g.name),
+    };
+    const nextWorld: WorldConfig = { ...state.world, clock: nextClock, weather: nextWeather };
+
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [actor.accountId]: updated },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: updated });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name}: ${summary} (+6m)`,
+      timestamp: Date.now(),
+      deltas: [
+        {
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary,
+          itemUsed: item.name,
+        },
+      ],
+    });
+  };
+
+  /** Host-authoritative tear fabric clothing into Ripped Sheets (bandages). */
+  const applyTearClothingAsHost = (actorAccountId: string, itemId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor) return;
+    const sourceItem = actor.gear.find((g) => g.id === itemId);
+    const { gear: nextGear, createdItem } = tearClothingToRags(actor.gear, itemId);
+    if (!createdItem) return;
+
+    const updated: CharacterProfile = {
+      ...actor,
+      gear: nextGear,
+      inventory: nextGear.map((g) => g.name),
+    };
+    set((s) => ({
+      participants: { ...s.participants, [actor.accountId]: updated },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'PROFILE_UPDATE', profile: updated });
+    get().pushToast({
+      variant: 'success',
+      title: `Tore ${sourceItem?.name || 'clothing'} -> Ripped Sheets`,
+      description: 'Ready to use as makeshift bandages in the Body Panel.',
+      durationMs: 3600,
+    });
+  };
+
   const maybeAutoTriggerFreeformGm = () => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
@@ -1391,8 +1696,111 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (!get().roomId) return;
 
       if (consequence && get().world) {
+        const curWorld = get().world!;
+        const actTime = parseActionDurationMinutes(clean, params.kind, curWorld.clock);
+        const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+          curWorld.clock,
+          curWorld.weather,
+          actTime.minutes
+        );
+
+        // Apply grounded 17-part wound when a risky roll deals physical damage
+        let simActor = consequence.updatedActor;
+        if (roll && roll.band === 'miss' && consequence.deltas.some((d) => (d.hpDelta ?? 0) < 0)) {
+          const hitPart = selectContextualBodyPart(clean);
+          const prot = getPartClothingProtection(simActor.gear, hitPart);
+          const woundType = /glass|shatter|shard|window|bottle|scavenge|rummage/i.test(clean)
+            ? 'embedded'
+            : /shoot|gun|bullet|rifle|shot/i.test(clean)
+              ? 'projectile'
+              : /fire|burn|flame|steam|electric|arc/i.test(clean)
+                ? 'burn'
+                : /fall|climb|leap|jump|crush|collapse/i.test(clean)
+                  ? 'fracture'
+                  : /bite|fang|claw|hound|beast/i.test(clean)
+                    ? 'bite'
+                    : 'laceration';
+          const inflicted = inflictWound({
+            body: ensureBodyState(simActor.body),
+            partId: hitPart,
+            baseType: woundType,
+            severity: roll.total <= 4 ? 3 : 2,
+            cause: clean.slice(0, 80),
+            clothingProtection: prot.protection,
+            clothingItemName: prot.item?.name,
+            currentMinute: nextClock.totalMinutes,
+          });
+          const nextGear =
+            inflicted.absorbedByClothing && prot.item
+              ? damageClothingOnPart(simActor.gear, prot.item.id, 18)
+              : simActor.gear;
+          simActor = {
+            ...simActor,
+            body: inflicted.body,
+            hp: Math.round(inflicted.body.overallHealth),
+            maxHp: 100,
+            gear: nextGear,
+            inventory: nextGear.map((g) => g.name),
+          };
+          get().pushToast({
+            variant: inflicted.wound ? 'error' : 'info',
+            title: inflicted.wound ? `Wound: ${inflicted.wound.displayName}` : 'Clothing Absorbed Hit',
+            description: inflicted.summary,
+            durationMs: 4600,
+          });
+        }
+
+        // Learn-by-doing Skill XP on rolled actions
+        if (roll && !isPass) {
+          const skillId = mapCategoryToSkill(roll.category);
+          const xpGain = roll.band === 'crit' ? 28 : roll.band === 'hit' ? 18 : roll.band === 'mixed' ? 14 : 8;
+          const xpRes = awardSkillXp(
+            ensureCharacterSkills(simActor.skills, simActor.occupation),
+            skillId,
+            xpGain
+          );
+          simActor = { ...simActor, skills: xpRes.skills };
+          if (xpRes.leveledUp) {
+            get().pushToast({
+              variant: 'success',
+              title: `${simActor.name} · ${SKILL_CATALOG[skillId].label} Lv ${xpRes.newLevel}!`,
+              description: 'Practical experience improved your skill proficiency.',
+              durationMs: 4200,
+            });
+          }
+        }
+
+        // Advance biological needs, local/core temperature, and wound bleeding/healing over elapsed activity minutes
+        const activeNode = getActiveMapNode(consequence.updatedMap ?? curWorld.campaignMap);
+        const isIndoor = activeNode ? activeNode.kind !== 'start' || /indoor|room|pharmacy|cellar|shelter|lighthouse|vault|bay/i.test(activeNode.title) : true;
+        const hasHeat = activeNode?.kind === 'camp';
+
+        const ticked = tickCharacterSimulation({
+          profile: simActor,
+          minutes: actTime.minutes,
+          thermal: {
+            ambientTempC: nextWeather.ambientTempC,
+            weather: nextWeather.kind,
+            wind: nextWeather.wind,
+            indoor: isIndoor,
+            heatSource: hasHeat,
+            activity: actTime.activity,
+          },
+        });
+        simActor = ticked.profile;
+        for (const ev of ticked.events.slice(0, 2)) {
+          get().pushToast({
+            variant: /DECEASED/i.test(ev) ? 'error' : /dirty/i.test(ev) ? 'warning' : 'info',
+            title: simActor.name,
+            description: ev,
+            durationMs: 4200,
+          });
+        }
+
         const nextWorld: WorldConfig = {
-          ...get().world!,
+          ...curWorld,
+          clock: nextClock,
+          weather: nextWeather,
           scene: consequence.updatedScene,
           ...(consequence.updatedMap ? { campaignMap: consequence.updatedMap } : {}),
         };
@@ -1400,14 +1808,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
           world: nextWorld,
           participants: {
             ...s.participants,
-            [consequence.updatedActor.accountId]: consequence.updatedActor,
+            [simActor.accountId]: simActor,
             ...(consequence.updatedTargetActor
               ? { [consequence.updatedTargetActor.accountId]: consequence.updatedTargetActor }
               : {}),
           },
         }));
         broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
-        broadcast({ type: 'PROFILE_UPDATE', profile: consequence.updatedActor });
+        broadcast({ type: 'PROFILE_UPDATE', profile: simActor });
         if (consequence.updatedTargetActor) {
           broadcast({ type: 'PROFILE_UPDATE', profile: consequence.updatedTargetActor });
         }
@@ -3806,6 +4214,52 @@ export const useRpgStore = create<RpgState>((set, get) => {
         break;
       }
 
+      case 'TREAT_WOUND_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyTreatWoundAsHost(
+              actorId,
+              message.targetAccountId,
+              message.partId,
+              message.action,
+              message.itemId
+            );
+          }
+        }
+        break;
+      }
+
+      case 'TOGGLE_EQUIP_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyToggleEquipAsHost(actorId, message.itemId);
+          }
+        }
+        break;
+      }
+
+      case 'CONSUME_ITEM_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyConsumeItemAsHost(actorId, message.itemId);
+          }
+        }
+        break;
+      }
+
+      case 'TEAR_CLOTHING_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyTearClothingAsHost(actorId, message.itemId);
+          }
+        }
+        break;
+      }
+
       case 'PROFILE_UPDATE': {
         const accountId = message.profile.accountId || fromPeerId;
         const existing = state.participants[accountId];
@@ -4350,7 +4804,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
       set({ pendingInvite: null });
     },
 
-    completeSessionCharacter: ({ name, persona, stats, traits, gear, abilities, wishSummary }) => {
+    completeSessionCharacter: ({
+      name,
+      gender = 'male',
+      occupation = 'ranger',
+      persona,
+      stats,
+      traits,
+      gear,
+      abilities,
+      wishSummary,
+    }) => {
       const state = get();
       if (!state.roomId || !state.role) return;
       const acct = getActiveAccount(state);
@@ -4360,22 +4824,33 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const cleanName = name.trim() || acct?.handle || 'Adventurer';
       const cleanPersona = persona.trim();
       const safeStats = clampCharacterStats(stats);
-      const pools = deriveCharacterPools(safeStats);
       const existing = state.participants[accountId];
+      const freshBody = createHealthyBody();
+      const freshNeeds = createInitialNeeds();
+      const freshSkills = createInitialSkills(occupation);
+      const startNodeId = state.world?.campaignMap?.nodes[0]?.id || 'node-start';
+
       const profile: CharacterProfile = {
         accountId,
         peerId: existing?.peerId || state.selfPeerId || '',
         handle: acct?.handle || existing?.handle || 'player',
         name: cleanName,
+        gender,
+        occupation,
+        currentNodeId: startNodeId,
         persona: cleanPersona,
         role: state.role,
         color: acct?.color || existing?.color || PLAYER_COLORS[0],
         avatarDataUrl: acct?.avatarDataUrl ?? existing?.avatarDataUrl,
-        hp: pools.maxHp,
-        maxHp: pools.maxHp,
-        energy: pools.maxEnergy,
-        maxEnergy: pools.maxEnergy,
-        condition: existing?.condition || 'Healthy',
+        hp: 100,
+        maxHp: 100,
+        energy: 100,
+        maxEnergy: 100,
+        condition: 'Healthy',
+        body: freshBody,
+        needs: freshNeeds,
+        bodyTempC: 37.0,
+        skills: freshSkills,
         stats: safeStats,
         traits,
         setupComplete: true,
@@ -5684,6 +6159,57 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
       if (!myAcctId) return;
       applyItemTransferAsHost(myAcctId, itemId, targetAccountId);
+    },
+
+    treatBodyWoundAction: ({ targetAccountId, partId, action, itemId }) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast(
+          { type: 'TREAT_WOUND_REQUEST', targetAccountId, partId, action, itemId },
+          state.hostPeerId ?? undefined
+        );
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyTreatWoundAsHost(myAcctId, targetAccountId, partId, action, itemId);
+    },
+
+    toggleEquipItemAction: (itemId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'TOGGLE_EQUIP_REQUEST', itemId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyToggleEquipAsHost(myAcctId, itemId);
+    },
+
+    consumeItemAction: (itemId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'CONSUME_ITEM_REQUEST', itemId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyConsumeItemAsHost(myAcctId, itemId);
+    },
+
+    tearClothingAction: (itemId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'TEAR_CLOTHING_REQUEST', itemId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyTearClothingAsHost(myAcctId, itemId);
     },
 
     advanceToNextSector: () => {

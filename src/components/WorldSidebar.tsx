@@ -1,11 +1,12 @@
-import { BookMarked, Brain, MessageCircle, Users } from 'lucide-react';
-import { useRpgStore } from '../store/useRpgStore';
+import { Activity, BookMarked, Brain, MessageCircle, Users } from 'lucide-react';
+import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
+import { BodyInspectorPanel } from './sidebar/BodyInspectorPanel';
 import { OocTab } from './sidebar/OocTab';
 import { PartyTab } from './sidebar/PartyTab';
 import { SystemTab } from './sidebar/SystemTab';
 import { WorldTab } from './sidebar/WorldTab';
 
-export type SidebarTab = 'party' | 'ooc' | 'world' | 'system';
+export type SidebarTab = 'body' | 'party' | 'ooc' | 'world' | 'system';
 
 interface WorldSidebarProps {
   activeTab: SidebarTab;
@@ -17,13 +18,37 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
   const roomId = useRpgStore((s) => s.roomId);
   const role = useRpgStore((s) => s.role);
   const world = useRpgStore((s) => s.world);
+  const selfPeerId = useRpgStore((s) => s.selfPeerId);
+  const activeAccount = useRpgStore(getActiveAccount);
+  const participants = useRpgStore((s) => s.participants);
 
   if (!roomId || !world || !role) return null;
+
+  const myAccountId = activeAccount?.id || selfPeerId;
+  const myBody = myAccountId ? participants[myAccountId]?.body : undefined;
+  const hasUrgentWound = Boolean(
+    myBody && (myBody.bleedingRate > 0 || myBody.openWoundCount > 0 || myBody.deceased)
+  );
 
   return (
     <aside className="flex h-full w-full flex-col border-l border-zinc-800/75 bg-zinc-950/68 backdrop-blur-md md:w-80 lg:w-96">
       <div className="shrink-0 border-b border-zinc-800/70 bg-zinc-900/35 p-2">
-        <div className="grid grid-cols-4 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[11px]">
+        <div className="grid grid-cols-5 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
+          <button
+            type="button"
+            onClick={() => onSelectTab('body')}
+            className={`relative inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
+              activeTab === 'body'
+                ? 'bg-rose-500/20 text-rose-200'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Activity className="h-3 w-3" />
+            Body
+            {hasUrgentWound && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+            )}
+          </button>
           <button
             type="button"
             onClick={() => onSelectTab('party')}
@@ -33,7 +58,7 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Users className="h-3.5 w-3.5" />
+            <Users className="h-3 w-3" />
             Party
           </button>
           <button
@@ -45,7 +70,7 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <MessageCircle className="h-3.5 w-3.5" />
+            <MessageCircle className="h-3 w-3" />
             OOC
             {oocCount > 0 && (
               <span className="rounded-full bg-sky-500/25 px-1 text-[9px] font-bold text-sky-200">
@@ -62,7 +87,7 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <BookMarked className="h-3.5 w-3.5" />
+            <BookMarked className="h-3 w-3" />
             World
           </button>
           <button
@@ -74,8 +99,8 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Brain className="h-3.5 w-3.5" />
-            System
+            <Brain className="h-3 w-3" />
+            Sys
           </button>
         </div>
       </div>
@@ -86,7 +111,15 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
         </div>
       ) : (
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
-          {activeTab === 'party' ? <PartyTab /> : activeTab === 'world' ? <WorldTab /> : <SystemTab />}
+          {activeTab === 'body' ? (
+            <BodyInspectorPanel />
+          ) : activeTab === 'party' ? (
+            <PartyTab />
+          ) : activeTab === 'world' ? (
+            <WorldTab />
+          ) : (
+            <SystemTab />
+          )}
         </div>
       )}
     </aside>

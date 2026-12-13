@@ -1,0 +1,538 @@
+import type {
+  ActiveMoodle,
+  BodyState,
+  CharacterSkills,
+  GearItem,
+  PhysiologyNeeds,
+  WeatherKind,
+} from '../../types/rpg';
+import { BODY_PART_ORDER, getTotalWoundPain } from './body';
+import { getCarryCapacityKg, getPartThermalGear, getTotalCarryWeightKg } from './equipment';
+
+const MOODLE_BASE = '/assets/pz/moodles/';
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function createInitialNeeds(): PhysiologyNeeds {
+  return {
+    hunger: 15,
+    thirst: 12,
+    fatigue: 10,
+    exertion: 5,
+    boredom: 8,
+    stress: 10,
+    pain: 0,
+    wetness: 0,
+    sickness: 0,
+  };
+}
+
+export function ensurePhysiologyNeeds(needs: PhysiologyNeeds | undefined | null): PhysiologyNeeds {
+  const base = createInitialNeeds();
+  if (!needs) return base;
+  return {
+    hunger: clamp(Number(needs.hunger ?? base.hunger), 0, 100),
+    thirst: clamp(Number(needs.thirst ?? base.thirst), 0, 100),
+    fatigue: clamp(Number(needs.fatigue ?? base.fatigue), 0, 100),
+    exertion: clamp(Number(needs.exertion ?? base.exertion), 0, 100),
+    boredom: clamp(Number(needs.boredom ?? base.boredom), 0, 100),
+    stress: clamp(Number(needs.stress ?? base.stress), 0, 100),
+    pain: clamp(Number(needs.pain ?? base.pain), 0, 100),
+    wetness: clamp(Number(needs.wetness ?? base.wetness), 0, 100),
+    sickness: clamp(Number(needs.sickness ?? base.sickness), 0, 100),
+  };
+}
+
+export interface ThermalContext {
+  ambientTempC: number;
+  weather: WeatherKind;
+  wind: number; // 0..100
+  indoor: boolean;
+  heatSource?: boolean;
+  activity: 'idle' | 'light' | 'moderate' | 'heavy' | 'sleeping';
+}
+
+/**
+ * Advances survival physiology needs AND core/local body temperatures over `minutes`
+ * of simulated activity, grounded in worn clothing insulation, weather, wetness, and exertion.
+ */
+export function tickPhysiologyOverMinutes(params: {
+  needs: PhysiologyNeeds;
+  body: BodyState;
+  bodyTempC: number;
+  gear: GearItem[];
+  skills?: CharacterSkills | null;
+  minutes: number;
+  thermal: ThermalContext;
+}): { needs: PhysiologyNeeds; body: BodyState; bodyTempC: number } {
+  const { gear, skills, minutes, thermal } = params;
+  const nextNeeds = ensurePhysiologyNeeds(params.needs);
+  const nextBody: BodyState = {
+    ...params.body,
+    parts: { ...params.body.parts },
+  };
+  if (minutes <= 0 || nextBody.deceased) {
+    return { needs: nextNeeds, body: nextBody, bodyTempC: params.bodyTempC };
+  }
+
+  const hours = minutes / 60;
+  const endurance = skills?.endurance?.level ?? 0;
+  const endurMult = Math.max(0.65, 1 - endurance * 0.06);
+
+  const carryKg = getTotalCarryWeightKg(gear);
+  const capKg = getCarryCapacityKg(gear, skills);
+  const encumbered = carryKg > capKg;
+
+  // 1. Hunger & Thirst progression (realistic 24h cycle: ~5.5 hunger/hr, ~7.5 thirst/hr)
+  const activityMetab =
+    thermal.activity === 'sleeping'
+      ? 0.55
+      : thermal.activity === 'heavy'
+        ? 1.55
+        : thermal.activity === 'moderate'
+          ? 1.2
+          : 1.0;
+
+  nextNeeds.hunger = clamp(nextNeeds.hunger + 5.2 * hours * activityMetab, 0, 100);
+  nextNeeds.thirst = clamp(
+    nextNeeds.thirst + (7.0 * activityMetab + (params.bodyTempC > 37.8 ? 4.5 : 0)) * hours,
+    0,
+    100
+  );
+
+  // 2. Fatigue (sleepiness) & Exertion (short-term stamina)
+  if (thermal.activity === 'sleeping') {
+    nextNeeds.fatigue = clamp(nextNeeds.fatigue - 15.5 * hours, 0, 100);
+    nextNeeds.exertion = clamp(nextNeeds.exertion - 45 * hours, 0, 100);
+    nextNeeds.stress = clamp(nextNeeds.stress - 8 * hours, 0, 100);
+  } else {
+    nextNeeds.fatigue = clamp(nextNeeds.fatigue + 5.8 * hours * endurMult, 0, 100);
+    if (thermal.activity === 'heavy') {
+      nextNeeds.exertion = clamp(
+        nextNeeds.exertion + (36 + (encumbered ? 16 : 0)) * hours * endurMult,
+        0,
+        100
+      );
+    } else if (thermal.activity === 'moderate') {
+      nextNeeds.exertion = clamp(
+        nextNeeds.exertion + (14 + (encumbered ? 10 : 0)) * hours * endurMult,
+        0,
+        100
+      );
+    } else {
+      nextNeeds.exertion = clamp(nextNeeds.exertion - 28 * hours, 0, 100);
+    }
+  }
+
+  // 3. Boredom & Stress
+  if (thermal.activity === 'idle' && thermal.indoor) {
+    nextNeeds.boredom = clamp(nextNeeds.boredom + 12 * hours, 0, 100);
+  } else if (thermal.activity === 'moderate' || thermal.activity === 'heavy') {
+    nextNeeds.boredom = clamp(nextNeeds.boredom - 14 * hours, 0, 100);
+  }
+  if (nextNeeds.boredom > 65) {
+    nextNeeds.stress = clamp(nextNeeds.stress + 5 * hours, 0, 100);
+  }
+
+  // 4. Pain & Infection Sickness synced from 17-part body
+  nextNeeds.pain = getTotalWoundPain(nextBody);
+  let maxInfection = 0;
+  for (const partId of BODY_PART_ORDER) {
+    for (const w of nextBody.parts[partId].wounds) {
+      if (w.infectionLevel > maxInfection) maxInfection = w.infectionLevel;
+    }
+  }
+  if (maxInfection >= 40) {
+    nextNeeds.sickness = clamp(nextNeeds.sickness + (maxInfection / 12) * hours, 0, 100);
+  } else if (nextNeeds.sickness > 0) {
+    nextNeeds.sickness = clamp(nextNeeds.sickness - 4 * hours, 0, 100);
+  }
+
+  // 5. Local & Core Body Temperature (°C) + Wetness per 17 body parts
+  const effectiveAirTemp =
+    thermal.ambientTempC +
+    (thermal.indoor ? 4.5 : 0) +
+    (thermal.heatSource ? 9.0 : 0) -
+    (thermal.indoor ? 0 : (thermal.wind / 100) * 6.5);
+
+  const isRainingOut = !thermal.indoor && (thermal.weather === 'rain' || thermal.weather === 'storm');
+  let sumPartTemp = 0;
+  let sumPartWet = 0;
+
+  for (const partId of BODY_PART_ORDER) {
+    const prevPart = nextBody.parts[partId];
+    const { insulation, waterproof } = getPartThermalGear(gear, partId);
+
+    // Local wetness update (rain soaks unless waterproof; heavy activity in heavy insulation causes sweat!)
+    let partWet = prevPart.wetness;
+    if (isRainingOut) {
+      const rainRate = thermal.weather === 'storm' ? 42 : 24;
+      partWet += rainRate * (1 - waterproof / 110) * hours;
+    } else {
+      const dryRate = (thermal.heatSource ? 34 : 16) + Math.max(0, effectiveAirTemp - 16) * 0.8;
+      partWet -= dryRate * hours;
+    }
+
+    // Over-insulation sweat check (e.g., wearing Heavy Fur Jacket indoors or while sprinting!)
+    const overInsulatedHeat =
+      (insulation / 100) * 14 +
+      (thermal.activity === 'heavy' ? 4.5 : thermal.activity === 'moderate' ? 1.8 : 0) -
+      (partWet / 100) * 5.0;
+
+    // Target skin temperature around 37.0°C shifted by thermal balance
+    const heatBalance = effectiveAirTemp + overInsulatedHeat - 24;
+    if (heatBalance > 9 && thermal.activity !== 'sleeping') {
+      partWet += (heatBalance - 8) * 3.2 * hours;
+    }
+    partWet = clamp(partWet, 0, 100);
+
+    const feverOffset = nextNeeds.sickness >= 35 ? (nextNeeds.sickness / 100) * 2.2 : 0;
+    const targetPartTemp = clamp(37.0 + heatBalance * 0.16 + feverOffset, 31.5, 41.2);
+    const blend = clamp(hours * 1.15, 0.08, 0.85);
+    const newPartTemp = Number((prevPart.tempC + (targetPartTemp - prevPart.tempC) * blend).toFixed(2));
+
+    nextBody.parts[partId] = {
+      ...prevPart,
+      tempC: newPartTemp,
+      wetness: Math.round(partWet),
+    };
+    sumPartTemp += newPartTemp;
+    sumPartWet += partWet;
+  }
+
+  const nextBodyTempC = Number((sumPartTemp / BODY_PART_ORDER.length).toFixed(1));
+  nextNeeds.wetness = Math.round(sumPartWet / BODY_PART_ORDER.length);
+
+  return {
+    needs: nextNeeds,
+    body: nextBody,
+    bodyTempC: nextBodyTempC,
+  };
+}
+
+/**
+ * Consumes a food or water item to update Hunger, Thirst, Boredom, and Sickness (if tainted).
+ */
+export function consumeNutritionItem(
+  needs: PhysiologyNeeds,
+  item: GearItem
+): { needs: PhysiologyNeeds; summary: string } {
+  const next = ensurePhysiologyNeeds(needs);
+  const nut = item.nutrition;
+  if (!nut) {
+    return { needs: next, summary: `Used ${item.name}.` };
+  }
+
+  next.hunger = clamp(next.hunger + nut.hungerDelta, 0, 100);
+  next.thirst = clamp(next.thirst + nut.thirstDelta, 0, 100);
+  if (nut.boredomDelta) {
+    next.boredom = clamp(next.boredom + nut.boredomDelta, 0, 100);
+  }
+  if (nut.tainted) {
+    next.sickness = clamp(next.sickness + 32, 0, 100);
+  }
+
+  const parts: string[] = [];
+  if (nut.hungerDelta < 0) parts.push(`${nut.hungerDelta} Hunger`);
+  if (nut.thirstDelta < 0) parts.push(`${nut.thirstDelta} Thirst`);
+  if (nut.tainted) parts.push('tainted (+Sickness!)');
+
+  return {
+    needs: next,
+    summary: `Consumed ${item.name}${parts.length > 0 ? ` (${parts.join(', ')})` : ''}.`,
+  };
+}
+
+function tierFromValue(val: number, t1: number, t2: number, t3: number, t4: number): 1 | 2 | 3 | 4 | null {
+  if (val >= t4) return 4;
+  if (val >= t3) return 3;
+  if (val >= t2) return 2;
+  if (val >= t1) return 1;
+  return null;
+}
+
+/**
+ * Evaluates active Project Zomboid-style Moodles with real 64px PZ icons,
+ * severity levels (1..4), and clear mechanical descriptions.
+ */
+export function evaluateActiveMoodles(params: {
+  body?: BodyState | null;
+  needs?: PhysiologyNeeds | null;
+  bodyTempC?: number;
+  gear?: GearItem[];
+  skills?: CharacterSkills | null;
+}): ActiveMoodle[] {
+  const moodles: ActiveMoodle[] = [];
+  const body = params.body;
+  const needs = ensurePhysiologyNeeds(params.needs);
+  const tempC = params.bodyTempC ?? 37.0;
+
+  if (body?.deceased) {
+    return [
+      {
+        id: 'dead',
+        label: 'Deceased',
+        severity: 4,
+        iconPath: `${MOODLE_BASE}Mood_Dead.png`,
+        effect: body.deathCause || 'Character has died. Create a new survivor to rejoin at Start.',
+        tone: 'danger',
+      },
+    ];
+  }
+
+  // Bleeding (highest urgency)
+  if (body && body.bleedingRate > 0) {
+    const sev = tierFromValue(body.bleedingRate, 1, 10, 18, 28) || 1;
+    const labels = ['', 'Minor Bleeding', 'Bleeding', 'Severe Bleeding', 'Massive Hemorrhage'];
+    moodles.push({
+      id: 'bleeding',
+      label: labels[sev],
+      severity: sev,
+      iconPath: `${MOODLE_BASE}Status_Bleeding.png`,
+      effect: `Losing ~${Math.round(body.bleedingRate)} health/hr — bandage open wounds immediately!`,
+      tone: 'danger',
+    });
+  }
+
+  // Injury
+  if (body && body.overallHealth < 88) {
+    const loss = 100 - body.overallHealth;
+    const sev = tierFromValue(loss, 12, 30, 55, 75) || 1;
+    moodles.push({
+      id: 'injured',
+      label: sev >= 3 ? 'Critically Injured' : 'Injured',
+      severity: sev,
+      iconPath: `${MOODLE_BASE}${sev >= 3 ? 'Status_InjuredMajor.png' : 'Status_InjuredMinor.png'}`,
+      effect: `Overall health ${Math.round(body.overallHealth)}%. Open Body Panel to inspect & treat wounds.`,
+      tone: sev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Temperature (Cold / Hot)
+  if (tempC <= 35.8) {
+    const drop = 37.0 - tempC;
+    const sev = tierFromValue(drop, 1.2, 2.0, 3.0, 4.0) || 1;
+    const labels = ['', 'Chilly', 'Cold', 'Freezing', 'Hypothermia'];
+    moodles.push({
+      id: 'cold',
+      label: `${labels[sev]} (${tempC.toFixed(1)}°C)`,
+      severity: sev,
+      iconPath: `${MOODLE_BASE}Status_TemperatureLow.png`,
+      effect:
+        sev >= 3
+          ? 'Severe cold drains health & impairs fine motor rolls. Wear insulated layers or find shelter/heat.'
+          : 'Feeling cold — layer up or get indoors out of the wind.',
+      tone: sev >= 3 ? 'danger' : 'info',
+    });
+  } else if (tempC >= 38.0) {
+    const rise = tempC - 37.0;
+    const sev = tierFromValue(rise, 1.0, 1.8, 2.6, 3.4) || 1;
+    const labels = ['', 'Warm', 'Overheated', 'Heat Exhaustion', 'Hyperthermia'];
+    moodles.push({
+      id: 'hot',
+      label: `${labels[sev]} (${tempC.toFixed(1)}°C)`,
+      severity: sev,
+      iconPath: `${MOODLE_BASE}Status_TemperatureHot.png`,
+      effect: 'Rapid thirst & sweating — remove heavy insulated layers or rest in shade.',
+      tone: sev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Hunger
+  const hSev = tierFromValue(needs.hunger, 30, 55, 78, 92);
+  if (hSev) {
+    const labels = ['', 'Peckish', 'Hungry', 'Very Hungry', 'Starving'];
+    moodles.push({
+      id: 'hunger',
+      label: labels[hSev],
+      severity: hSev,
+      iconPath: `${MOODLE_BASE}Status_Hunger.png`,
+      effect: hSev >= 3 ? 'Slowed healing and physical weakness — eat food soon.' : 'Could use a meal.',
+      tone: hSev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Thirst
+  const tSev = tierFromValue(needs.thirst, 28, 52, 75, 90);
+  if (tSev) {
+    const labels = ['', 'Slightly Thirsty', 'Thirsty', 'Parched', 'Dying of Thirst'];
+    moodles.push({
+      id: 'thirst',
+      label: labels[tSev],
+      severity: tSev,
+      iconPath: `${MOODLE_BASE}Status_Thirst.png`,
+      effect: tSev >= 3 ? 'Dehydration drains health & stamina — drink water immediately.' : 'Need water soon.',
+      tone: tSev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Fatigue (Sleepiness)
+  const fSev = tierFromValue(needs.fatigue, 38, 60, 78, 92);
+  if (fSev) {
+    const labels = ['', 'Drowsy', 'Tired', 'Very Tired', 'Ridiculously Tired'];
+    moodles.push({
+      id: 'tired',
+      label: labels[fSev],
+      severity: fSev,
+      iconPath: `${MOODLE_BASE}Mood_Sleepy.png`,
+      effect: fSev >= 3 ? '+1d6 difficulty on perception & combat until you sleep.' : 'Getting sleepy.',
+      tone: fSev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Exertion
+  const eSev = tierFromValue(needs.exertion, 40, 62, 80, 92);
+  if (eSev) {
+    const labels = ['', 'Moderate Exertion', 'High Exertion', 'Exhausted', 'Collapsed'];
+    moodles.push({
+      id: 'exertion',
+      label: labels[eSev],
+      severity: eSev,
+      iconPath: `${MOODLE_BASE}Mood_Exhausted.png`,
+      effect: 'Winded — pause to catch your breath before heavy combat or sprinting.',
+      tone: eSev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Pain
+  const pSev = tierFromValue(needs.pain, 20, 42, 65, 82);
+  if (pSev) {
+    const labels = ['', 'Minor Pain', 'Pain', 'Severe Pain', 'Agony'];
+    moodles.push({
+      id: 'pain',
+      label: labels[pSev],
+      severity: pSev,
+      iconPath: `${MOODLE_BASE}Mood_Pained.png`,
+      effect: pSev >= 3 ? 'Hard to focus or sleep — treat wounds or take painkillers.' : 'Aching wounds.',
+      tone: pSev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Wetness
+  const wSev = tierFromValue(needs.wetness, 35, 58, 78, 92);
+  if (wSev) {
+    const labels = ['', 'Damp', 'Wet', 'Soaking Wet', 'Drenched'];
+    moodles.push({
+      id: 'wet',
+      label: labels[wSev],
+      severity: wSev,
+      iconPath: `${MOODLE_BASE}Status_Wet.png`,
+      effect: 'Accelerates heat loss and dirties bandages faster.',
+      tone: 'info',
+    });
+  }
+
+  // Boredom
+  const bSev = tierFromValue(needs.boredom, 38, 60, 78, 92);
+  if (bSev) {
+    const labels = ['', 'Getting Bored', 'Bored', 'Very Bored', 'Stuck in a Rut'];
+    moodles.push({
+      id: 'bored',
+      label: labels[bSev],
+      severity: bSev,
+      iconPath: `${MOODLE_BASE}Mood_Bored.png`,
+      effect: 'Gradually raises Stress — explore, talk, craft, or read to clear boredom.',
+      tone: 'info',
+    });
+  }
+
+  // Stress / Panic
+  const sSev = tierFromValue(needs.stress, 40, 62, 80, 92);
+  if (sSev) {
+    const labels = ['', 'Anxious', 'Stressed', 'Agitated', 'Nervous Wreck'];
+    moodles.push({
+      id: 'stress',
+      label: labels[sSev],
+      severity: sSev,
+      iconPath: `${MOODLE_BASE}${sSev >= 3 ? 'Mood_Panicked.png' : 'Mood_Stressed.png'}`,
+      effect: 'Shaky nerves under pressure — steady yourself or regroup with allies.',
+      tone: sSev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Sickness
+  const sickSev = tierFromValue(needs.sickness, 25, 50, 72, 88);
+  if (sickSev) {
+    const labels = ['', 'Queasy', 'Nauseous', 'Sick', 'Feverish'];
+    moodles.push({
+      id: 'sick',
+      label: labels[sickSev],
+      severity: sickSev,
+      iconPath: `${MOODLE_BASE}${sickSev >= 3 ? 'Mood_Ill.png' : 'Mood_Nauseous.png'}`,
+      effect: 'Wound infection or tainted water — disinfect wounds, hydrate, and rest.',
+      tone: sickSev >= 3 ? 'danger' : 'warning',
+    });
+  }
+
+  // Carry Weight Encumbrance
+  if (params.gear && params.gear.length > 0) {
+    const carry = getTotalCarryWeightKg(params.gear);
+    const cap = getCarryCapacityKg(params.gear, params.skills);
+    if (carry > cap) {
+      const over = carry - cap;
+      const sev = tierFromValue(over, 0.1, 2.5, 5.5, 9.0) || 1;
+      moodles.push({
+        id: 'heavy_load',
+        label: `Heavy Load (${carry}/${cap} kg)`,
+        severity: sev,
+        iconPath: `${MOODLE_BASE}Status_HeavyLoad.png`,
+        effect: 'Faster exertion drain & slower movement — drop excess items or equip a backpack.',
+        tone: sev >= 3 ? 'danger' : 'warning',
+      });
+    }
+  }
+
+  return moodles;
+}
+
+/**
+ * Translates active physiology/body state into compact exception-only text for the LLM prompt
+ * (~25 tokens instead of dumping 25 raw numbers).
+ */
+export function formatExceptionOnlyStatus(params: {
+  body?: BodyState | null;
+  needs?: PhysiologyNeeds | null;
+  bodyTempC?: number;
+  gear?: GearItem[];
+  skills?: CharacterSkills | null;
+}): string {
+  const moodles = evaluateActiveMoodles(params);
+  const parts: string[] = [];
+
+  if (params.body && !params.body.deceased) {
+    const woundedParts: string[] = [];
+    for (const partId of BODY_PART_ORDER) {
+      const p = params.body.parts[partId];
+      for (const w of p.wounds) {
+        const flags = [
+          w.baseType,
+          w.bandaged ? (w.bandageDirty ? 'DIRTY_BANDAGE' : 'bandaged') : w.bleedingRate > 0 ? 'BLEEDING' : '',
+          w.lodgedObject ? `lodged:${w.lodgedObject}` : '',
+          w.infectionLevel >= 35 ? 'INFECTED' : '',
+        ].filter(Boolean);
+        woundedParts.push(`${partId}(${w.displayName}[${flags.join(',')}])`);
+      }
+    }
+    if (woundedParts.length > 0) {
+      parts.push(`Wounds: ${woundedParts.join('; ')}`);
+    }
+  }
+
+  const activeLabels = moodles
+    .filter((m) => m.id !== 'injured')
+    .map((m) => m.label);
+  if (activeLabels.length > 0) {
+    parts.push(`State: ${activeLabels.join(', ')}`);
+  }
+
+  if (params.gear) {
+    const worn = params.gear.filter((g) => g.equipped && g.clothing).map((g) => g.name);
+    if (worn.length > 0) {
+      parts.push(`Worn: ${worn.join(', ')}`);
+    }
+  }
+
+  return parts.join(' | ');
+}
