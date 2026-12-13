@@ -3,6 +3,7 @@ import {
   DEFAULT_IMAGE_SETTINGS,
   DEFAULT_LLM_SETTINGS,
   DEFAULT_RAG_SETTINGS,
+  type WorldPreset,
 } from '../../data/presets';
 import type {
   CharacterProfile,
@@ -23,6 +24,7 @@ const KEYS = {
   rag: `${PREFIX}:rag`,
   sound: `${PREFIX}:sound`,
   rooms: `${PREFIX}:rooms`,
+  customPresets: `${PREFIX}:customPresets`,
 } as const;
 
 function hasLocalStorage(): boolean {
@@ -350,6 +352,82 @@ export function deleteRoomRecord(roomId: string): void {
   } catch {
     // Ignore
   }
+}
+
+const MAX_CUSTOM_PRESETS = 24;
+
+export function loadCustomPresets(): WorldPreset[] {
+  if (!hasLocalStorage()) return [];
+  try {
+    const raw = window.localStorage.getItem(KEYS.customPresets);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is WorldPreset =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof (item as WorldPreset).id === 'string' &&
+          typeof (item as WorldPreset).label === 'string' &&
+          typeof (item as WorldPreset).world === 'object' &&
+          (item as WorldPreset).world !== null
+      )
+      .map((item) => ({
+        ...item,
+        isCustom: true,
+        world: {
+          title: item.world.title || item.label,
+          location: item.world.location || '',
+          sceneThreat: item.world.sceneThreat || '',
+          setting: item.world.setting || '',
+          openingScene: item.world.openingScene || '',
+          gmInstructions: item.world.gmInstructions || DEFAULT_GM_INSTRUCTIONS,
+          memoryNotes: item.world.memoryNotes || '',
+        },
+        openingChoices: item.openingChoices ?? {
+          concrete: [
+            'Confront the immediate threat directly',
+            'Investigate the surroundings for leverage or clues',
+          ],
+          openEndedHint: 'Improvise your own move, speak in character, or use an item',
+        },
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomPresets(presets: WorldPreset[]): void {
+  if (!hasLocalStorage()) return;
+  try {
+    window.localStorage.setItem(
+      KEYS.customPresets,
+      JSON.stringify(presets.slice(0, MAX_CUSTOM_PRESETS))
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function mergeCustomPresetList(existing: WorldPreset[], incoming: WorldPreset): WorldPreset[] {
+  const normalizedLabel = incoming.label.trim().toLowerCase();
+  const filtered = existing.filter(
+    (p) => p.id !== incoming.id && p.label.trim().toLowerCase() !== normalizedLabel
+  );
+  return [{ ...incoming, isCustom: true }, ...filtered].slice(0, MAX_CUSTOM_PRESETS);
+}
+
+export function upsertCustomPreset(preset: WorldPreset): WorldPreset[] {
+  const next = mergeCustomPresetList(loadCustomPresets(), preset);
+  saveCustomPresets(next);
+  return next;
+}
+
+export function deleteCustomPreset(presetId: string): WorldPreset[] {
+  const next = loadCustomPresets().filter((p) => p.id !== presetId);
+  saveCustomPresets(next);
+  return next;
 }
 
 export function getStorageUsageBytes(): number {

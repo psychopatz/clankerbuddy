@@ -25,10 +25,21 @@ const SURPRISE_SEEDS = [
   'Outlaw train robbers who just hijacked a locomotive carrying a sleeping mechanical dragon',
   'Time-looping academy detectives trapped in the last ten minutes before a moonfall',
   'Post-apocalyptic radio repair crew answering a distress call from an orbital hotel',
+  'Disgraced alchemists breaking into a floating plague-quarantine library before dawn',
+  'Mecha junkyard salvagers waking up an ancient war-machine that thinks it is a royal butler',
+  'Border-town couriers smuggling a talking cursed mirror across a frozen salt desert',
+  'Undercover bards infiltrating a monster auction beneath a flooded Venetian opera house',
+  'Starship janitors accidentally left in command after the bridge crew vanishes in hyperspace',
+  'Monster-hunting park rangers tracking an invisible beast through an abandoned mountain resort',
 ];
 
-export function pickRandomScenarioIdea(): string {
-  return SURPRISE_SEEDS[Math.floor(Math.random() * SURPRISE_SEEDS.length)];
+export function pickRandomScenarioIdea(exclude?: string): string {
+  const cleanExclude = exclude?.trim().toLowerCase() ?? '';
+  const pool = cleanExclude
+    ? SURPRISE_SEEDS.filter((s) => s.toLowerCase() !== cleanExclude)
+    : SURPRISE_SEEDS;
+  const activePool = pool.length > 0 ? pool : SURPRISE_SEEDS;
+  return activePool[Math.floor(Math.random() * activePool.length)];
 }
 
 /**

@@ -15,6 +15,9 @@ export interface WorldPreset {
   id: string;
   label: string;
   tagline: string;
+  isCustom?: boolean;
+  idea?: string;
+  createdAt?: number;
   world: Pick<
     WorldConfig,
     'title' | 'setting' | 'openingScene' | 'gmInstructions' | 'memoryNotes' | 'location' | 'sceneThreat'

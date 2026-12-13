@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { parseGeneratedScenario } from './autoFill';
+import { DEFAULT_GM_INSTRUCTIONS, type WorldPreset } from '../../data/presets';
+import { mergeCustomPresetList } from '../storage/localStore';
+import { parseGeneratedScenario, pickRandomScenarioIdea } from './autoFill';
 
-describe('AI scenario autoFill parser', () => {
+describe('AI scenario autoFill & custom presets', () => {
   it('parses all labeled scenario fields and opening choices cleanly', () => {
     const raw = `TITLE: Storm Over Brasshaven
 LOCATION: Upper Gondola Deck of the Gilded Roulette
@@ -38,5 +40,45 @@ CHOICE3: Improvise your own daring escape, bluff the guards, or grab loot on the
     expect(parsed.openingScene.length).toBeGreaterThan(20);
     expect(parsed.openingChoices.concrete).toHaveLength(2);
     expect(parsed.openingChoices.openEndedHint.length).toBeGreaterThan(10);
+  });
+
+  it('pickRandomScenarioIdea never repeats the currently displayed idea', () => {
+    const first = pickRandomScenarioIdea();
+    for (let i = 0; i < 12; i += 1) {
+      const next = pickRandomScenarioIdea(first);
+      expect(next.toLowerCase()).not.toBe(first.toLowerCase());
+    }
+  });
+
+  it('merges generated custom presets into Quick Presets without duplicate titles', () => {
+    const makePreset = (id: string, label: string): WorldPreset => ({
+      id,
+      label,
+      tagline: 'Test tagline',
+      isCustom: true,
+      world: {
+        title: label,
+        location: 'Test Loc',
+        sceneThreat: 'Test Threat',
+        setting: 'Test Setting',
+        openingScene: 'Test Opening',
+        gmInstructions: DEFAULT_GM_INSTRUCTIONS,
+        memoryNotes: '',
+      },
+      openingChoices: {
+        concrete: ['Option 1', 'Option 2'],
+        openEndedHint: 'Custom move',
+      },
+    });
+
+    const list1 = mergeCustomPresetList([], makePreset('c1', 'Brasshaven'));
+    const list2 = mergeCustomPresetList(list1, makePreset('c2', 'Sunken Bell'));
+    expect(list2.map((p) => p.label)).toEqual(['Sunken Bell', 'Brasshaven']);
+
+    // Re-generating with same title replaces the older entry and moves it to front
+    const list3 = mergeCustomPresetList(list2, makePreset('c3', 'brasshaven'));
+    expect(list3).toHaveLength(2);
+    expect(list3[0].id).toBe('c3');
+    expect(list3[1].id).toBe('c2');
   });
 });

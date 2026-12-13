@@ -21,12 +21,17 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { WORLD_PRESETS } from '../data/presets';
+import { DEFAULT_GM_INSTRUCTIONS, WORLD_PRESETS, type WorldPreset } from '../data/presets';
 import {
   generateScenarioFromIdea,
   pickRandomScenarioIdea,
 } from '../services/llm/autoFill';
-import { getStorageUsageBytes } from '../services/storage/localStore';
+import {
+  deleteCustomPreset,
+  getStorageUsageBytes,
+  loadCustomPresets,
+  upsertCustomPreset,
+} from '../services/storage/localStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { AiJobStatus, GameMode, GmTriggerMode } from '../types/rpg';
 import { generatePassphrase, generateRoomId, parseInviteInput } from '../utils/invite';
@@ -72,7 +77,8 @@ export function LobbyView({
   const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
   const [showAdvancedStory, setShowAdvancedStory] = useState(false);
 
-  // AI Scenario Architect state
+  // AI Scenario Architect & Saved Custom Presets state
+  const [customPresets, setCustomPresets] = useState<WorldPreset[]>(() => loadCustomPresets());
   const [scenarioIdea, setScenarioIdea] = useState('');
   const [scenarioGenStatus, setScenarioGenStatus] = useState<AiJobStatus>({ state: 'idle' });
   const [scenarioGenCount, setScenarioGenCount] = useState(0);
@@ -81,6 +87,9 @@ export function LobbyView({
     openEndedHint: string;
   } | null>(null);
   const scenarioAbortRef = useRef<AbortController | null>(null);
+  const ideaInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const allPresets = [...customPresets, ...WORLD_PRESETS];
 
   const [selectedPresetId, setSelectedPresetId] = useState(WORLD_PRESETS[0].id);
   const [title, setTitle] = useState(WORLD_PRESETS[0].world.title);
@@ -107,10 +116,13 @@ export function LobbyView({
     scenarioGenStatus.state === 'queued' || scenarioGenStatus.state === 'generating';
 
   const applyPreset = (presetId: string) => {
-    const preset = WORLD_PRESETS.find((p) => p.id === presetId);
+    const preset = allPresets.find((p) => p.id === presetId);
     if (!preset) return;
     setSelectedPresetId(preset.id);
-    setAiOpeningChoices(null);
+    setAiOpeningChoices(preset.isCustom ? preset.openingChoices : null);
+    if (preset.isCustom && preset.idea) {
+      setScenarioIdea(preset.idea);
+    }
     setTitle(preset.world.title);
     setLocation(preset.world.location);
     setSceneThreat(preset.world.sceneThreat);
@@ -120,9 +132,28 @@ export function LobbyView({
     setGmInstructions(preset.world.gmInstructions);
   };
 
+  const handleSurpriseIdea = () => {
+    if (scenarioBusy) return;
+    const seed = pickRandomScenarioIdea(scenarioIdea);
+    setScenarioIdea(seed);
+    setScenarioGenCount(0);
+    setScenarioGenStatus({ state: 'idle' });
+    window.setTimeout(() => {
+      ideaInputRef.current?.focus();
+    }, 0);
+  };
+
+  const handleDeleteCustomPreset = (presetId: string) => {
+    const updated = deleteCustomPreset(presetId);
+    setCustomPresets(updated);
+    if (selectedPresetId === presetId) {
+      applyPreset(WORLD_PRESETS[0].id);
+    }
+  };
+
   const handleAutoFillScenario = async (overrideIdea?: string) => {
     if (scenarioBusy) return;
-    const effectiveIdea = (overrideIdea ?? scenarioIdea).trim() || pickRandomScenarioIdea();
+    const effectiveIdea = (overrideIdea ?? scenarioIdea).trim() || pickRandomScenarioIdea(scenarioIdea);
     if (!scenarioIdea.trim() || overrideIdea) {
       setScenarioIdea(effectiveIdea);
     }
@@ -139,7 +170,35 @@ export function LobbyView({
         signal: ctrl.signal,
         onStatus: setScenarioGenStatus,
       });
-      setSelectedPresetId('ai-custom');
+
+      const slug =
+        generated.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 32) || 'scenario';
+      const newPreset: WorldPreset = {
+        id: `custom-${slug}-${Date.now().toString(36)}`,
+        label: generated.title,
+        tagline: generated.sceneThreat || effectiveIdea,
+        isCustom: true,
+        idea: effectiveIdea,
+        createdAt: Date.now(),
+        world: {
+          title: generated.title,
+          location: generated.location,
+          sceneThreat: generated.sceneThreat,
+          setting: generated.setting,
+          openingScene: generated.openingScene,
+          gmInstructions: gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
+          memoryNotes: generated.memoryNotes,
+        },
+        openingChoices: generated.openingChoices,
+      };
+
+      const savedList = upsertCustomPreset(newPreset);
+      setCustomPresets(savedList);
+      setSelectedPresetId(newPreset.id);
       setTitle(generated.title);
       setLocation(generated.location);
       setSceneThreat(generated.sceneThreat);
@@ -151,7 +210,7 @@ export function LobbyView({
       setScenarioGenStatus({ state: 'idle' });
       pushToast({
         variant: 'success',
-        title: `Scenario filled: "${generated.title}"`,
+        title: `Saved "${generated.title}" to Quick Presets`,
         description: `Generated via ${generated.model}. Edit any field or click Regenerate.`,
       });
     } catch (err) {
@@ -176,7 +235,7 @@ export function LobbyView({
   };
 
   const handleHostStart = () => {
-    const preset = WORLD_PRESETS.find((p) => p.id === selectedPresetId);
+    const preset = allPresets.find((p) => p.id === selectedPresetId);
     createRoom({
       roomId: hostRoomId,
       passphrase: hostPassphrase,
@@ -379,13 +438,9 @@ export function LobbyView({
                   <button
                     type="button"
                     disabled={scenarioBusy}
-                    onClick={() => {
-                      const seed = pickRandomScenarioIdea();
-                      setScenarioIdea(seed);
-                      void handleAutoFillScenario(seed);
-                    }}
+                    onClick={handleSurpriseIdea}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-40"
-                    title="Roll a random creative scenario idea and auto-fill"
+                    title="Fill the box with a random scenario idea so you can tweak it before clicking Auto-Fill"
                   >
                     <Dices className="h-3.5 w-3.5 text-amber-400" />
                     Surprise Me
@@ -394,11 +449,15 @@ export function LobbyView({
 
                 <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-start">
                   <AutoTextarea
+                    ref={ideaInputRef}
                     minRows={1}
                     maxHeightPx={180}
                     value={scenarioIdea}
                     disabled={scenarioBusy}
-                    onChange={(e) => setScenarioIdea(e.target.value)}
+                    onChange={(e) => {
+                      setScenarioIdea(e.target.value);
+                      if (scenarioGenCount > 0) setScenarioGenCount(0);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
@@ -452,24 +511,58 @@ export function LobbyView({
                   compact
                 />
 
-                {/* Compact Starter Preset Chips */}
+                {/* Compact Preset Chips (AI-Generated Custom Presets + Built-in Presets) */}
                 <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/70 pt-2.5">
                   <span className="mr-1 text-[11px] font-medium text-zinc-500">Quick Presets:</span>
-                  {WORLD_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => applyPreset(preset.id)}
-                      title={preset.tagline}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                        selectedPresetId === preset.id
-                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                          : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
+                  {allPresets.map((preset) => {
+                    const isSelected = selectedPresetId === preset.id;
+                    if (preset.isCustom) {
+                      return (
+                        <div
+                          key={preset.id}
+                          className={`inline-flex items-center overflow-hidden rounded-lg border text-xs font-medium transition ${
+                            isSelected
+                              ? 'border-violet-400/70 bg-violet-500/20 text-violet-100'
+                              : 'border-violet-500/30 bg-violet-950/35 text-violet-200 hover:border-violet-400/50'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => applyPreset(preset.id)}
+                            title={preset.tagline}
+                            className="inline-flex items-center gap-1 px-2.5 py-1"
+                          >
+                            <Sparkles className="h-3 w-3 shrink-0 text-violet-300" />
+                            <span className="max-w-[160px] truncate">{preset.label}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomPreset(preset.id)}
+                            title={`Remove "${preset.label}" from Quick Presets`}
+                            className="border-l border-violet-500/25 px-1.5 py-1 text-violet-300/70 hover:bg-rose-500/20 hover:text-rose-200"
+                            aria-label={`Remove ${preset.label}`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyPreset(preset.id)}
+                        title={preset.tagline}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                          isSelected
+                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                            : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
 
@@ -479,9 +572,10 @@ export function LobbyView({
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     Campaign Details (Editable)
                   </h2>
-                  {selectedPresetId === 'ai-custom' && (
-                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                      AI Generated · Take #{scenarioGenCount}
+                  {customPresets.some((p) => p.id === selectedPresetId) && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
+                      <Sparkles className="h-2.5 w-2.5" />
+                      Saved Custom Preset
                     </span>
                   )}
                 </div>
