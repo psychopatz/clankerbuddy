@@ -46,6 +46,7 @@ export interface HordeImageLane {
   karras: boolean;
   width: number;
   height: number;
+  bestEta: number;
 }
 
 let cachedActiveModels: { fetchedAt: number; models: HordeImageModelRaw[] } | null = null;
@@ -62,10 +63,20 @@ export function isHeavyXlImageModel(name: string): boolean {
   return /(xl|flux|pony|illustrious|krea|bigasp|z-image|sd3|chroma|auraflow|cascade)/i.test(name);
 }
 
+function pickFastestSubset(models: HordeImageModelRaw[], maxCount: number): HordeImageModelRaw[] {
+  if (models.length === 0) return [];
+  const sorted = [...models].sort((a, b) => a.eta - b.eta || (a.jobs ?? 0) - (b.jobs ?? 0));
+  // Drop heavily congested models (>450s ETA) whenever faster workers exist in the same family
+  const nonCongested = sorted.filter((m) => m.eta <= 450);
+  const pool = nonCongested.length > 0 ? nonCongested : sorted;
+  return pool.slice(0, maxCount);
+}
+
 /**
- * Partitions live AI Horde image models into parameter-compatible lanes so we NEVER
- * omit `models` (which silently pins legacy `stable_diffusion`) and NEVER mix
- * Turbo + SDXL + SD1.5 into one request (which trips 403 KudosUpfront for anonymous keys).
+ * Partitions live AI Horde image models into parameter-compatible lanes ranked dynamically
+ * by each family's real-time lowest ETA, excluding 1000s+ backlogged models whenever faster
+ * workers are online. Also uses compact 384x384 / 14-step settings for SD1.5 avatars to cut
+ * megapixelsteps by >55% for faster anonymous throughput.
  */
 export function buildCompatibleImageLanes(
   activeModels: HordeImageModelRaw[],
@@ -76,30 +87,35 @@ export function buildCompatibleImageLanes(
     anonymous: boolean;
   }
 ): HordeImageLane[] {
-  const width = 512;
-  const height = options.aspect === 'avatar' ? 512 : 384;
+  const isAvatar = options.aspect === 'avatar';
   const online = activeModels
     .filter((m) => m.count > 0)
-    .sort((a, b) => a.eta - b.eta || b.count - a.count);
+    .sort((a, b) => a.eta - b.eta || (a.jobs ?? 0) - (b.jobs ?? 0));
 
-  const turboModels = online.filter((m) => isTurboImageModel(m.name)).map((m) => m.name);
-  const sd15Models = online
-    .filter((m) => !isTurboImageModel(m.name) && !isHeavyXlImageModel(m.name))
-    .map((m) => m.name);
-  const sdxlModels = online
-    .filter((m) => !isTurboImageModel(m.name) && isHeavyXlImageModel(m.name))
-    .map((m) => m.name);
+  const turboPool = pickFastestSubset(
+    online.filter((m) => isTurboImageModel(m.name)),
+    4
+  );
+  const sd15Pool = pickFastestSubset(
+    online.filter((m) => !isTurboImageModel(m.name) && !isHeavyXlImageModel(m.name)),
+    4
+  );
+  const sdxlPool = pickFastestSubset(
+    online.filter((m) => !isTurboImageModel(m.name) && isHeavyXlImageModel(m.name)),
+    4
+  );
 
-  const lanes: HordeImageLane[] = [];
   const requested = options.requestedModel?.trim() || '';
+  const customLanes: HordeImageLane[] = [];
+  const autoLanes: HordeImageLane[] = [];
 
   if (requested) {
     const isTurbo = isTurboImageModel(requested);
     const isHeavy = isHeavyXlImageModel(requested);
     const steps = isTurbo
-      ? Math.max(4, Math.min(8, options.requestedSteps || 8))
-      : Math.max(10, Math.min(options.anonymous ? 20 : 35, options.requestedSteps || 20));
-    lanes.push({
+      ? Math.max(4, Math.min(8, options.requestedSteps || 6))
+      : Math.max(10, Math.min(options.anonymous ? 16 : 32, options.requestedSteps || 16));
+    customLanes.push({
       id: 'custom',
       label: requested,
       models: [requested],
@@ -107,73 +123,165 @@ export function buildCompatibleImageLanes(
       cfgScale: isTurbo ? 2 : isHeavy ? 6.5 : 7,
       sampler: 'k_euler',
       karras: !isTurbo,
-      width,
-      height,
+      width: !isTurbo && !isHeavy && isAvatar ? 384 : 512,
+      height: isAvatar ? (!isTurbo && !isHeavy ? 384 : 512) : 384,
+      bestEta: -1,
     });
   }
 
-  // Lane A: Fast Turbo/Flux family (8 steps, cfg 2 — accepted even on anonymous keys!)
-  if (turboModels.length > 0 && (!requested || !isTurboImageModel(requested))) {
-    lanes.push({
+  // Lane A: Fast Turbo/Flux family (6 steps for avatars, 8 for scenes; cfg 2)
+  if (turboPool.length > 0 && (!requested || !isTurboImageModel(requested))) {
+    autoLanes.push({
       id: 'turbo',
-      label: `Turbo/Flux (${turboModels.length} models)`,
-      models: turboModels.slice(0, 6),
-      steps: 8,
+      label: `Turbo (${turboPool[0].name}${turboPool.length > 1 ? ` +${turboPool.length - 1}` : ''})`,
+      models: turboPool.map((m) => m.name),
+      steps: isAvatar ? 6 : 8,
       cfgScale: 2,
       sampler: 'k_euler',
       karras: false,
-      width,
-      height,
+      width: 512,
+      height: isAvatar ? 512 : 384,
+      bestEta: turboPool[0].eta,
     });
   }
 
-  // Lane B: Classic SD 1.5 family (20 steps, cfg 7 — 8 kudos free-tier workhorse!)
-  if (sd15Models.length > 0 && (!requested || isHeavyXlImageModel(requested) || isTurboImageModel(requested))) {
-    lanes.push({
-      id: 'sd15',
-      label: `SD 1.5 (${sd15Models.length} models)`,
-      models: sd15Models.slice(0, 6),
-      steps: Math.max(12, Math.min(20, options.requestedSteps || 20)),
-      cfgScale: 7,
-      sampler: 'k_euler',
-      karras: true,
-      width,
-      height,
-    });
-  }
-
-  // Lane C: SDXL fallback (only added when neither Turbo nor SD1.5 has online workers, or non-anon)
-  if (sdxlModels.length > 0 && (lanes.length === 0 || (!options.anonymous && lanes.length < 2))) {
-    lanes.push({
+  // Lane B: Fast SDXL family (512px @ 14 steps passes 200 OK even on anonymous keys!)
+  if (sdxlPool.length > 0 && (!requested || !isHeavyXlImageModel(requested))) {
+    autoLanes.push({
       id: 'sdxl',
-      label: `SDXL (${sdxlModels.length} models)`,
-      models: sdxlModels.slice(0, 5),
-      steps: options.anonymous ? 12 : Math.max(14, Math.min(28, options.requestedSteps || 20)),
+      label: `SDXL (${sdxlPool[0].name}${sdxlPool.length > 1 ? ` +${sdxlPool.length - 1}` : ''})`,
+      models: sdxlPool.map((m) => m.name),
+      steps: options.anonymous ? 14 : Math.max(14, Math.min(26, options.requestedSteps || 18)),
       cfgScale: 6.5,
       sampler: 'k_euler',
       karras: true,
-      width,
-      height,
+      width: 512,
+      height: isAvatar ? 512 : 384,
+      bestEta: sdxlPool[0].eta,
     });
   }
 
-  // Absolute fallback if status/models returned empty
-  if (lanes.length === 0) {
-    lanes.push({
+  // Lane C: Lightweight SD 1.5 family (384x384 @ 14 steps for avatars = 7 kudos!)
+  if (sd15Pool.length > 0 && (!requested || isHeavyXlImageModel(requested) || isTurboImageModel(requested))) {
+    autoLanes.push({
       id: 'sd15',
-      label: 'AI Horde Default',
-      models: ['Dreamshaper', 'AbsoluteReality', 'stable_diffusion'],
-      steps: 20,
+      label: `SD 1.5 (${sd15Pool[0].name}${sd15Pool.length > 1 ? ` +${sd15Pool.length - 1}` : ''})`,
+      models: sd15Pool.map((m) => m.name),
+      steps: isAvatar ? 14 : Math.max(14, Math.min(20, options.requestedSteps || 18)),
       cfgScale: 7,
       sampler: 'k_euler',
       karras: true,
-      width,
-      height,
+      width: isAvatar ? 384 : 512,
+      height: 384,
+      bestEta: sd15Pool[0].eta,
     });
   }
 
-  // Cap concurrent lanes to 2 so we race fastest-wins without hammering Horde rate limits
-  return lanes.slice(0, 2);
+  // Sort auto lanes strictly by lowest live ETA so we always race the 2 fastest families right now!
+  autoLanes.sort((a, b) => a.bestEta - b.bestEta);
+
+  const combined = [...customLanes, ...autoLanes];
+
+  if (combined.length === 0) {
+    combined.push({
+      id: 'sd15',
+      label: 'AI Horde Default',
+      models: ['Dreamshaper', 'AbsoluteReality', 'stable_diffusion'],
+      steps: isAvatar ? 14 : 18,
+      cfgScale: 7,
+      sampler: 'k_euler',
+      karras: true,
+      width: isAvatar ? 384 : 512,
+      height: 384,
+      bestEta: 120,
+    });
+  }
+
+  // Race the top 2 fastest compatible lanes concurrently
+  return combined.slice(0, 2);
+}
+
+/**
+ * Generates an instant (<15ms, offline, zero-queue) geometric RPG crest avatar on canvas
+ * seeded deterministically from the character name & accent color.
+ */
+export function generateInstantProceduralAvatar(seedText: string, accentColor: string): string {
+  if (typeof document === 'undefined') return '';
+  const size = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  // Deterministic PRNG from seedText + random salt if caller appends one
+  let h = 2166136261;
+  for (let i = 0; i < seedText.length; i += 1) {
+    h ^= seedText.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const nextRand = () => {
+    h ^= h << 13;
+    h ^= h >>> 17;
+    h ^= h << 5;
+    return ((h >>> 0) % 10000) / 10000;
+  };
+
+  // Rich dark atmospheric radial backdrop
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.38, 12, size * 0.5, size * 0.5, size * 0.72);
+  grad.addColorStop(0, '#27272a');
+  grad.addColorStop(0.65, '#121217');
+  grad.addColorStop(1, '#09090b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Outer arcane ring
+  ctx.strokeStyle = accentColor;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size * 0.42, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Symmetric 5x5 RPG emblem / sigil grid
+  const cells = 5;
+  const cellSize = 18;
+  const offset = (size - cells * cellSize) / 2;
+  ctx.fillStyle = accentColor;
+  for (let y = 0; y < cells; y += 1) {
+    for (let x = 0; x < Math.ceil(cells / 2); x += 1) {
+      if (nextRand() > 0.44) {
+        const alpha = 0.55 + nextRand() * 0.45;
+        ctx.globalAlpha = alpha;
+        const rx = offset + x * cellSize;
+        const ry = offset + y * cellSize;
+        const mx = offset + (cells - 1 - x) * cellSize;
+        ctx.fillRect(rx + 2, ry + 2, cellSize - 4, cellSize - 4);
+        if (mx !== rx) {
+          ctx.fillRect(mx + 2, ry + 2, cellSize - 4, cellSize - 4);
+        }
+      }
+    }
+  }
+
+  // Crisp subtle center initial glow
+  const cleanInitial = (seedText.replace(/#.*$/, '').trim().slice(0, 1) || 'A').toUpperCase();
+  ctx.globalAlpha = 0.92;
+  ctx.fillStyle = '#09090b';
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fafafa';
+  ctx.font = 'bold 26px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(cleanInitial, size / 2, size / 2 + 1);
+
+  return canvas.toDataURL('image/webp', 0.85);
 }
 
 export function buildAvatarPrompt(

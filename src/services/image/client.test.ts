@@ -17,32 +17,35 @@ describe('image client & Horde auth helpers', () => {
     expect(isAnonymousHordeKey('my-secret-key-123')).toBe(false);
   });
 
-  it('splits live Horde models into parameter-compatible Turbo + SD 1.5 racing lanes', () => {
+  it('ranks compatible Horde lanes dynamically by lowest ETA and drops 1000s+ congested models', () => {
     const liveModels = [
-      { name: 'Anima-Turbo-v1.1', count: 2, eta: 20 },
-      { name: 'Z-Image-Turbo', count: 3, eta: 90 },
-      { name: 'Dreamshaper', count: 1, eta: 110 },
-      { name: 'AbsoluteReality', count: 1, eta: 150 },
-      { name: 'AlbedoBase XL (SDXL)', count: 2, eta: 200 },
+      { name: 'Unstable Diffusers XL', count: 1, jobs: 0, eta: 0 },
+      { name: 'Pony Realism', count: 1, jobs: 2, eta: 63 },
+      { name: 'Anima-Turbo-v1.1', count: 2, jobs: 15, eta: 51 },
+      { name: 'Z-Image-Turbo', count: 3, jobs: 324, eta: 1203 },
+      { name: 'Dreamshaper', count: 1, jobs: 14, eta: 302 },
+      { name: 'AbsoluteReality', count: 1, jobs: 17, eta: 232 },
     ];
 
     const lanes = buildCompatibleImageLanes(liveModels, {
-      aspect: 'scene',
+      aspect: 'avatar',
       anonymous: true,
     });
 
     expect(lanes).toHaveLength(2);
+    // SDXL (0s ETA) + Turbo (51s ETA) beat congested SD1.5 (232s ETA)
     expect(lanes[0]).toMatchObject({
-      id: 'turbo',
-      steps: 8,
-      cfgScale: 2,
-      models: ['Anima-Turbo-v1.1', 'Z-Image-Turbo'],
+      id: 'sdxl',
+      steps: 14,
+      cfgScale: 6.5,
+      models: ['Unstable Diffusers XL', 'Pony Realism'],
     });
     expect(lanes[1]).toMatchObject({
-      id: 'sd15',
-      steps: 20,
-      cfgScale: 7,
-      models: ['Dreamshaper', 'AbsoluteReality'],
+      id: 'turbo',
+      steps: 6,
+      cfgScale: 2,
+      // Congested 1203s Z-Image-Turbo is excluded because fast Anima-Turbo is online!
+      models: ['Anima-Turbo-v1.1'],
     });
   });
 

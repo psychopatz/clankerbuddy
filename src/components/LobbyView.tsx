@@ -1,11 +1,16 @@
 import { useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
+  Cpu,
   Dices,
   FolderOpen,
   KeyRound,
+  Loader2,
   Lock,
   MessageSquare,
   Play,
+  RefreshCw,
   Sliders,
   Sparkles,
   Swords,
@@ -13,11 +18,17 @@ import {
   Upload,
   UserCog,
   Users,
+  Wand2,
+  X,
 } from 'lucide-react';
 import { WORLD_PRESETS } from '../data/presets';
+import {
+  generateScenarioFromIdea,
+  pickRandomScenarioIdea,
+} from '../services/llm/autoFill';
 import { getStorageUsageBytes } from '../services/storage/localStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import type { GameMode, GmTriggerMode } from '../types/rpg';
+import type { AiJobStatus, GameMode, GmTriggerMode } from '../types/rpg';
 import { generatePassphrase, generateRoomId, parseInviteInput } from '../utils/invite';
 import { AvatarBadge } from './AvatarBadge';
 import { ModelQuickPicker } from './ModelQuickPicker';
@@ -28,6 +39,8 @@ interface LobbyViewProps {
   initialRequiresPassphrase?: boolean;
   onOpenLlmSettings: () => void;
 }
+
+type LobbyTab = 'host' | 'join' | 'saved';
 
 export function LobbyView({
   initialJoinRoomId = '',
@@ -46,14 +59,26 @@ export function LobbyView({
   const joinRoomAsGuest = useRpgStore((s) => s.joinRoomAsGuest);
   const deleteSavedRoom = useRpgStore((s) => s.deleteSavedRoom);
   const importSavedRoom = useRpgStore((s) => s.importSavedRoom);
+  const pushToast = useRpgStore((s) => s.pushToast);
 
-  const [tab, setTab] = useState<'host' | 'join'>(initialJoinRoomId ? 'join' : 'host');
+  const [tab, setTab] = useState<LobbyTab>(initialJoinRoomId ? 'join' : 'host');
 
   // Host form state
   const [gameMode, setGameMode] = useState<GameMode>('round_robin');
   const [turnTimerSec, setTurnTimerSec] = useState<number>(90);
   const [maxTurnChars, setMaxTurnChars] = useState<number>(350);
   const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
+  const [showAdvancedStory, setShowAdvancedStory] = useState(false);
+
+  // AI Scenario Architect state
+  const [scenarioIdea, setScenarioIdea] = useState('');
+  const [scenarioGenStatus, setScenarioGenStatus] = useState<AiJobStatus>({ state: 'idle' });
+  const [scenarioGenCount, setScenarioGenCount] = useState(0);
+  const [aiOpeningChoices, setAiOpeningChoices] = useState<{
+    concrete: [string, string];
+    openEndedHint: string;
+  } | null>(null);
+  const scenarioAbortRef = useRef<AbortController | null>(null);
 
   const [selectedPresetId, setSelectedPresetId] = useState(WORLD_PRESETS[0].id);
   const [title, setTitle] = useState(WORLD_PRESETS[0].world.title);
@@ -76,10 +101,14 @@ export function LobbyView({
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const scenarioBusy =
+    scenarioGenStatus.state === 'queued' || scenarioGenStatus.state === 'generating';
+
   const applyPreset = (presetId: string) => {
     const preset = WORLD_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     setSelectedPresetId(preset.id);
+    setAiOpeningChoices(null);
     setTitle(preset.world.title);
     setLocation(preset.world.location);
     setSceneThreat(preset.world.sceneThreat);
@@ -89,12 +118,67 @@ export function LobbyView({
     setGmInstructions(preset.world.gmInstructions);
   };
 
+  const handleAutoFillScenario = async (overrideIdea?: string) => {
+    if (scenarioBusy) return;
+    const effectiveIdea = (overrideIdea ?? scenarioIdea).trim() || pickRandomScenarioIdea();
+    if (!scenarioIdea.trim() || overrideIdea) {
+      setScenarioIdea(effectiveIdea);
+    }
+
+    const ctrl = new AbortController();
+    scenarioAbortRef.current = ctrl;
+    const nextTake = scenarioGenCount + 1;
+
+    try {
+      const generated = await generateScenarioFromIdea({
+        idea: effectiveIdea,
+        settings: llmSettings,
+        variationSeed: nextTake,
+        signal: ctrl.signal,
+        onStatus: setScenarioGenStatus,
+      });
+      setSelectedPresetId('ai-custom');
+      setTitle(generated.title);
+      setLocation(generated.location);
+      setSceneThreat(generated.sceneThreat);
+      setSetting(generated.setting);
+      setOpeningScene(generated.openingScene);
+      setMemoryNotes(generated.memoryNotes);
+      setAiOpeningChoices(generated.openingChoices);
+      setScenarioGenCount(nextTake);
+      setScenarioGenStatus({ state: 'idle' });
+      pushToast({
+        variant: 'success',
+        title: `Scenario filled: "${generated.title}"`,
+        description: `Generated via ${generated.model}. Edit any field or click Regenerate.`,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setScenarioGenStatus({ state: 'idle' });
+      } else {
+        const msg = err instanceof Error ? err.message : 'Could not auto-fill scenario.';
+        setScenarioGenStatus({ state: 'error', error: msg });
+        pushToast({ variant: 'error', title: 'Scenario auto-fill failed', description: msg });
+      }
+    } finally {
+      if (scenarioAbortRef.current === ctrl) {
+        scenarioAbortRef.current = null;
+      }
+    }
+  };
+
+  const handleCancelScenarioGen = () => {
+    scenarioAbortRef.current?.abort();
+    scenarioAbortRef.current = null;
+    setScenarioGenStatus({ state: 'idle' });
+  };
+
   const handleHostStart = () => {
     const preset = WORLD_PRESETS.find((p) => p.id === selectedPresetId);
     createRoom({
       roomId: hostRoomId,
       passphrase: hostPassphrase,
-      openingChoices: preset?.openingChoices,
+      openingChoices: aiOpeningChoices ?? preset?.openingChoices,
       world: {
         title: title.trim() || 'Untitled Campaign',
         location: location.trim(),
@@ -150,21 +234,30 @@ export function LobbyView({
   const sortedRooms = Object.values(savedRooms).sort((a, b) => b.updatedAt - a.updatedAt);
   const storageKb = Math.round(getStorageUsageBytes() / 1024);
 
+  const backendLabel =
+    llmSettings.provider === 'onnx'
+      ? `Local ONNX (${llmSettings.onnxModel.split('/').pop() || llmSettings.onnxModel})`
+      : llmSettings.provider === 'horde'
+        ? 'AI Horde (Free)'
+        : `OpenAI-Compat (${llmSettings.openaiBaseUrl.replace(/^https?:\/\//, '')})`;
+
   return (
-    <div className="min-h-full bg-zinc-950 px-4 py-7 text-zinc-100">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-5">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              Zero-Backend P2P · 2+ Players · AI Horde & OpenAI-Compat
+    <div className="rpg-stage-bg min-h-full px-4 py-6 text-zinc-100">
+      <div className="mx-auto max-w-6xl space-y-5">
+        {/* Clean Single-Row Top Bar */}
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/15 text-amber-300">
+              <Sparkles className="h-5 w-5" />
             </div>
-            <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-zinc-50 sm:text-3xl">
-              ClankerBuddy
-            </h1>
-            <p className="mt-1 text-sm text-zinc-400">
-              Multiplayer tabletop AI RPG running purely in your browsers with localStorage saves.
-            </p>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-zinc-50 sm:text-2xl">
+                ClankerBuddy
+              </h1>
+              <p className="text-xs text-zinc-400">
+                Serverless P2P Multiplayer AI RPG · Local Saves · Browser ONNX &amp; AI Horde
+              </p>
+            </div>
           </div>
 
           {activeAccount && (
@@ -172,30 +265,30 @@ export function LobbyView({
               <button
                 type="button"
                 onClick={onOpenLlmSettings}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
-                title="Configure your AI Horde key (00000 default), Text LLM, Image Gen, and ONNX RAG model"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/90 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-amber-500/45 hover:text-amber-200"
+                title="Configure AI Horde key, Text LLM, Image Gen, ONNX, and Server Manager mode"
               >
                 <Sliders className="h-3.5 w-3.5 text-amber-400" />
-                AI, Horde Key &amp; RAG
+                AI &amp; RAG
               </button>
-              <div className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
+              <div className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-1.5">
                 <AvatarBadge
                   name={activeAccount.characterName}
                   color={activeAccount.color}
                   avatarDataUrl={activeAccount.avatarDataUrl}
-                  size="md"
+                  size="sm"
                 />
-                <div className="min-w-0 text-xs">
+                <div className="min-w-0 text-xs leading-tight">
                   <div className="font-semibold text-zinc-100">{activeAccount.characterName}</div>
-                  <div className="font-mono text-[11px] text-zinc-400">@{activeAccount.handle}</div>
+                  <div className="font-mono text-[10px] text-zinc-400">@{activeAccount.handle}</div>
                 </div>
                 <button
                   type="button"
                   onClick={signOutLocalAccount}
-                  className="ml-1 inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                  title="Switch or create another local player account"
+                  className="ml-1 inline-flex items-center gap-1 rounded-lg border border-zinc-700/80 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
+                  title="Switch local player profile"
                 >
-                  <UserCog className="h-3.5 w-3.5" />
+                  <UserCog className="h-3 w-3" />
                   Switch
                 </button>
               </div>
@@ -216,150 +309,171 @@ export function LobbyView({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left Main Panel: Host or Join */}
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5 lg:col-span-8">
-            <div className="mb-5 flex gap-2 border-b border-zinc-800 pb-3">
-              <button
-                type="button"
-                onClick={() => setTab('host')}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
-                  tab === 'host'
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'bg-zinc-900 text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                <Sparkles className="h-4 w-4" />
-                Host Adventure
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('join')}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
-                  tab === 'join'
-                    ? 'bg-sky-500 text-zinc-950'
-                    : 'bg-zinc-900 text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                <Users className="h-4 w-4" />
-                Join Friend&apos;s Room
-              </button>
-            </div>
+        {/* Crisp Segmented Navigation */}
+        <nav className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-1">
+          <button
+            type="button"
+            onClick={() => setTab('host')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+              tab === 'host'
+                ? 'bg-amber-500 text-zinc-950 shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            Host New Adventure
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('join')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+              tab === 'join'
+                ? 'bg-sky-500 text-zinc-950 shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            Join Room
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('saved')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+              tab === 'saved'
+                ? 'bg-zinc-100 text-zinc-950 shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <FolderOpen className="h-4 w-4" />
+            Saved Campaigns
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                tab === 'saved' ? 'bg-zinc-900/15 text-zinc-900' : 'bg-zinc-800 text-zinc-300'
+              }`}
+            >
+              {sortedRooms.length}
+            </span>
+          </button>
+        </nav>
 
-            {tab === 'host' ? (
-              <div className="space-y-4">
-                {/* Game Mode Selector */}
-                <div>
-                  <label className="mb-2 block text-xs font-medium text-zinc-400">
-                    Select Game Mode
-                  </label>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setGameMode('round_robin')}
-                      className={`rounded-xl border p-3.5 text-left transition ${
-                        gameMode === 'round_robin'
-                          ? 'border-amber-500/70 bg-amber-500/10'
-                          : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-                          <Swords className="h-3.5 w-3.5 text-amber-400" />
-                          Round-Robin RPG
-                        </span>
-                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                          Anti-Grief
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
-                        GM presents a situation, then players react 1-by-1 in rotating turn order
-                        with 2d6 risky checks, turn timer, and single-batch GM resolution.
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setGameMode('freeform')}
-                      className={`rounded-xl border p-3.5 text-left transition ${
-                        gameMode === 'freeform'
-                          ? 'border-sky-500/70 bg-sky-500/10'
-                          : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-                          <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
-                          Freeform Classic
-                        </span>
-                        <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                          Open Flow
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
-                        Classic flexible tabletop chat where any player can act, speak, or roll
-                        2d6 anytime with manual or auto GM triggers.
-                      </p>
-                    </button>
+        {/* TAB 1: HOST NEW ADVENTURE — Balanced 2-Column Command Deck */}
+        {tab === 'host' && (
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+            {/* LEFT COLUMN: Story Builder (AI Scenario Architect + Presets + Editable Fields) */}
+            <div className="space-y-4 lg:col-span-7">
+              {/* Hero Card: AI Scenario Builder */}
+              <section className="space-y-3 rounded-2xl border border-amber-500/35 bg-gradient-to-br from-amber-950/30 via-zinc-900/80 to-zinc-950 p-4 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="flex items-center gap-1.5 text-sm font-semibold text-amber-200">
+                      <Wand2 className="h-4 w-4 text-amber-400" />
+                      AI Scenario Builder
+                    </h2>
+                    <p className="mt-0.5 text-xs text-zinc-400">
+                      Describe any premise in one line and let AI write the world, stakes, opening
+                      scene, and first 3 choices.
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    disabled={scenarioBusy}
+                    onClick={() => {
+                      const seed = pickRandomScenarioIdea();
+                      setScenarioIdea(seed);
+                      void handleAutoFillScenario(seed);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-40"
+                    title="Roll a random creative scenario idea and auto-fill"
+                  >
+                    <Dices className="h-3.5 w-3.5 text-amber-400" />
+                    Surprise Me
+                  </button>
                 </div>
 
-                {/* Inline LLM Backend & Model Picker */}
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5">
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs font-semibold text-zinc-200">
-                      Game Master LLM Backend:{' '}
-                      <span
-                        className={
-                          llmSettings.provider === 'onnx'
-                            ? 'text-violet-300'
-                            : llmSettings.provider === 'horde'
-                              ? 'text-amber-300'
-                              : 'text-sky-300'
-                        }
-                      >
-                        {llmSettings.provider === 'onnx'
-                          ? `Local ONNX (${llmSettings.onnxModel.split('/').pop() || llmSettings.onnxModel})`
-                          : llmSettings.provider === 'horde'
-                            ? 'AI Horde (Free)'
-                            : `OpenAI-Compat (${llmSettings.openaiBaseUrl.replace(/^https?:\/\//, '')})`}
-                      </span>
-                    </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={scenarioIdea}
+                    disabled={scenarioBusy}
+                    onChange={(e) => setScenarioIdea(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAutoFillScenario();
+                      }
+                    }}
+                    placeholder="e.g., Sky pirates robbing a floating brass casino during a storm..."
+                    className="flex-1 rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                  />
+                  {scenarioBusy ? (
                     <button
                       type="button"
-                      onClick={onOpenLlmSettings}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:border-amber-500/50 hover:bg-zinc-800"
+                      onClick={handleCancelScenarioGen}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
                     >
-                      <Sliders className="h-3 w-3" />
-                      Edit Backend / Custom API
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      {scenarioGenStatus.queuePosition !== undefined
+                        ? `Queue #${scenarioGenStatus.queuePosition}`
+                        : 'Generating...'}
+                      <X className="h-3.5 w-3.5" />
                     </button>
-                  </div>
-                  <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleAutoFillScenario()}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+                    >
+                      {scenarioGenCount > 0 ? (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Regenerate
+                        </>
+                      ) : (
+                        <>
+                          <Wand2 className="h-3.5 w-3.5" />
+                          Auto-Fill
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
 
-                <div>
-                  <label className="mb-2 block text-xs font-medium text-zinc-400">
-                    Choose a Scenario Preset
-                  </label>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {WORLD_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => applyPreset(preset.id)}
-                        className={`rounded-xl border p-3 text-left transition ${
-                          selectedPresetId === preset.id
-                            ? 'border-amber-500/60 bg-amber-500/10'
-                            : 'border-zinc-800 bg-zinc-950/60 hover:border-zinc-700'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold text-zinc-100">{preset.label}</div>
-                        <div className="mt-1 text-[11px] leading-snug text-zinc-400">
-                          {preset.tagline}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                {scenarioGenStatus.state === 'error' && scenarioGenStatus.error && (
+                  <p className="text-xs text-rose-300">{scenarioGenStatus.error}</p>
+                )}
+
+                {/* Compact Starter Preset Chips */}
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/70 pt-2.5">
+                  <span className="mr-1 text-[11px] font-medium text-zinc-500">Quick Presets:</span>
+                  {WORLD_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyPreset(preset.id)}
+                      title={preset.tagline}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                        selectedPresetId === preset.id
+                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                          : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Story Blueprint Card */}
+              <section className="space-y-3.5 rounded-2xl border border-zinc-800/90 bg-zinc-900/45 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Campaign Details (Editable)
+                  </h2>
+                  {selectedPresetId === 'ai-custom' && (
+                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                      AI Generated · Take #{scenarioGenCount}
+                    </span>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -372,70 +486,27 @@ export function LobbyView({
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
                     />
                   </div>
-                  {gameMode === 'round_robin' ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="mb-1 block text-xs text-zinc-400">Turn Timer</label>
-                        <select
-                          value={turnTimerSec}
-                          onChange={(e) => setTurnTimerSec(Number(e.target.value))}
-                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-                        >
-                          <option value={0}>Off</option>
-                          <option value={60}>60s</option>
-                          <option value={90}>90s</option>
-                          <option value={120}>120s</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-zinc-400">Char Cap</label>
-                        <select
-                          value={maxTurnChars}
-                          onChange={(e) => setMaxTurnChars(Number(e.target.value))}
-                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-                        >
-                          <option value={250}>250</option>
-                          <option value={350}>350</option>
-                          <option value={600}>600</option>
-                          <option value={0}>None</option>
-                        </select>
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <label className="mb-1 block text-xs text-zinc-400">AI GM Turn Pacing</label>
-                      <select
-                        value={triggerMode}
-                        onChange={(e) => setTriggerMode(e.target.value as GmTriggerMode)}
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
-                      >
-                        <option value="all_acted">Auto after all online players act</option>
-                        <option value="manual">Manual only (Ask GM button / /gm)</option>
-                        <option value="every_turn">Auto after every player turn</option>
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs text-zinc-400">Starting Location</label>
                     <input
                       type="text"
                       value={location}
                       onChange={(e) => setLocation(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
                     />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs text-zinc-400">Immediate Threat / Stakes</label>
-                    <input
-                      type="text"
-                      value={sceneThreat}
-                      onChange={(e) => setSceneThreat(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-                    />
-                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-zinc-400">
+                    Immediate Threat / Stakes
+                  </label>
+                  <input
+                    type="text"
+                    value={sceneThreat}
+                    onChange={(e) => setSceneThreat(e.target.value)}
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                  />
                 </div>
 
                 <div>
@@ -444,7 +515,7 @@ export function LobbyView({
                     value={setting}
                     onChange={(e) => setSetting(e.target.value)}
                     rows={2}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
 
@@ -454,137 +525,310 @@ export function LobbyView({
                     value={openingScene}
                     onChange={(e) => setOpeningScene(e.target.value)}
                     rows={3}
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs text-zinc-400">Room Code</label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={hostRoomId}
-                        onChange={(e) => setHostRoomId(e.target.value)}
-                        className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setHostRoomId(generateRoomId())}
-                        className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-zinc-400 hover:text-zinc-100"
-                        title="Roll new room code"
-                      >
-                        <Dices className="h-4 w-4" />
-                      </button>
+                {/* Collapsible Advanced Memory & GM Rules */}
+                <div className="border-t border-zinc-800/80 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedStory((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200"
+                  >
+                    {showAdvancedStory ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    )}
+                    Advanced Lorebook &amp; GM Rules
+                  </button>
+
+                  {showAdvancedStory && (
+                    <div className="mt-3 space-y-3">
+                      <div>
+                        <label className="mb-1 block text-xs text-zinc-400">
+                          Starting Story Memory (Lorebook Bullets)
+                        </label>
+                        <textarea
+                          value={memoryNotes}
+                          onChange={(e) => setMemoryNotes(e.target.value)}
+                          rows={3}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-zinc-400">
+                          GM System Instructions
+                        </label>
+                        <textarea
+                          value={gmInstructions}
+                          onChange={(e) => setGmInstructions(e.target.value)}
+                          rows={4}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                        />
+                      </div>
                     </div>
-                  </div>
-                  <div>
-                    <label className="mb-1 flex items-center gap-1 text-xs text-emerald-400">
-                      <Lock className="h-3 w-3" />
-                      Room Passphrase (AES-GCM E2E)
-                    </label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={hostPassphrase}
-                        onChange={(e) => setHostPassphrase(e.target.value)}
-                        placeholder="Optional (leave empty for open room)"
-                        className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setHostPassphrase(generatePassphrase())}
-                        className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 text-zinc-400 hover:text-zinc-100"
-                        title="Generate random passphrase"
-                      >
-                        <KeyRound className="h-4 w-4" />
-                      </button>
+                  )}
+                </div>
+              </section>
+            </div>
+
+            {/* RIGHT COLUMN: Sticky Session Setup & Launch Card */}
+            <aside className="space-y-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/55 p-4 lg:sticky lg:top-6 lg:col-span-5">
+              {/* 1. Game Mode & Pacing */}
+              <div className="space-y-2.5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  1. Mode &amp; Pacing
+                </h2>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setGameMode('round_robin')}
+                    className={`rounded-xl border p-2.5 text-left transition ${
+                      gameMode === 'round_robin'
+                        ? 'border-amber-500/70 bg-amber-500/12'
+                        : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                      <Swords className="h-3.5 w-3.5 text-amber-400" />
+                      Round-Robin
                     </div>
-                  </div>
+                    <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+                      Turn queue + timer + auto 2d6 checks.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setGameMode('freeform')}
+                    className={`rounded-xl border p-2.5 text-left transition ${
+                      gameMode === 'freeform'
+                        ? 'border-sky-500/70 bg-sky-500/12'
+                        : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                      <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
+                      Freeform
+                    </div>
+                    <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+                      Open chat flow with flexible GM triggers.
+                    </p>
+                  </button>
                 </div>
 
+                {gameMode === 'round_robin' ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-zinc-400">Turn Timer</label>
+                      <select
+                        value={turnTimerSec}
+                        onChange={(e) => setTurnTimerSec(Number(e.target.value))}
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value={0}>Timer Off</option>
+                        <option value={60}>60 seconds</option>
+                        <option value={90}>90 seconds</option>
+                        <option value={120}>120 seconds</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-zinc-400">Turn Char Cap</label>
+                      <select
+                        value={maxTurnChars}
+                        onChange={(e) => setMaxTurnChars(Number(e.target.value))}
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value={250}>250 chars</option>
+                        <option value={350}>350 chars</option>
+                        <option value={600}>600 chars</option>
+                        <option value={0}>Unlimited</option>
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="mb-1 block text-[11px] text-zinc-400">GM Trigger</label>
+                    <select
+                      value={triggerMode}
+                      onChange={(e) => setTriggerMode(e.target.value as GmTriggerMode)}
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    >
+                      <option value="all_acted">Auto after all online players act</option>
+                      <option value="manual">Manual only (Ask GM button / /gm)</option>
+                      <option value="every_turn">Auto after every player turn</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* 2. AI Engine */}
+              <div className="space-y-2 border-t border-zinc-800/80 pt-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    <Cpu className="h-3.5 w-3.5 text-amber-400" />
+                    2. AI Engine
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={onOpenLlmSettings}
+                    className="text-[11px] font-medium text-amber-300 hover:underline"
+                  >
+                    Configure API / ONNX
+                  </button>
+                </div>
+                <div className="truncate text-xs text-zinc-300">{backendLabel}</div>
+                <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} />
+              </div>
+
+              {/* 3. Room Access & Security */}
+              <div className="space-y-2.5 border-t border-zinc-800/80 pt-3.5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  3. Room Access
+                </h2>
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">Room Code</label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={hostRoomId}
+                      onChange={(e) => setHostRoomId(e.target.value)}
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setHostRoomId(generateRoomId())}
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-zinc-400 hover:text-zinc-100"
+                      title="Roll new room code"
+                    >
+                      <Dices className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 flex items-center gap-1 text-[11px] text-emerald-400">
+                    <Lock className="h-3 w-3" />
+                    Room Passphrase (AES-GCM E2E)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={hostPassphrase}
+                      onChange={(e) => setHostPassphrase(e.target.value)}
+                      placeholder="Optional (blank = open room)"
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setHostPassphrase(generatePassphrase())}
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-zinc-400 hover:text-zinc-100"
+                      title="Generate random passphrase"
+                    >
+                      <KeyRound className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Primary Launch CTA */}
+              <div className="border-t border-zinc-800/80 pt-3.5">
                 <button
                   type="button"
                   onClick={handleHostStart}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-bold text-zinc-950 shadow-sm transition hover:bg-amber-400"
                 >
                   <Play className="h-4 w-4" />
-                  Launch {gameMode === 'round_robin' ? 'Round-Robin' : 'Freeform'} Room as Host
+                  Launch {gameMode === 'round_robin' ? 'Round-Robin' : 'Freeform'} Room
                 </button>
               </div>
-            ) : (
-              <div className="space-y-4">
-                <p className="text-xs text-zinc-400">
-                  Paste the invite link or room code from your Host. Guests don&apos;t need any API
-                  key—unless the Host promotes you to AI Runner so the party can use your local LM
-                  Studio / Ollama.
+            </aside>
+          </div>
+        )}
+
+        {/* TAB 2: JOIN FRIEND'S ROOM — Clean Focused Card */}
+        {tab === 'join' && (
+          <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-6">
+            <div>
+              <h2 className="text-base font-semibold text-zinc-100">Join a Multiplayer Room</h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                Paste the invite link or room code from your Host. No API key is needed to play
+                (or configure your own in <strong>AI &amp; RAG</strong> to help power the party).
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                Room Code or Invite Link
+              </label>
+              <input
+                type="text"
+                value={joinInput}
+                onChange={(e) => handleJoinInputChange(e.target.value)}
+                placeholder="e.g., ashen-lantern-4k9p or paste full #room=... URL"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 font-mono text-sm text-zinc-100 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 flex items-center gap-1 text-xs font-medium text-emerald-400">
+                <Lock className="h-3.5 w-3.5" />
+                Room Passphrase {joinNeedsPassphrase ? '(Required by Host)' : '(if set by Host)'}
+              </label>
+              <input
+                type="text"
+                value={joinPassphrase}
+                onChange={(e) => {
+                  setJoinPassphrase(e.target.value);
+                  if (e.target.value.trim()) setJoinNeedsPassphrase(false);
+                }}
+                placeholder="Enter the exact passphrase from your Host"
+                className={`w-full rounded-xl border bg-zinc-950 px-3.5 py-2.5 font-mono text-sm text-zinc-100 focus:outline-none ${
+                  joinNeedsPassphrase
+                    ? 'border-amber-500 focus:border-amber-400'
+                    : 'border-zinc-800 focus:border-emerald-500'
+                }`}
+              />
+              {joinNeedsPassphrase && (
+                <p className="mt-1.5 text-xs text-amber-300">
+                  This room is encrypted. Ask the Host to click <strong>Copy Invite</strong> (which
+                  includes the key) or paste the passphrase shown in the Host&apos;s header.
                 </p>
+              )}
+            </div>
 
-                <div>
-                  <label className="mb-1 block text-xs text-zinc-400">Room Code or Invite Link</label>
-                  <input
-                    type="text"
-                    value={joinInput}
-                    onChange={(e) => handleJoinInputChange(e.target.value)}
-                    placeholder="e.g., ashen-lantern-4k9p or paste full #room=... URL"
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 font-mono text-sm text-zinc-100 focus:border-sky-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 flex items-center gap-1 text-xs text-emerald-400">
-                    <Lock className="h-3 w-3" />
-                    Room Passphrase {joinNeedsPassphrase ? '(Required by Host)' : '(if set by Host)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={joinPassphrase}
-                    onChange={(e) => {
-                      setJoinPassphrase(e.target.value);
-                      if (e.target.value.trim()) setJoinNeedsPassphrase(false);
-                    }}
-                    placeholder="Enter the exact passphrase from your Host"
-                    className={`w-full rounded-lg border bg-zinc-950 px-3 py-2.5 font-mono text-sm text-zinc-100 focus:outline-none ${
-                      joinNeedsPassphrase
-                        ? 'border-amber-500 focus:border-amber-400'
-                        : 'border-zinc-800 focus:border-emerald-500'
-                    }`}
-                  />
-                  {joinNeedsPassphrase && (
-                    <p className="mt-1.5 text-xs text-amber-300">
-                      This room is encrypted. Ask the Host to click <strong>Copy Invite</strong>{' '}
-                      (which includes the key) or paste the passphrase shown in the Host&apos;s header.
-                    </p>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={!joinInput.trim() || (joinNeedsPassphrase && !joinPassphrase.trim())}
-                  onClick={handleJoin}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Users className="h-4 w-4" />
-                  Connect & Join Adventure
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              disabled={!joinInput.trim() || (joinNeedsPassphrase && !joinPassphrase.trim())}
+              onClick={handleJoin}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 text-sm font-bold text-zinc-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Users className="h-4 w-4" />
+              Connect &amp; Join Adventure
+            </button>
           </section>
+        )}
 
-          {/* Right Panel: LocalStorage Saved Adventures */}
-          <section className="flex flex-col rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5 lg:col-span-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <FolderOpen className="h-4 w-4 text-amber-400" />
-                Saved Campaigns ({sortedRooms.length})
-              </h2>
+        {/* TAB 3: SAVED CAMPAIGNS — Full-Width Organized Grid */}
+        {tab === 'saved' && (
+          <section className="space-y-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/45 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-100">
+                  Local Saved Campaigns ({sortedRooms.length})
+                </h2>
+                <p className="text-xs text-zinc-500">
+                  Browser localStorage used: {storageKb} KB / ~5120 KB
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
               >
-                <Upload className="h-3 w-3" />
-                Import
+                <Upload className="h-3.5 w-3.5" />
+                Import Campaign JSON
               </button>
               <input
                 ref={fileInputRef}
@@ -596,21 +840,21 @@ export function LobbyView({
             </div>
 
             {importError && (
-              <div className="mb-3 rounded-lg border border-rose-500/30 bg-rose-950/30 p-2 text-xs text-rose-300">
+              <div className="rounded-lg border border-rose-500/30 bg-rose-950/30 p-2.5 text-xs text-rose-300">
                 {importError}
               </div>
             )}
 
-            <div className="flex-1 space-y-2.5 overflow-y-auto">
-              {sortedRooms.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
-                  No local adventures yet. Host or join a room and it will auto-save here.
-                </div>
-              ) : (
-                sortedRooms.map((room) => (
+            {sortedRooms.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-zinc-800 py-12 text-center text-sm text-zinc-500">
+                No saved campaigns yet. Launch a new adventure or import a JSON backup.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {sortedRooms.map((room) => (
                   <div
                     key={room.roomId}
-                    className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3"
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -622,9 +866,14 @@ export function LobbyView({
                             {room.world.gameMode === 'freeform' ? 'Freeform' : 'Round-Robin'}
                           </span>
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
+                        <div className="mt-1 font-mono text-[11px] text-zinc-500">
                           {room.roomId} · {room.entries.length} entries
                         </div>
+                        {room.world.location && (
+                          <div className="mt-1 truncate text-xs text-zinc-400">
+                            {room.world.location}
+                          </div>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -651,28 +900,24 @@ export function LobbyView({
                           }))
                         }
                         placeholder="Passphrase (optional)"
-                        className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-200 focus:border-amber-500 focus:outline-none"
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 focus:border-amber-500 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           resumeSavedRoom(room.roomId, resumePassphrases[room.roomId] ?? '')
                         }
-                        className="rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/30"
+                        className="rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/30"
                       >
-                        Host
+                        Resume
                       </button>
                     </div>
                   </div>
-                ))
-              )}
-            </div>
-
-            <div className="mt-4 border-t border-zinc-800 pt-3 text-[11px] text-zinc-500">
-              Browser localStorage: {storageKb} KB / ~5120 KB
-            </div>
+                ))}
+              </div>
+            )}
           </section>
-        </div>
+        )}
       </div>
     </div>
   );

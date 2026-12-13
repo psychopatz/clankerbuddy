@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
-import { Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Dices, Loader2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import {
   buildAvatarPrompt,
   compressUploadedAvatarFile,
   generateImage,
+  generateInstantProceduralAvatar,
 } from '../services/image/client';
 import { playSoundEffect } from '../services/audio/sfx';
 import { useRpgStore } from '../store/useRpgStore';
@@ -34,10 +35,28 @@ export function AvatarGeneratorControl({
 
   const [promptInput, setPromptInput] = useState('');
   const [status, setStatus] = useState<ImageJobStatus>({ state: 'idle' });
+  const [crestSeed, setCrestSeed] = useState(1);
   const abortRef = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const busy = status.state === 'queued' || status.state === 'generating';
+
+  const handleInstantCrest = () => {
+    const nextSeed = crestSeed + 1;
+    setCrestSeed(nextSeed);
+    const dataUrl = generateInstantProceduralAvatar(
+      `${name || 'Adventurer'}#${nextSeed}-${Date.now()}`,
+      color
+    );
+    if (dataUrl) {
+      onChange(dataUrl);
+      pushToast({
+        variant: 'success',
+        title: 'Instant RPG crest created',
+        durationMs: 2000,
+      });
+    }
+  };
 
   const handleGenerate = async () => {
     if (busy) return;
@@ -143,6 +162,17 @@ export function AvatarGeneratorControl({
             <button
               type="button"
               disabled={busy}
+              onClick={handleInstantCrest}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300 hover:border-sky-500/40 hover:text-sky-200 disabled:opacity-40"
+              title="Generate an instant offline RPG sigil crest (0s wait)"
+            >
+              <Dices className="h-3 w-3" />
+              Instant Crest
+            </button>
+
+            <button
+              type="button"
+              disabled={busy}
               onClick={() => fileRef.current?.click()}
               className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
               title="Upload an avatar image from your device"
@@ -183,6 +213,14 @@ export function AvatarGeneratorControl({
           />
         </div>
       </div>
+
+      {busy && (status.waitTime ?? 0) > 150 && (
+        <p className="text-[10px] leading-snug text-amber-300/85">
+          AI Horde anonymous queue is heavy right now. For instant portraits, click{' '}
+          <strong>Instant Crest</strong>, add a free registered Horde key in{' '}
+          <strong>AI &amp; RAG</strong>, or use a local GPU/OpenAI-Compat image endpoint.
+        </p>
+      )}
 
       {status.state === 'error' && status.error && (
         <p className="text-[11px] text-rose-300">{status.error}</p>

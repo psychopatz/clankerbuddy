@@ -1,6 +1,19 @@
-import { useState } from 'react';
-import { ArrowRight, Plus, ShieldCheck, Sparkles, Trash2, UserPlus, Users } from 'lucide-react';
+import { useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Loader2,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  Users,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { PLAYER_COLORS } from '../data/presets';
+import { generateCharacterBioFromIdea } from '../services/llm/autoFill';
 import { useRpgStore } from '../store/useRpgStore';
 import type { ParsedInvite } from '../utils/invite';
 import { AvatarBadge } from './AvatarBadge';
@@ -12,19 +25,65 @@ interface AccountGateProps {
 
 export function AccountGate({ pendingInvite }: AccountGateProps) {
   const accounts = useRpgStore((s) => s.accounts);
+  const llmSettings = useRpgStore((s) => s.llmSettings);
   const createLocalAccount = useRpgStore((s) => s.createLocalAccount);
   const selectLocalAccount = useRpgStore((s) => s.selectLocalAccount);
   const deleteLocalAccount = useRpgStore((s) => s.deleteLocalAccount);
+  const pushToast = useRpgStore((s) => s.pushToast);
 
   const [showCreateForm, setShowCreateForm] = useState(accounts.length === 0);
   const [handle, setHandle] = useState('');
   const [characterName, setCharacterName] = useState('');
   const [persona, setPersona] = useState('');
+  const [bioSeedIdea, setBioSeedIdea] = useState('');
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioTakes, setBioTakes] = useState(0);
+  const bioAbortRef = useRef<AbortController | null>(null);
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | undefined>(undefined);
   const [color, setColor] = useState(
     PLAYER_COLORS[accounts.length % PLAYER_COLORS.length]
   );
   const [error, setError] = useState<string | null>(null);
+
+  const handleAutoFillBio = async () => {
+    if (bioBusy) return;
+    const ctrl = new AbortController();
+    bioAbortRef.current = ctrl;
+    setBioBusy(true);
+    const seed = bioSeedIdea.trim() || persona.trim();
+    if (!bioSeedIdea.trim() && persona.trim()) {
+      setBioSeedIdea(persona.trim());
+    }
+    const nextTake = bioTakes + 1;
+    try {
+      const res = await generateCharacterBioFromIdea({
+        characterName: characterName || handle || 'Adventurer',
+        idea: seed,
+        settings: llmSettings,
+        variationSeed: nextTake,
+        signal: ctrl.signal,
+      });
+      setPersona(res.bio);
+      setBioTakes(nextTake);
+      pushToast({
+        variant: 'success',
+        title: 'Character bio generated',
+        description: `Written via ${res.model}. Click Regenerate for another take.`,
+        durationMs: 2800,
+      });
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        pushToast({
+          variant: 'error',
+          title: 'Bio auto-fill failed',
+          description: err instanceof Error ? err.message : 'Try again or write your own.',
+        });
+      }
+    } finally {
+      setBioBusy(false);
+      if (bioAbortRef.current === ctrl) bioAbortRef.current = null;
+    }
+  };
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,15 +258,53 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-300">
-                Character Bio / Class / Traits
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium text-zinc-300">
+                  Character Bio / Class / Traits
+                </label>
+                {bioBusy ? (
+                  <button
+                    type="button"
+                    onClick={() => bioAbortRef.current?.abort()}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200"
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Writing...
+                    <X className="h-3 w-3" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoFillBio()}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                    title="Type a 2-word idea or leave blank, and AI will expand it into a full RPG bio"
+                  >
+                    {bioTakes > 0 ? (
+                      <>
+                        <RefreshCw className="h-3 w-3" />
+                        Regenerate Bio
+                      </>
+                    ) : (
+                      <>
+                        <Wand2 className="h-3 w-3" />
+                        AI Auto-Fill Bio
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
               <textarea
                 value={persona}
-                onChange={(e) => setPersona(e.target.value)}
+                onChange={(e) => {
+                  setPersona(e.target.value);
+                  if (!e.target.value.trim()) {
+                    setBioSeedIdea('');
+                    setBioTakes(0);
+                  }
+                }}
                 rows={2}
-                placeholder="e.g., Ex-guild scout with a cracked compass, sharp eyes, and zero patience for nobles."
+                placeholder="Type a rough idea (e.g., grumpy dwarf medic) & click AI Auto-Fill, or write your full bio..."
                 className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
               />
             </div>
