@@ -28,6 +28,7 @@ import {
 import { PLAYER_COLORS } from '../data/presets';
 import { generateCharacterBioFromIdea } from '../services/llm/autoFill';
 import { exportRoomToJson, getStorageUsageBytes } from '../services/storage/localStore';
+import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { GameMode, GmTriggerMode, RoomRecord } from '../types/rpg';
 import { AvatarBadge } from './AvatarBadge';
@@ -430,9 +431,15 @@ export function WorldSidebar() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (window.confirm(`Kick ${p.name} (@${p.handle}) from this room?`)) {
-                                kickParticipant(p.accountId);
-                              }
+                              void confirmAction({
+                                title: `Kick ${p.name}?`,
+                                message: `Remove ${p.name} (@${p.handle}) from this room and block them from rejoining this session?`,
+                                confirmLabel: 'Kick Player',
+                                cancelLabel: 'Cancel',
+                                tone: 'danger',
+                              }).then((ok) => {
+                                if (ok) kickParticipant(p.accountId);
+                              });
                             }}
                             className="rounded-md border border-zinc-800 bg-zinc-950 p-1 text-zinc-500 hover:border-rose-500/40 hover:text-rose-300"
                             title={`Kick ${p.name}`}
@@ -576,7 +583,28 @@ export function WorldSidebar() {
                 <select
                   value={world.gameMode}
                   disabled={!isHost}
-                  onChange={(e) => updateWorld({ gameMode: e.target.value as GameMode })}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as GameMode;
+                    if (nextMode === world.gameMode) return;
+                    const midRound =
+                      world.gameMode === 'round_robin' &&
+                      (roundState.actedAccountIds.length > 0 || roundState.phase === 'resolving');
+                    void confirmAction({
+                      title: 'Switch Game Mode Mid-Session?',
+                      message: midRound
+                        ? `Switching to ${
+                            nextMode === 'freeform' ? 'Freeform Classic' : 'Round-Robin RPG'
+                          } will reset the active Round ${roundState.roundNumber} turn queue for everyone in the room. Continue?`
+                        : `Switch this room to ${
+                            nextMode === 'freeform' ? 'Freeform Classic' : 'Round-Robin RPG'
+                          } for all players?`,
+                      confirmLabel: 'Switch Mode',
+                      cancelLabel: 'Keep Current',
+                      tone: 'warning',
+                    }).then((ok) => {
+                      if (ok) updateWorld({ gameMode: nextMode });
+                    });
+                  }}
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none disabled:opacity-60"
                 >
                   <option value="round_robin">Round-Robin RPG (Turn Queue)</option>

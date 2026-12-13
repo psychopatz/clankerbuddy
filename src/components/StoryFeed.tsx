@@ -15,6 +15,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import type { CharacterProfile, DiceRoll, Role, StoryEntry } from '../types/rpg';
 import { AvatarBadge } from './AvatarBadge';
@@ -358,12 +359,17 @@ export function StoryFeed() {
   const handleRewind = useCallback(
     (entry: StoryEntry) => {
       const count = entries.filter((e) => e.seq >= entry.seq).length;
-      const confirmed = window.confirm(
-        `Rewind story and remove this entry${count > 1 ? ` plus ${count - 1} newer entries` : ''}?`
-      );
-      if (confirmed) {
-        rewindFromSeq(entry.seq);
-      }
+      void confirmAction({
+        title: 'Rewind Story Chronicle?',
+        message: `Remove this entry${
+          count > 1 ? ` and ${count - 1} newer entries` : ''
+        } for all players in the room? This cannot be undone.`,
+        confirmLabel: 'Rewind Story',
+        cancelLabel: 'Keep History',
+        tone: 'danger',
+      }).then((ok) => {
+        if (ok) rewindFromSeq(entry.seq);
+      });
     },
     [entries, rewindFromSeq]
   );

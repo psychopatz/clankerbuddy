@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import { AccountGate } from './components/AccountGate';
 import { Composer } from './components/Composer';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { DebugPanel } from './components/DebugPanel';
 import { GmStatusBanner } from './components/GmStatusBanner';
 import { ImagePromptModal } from './components/ImagePromptModal';
@@ -21,6 +22,10 @@ export function App() {
   const activeAccount = useRpgStore(getActiveAccount);
   const roomId = useRpgStore((s) => s.roomId);
   const entries = useRpgStore((s) => s.entries);
+  const aiStatus = useRpgStore((s) => s.aiStatus);
+  const imageStatus = useRpgStore((s) => s.imageStatus);
+  const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
+  const ragWorkerStatus = useRpgStore((s) => s.ragWorkerStatus);
   const transportError = useRpgStore((s) => s.transportError);
   const storageWarning = useRpgStore((s) => s.storageWarning);
   const clearTransportError = useRpgStore((s) => s.clearTransportError);
@@ -29,6 +34,7 @@ export function App() {
   const [oocOpen, setOocOpen] = useState(false);
   const [llmOpen, setLlmOpen] = useState(false);
   const [imageModalOpen, setImageModalOpen] = useState(false);
+  const [lobbyHasActiveWork, setLobbyHasActiveWork] = useState(false);
   const [initialInvite] = useState(() =>
     typeof window !== 'undefined' ? parseInviteFromHash(window.location.hash) : null
   );
@@ -42,12 +48,35 @@ export function App() {
     }
   }, []);
 
+  // Warn before closing/reloading browser tab during an active room, generation, ONNX download, or unsaved scenario edit
+  const shouldWarnBeforeUnload =
+    Boolean(roomId) ||
+    aiStatus.state === 'queued' ||
+    aiStatus.state === 'generating' ||
+    imageStatus.state === 'queued' ||
+    imageStatus.state === 'generating' ||
+    onnxLlmStatus.state === 'loading' ||
+    onnxLlmStatus.state === 'generating' ||
+    ragWorkerStatus.state === 'loading' ||
+    lobbyHasActiveWork;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !shouldWarnBeforeUnload) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [shouldWarnBeforeUnload]);
+
   if (!activeAccount) {
     return (
       <>
         <AccountGate pendingInvite={initialInvite} />
         <ToastContainer />
         <DebugPanel />
+        <ConfirmDialog />
       </>
     );
   }
@@ -60,10 +89,12 @@ export function App() {
           initialJoinPassphrase={initialInvite?.passphrase ?? ''}
           initialRequiresPassphrase={initialInvite?.requiresPassphrase ?? false}
           onOpenLlmSettings={() => setLlmOpen(true)}
+          onWorkStateChange={setLobbyHasActiveWork}
         />
         <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
         <ToastContainer />
         <DebugPanel />
+        <ConfirmDialog />
       </>
     );
   }
@@ -147,6 +178,7 @@ export function App() {
       <ImagePromptModal open={imageModalOpen} onClose={() => setImageModalOpen(false)} />
       <ToastContainer />
       <DebugPanel />
+      <ConfirmDialog />
     </div>
   );
 }

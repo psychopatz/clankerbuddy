@@ -14,6 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import { buildInviteUrl } from '../utils/invite';
 import { ModelQuickPicker } from './ModelQuickPicker';
@@ -40,7 +41,9 @@ export function RoomHeader({
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
   const relayHealth = useRpgStore((s) => s.relayHealth);
   const soundEnabled = useRpgStore((s) => s.soundEnabled);
+  const aiStatus = useRpgStore((s) => s.aiStatus);
   const imageStatus = useRpgStore((s) => s.imageStatus);
+  const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
   const toggleSound = useRpgStore((s) => s.toggleSound);
   const pushToast = useRpgStore((s) => s.pushToast);
   const leaveRoom = useRpgStore((s) => s.leaveRoom);
@@ -51,6 +54,39 @@ export function RoomHeader({
 
   const onlineCount = Math.max(1, onlineAccountIds.length || connectedPeerIds.length + 1);
   const imageBusy = imageStatus.state === 'queued' || imageStatus.state === 'generating';
+  const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
+
+  const handleConfirmLeave = async () => {
+    const warnings: string[] = [];
+    if (role === 'host' && connectedPeerIds.length > 0) {
+      warnings.push(
+        `You are the Room Host — leaving will disconnect ${connectedPeerIds.length} online player${
+          connectedPeerIds.length === 1 ? '' : 's'
+        } until you resume the saved campaign.`
+      );
+    }
+    if (aiBusy || imageBusy) {
+      warnings.push('An active AI narration or image generation will be cancelled.');
+    }
+    if (onnxLlmStatus.state === 'loading') {
+      warnings.push('An ONNX model is currently loading.');
+    }
+    const message =
+      warnings.length > 0
+        ? `${warnings.join('\n')}\n\nYour chronicle is auto-saved locally. Leave "${world.title}" now?`
+        : `Leave "${world.title}" and return to the Lobby? Your progress is saved locally.`;
+
+    const ok = await confirmAction({
+      title: role === 'host' && connectedPeerIds.length > 0 ? 'Disconnect Party & Leave Room?' : 'Leave Room?',
+      message,
+      confirmLabel: 'Leave Room',
+      cancelLabel: 'Stay in Room',
+      tone: role === 'host' && connectedPeerIds.length > 0 ? 'danger' : 'warning',
+    });
+    if (ok) {
+      void leaveRoom();
+    }
+  };
 
   const copyText = async (text: string, mode: 'invite' | 'pass') => {
     try {
@@ -215,7 +251,7 @@ export function RoomHeader({
 
         <button
           type="button"
-          onClick={() => void leaveRoom()}
+          onClick={() => void handleConfirmLeave()}
           className="inline-flex items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:border-rose-500/40 hover:text-rose-300"
           title="Leave room and return to lobby"
         >

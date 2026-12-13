@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -32,6 +32,7 @@ import {
   loadCustomPresets,
   upsertCustomPreset,
 } from '../services/storage/localStore';
+import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { AiJobStatus, GameMode, GmTriggerMode } from '../types/rpg';
 import { generatePassphrase, generateRoomId, parseInviteInput } from '../utils/invite';
@@ -45,6 +46,7 @@ interface LobbyViewProps {
   initialJoinPassphrase?: string;
   initialRequiresPassphrase?: boolean;
   onOpenLlmSettings: () => void;
+  onWorkStateChange?: (hasActiveWork: boolean) => void;
 }
 
 type LobbyTab = 'host' | 'join' | 'saved';
@@ -54,6 +56,7 @@ export function LobbyView({
   initialJoinPassphrase = '',
   initialRequiresPassphrase = false,
   onOpenLlmSettings,
+  onWorkStateChange,
 }: LobbyViewProps) {
   const activeAccount = useRpgStore(getActiveAccount);
   const llmSettings = useRpgStore((s) => s.llmSettings);
@@ -92,6 +95,7 @@ export function LobbyView({
   const allPresets = [...customPresets, ...WORLD_PRESETS];
 
   const [selectedPresetId, setSelectedPresetId] = useState(WORLD_PRESETS[0].id);
+  const [isCampaignDirty, setIsCampaignDirty] = useState(false);
   const [title, setTitle] = useState(WORLD_PRESETS[0].world.title);
   const [location, setLocation] = useState(WORLD_PRESETS[0].world.location);
   const [sceneThreat, setSceneThreat] = useState(WORLD_PRESETS[0].world.sceneThreat);
@@ -115,10 +119,33 @@ export function LobbyView({
   const scenarioBusy =
     scenarioGenStatus.state === 'queued' || scenarioGenStatus.state === 'generating';
 
-  const applyPreset = (presetId: string) => {
+  useEffect(() => {
+    onWorkStateChange?.(scenarioBusy || isCampaignDirty);
+    return () => onWorkStateChange?.(false);
+  }, [scenarioBusy, isCampaignDirty, onWorkStateChange]);
+
+  const applyPreset = async (presetId: string, skipConfirm = false) => {
     const preset = allPresets.find((p) => p.id === presetId);
     if (!preset) return;
+    if (!skipConfirm && preset.id !== selectedPresetId && (isCampaignDirty || scenarioBusy)) {
+      const ok = await confirmAction({
+        title: scenarioBusy ? 'Cancel Generation & Switch Preset?' : 'Overwrite Edited Campaign Details?',
+        message: scenarioBusy
+          ? 'The AI Scenario Builder is still generating. Switching presets now will cancel it and replace all campaign fields below.'
+          : 'You have unsaved manual edits in Campaign Details. Switching to another preset will overwrite them.',
+        confirmLabel: 'Switch Preset',
+        cancelLabel: 'Keep Current',
+        tone: 'warning',
+      });
+      if (!ok) return;
+      if (scenarioBusy) {
+        scenarioAbortRef.current?.abort();
+        scenarioAbortRef.current = null;
+        setScenarioGenStatus({ state: 'idle' });
+      }
+    }
     setSelectedPresetId(preset.id);
+    setIsCampaignDirty(false);
     setAiOpeningChoices(preset.isCustom ? preset.openingChoices : null);
     if (preset.isCustom && preset.idea) {
       setScenarioIdea(preset.idea);
@@ -132,6 +159,40 @@ export function LobbyView({
     setGmInstructions(preset.world.gmInstructions);
   };
 
+  const handleSwitchLobbyTab = async (nextTab: LobbyTab) => {
+    if (nextTab === tab) return;
+    if (scenarioBusy) {
+      const ok = await confirmAction({
+        title: 'Scenario Generation Running',
+        message:
+          'Switching tabs right now will cancel the in-progress AI Scenario Builder job. Switch tabs anyway?',
+        confirmLabel: 'Cancel & Switch',
+        cancelLabel: 'Stay Here',
+        tone: 'warning',
+      });
+      if (!ok) return;
+      handleCancelScenarioGen();
+    }
+    setTab(nextTab);
+  };
+
+  const handleSwitchProfile = async () => {
+    if (scenarioBusy || isCampaignDirty) {
+      const ok = await confirmAction({
+        title: 'Switch Local Player Profile?',
+        message: scenarioBusy
+          ? 'Switching profiles now will cancel the active AI Scenario Builder job and leave this form.'
+          : 'You have unsaved manual edits in Campaign Details. Switching profiles will discard those draft edits.',
+        confirmLabel: 'Switch Profile',
+        cancelLabel: 'Stay Here',
+        tone: 'warning',
+      });
+      if (!ok) return;
+      if (scenarioBusy) handleCancelScenarioGen();
+    }
+    signOutLocalAccount();
+  };
+
   const handleSurpriseIdea = () => {
     if (scenarioBusy) return;
     const seed = pickRandomScenarioIdea(scenarioIdea);
@@ -143,11 +204,20 @@ export function LobbyView({
     }, 0);
   };
 
-  const handleDeleteCustomPreset = (presetId: string) => {
+  const handleDeleteCustomPreset = async (presetId: string) => {
+    const target = customPresets.find((p) => p.id === presetId);
+    const ok = await confirmAction({
+      title: 'Remove Custom Scenario Preset?',
+      message: `Delete "${target?.label || 'this preset'}" from your Quick Presets? This cannot be undone.`,
+      confirmLabel: 'Delete Preset',
+      cancelLabel: 'Keep Preset',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const updated = deleteCustomPreset(presetId);
     setCustomPresets(updated);
     if (selectedPresetId === presetId) {
-      applyPreset(WORLD_PRESETS[0].id);
+      void applyPreset(WORLD_PRESETS[0].id, true);
     }
   };
 
@@ -199,6 +269,7 @@ export function LobbyView({
       const savedList = upsertCustomPreset(newPreset);
       setCustomPresets(savedList);
       setSelectedPresetId(newPreset.id);
+      setIsCampaignDirty(false);
       setTitle(generated.title);
       setLocation(generated.location);
       setSceneThreat(generated.sceneThreat);
@@ -345,7 +416,7 @@ export function LobbyView({
                 </div>
                 <button
                   type="button"
-                  onClick={signOutLocalAccount}
+                  onClick={() => void handleSwitchProfile()}
                   className="ml-1 inline-flex items-center gap-1 rounded-lg border border-zinc-700/80 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
                   title="Switch local player profile"
                 >
@@ -374,7 +445,7 @@ export function LobbyView({
         <nav className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-1">
           <button
             type="button"
-            onClick={() => setTab('host')}
+            onClick={() => void handleSwitchLobbyTab('host')}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
               tab === 'host'
                 ? 'bg-amber-500 text-zinc-950 shadow-xs'
@@ -386,7 +457,7 @@ export function LobbyView({
           </button>
           <button
             type="button"
-            onClick={() => setTab('join')}
+            onClick={() => void handleSwitchLobbyTab('join')}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
               tab === 'join'
                 ? 'bg-sky-500 text-zinc-950 shadow-xs'
@@ -398,7 +469,7 @@ export function LobbyView({
           </button>
           <button
             type="button"
-            onClick={() => setTab('saved')}
+            onClick={() => void handleSwitchLobbyTab('saved')}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
               tab === 'saved'
                 ? 'bg-zinc-100 text-zinc-950 shadow-xs'
@@ -528,7 +599,7 @@ export function LobbyView({
                         >
                           <button
                             type="button"
-                            onClick={() => applyPreset(preset.id)}
+                            onClick={() => void applyPreset(preset.id)}
                             title={preset.tagline}
                             className="inline-flex items-center gap-1 px-2.5 py-1"
                           >
@@ -537,7 +608,7 @@ export function LobbyView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteCustomPreset(preset.id)}
+                            onClick={() => void handleDeleteCustomPreset(preset.id)}
                             title={`Remove "${preset.label}" from Quick Presets`}
                             className="border-l border-violet-500/25 px-1.5 py-1 text-violet-300/70 hover:bg-rose-500/20 hover:text-rose-200"
                             aria-label={`Remove ${preset.label}`}
@@ -551,7 +622,7 @@ export function LobbyView({
                       <button
                         key={preset.id}
                         type="button"
-                        onClick={() => applyPreset(preset.id)}
+                        onClick={() => void applyPreset(preset.id)}
                         title={preset.tagline}
                         className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                           isSelected
@@ -586,7 +657,10 @@ export function LobbyView({
                     <input
                       type="text"
                       value={title}
-                      onChange={(e) => setTitle(e.target.value)}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        setIsCampaignDirty(true);
+                      }}
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
                     />
                   </div>
@@ -595,7 +669,10 @@ export function LobbyView({
                     <input
                       type="text"
                       value={location}
-                      onChange={(e) => setLocation(e.target.value)}
+                      onChange={(e) => {
+                        setLocation(e.target.value);
+                        setIsCampaignDirty(true);
+                      }}
                       className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none"
                     />
                   </div>
@@ -609,7 +686,10 @@ export function LobbyView({
                     minRows={1}
                     maxHeightPx={120}
                     value={sceneThreat}
-                    onChange={(e) => setSceneThreat(e.target.value)}
+                    onChange={(e) => {
+                      setSceneThreat(e.target.value);
+                      setIsCampaignDirty(true);
+                    }}
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
@@ -620,7 +700,10 @@ export function LobbyView({
                     minRows={2}
                     maxHeightPx={260}
                     value={setting}
-                    onChange={(e) => setSetting(e.target.value)}
+                    onChange={(e) => {
+                      setSetting(e.target.value);
+                      setIsCampaignDirty(true);
+                    }}
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
@@ -631,7 +714,10 @@ export function LobbyView({
                     minRows={3}
                     maxHeightPx={320}
                     value={openingScene}
-                    onChange={(e) => setOpeningScene(e.target.value)}
+                    onChange={(e) => {
+                      setOpeningScene(e.target.value);
+                      setIsCampaignDirty(true);
+                    }}
                     className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
@@ -985,9 +1071,15 @@ export function LobbyView({
                       <button
                         type="button"
                         onClick={() => {
-                          if (window.confirm(`Delete saved campaign "${room.world.title}"?`)) {
-                            deleteSavedRoom(room.roomId);
-                          }
+                          void confirmAction({
+                            title: 'Delete Saved Campaign?',
+                            message: `Permanently delete "${room.world.title}" (${room.entries.length} story entries) from localStorage? Export a JSON backup first if you want to keep it.`,
+                            confirmLabel: 'Delete Campaign',
+                            cancelLabel: 'Keep Save',
+                            tone: 'danger',
+                          }).then((ok) => {
+                            if (ok) deleteSavedRoom(room.roomId);
+                          });
                         }}
                         className="rounded p-1 text-zinc-500 hover:bg-rose-950/50 hover:text-rose-300"
                         title="Delete save"

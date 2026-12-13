@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  Search,
   Server,
   Share2,
   ShieldCheck,
@@ -31,8 +32,10 @@ import {
   type CachedOnnxModelInfo,
 } from '../services/storage/onnxCache';
 import { clearVectorCache } from '../services/storage/vectorDb';
+import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
-import type { OnnxDtype } from '../types/rpg';
+import type { LlmProviderKind, OnnxDtype } from '../types/rpg';
+import { OnnxHubSearchBox } from './OnnxHubSearchBox';
 
 interface LlmDrawerProps {
   open: boolean;
@@ -61,6 +64,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   const ragSettings = useRpgStore((s) => s.ragSettings);
   const ragWorkerStatus = useRpgStore((s) => s.ragWorkerStatus);
   const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
+  const aiStatus = useRpgStore((s) => s.aiStatus);
   const updateRagSettings = useRpgStore((s) => s.updateRagSettings);
   const warmupRagModel = useRpgStore((s) => s.warmupRagModel);
   const warmupOnnxLlm = useRpgStore((s) => s.warmupOnnxLlm);
@@ -72,6 +76,9 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   const [showKey, setShowKey] = useState(false);
   const [filter, setFilter] = useState('');
   const [imageFilter, setImageFilter] = useState('');
+  const [onnxLlmBrowserTab, setOnnxLlmBrowserTab] = useState<'presets' | 'hub'>('presets');
+  const [onnxLlmTierFilter, setOnnxLlmTierFilter] = useState<'All' | 'Tiny' | 'Small' | 'Medium' | 'Large'>('All');
+  const [onnxRagBrowserTab, setOnnxRagBrowserTab] = useState<'presets' | 'hub'>('presets');
   const [cachedModels, setCachedModels] = useState<Record<string, CachedOnnxModelInfo>>({});
 
   const refreshCachedModels = () => {
@@ -140,7 +147,69 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
       m.label.toLowerCase().includes(imageFilter.trim().toLowerCase())
   );
 
+  const isAnyOnnxDownloading =
+    onnxLlmStatus.state === 'loading' || ragWorkerStatus.state === 'loading';
+  const isAiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
+
+  const handleRequestClose = async () => {
+    if (isAnyOnnxDownloading) {
+      const ok = await confirmAction({
+        title: 'ONNX Download in Progress',
+        message:
+          'An ONNX model is currently downloading/compiling.\n\nClosing this studio hides the progress bar, though the Web Worker will keep finishing in the background. Close anyway?',
+        confirmLabel: 'Close Studio',
+        cancelLabel: 'Stay & Monitor',
+        tone: 'warning',
+      });
+      if (!ok) return;
+    }
+    onClose();
+  };
+
+  const handleSwitchLlmProvider = async (nextProvider: LlmProviderKind) => {
+    if (nextProvider === llmSettings.provider) return;
+    if (isAiBusy || onnxLlmStatus.state === 'loading' || onnxLlmStatus.state === 'generating') {
+      const ok = await confirmAction({
+        title: 'Switch AI Backend While Busy?',
+        message:
+          'A generation or ONNX model load is currently running. Switching backends now will take effect on the next turn (and may leave the current load in progress). Switch backend anyway?',
+        confirmLabel: 'Switch Backend',
+        cancelLabel: 'Keep Current',
+        tone: 'warning',
+      });
+      if (!ok) return;
+    }
+    updateLlmSettings({ provider: nextProvider });
+  };
+
+  const handleSelectOnnxLlm = async (modelId: string, dtype: OnnxDtype) => {
+    if (
+      modelId !== llmSettings.onnxModel.trim() &&
+      (onnxLlmStatus.state === 'loading' || onnxLlmStatus.state === 'generating')
+    ) {
+      const ok = await confirmAction({
+        title: 'Change ONNX Model While Active?',
+        message:
+          'The current ONNX model is still loading or generating. Switching models now will require loading the new weights before the next turn. Continue?',
+        confirmLabel: 'Switch Model',
+        cancelLabel: 'Keep Current',
+        tone: 'warning',
+      });
+      if (!ok) return;
+    }
+    updateLlmSettings({ onnxModel: modelId, onnxDtype: dtype });
+  };
+
   const handleClearVectors = async () => {
+    const ok = await confirmAction({
+      title: 'Clear Cached RAG Vectors?',
+      message:
+        'This deletes all stored semantic embeddings from IndexedDB. Archived story turns will need to be re-embedded on the next round.',
+      confirmLabel: 'Clear Vectors',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!ok) return;
     await clearVectorCache();
     pushToast({
       variant: 'info',
@@ -150,6 +219,14 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   };
 
   const handleDeleteCachedModel = async (modelId: string) => {
+    const ok = await confirmAction({
+      title: 'Delete Downloaded ONNX Model?',
+      message: `Remove cached weights for "${modelId}" from browser storage? You will need to download it again before running it offline.`,
+      confirmLabel: 'Delete Cache',
+      cancelLabel: 'Keep Model',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const removed = await deleteCachedOnnxModel(modelId);
     refreshCachedModels();
     if (removed > 0) {
@@ -160,6 +237,11 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
       });
     }
   };
+
+  const visibleOnnxLlmPresets =
+    onnxLlmTierFilter === 'All'
+      ? ONNX_LLM_MODEL_PRESETS
+      : ONNX_LLM_MODEL_PRESETS.filter((p) => p.tier === onnxLlmTierFilter);
 
   const selectedOnnxLlmId = llmSettings.onnxModel.trim();
   const selectedOnnxLlmCached = Boolean(cachedModels[selectedOnnxLlmId]);
@@ -173,8 +255,14 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
     ragWorkerStatus.state === 'ready' && ragWorkerStatus.model === selectedOnnxRagId;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl">
+    <div
+      onClick={() => void handleRequestClose()}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold text-zinc-100">
@@ -188,7 +276,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => void handleRequestClose()}
             className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
           >
             <X className="h-5 w-5" />
@@ -242,7 +330,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
               <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
                 <button
                   type="button"
-                  onClick={() => updateLlmSettings({ provider: 'horde' })}
+                  onClick={() => void handleSwitchLlmProvider('horde')}
                   className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
                     isHordeText
                       ? 'bg-amber-500 text-zinc-950'
@@ -254,7 +342,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                 </button>
                 <button
                   type="button"
-                  onClick={() => updateLlmSettings({ provider: 'openai-compat' })}
+                  onClick={() => void handleSwitchLlmProvider('openai-compat')}
                   className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
                     isOpenAiText
                       ? 'bg-sky-500 text-zinc-950'
@@ -266,7 +354,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                 </button>
                 <button
                   type="button"
-                  onClick={() => updateLlmSettings({ provider: 'onnx' })}
+                  onClick={() => void handleSwitchLlmProvider('onnx')}
                   className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
                     isOnnxText
                       ? 'bg-violet-500 text-zinc-950'
@@ -358,57 +446,122 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                     with WebGPU; models cache in your browser after the first download.
                   </p>
 
-                  <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-                    {ONNX_LLM_MODEL_PRESETS.map((preset) => {
-                      const active = selectedOnnxLlmId === preset.id;
-                      const isCached = Boolean(cachedModels[preset.id]);
-                      const isLoaded =
-                        (onnxLlmStatus.state === 'ready' || onnxLlmStatus.state === 'generating') &&
-                        onnxLlmStatus.model === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() =>
-                            updateLlmSettings({
-                              onnxModel: preset.id,
-                              onnxDtype: preset.recommendedDtype,
-                            })
-                          }
-                          className={`rounded-xl border p-2.5 text-left transition ${
-                            active
-                              ? 'border-violet-400/75 bg-violet-500/20'
-                              : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="truncate text-xs font-semibold text-zinc-100">
-                              {preset.label}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-1">
-                              {isLoaded ? (
-                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
-                                  <CheckCircle2 className="h-2.5 w-2.5" />
-                                  Loaded
-                                </span>
-                              ) : isCached ? (
-                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
-                                  <CheckCircle2 className="h-2.5 w-2.5" />
-                                  Downloaded
-                                </span>
-                              ) : null}
-                              <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
-                                {preset.sizeLabel}
-                              </span>
-                            </div>
-                          </div>
-                          <p className="mt-1 text-[11px] leading-snug text-zinc-400">
-                            {preset.note}
-                          </p>
-                        </button>
-                      );
-                    })}
+                  {/* Curated Presets vs Live Hugging Face ONNX Search Switcher */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setOnnxLlmBrowserTab('presets')}
+                        className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                          onnxLlmBrowserTab === 'presets'
+                            ? 'bg-violet-500/25 text-violet-100'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        Curated ({ONNX_LLM_MODEL_PRESETS.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOnnxLlmBrowserTab('hub')}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                          onnxLlmBrowserTab === 'hub'
+                            ? 'bg-violet-500/25 text-violet-100'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Search className="h-3 w-3" />
+                        Search Hugging Face
+                      </button>
+                    </div>
+
+                    {onnxLlmBrowserTab === 'presets' && (
+                      <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                        {(['All', 'Tiny', 'Small', 'Medium', 'Large'] as const).map((tier) => (
+                          <button
+                            key={tier}
+                            type="button"
+                            onClick={() => setOnnxLlmTierFilter(tier)}
+                            className={`rounded-md border px-2 py-0.5 font-medium transition ${
+                              onnxLlmTierFilter === tier
+                                ? 'border-violet-400/70 bg-violet-500/20 text-violet-100'
+                                : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            {tier === 'Large' ? 'Large (3B–4B)' : tier}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
+
+                  {onnxLlmBrowserTab === 'presets' ? (
+                    <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                      {visibleOnnxLlmPresets.map((preset) => {
+                        const active = selectedOnnxLlmId === preset.id;
+                        const isCached = Boolean(cachedModels[preset.id]);
+                        const isLoaded =
+                          (onnxLlmStatus.state === 'ready' || onnxLlmStatus.state === 'generating') &&
+                          onnxLlmStatus.model === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              void handleSelectOnnxLlm(preset.id, preset.recommendedDtype)
+                            }
+                            className={`rounded-xl border p-2.5 text-left transition ${
+                              active
+                                ? 'border-violet-400/75 bg-violet-500/20'
+                                : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate text-xs font-semibold text-zinc-100">
+                                {preset.label}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {isLoaded ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                    Loaded
+                                  </span>
+                                ) : isCached ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                    Downloaded
+                                  </span>
+                                ) : null}
+                                <span
+                                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                                    preset.tier === 'Large'
+                                      ? 'bg-amber-500/15 text-amber-300'
+                                      : 'bg-zinc-800 text-violet-300'
+                                  }`}
+                                >
+                                  {preset.sizeLabel}
+                                </span>
+                              </div>
+                            </div>
+                            <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+                              {preset.note}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <OnnxHubSearchBox
+                      task="text-generation"
+                      selectedModelId={selectedOnnxLlmId}
+                      loadedModelId={
+                        onnxLlmStatus.state === 'ready' || onnxLlmStatus.state === 'generating'
+                          ? onnxLlmStatus.model
+                          : undefined
+                      }
+                      cachedModels={cachedModels}
+                      onSelectModel={(modelId, dtype) => void handleSelectOnnxLlm(modelId, dtype)}
+                    />
+                  )}
 
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                     <div className="sm:col-span-7">
@@ -1073,51 +1226,89 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
 
               {ragSettings.provider === 'onnx' && (
                 <div className="space-y-3">
-                  <div className="grid max-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-                    {ONNX_RAG_MODEL_PRESETS.map((preset) => {
-                      const active = selectedOnnxRagId === preset.id;
-                      const isCached = Boolean(cachedModels[preset.id]);
-                      const isLoaded =
-                        ragWorkerStatus.state === 'ready' && ragWorkerStatus.model === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => updateRagSettings({ onnxModel: preset.id })}
-                          className={`rounded-xl border p-2.5 text-left transition ${
-                            active
-                              ? 'border-violet-400/70 bg-violet-500/15'
-                              : 'border-zinc-800 bg-zinc-900/60 hover:border-zinc-700'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="truncate text-xs font-semibold text-zinc-100">
-                              {preset.label.split(' (')[0]}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-1">
-                              {isLoaded ? (
-                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
-                                  <CheckCircle2 className="h-2.5 w-2.5" />
-                                  Loaded
-                                </span>
-                              ) : isCached ? (
-                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
-                                  <CheckCircle2 className="h-2.5 w-2.5" />
-                                  Downloaded
-                                </span>
-                              ) : null}
-                              <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
-                                {preset.sizeLabel}
-                              </span>
-                            </div>
-                          </div>
-                          <p className="mt-1 text-[11px] leading-snug text-zinc-400">
-                            {preset.note}
-                          </p>
-                        </button>
-                      );
-                    })}
+                  <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setOnnxRagBrowserTab('presets')}
+                      className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                        onnxRagBrowserTab === 'presets'
+                          ? 'bg-violet-500/25 text-violet-100'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      Curated ({ONNX_RAG_MODEL_PRESETS.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOnnxRagBrowserTab('hub')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                        onnxRagBrowserTab === 'hub'
+                          ? 'bg-violet-500/25 text-violet-100'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <Search className="h-3 w-3" />
+                      Search Hugging Face
+                    </button>
                   </div>
+
+                  {onnxRagBrowserTab === 'presets' ? (
+                    <div className="grid max-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                      {ONNX_RAG_MODEL_PRESETS.map((preset) => {
+                        const active = selectedOnnxRagId === preset.id;
+                        const isCached = Boolean(cachedModels[preset.id]);
+                        const isLoaded =
+                          ragWorkerStatus.state === 'ready' && ragWorkerStatus.model === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => updateRagSettings({ onnxModel: preset.id })}
+                            className={`rounded-xl border p-2.5 text-left transition ${
+                              active
+                                ? 'border-violet-400/70 bg-violet-500/15'
+                                : 'border-zinc-800 bg-zinc-900/60 hover:border-zinc-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate text-xs font-semibold text-zinc-100">
+                                {preset.label.split(' (')[0]}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {isLoaded ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                    Loaded
+                                  </span>
+                                ) : isCached ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                                    <CheckCircle2 className="h-2.5 w-2.5" />
+                                    Downloaded
+                                  </span>
+                                ) : null}
+                                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                                  {preset.sizeLabel}
+                                </span>
+                              </div>
+                            </div>
+                            <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+                              {preset.note}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <OnnxHubSearchBox
+                      task="feature-extraction"
+                      selectedModelId={selectedOnnxRagId}
+                      loadedModelId={
+                        ragWorkerStatus.state === 'ready' ? ragWorkerStatus.model : undefined
+                      }
+                      cachedModels={cachedModels}
+                      onSelectModel={(modelId) => updateRagSettings({ onnxModel: modelId })}
+                    />
+                  )}
 
                   <div>
                     <label className="mb-1 block text-xs font-medium text-zinc-300">
@@ -1333,7 +1524,7 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
         <div className="flex justify-end border-t border-zinc-800 px-5 py-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => void handleRequestClose()}
             className="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
           >
             Save &amp; Close

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { PLAYER_COLORS } from '../data/presets';
 import { generateCharacterBioFromIdea } from '../services/llm/autoFill';
+import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import type { ParsedInvite } from '../utils/invite';
 import { AutoTextarea } from './AutoTextarea';
@@ -189,9 +190,15 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
                     <button
                       type="button"
                       onClick={() => {
-                        if (window.confirm(`Delete local profile "${acct.characterName}" (@${acct.handle})?`)) {
-                          deleteLocalAccount(acct.id);
-                        }
+                        void confirmAction({
+                          title: 'Delete Local Profile?',
+                          message: `Permanently delete local profile "${acct.characterName}" (@${acct.handle}) and its saved avatar from this device?`,
+                          confirmLabel: 'Delete Profile',
+                          cancelLabel: 'Keep Profile',
+                          tone: 'danger',
+                        }).then((ok) => {
+                          if (ok) deleteLocalAccount(acct.id);
+                        });
                       }}
                       className="rounded-lg p-1.5 text-zinc-500 hover:bg-rose-950/50 hover:text-rose-300"
                       title="Delete local profile"
