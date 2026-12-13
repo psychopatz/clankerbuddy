@@ -1,0 +1,1101 @@
+import type {
+  CampaignMap,
+  CampaignMapNode,
+  CharacterProfile,
+  DaylightPhase,
+  DicePresetId,
+  DiceRoll,
+  GearItem,
+  RoomCorpse,
+  RoomEnemy,
+  RoomExit,
+  RoomFeature,
+  ScavengeLootTag,
+  WorldConfig,
+} from '../../types/rpg';
+import { computeCharacterRollModifiers, rollDiceWithCall } from '../rpg/mechanics';
+import { resolveWorldRuleset, toCoreGenreKey } from '../rpg/ruleset';
+import {
+  computeBodyImpairment,
+  ensureBodyState,
+  inflictWound,
+  selectContextualBodyPart,
+} from './body';
+import { damageClothingOnPart, getPartClothingProtection } from './equipment';
+import { ensureCharacterSkills } from './skills';
+
+function makeUid(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36).slice(-4)}-${Math.floor(Math.random() * 9999).toString(36)}`;
+}
+
+function inferNodeIndoor(node: CampaignMapNode): boolean {
+  if (typeof node.indoor === 'boolean') return node.indoor;
+  const hay = `${node.title} ${node.summary}`.toLowerCase();
+  if (/\b(roof|helipad|bridge|courtyard|street|alley|convoy|underpass|road|crossing|cliff|deck)\b/.test(hay)) {
+    return false;
+  }
+  return true;
+}
+
+function inferNodeLootTags(node: CampaignMapNode): ScavengeLootTag[] {
+  if (node.scavengeLootTags && node.scavengeLootTags.length > 0) return node.scavengeLootTags;
+  const hay = `${node.title} ${node.summary}`.toLowerCase();
+  const tags = new Set<ScavengeLootTag>(['materials', 'food']);
+  if (/\b(pharmacy|med|clinic|triage|hospital|apothecary|study)\b/.test(hay)) {
+    tags.add('medical');
+    tags.add('water');
+  }
+  if (/\b(camp|shelter|boiler|parlor|shrine|closet|home|locker)\b/.test(hay)) {
+    tags.add('clothing');
+    tags.add('food');
+    tags.add('water');
+  }
+  if (/\b(garage|checkpoint|van|relay|server|workshop|vault|concourse|cellar)\b/.test(hay)) {
+    tags.add('tools');
+    tags.add('light');
+    tags.add('materials');
+  }
+  if (node.kind === 'loot') {
+    tags.add('medical');
+    tags.add('clothing');
+    tags.add('tools');
+  }
+  return Array.from(tags);
+}
+
+/**
+ * Deterministically enriches a CampaignMap into a grounded, backtrackable World Graph:
+ * - Inspection-gated forward exits (`discovered: false` until players search/inspect)
+ * - Deterministic cross-room planted Key & Lock puzzle (zero LLM hallucination, always solvable)
+ * - Hidden regenerating `scavengeResource` pool per room
+ * - Darkness, indoor shelter, heat source, noise level, room enemies & corpse storage
+ */
+export function ensureWorldGraph(
+  map: CampaignMap,
+  world?: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'ruleset'>
+): CampaignMap {
+  if (!map || !Array.isArray(map.nodes) || map.nodes.length === 0) return map;
+
+  const alreadyEnriched = map.nodes.every(
+    (n) =>
+      Array.isArray(n.exits) &&
+      Array.isArray(n.features) &&
+      typeof n.scavengeResource === 'number'
+  );
+  if (alreadyEnriched) return map;
+
+  const sectorNum = map.sectorNumber ?? 1;
+  const coreGenre = world ? toCoreGenreKey(resolveWorldRuleset(world).genre) : 'survival';
+  const byId = new Map(map.nodes.map((n) => [n.id, n]));
+
+  // Build reverse parent edges so players can ALWAYS backtrack to visited rooms
+  const parentsMap = new Map<string, string[]>();
+  for (const n of map.nodes) {
+    for (const nextId of n.nextNodeIds) {
+      const list = parentsMap.get(nextId) ?? [];
+      if (!list.includes(n.id)) list.push(n.id);
+      parentsMap.set(nextId, list);
+    }
+  }
+
+  // Deterministic cross-room key/lock chain:
+  // Plant the sector's key inside an inspectable feature in `node-start` (or `node-1b`),
+  // and lock the entrance into `node-boss` with that exact keyId!
+  const masterKeyId = `key-sector-${sectorNum}-master`;
+  const masterKeyName =
+    coreGenre === 'scifi'
+      ? `Sector ${sectorNum} Override Keycard`
+      : coreGenre === 'fantasy'
+        ? `Sanctum Iron Key`
+        : coreGenre === 'horror'
+          ? `Brass Lantern Key`
+          : `Master Access Key`;
+
+  const keyCarrierNode = byId.get('node-1b') ?? byId.get('node-start') ?? map.nodes[0];
+  const bossNode = map.nodes.find((n) => n.kind === 'boss') ?? map.nodes[map.nodes.length - 1];
+
+  const enrichedNodes: CampaignMapNode[] = map.nodes.map((node) => {
+    const indoor = inferNodeIndoor(node);
+    const heatSource = node.heatSource ?? node.kind === 'camp';
+    const lightLevel: 'bright' | 'dim' | 'dark' =
+      node.lightLevel ??
+      (node.kind === 'camp'
+        ? 'dim'
+        : node.kind === 'monster' || node.kind === 'mystery' || node.layer >= 2
+          ? 'dark'
+          : 'dim');
+
+    const scavengeMax =
+      node.scavengeMax ??
+      (node.kind === 'loot' ? 90 : node.kind === 'camp' ? 50 : node.kind === 'boss' ? 40 : 65);
+    const scavengeResource = node.scavengeResource ?? scavengeMax;
+
+    // Build forward exits (start undiscovered except camp/backtrack — forces Inspect loop!)
+    const forwardExits: RoomExit[] = node.nextNodeIds.map((toId, idx) => {
+      const target = byId.get(toId);
+      const isBossDoor = toId === bossNode?.id;
+      const existingExit = node.exits?.find((e) => e.toNodeId === toId);
+      if (existingExit) return existingExit;
+
+      return {
+        toNodeId: toId,
+        label: target ? `Route to ${target.title}` : `Passage ${idx + 1}`,
+        // First exit from a Camp is obvious; all other forward routes must be discovered by inspecting!
+        discovered: node.kind === 'camp' || Boolean(target?.visited),
+        locked: isBossDoor,
+        ...(isBossDoor
+          ? {
+              lockType: 'key' as const,
+              requiredKeyId: masterKeyId,
+              requiredKeyName: masterKeyName,
+              puzzleHint: `Sealed entrance — requires ${masterKeyName} (rumored to be stashed at ${keyCarrierNode.title}) or a tough tool bypass.`,
+              unlocked: false,
+            }
+          : {}),
+      };
+    });
+
+    // Build backtrack exits to parent nodes
+    const backtrackExits: RoomExit[] = (parentsMap.get(node.id) ?? [])
+      .filter((pid) => !forwardExits.some((e) => e.toNodeId === pid))
+      .map((pid) => {
+        const parent = byId.get(pid);
+        return {
+          toNodeId: pid,
+          label: parent ? `Back to ${parent.title}` : 'Previous Area',
+          discovered: Boolean(parent?.visited),
+          locked: false,
+          unlocked: true,
+        };
+      });
+
+    // Build 2-3 inspectable physical features per room
+    const existingFeatures = node.features;
+    const features: RoomFeature[] =
+      existingFeatures && existingFeatures.length > 0
+        ? existingFeatures
+        : (() => {
+            const list: RoomFeature[] = [];
+            const firstForward = forwardExits[0];
+            const secondForward = forwardExits[1];
+
+            if (firstForward) {
+              list.push({
+                id: `feat-${node.id}-route1`,
+                name: node.entities[2]?.name || 'Partially Blocked Passageway',
+                kind: 'door',
+                inspected: firstForward.discovered,
+                revealsExitTo: firstForward.toNodeId,
+                clueText: firstForward.locked
+                  ? firstForward.puzzleHint
+                  : `Reveals a passable route toward ${byId.get(firstForward.toNodeId)?.title || 'the next area'}.`,
+              });
+            }
+
+            if (secondForward) {
+              list.push({
+                id: `feat-${node.id}-route2`,
+                name: 'Side Maintenance Hatch / Flanking Route',
+                kind: 'door',
+                inspected: secondForward.discovered,
+                revealsExitTo: secondForward.toNodeId,
+                clueText: `Uncovers an alternate route toward ${byId.get(secondForward.toNodeId)?.title || 'the side room'}.`,
+              });
+            }
+
+            const isKeyHolder = node.id === keyCarrierNode.id;
+            list.push({
+              id: `feat-${node.id}-cache`,
+              name: isKeyHolder
+                ? coreGenre === 'scifi'
+                  ? 'Supervisor Terminal & Locker'
+                  : 'Locked Desk & Storage Cabinet'
+                : node.entities[0]?.name || 'Cluttered Workbench & Debris',
+              kind: isKeyHolder ? 'container' : 'clue',
+              inspected: false,
+              ...(isKeyHolder
+                ? {
+                    containsKeyId: masterKeyId,
+                    containsKeyName: masterKeyName,
+                    clueText: `Inside the compartment sits the ${masterKeyName} tagged for ${bossNode?.title || 'the final sealed door'}.`,
+                  }
+                : {
+                    clueText: `Examining ${node.title} clarifies local hazards: ${node.threatLabel}.`,
+                  }),
+            });
+
+            return list;
+          })();
+
+    // Seed grounded room enemies on monster/boss/incident rooms
+    const enemies: RoomEnemy[] =
+      node.enemies ??
+      (node.kind === 'monster' || node.kind === 'boss'
+        ? [
+            {
+              id: `enemy-${node.id}`,
+              name: node.threatLabel.split(/[;,.]/)[0].trim().slice(0, 44) || 'Hostile Threat',
+              threatLevel: node.kind === 'boss' ? 3 : 2,
+              vitality: node.kind === 'boss' ? 4 + sectorNum : 2 + Math.min(2, sectorNum),
+              maxVitality: node.kind === 'boss' ? 4 + sectorNum : 2 + Math.min(2, sectorNum),
+              defeated: node.cleared,
+            },
+          ]
+        : []);
+
+    return {
+      ...node,
+      indoor,
+      heatSource,
+      lightLevel,
+      noiseLevel: node.noiseLevel ?? 0,
+      scavengeResource,
+      scavengeMax,
+      scavengeLootTags: inferNodeLootTags(node),
+      exits: [...forwardExits, ...backtrackExits],
+      features,
+      corpses: node.corpses ?? [],
+      enemies,
+      floorItems: node.floorItems ?? [],
+    };
+  });
+
+  return {
+    ...map,
+    nodes: enrichedNodes,
+  };
+}
+
+export function getPlayerNodeId(
+  map: CampaignMap | undefined,
+  profile?: Pick<CharacterProfile, 'currentNodeId'> | null
+): string {
+  if (profile?.currentNodeId && map?.nodes.some((n) => n.id === profile.currentNodeId)) {
+    return profile.currentNodeId;
+  }
+  return map?.activeNodeId || map?.nodes[0]?.id || 'node-start';
+}
+
+export function getPlayerNode(
+  map: CampaignMap | undefined,
+  profile?: Pick<CharacterProfile, 'currentNodeId'> | null
+): CampaignMapNode | null {
+  if (!map || !map.nodes.length) return null;
+  const id = getPlayerNodeId(map, profile);
+  return map.nodes.find((n) => n.id === id) ?? map.nodes[0];
+}
+
+export function hasActiveLightInRoom(
+  participants: Record<string, CharacterProfile>,
+  node: CampaignMapNode | null,
+  daylight: DaylightPhase
+): { isDark: boolean; hasLight: boolean } {
+  if (!node) return { isDark: false, hasLight: true };
+  const naturallyDark =
+    node.lightLevel === 'dark' || (!node.indoor && daylight === 'night');
+  if (!naturallyDark) return { isDark: false, hasLight: true };
+
+  const hasLight = Object.values(participants).some((p) => {
+    if (p.body?.deceased) return false;
+    if ((p.currentNodeId || 'node-start') !== node.id) return false;
+    return p.gear.some(
+      (g) => g.kind === 'light' && g.equipped && (g.lightMinutes === undefined || g.lightMinutes > 0)
+    );
+  });
+
+  return { isDark: true, hasLight };
+}
+
+/**
+ * Co-op room teamwork bonus: 2+ standing players in the same room gain +1 Flanking/Teamwork
+ * on combat, breaching, and risky encounters.
+ */
+export function computeCoopRoomBonus(
+  participants: Record<string, CharacterProfile>,
+  nodeId: string
+): { standingCount: number; allyNames: string[]; bonus: number } {
+  const standing = Object.values(participants).filter(
+    (p) =>
+      !p.body?.deceased &&
+      !p.body?.incapacitated &&
+      (p.currentNodeId || 'node-start') === nodeId
+  );
+  return {
+    standingCount: standing.length,
+    allyNames: standing.map((p) => p.name),
+    bonus: standing.length >= 2 ? 1 : 0,
+  };
+}
+
+/**
+ * Returns discovered forward exits + any visited backtrack routes from `playerNodeId`.
+ */
+export function getPlayerVisibleExits(
+  map: CampaignMap,
+  playerNodeId: string
+): (RoomExit & { targetNode: CampaignMapNode; isBacktrack: boolean })[] {
+  const byId = new Map(map.nodes.map((n) => [n.id, n]));
+  const current = byId.get(playerNodeId);
+  if (!current) return [];
+
+  const out: (RoomExit & { targetNode: CampaignMapNode; isBacktrack: boolean })[] = [];
+  for (const ex of current.exits ?? []) {
+    const target = byId.get(ex.toNodeId);
+    if (!target) continue;
+    const isBacktrack = target.layer < current.layer;
+    if (!ex.discovered && !(isBacktrack && target.visited)) continue;
+    out.push({ ...ex, targetNode: target, isBacktrack });
+  }
+  return out;
+}
+
+export interface InspectRoomResult {
+  map: CampaignMap;
+  actor: CharacterProfile;
+  minutesSpent: number;
+  discoveredExits: string[];
+  foundKey?: GearItem;
+  clueNotes: string[];
+  xpGained: number;
+  summary: string;
+}
+
+/**
+ * Grounded room/feature inspection: uncovers hidden exits and deterministically planted
+ * keys/clues without LLM hallucination!
+ */
+export function inspectRoomFeature(params: {
+  map: CampaignMap;
+  actor: CharacterProfile;
+  featureId?: string;
+}): InspectRoomResult {
+  const nodeId = getPlayerNodeId(params.map, params.actor);
+  const current = params.map.nodes.find((n) => n.id === nodeId);
+  if (!current) {
+    return {
+      map: params.map,
+      actor: params.actor,
+      minutesSpent: 8,
+      discoveredExits: [],
+      clueNotes: ['Nothing unusual turned up.'],
+      xpGained: 0,
+      summary: 'Inspected the area but found nothing new.',
+    };
+  }
+
+  const features = current.features ?? [];
+  const targetFeature =
+    (params.featureId ? features.find((f) => f.id === params.featureId) : undefined) ??
+    features.find((f) => !f.inspected) ??
+    features[0];
+
+  if (!targetFeature) {
+    return {
+      map: params.map,
+      actor: params.actor,
+      minutesSpent: 8,
+      discoveredExits: [],
+      clueNotes: [`${current.title} has already been thoroughly searched.`],
+      xpGained: 0,
+      summary: `Surveyed ${current.title} — everything visible has been checked.`,
+    };
+  }
+
+  const discoveredExits: string[] = [];
+  const clueNotes: string[] = [];
+  let foundKey: GearItem | undefined;
+  let nextActor = { ...params.actor, gear: [...params.actor.gear] };
+
+  const updatedFeatures = features.map((f) =>
+    f.id === targetFeature.id ? { ...f, inspected: true } : f
+  );
+
+  // Reveal any exit tied to this feature (or if sweeping generally, reveal the first hidden exit)
+  const revealTargetId =
+    targetFeature.revealsExitTo ??
+    (current.exits ?? []).find((e) => !e.discovered)?.toNodeId;
+
+  const updatedExits = (current.exits ?? []).map((ex) => {
+    if (revealTargetId && ex.toNodeId === revealTargetId && !ex.discovered) {
+      discoveredExits.push(ex.label);
+      return { ...ex, discovered: true };
+    }
+    return ex;
+  });
+
+  // Collect planted puzzle key if present & not yet taken
+  if (targetFeature.containsKeyId && !targetFeature.inspected) {
+    const keyName = targetFeature.containsKeyName || 'Access Key';
+    const alreadyOwned = nextActor.gear.some((g) => g.keyId === targetFeature.containsKeyId);
+    if (!alreadyOwned) {
+      foundKey = {
+        id: makeUid('key'),
+        name: keyName,
+        kind: 'key',
+        effect: 'utility',
+        weightKg: 0.05,
+        keyId: targetFeature.containsKeyId,
+        tags: ['key', 'access', 'unlock', 'puzzle'],
+      };
+      nextActor.gear.push(foundKey);
+      nextActor.inventory = nextActor.gear.map((g) => g.name);
+    }
+  }
+
+  if (targetFeature.clueText) {
+    clueNotes.push(targetFeature.clueText);
+  }
+
+  const nextMap: CampaignMap = {
+    ...params.map,
+    nodes: params.map.nodes.map((n) =>
+      n.id === current.id
+        ? {
+            ...n,
+            features: updatedFeatures,
+            exits: updatedExits,
+            // Mark node cleared once all exits are discovered and no living enemies remain
+            cleared:
+              n.cleared ||
+              (updatedExits.every((e) => e.discovered) &&
+                (n.enemies ?? []).every((en) => en.defeated)),
+          }
+        : n
+    ),
+  };
+
+  const parts: string[] = [`Inspected ${targetFeature.name}`];
+  if (discoveredExits.length > 0) parts.push(`discovered ${discoveredExits.join(', ')}`);
+  if (foundKey) parts.push(`found ${foundKey.name}`);
+  if (clueNotes.length > 0 && discoveredExits.length === 0 && !foundKey) {
+    parts.push(clueNotes[0]);
+  }
+
+  return {
+    map: nextMap,
+    actor: nextActor,
+    minutesSpent: 12,
+    discoveredExits,
+    foundKey,
+    clueNotes,
+    xpGained: targetFeature.inspected ? 5 : 18,
+    summary: parts.join(' — '),
+  };
+}
+
+const SCAVENGE_LOOT_TABLE: Record<ScavengeLootTag, (() => GearItem)[]> = {
+  medical: [
+    () => ({
+      id: makeUid('scav-band'),
+      name: 'Clean Bandages',
+      kind: 'medical',
+      effect: 'heal',
+      medicalAction: 'bandage',
+      uses: 2,
+      weightKg: 0.15,
+      tags: ['medical', 'bandage', 'heal'],
+    }),
+    () => ({
+      id: makeUid('scav-alc'),
+      name: 'Rubbing Alcohol',
+      kind: 'medical',
+      effect: 'heal',
+      medicalAction: 'disinfect',
+      uses: 2,
+      weightKg: 0.3,
+      tags: ['medical', 'alcohol', 'disinfect', 'craft'],
+    }),
+    () => ({
+      id: makeUid('scav-pain'),
+      name: 'Painkillers',
+      kind: 'medical',
+      effect: 'heal',
+      medicalAction: 'painkiller',
+      uses: 2,
+      weightKg: 0.1,
+      tags: ['medical', 'painkiller', 'pills'],
+    }),
+    () => ({
+      id: makeUid('scav-suture'),
+      name: 'Suture Needle & Thread',
+      kind: 'medical',
+      effect: 'heal',
+      medicalAction: 'stitch',
+      uses: 2,
+      weightKg: 0.08,
+      tags: ['medical', 'stitch', 'suture', 'needle'],
+    }),
+  ],
+  food: [
+    () => ({
+      id: makeUid('scav-apple'),
+      name: 'Fresh Apple',
+      kind: 'food',
+      effect: 'utility',
+      uses: 1,
+      weightKg: 0.2,
+      nutrition: { hungerDelta: -22, thirstDelta: -10, boredomDelta: -3 },
+      tags: ['food', 'apple', 'fruit', 'eat'],
+    }),
+    () => ({
+      id: makeUid('scav-beans'),
+      name: 'Canned Beans',
+      kind: 'food',
+      effect: 'utility',
+      uses: 2,
+      weightKg: 0.45,
+      nutrition: { hungerDelta: -36, thirstDelta: -4 },
+      tags: ['food', 'canned', 'beans', 'eat'],
+    }),
+    () => ({
+      id: makeUid('scav-jerky'),
+      name: 'Dried Jerky',
+      kind: 'food',
+      effect: 'utility',
+      uses: 2,
+      weightKg: 0.2,
+      nutrition: { hungerDelta: -28, thirstDelta: 8 },
+      tags: ['food', 'jerky', 'eat'],
+    }),
+  ],
+  water: [
+    () => ({
+      id: makeUid('scav-water'),
+      name: 'Bottled Water',
+      kind: 'water',
+      effect: 'utility',
+      uses: 2,
+      weightKg: 0.5,
+      nutrition: { hungerDelta: 0, thirstDelta: -42 },
+      tags: ['water', 'drink', 'bottle'],
+    }),
+  ],
+  clothing: [
+    () => ({
+      id: makeUid('scav-fur'),
+      name: 'Heavy Fur Jacket',
+      kind: 'clothing',
+      effect: 'utility',
+      weightKg: 2.1,
+      condition: 85,
+      equipped: false,
+      clothing: {
+        slot: 'torso',
+        covers: ['Neck', 'Torso_Upper', 'Torso_Lower', 'UpperArm_L', 'UpperArm_R', 'ForeArm_L', 'ForeArm_R'],
+        insulation: 88,
+        waterproof: 58,
+        protection: 42,
+      },
+      tags: ['clothing', 'jacket', 'fur', 'warm', 'coat'],
+    }),
+    () => ({
+      id: makeUid('scav-beanie'),
+      name: 'Wool Knit Beanie',
+      kind: 'clothing',
+      effect: 'utility',
+      weightKg: 0.15,
+      condition: 90,
+      equipped: false,
+      clothing: {
+        slot: 'head',
+        covers: ['Head'],
+        insulation: 72,
+        waterproof: 20,
+        protection: 12,
+      },
+      tags: ['clothing', 'hat', 'beanie', 'warm'],
+    }),
+    () => ({
+      id: makeUid('scav-gloves'),
+      name: 'Leather Work Gloves',
+      kind: 'clothing',
+      effect: 'utility',
+      weightKg: 0.3,
+      condition: 90,
+      equipped: false,
+      clothing: {
+        slot: 'hands',
+        covers: ['Hand_L', 'Hand_R'],
+        insulation: 48,
+        waterproof: 35,
+        protection: 55,
+      },
+      tags: ['clothing', 'gloves', 'hands'],
+    }),
+  ],
+  tools: [
+    () => ({
+      id: makeUid('scav-twz'),
+      name: 'Steel Tweezers',
+      kind: 'medical',
+      effect: 'utility',
+      medicalAction: 'extract',
+      weightKg: 0.1,
+      tags: ['medical', 'tweezers', 'extract', 'tool'],
+    }),
+    () => ({
+      id: makeUid('scav-crow'),
+      name: 'Heavy Crowbar',
+      kind: 'weapon',
+      effect: 'boost',
+      bonus: 1,
+      weightKg: 2.0,
+      condition: 90,
+      tags: ['crowbar', 'pry', 'weapon', 'tool', 'melee'],
+    }),
+  ],
+  materials: [
+    () => ({
+      id: makeUid('scav-tape'),
+      name: 'Duct Tape',
+      kind: 'material',
+      effect: 'utility',
+      uses: 2,
+      weightKg: 0.25,
+      tags: ['tape', 'craft', 'material', 'repair'],
+    }),
+    () => ({
+      id: makeUid('scav-wood'),
+      name: 'Sturdy Wood Plank',
+      kind: 'material',
+      effect: 'utility',
+      uses: 1,
+      weightKg: 1.2,
+      tags: ['wood', 'plank', 'splint', 'craft', 'material'],
+    }),
+    () => ({
+      id: makeUid('scav-scrap'),
+      name: 'Scrap Metal Pipe',
+      kind: 'material',
+      effect: 'utility',
+      uses: 1,
+      weightKg: 1.4,
+      tags: ['metal', 'pipe', 'scrap', 'craft', 'material'],
+    }),
+  ],
+  light: [
+    () => ({
+      id: makeUid('scav-flash'),
+      name: 'Hand Flashlight',
+      kind: 'light',
+      effect: 'utility',
+      weightKg: 0.4,
+      condition: 90,
+      equipped: false,
+      lightMinutes: 150,
+      tags: ['flashlight', 'light', 'tool'],
+    }),
+  ],
+};
+
+export interface ScavengeRoomResult {
+  map: CampaignMap;
+  actor: CharacterProfile;
+  roll: DiceRoll;
+  minutesSpent: number;
+  foundItem?: GearItem;
+  woundSummary?: string;
+  spawnedEnemy?: RoomEnemy;
+  xpGained: number;
+  summary: string;
+}
+
+/**
+ * Risky grounded scavenging against a room's hidden `scavengeResource` pool.
+ * Uses Nd6 difficulty scaled by darkness & scarcity; a bad roll can slice hands on debris
+ * (checked against worn gloves) or trigger a random room encounter!
+ */
+export function scavengeCurrentRoom(params: {
+  map: CampaignMap;
+  actor: CharacterProfile;
+  participants: Record<string, CharacterProfile>;
+  daylight: DaylightPhase;
+  currentMinute: number;
+  rng?: () => number;
+}): ScavengeRoomResult {
+  const rng = params.rng ?? Math.random;
+  const nodeId = getPlayerNodeId(params.map, params.actor);
+  const current = params.map.nodes.find((n) => n.id === nodeId) ?? params.map.nodes[0];
+  const pool = current.scavengeResource ?? 0;
+
+  const { isDark, hasLight } = hasActiveLightInRoom(params.participants, current, params.daylight);
+  const darkPenaltyDice = isDark && !hasLight ? 1 : 0;
+  const scarcityDice = pool < 20 ? 2 : pool < 45 ? 1 : 0;
+  const diceCount = Math.max(1, Math.min(5, 2 + darkPenaltyDice + scarcityDice));
+  const diceId = `${diceCount}d6` as DicePresetId;
+
+  const skills = ensureCharacterSkills(params.actor.skills, params.actor.occupation);
+  const baseMods = computeCharacterRollModifiers({
+    player: params.actor,
+    category: 'Scavenging',
+    actionText: 'scavenge search rummage',
+  });
+  if (skills.scavenging.level > 0) {
+    baseMods.push({ label: `Scavenging Lv${skills.scavenging.level}`, value: skills.scavenging.level });
+  }
+  const imp = computeBodyImpairment(params.actor.body, 'Scavenging');
+  if (imp.rollPenalty < 0) {
+    baseMods.push({ label: imp.notes[0] || 'Injury', value: imp.rollPenalty });
+  }
+
+  const roll = rollDiceWithCall({
+    diceId,
+    category: 'Scavenging',
+    modifiers: baseMods,
+    rng,
+  });
+
+  let nextActor: CharacterProfile = { ...params.actor, gear: [...params.actor.gear] };
+  let foundItem: GearItem | undefined;
+  let woundSummary: string | undefined;
+  let spawnedEnemy: RoomEnemy | undefined;
+  let drain = 15;
+  let noiseAdd = 12;
+  let summary = '';
+
+  if (pool <= 4) {
+    drain = 0;
+    summary = `${current.title} is completely picked clean — nothing salvageable remains right now.`;
+  } else if (roll.band === 'hit' || roll.band === 'crit') {
+    const tags = current.scavengeLootTags ?? ['food', 'materials', 'medical'];
+    const tag = tags[Math.floor(rng() * tags.length)] ?? 'food';
+    const builders = SCAVENGE_LOOT_TABLE[tag] ?? SCAVENGE_LOOT_TABLE.food;
+    foundItem = builders[Math.floor(rng() * builders.length)]();
+    nextActor.gear.push(foundItem);
+    nextActor.inventory = nextActor.gear.map((g) => g.name);
+    drain = roll.band === 'crit' ? 18 : 24;
+    noiseAdd = 8;
+    summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}!`;
+  } else if (roll.band === 'mixed') {
+    const tags: ScavengeLootTag[] = ['materials', 'food', 'water'];
+    const tag = tags[Math.floor(rng() * tags.length)] ?? 'materials';
+    const builders = SCAVENGE_LOOT_TABLE[tag];
+    foundItem = builders[Math.floor(rng() * builders.length)]();
+    nextActor.gear.push(foundItem);
+    nextActor.inventory = nextActor.gear.map((g) => g.name);
+    drain = 26;
+    noiseAdd = 22;
+    summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}, making noticeable noise.`;
+  } else {
+    // Miss! 50% grounded hand/arm debris wound (gloves protect!), 50% random encounter drawn by noise
+    drain = 14;
+    noiseAdd = 35;
+    if (rng() < 0.55) {
+      const partId = selectContextualBodyPart('scavenge reach broken glass', rng);
+      const prot = getPartClothingProtection(nextActor.gear, partId);
+      const hit = inflictWound({
+        body: ensureBodyState(nextActor.body),
+        partId,
+        baseType: rng() < 0.5 ? 'embedded' : 'laceration',
+        severity: roll.total <= 4 ? 3 : 2,
+        cause: `Botched rummaging in ${current.title}`,
+        clothingProtection: prot.protection,
+        clothingItemName: prot.item?.name,
+        currentMinute: params.currentMinute,
+        rng,
+      });
+      const wornGear =
+        hit.absorbedByClothing && prot.item
+          ? damageClothingOnPart(nextActor.gear, prot.item.id, 16)
+          : nextActor.gear;
+      nextActor = {
+        ...nextActor,
+        body: hit.body,
+        hp: Math.round(hit.body.overallHealth),
+        maxHp: 100,
+        gear: wornGear,
+        inventory: wornGear.map((g) => g.name),
+      };
+      woundSummary = hit.summary;
+      summary = `Scavenge misfired (${roll.label}) — ${hit.summary}`;
+    } else {
+      spawnedEnemy = {
+        id: makeUid('enc'),
+        name: `Lurking Stalker in ${current.title}`,
+        threatLevel: 2,
+        vitality: 2,
+        maxVitality: 2,
+        defeated: false,
+      };
+      summary = `Scavenge misfired (${roll.label}) — loud clatter drew ${spawnedEnemy.name}!`;
+    }
+  }
+
+  const nextMap: CampaignMap = {
+    ...params.map,
+    nodes: params.map.nodes.map((n) =>
+      n.id === current.id
+        ? {
+            ...n,
+            scavengeResource: Math.max(0, (n.scavengeResource ?? 0) - drain),
+            noiseLevel: Math.min(100, (n.noiseLevel ?? 0) + noiseAdd),
+            ...(spawnedEnemy ? { enemies: [...(n.enemies ?? []), spawnedEnemy] } : {}),
+          }
+        : n
+    ),
+  };
+
+  return {
+    map: nextMap,
+    actor: nextActor,
+    roll,
+    minutesSpent: 20,
+    foundItem,
+    woundSummary,
+    spawnedEnemy,
+    xpGained: roll.band === 'miss' ? 10 : 20,
+    summary,
+  };
+}
+
+/**
+ * Slowly regenerates hidden room `scavengeResource` over simulated hours/days (+4 per 12h,
+ * capped at min(scavengeMax, 50)) and decays acoustic `noiseLevel`.
+ */
+export function regenWorldGraphOverMinutes(map: CampaignMap, minutes: number): CampaignMap {
+  if (minutes <= 0) return map;
+  const hours = minutes / 60;
+  const scavengeRegen = (hours / 12) * 4;
+  const noiseDecay = hours * 18;
+
+  return {
+    ...map,
+    nodes: map.nodes.map((n) => {
+      const cap = Math.min(n.scavengeMax ?? 60, 50);
+      const cur = n.scavengeResource ?? 0;
+      const nextPool = cur < cap ? Math.min(cap, Number((cur + scavengeRegen).toFixed(2))) : cur;
+      const nextNoise = Math.max(0, Math.round((n.noiseLevel ?? 0) - noiseDecay));
+      return {
+        ...n,
+        scavengeResource: nextPool,
+        noiseLevel: nextNoise,
+      };
+    }),
+  };
+}
+
+/**
+ * Unlocks a locked room exit using a matching planted `keyId` or a crowbar/Mechanics bypass.
+ */
+export function unlockRoomExit(params: {
+  map: CampaignMap;
+  actor: CharacterProfile;
+  toNodeId: string;
+  keyItemId?: string;
+}): { ok: boolean; map: CampaignMap; minutesSpent: number; summary: string; error?: string } {
+  const nodeId = getPlayerNodeId(params.map, params.actor);
+  const current = params.map.nodes.find((n) => n.id === nodeId);
+  const exit = current?.exits?.find((e) => e.toNodeId === params.toNodeId);
+  if (!current || !exit) {
+    return { ok: false, map: params.map, minutesSpent: 0, summary: '', error: 'Exit not found.' };
+  }
+  if (!exit.locked || exit.unlocked) {
+    return { ok: true, map: params.map, minutesSpent: 0, summary: `${exit.label} is already unlocked.` };
+  }
+
+  const keyItem =
+    (params.keyItemId ? params.actor.gear.find((g) => g.id === params.keyItemId) : undefined) ??
+    params.actor.gear.find((g) => exit.requiredKeyId && g.keyId === exit.requiredKeyId);
+
+  const hasBypassTool = params.actor.gear.some((g) =>
+    g.tags.some((t) => /^(crowbar|pry|lockpick|bypass|hack)$/.test(t.toLowerCase()))
+  );
+  const mechLevel = ensureCharacterSkills(params.actor.skills, params.actor.occupation).mechanics.level;
+
+  if (!keyItem && !(hasBypassTool && mechLevel >= 2)) {
+    return {
+      ok: false,
+      map: params.map,
+      minutesSpent: 0,
+      summary: '',
+      error: exit.requiredKeyName
+        ? `Requires ${exit.requiredKeyName} (or Mechanics Lv2 + Pry/Bypass tool). ${exit.puzzleHint || ''}`
+        : 'Locked — find the key or a bypass tool.',
+    };
+  }
+
+  const nextMap: CampaignMap = {
+    ...params.map,
+    nodes: params.map.nodes.map((n) =>
+      n.id === current.id
+        ? {
+            ...n,
+            exits: (n.exits ?? []).map((e) =>
+              e.toNodeId === params.toNodeId ? { ...e, locked: false, unlocked: true, discovered: true } : e
+            ),
+          }
+        : n
+    ),
+  };
+
+  return {
+    ok: true,
+    map: nextMap,
+    minutesSpent: keyItem ? 3 : 18,
+    summary: keyItem
+      ? `Unlocked ${exit.label} with ${keyItem.name}!`
+      : `Bypassed ${exit.label} using Mechanics Lv${mechLevel} & tools!`,
+  };
+}
+
+/**
+ * Per-player split-party travel across the World Graph (supports backtracking to visited rooms!).
+ */
+export function movePlayerToRoom(params: {
+  map: CampaignMap;
+  actor: CharacterProfile;
+  toNodeId: string;
+}): {
+  ok: boolean;
+  map: CampaignMap;
+  actor: CharacterProfile;
+  enteredNode?: CampaignMapNode;
+  minutesSpent: number;
+  error?: string;
+} {
+  const fromId = getPlayerNodeId(params.map, params.actor);
+  if (fromId === params.toNodeId) {
+    return { ok: false, map: params.map, actor: params.actor, minutesSpent: 0, error: 'Already in that room.' };
+  }
+
+  const current = params.map.nodes.find((n) => n.id === fromId);
+  const target = params.map.nodes.find((n) => n.id === params.toNodeId);
+  if (!current || !target) {
+    return { ok: false, map: params.map, actor: params.actor, minutesSpent: 0, error: 'Destination not found.' };
+  }
+
+  const exit = (current.exits ?? []).find((e) => e.toNodeId === params.toNodeId);
+  const isBacktrack = target.layer < current.layer && target.visited;
+  if (!exit && !isBacktrack) {
+    return { ok: false, map: params.map, actor: params.actor, minutesSpent: 0, error: 'No direct path to that room.' };
+  }
+  if (exit && !exit.discovered && !isBacktrack) {
+    return {
+      ok: false,
+      map: params.map,
+      actor: params.actor,
+      minutesSpent: 0,
+      error: 'Inspect the current room first to uncover this route.',
+    };
+  }
+  if (exit && exit.locked && !exit.unlocked) {
+    return {
+      ok: false,
+      map: params.map,
+      actor: params.actor,
+      minutesSpent: 0,
+      error: exit.puzzleHint || `Locked — requires ${exit.requiredKeyName || 'a key'}.`,
+    };
+  }
+
+  const imp = computeBodyImpairment(params.actor.body, 'Athletics');
+  const minutesSpent = Math.round(18 * imp.travelTimeMultiplier);
+
+  const nextMap: CampaignMap = {
+    ...params.map,
+    activeNodeId: target.id,
+    pathVotes: {},
+    nodes: params.map.nodes.map((n) => {
+      if (n.id === target.id) {
+        // Ensure backtrack exit back to `fromId` is discovered immediately upon arrival
+        const updatedExits = (n.exits ?? []).map((e) =>
+          e.toNodeId === fromId ? { ...e, discovered: true, locked: false, unlocked: true } : e
+        );
+        return { ...n, visited: true, exits: updatedExits };
+      }
+      return n;
+    }),
+  };
+
+  const nextActor: CharacterProfile = {
+    ...params.actor,
+    currentNodeId: target.id,
+  };
+
+  return {
+    ok: true,
+    map: nextMap,
+    actor: nextActor,
+    enteredNode: nextMap.nodes.find((n) => n.id === target.id),
+    minutesSpent,
+  };
+}
+
+/**
+ * Drops a deceased character's persistent corpse & carried gear (including planted puzzle keys!)
+ * into the exact room where they died so death never soft-locks the run.
+ */
+export function dropCorpseInRoom(
+  map: CampaignMap,
+  deceased: CharacterProfile,
+  currentMinute: number
+): CampaignMap {
+  const nodeId = getPlayerNodeId(map, deceased);
+  const corpse: RoomCorpse = {
+    id: makeUid('corpse'),
+    characterName: deceased.name,
+    occupation: deceased.occupation,
+    gender: deceased.gender,
+    diedAtMinute: currentMinute,
+    cause: deceased.body?.deathCause || 'Succumbed to injuries',
+    loot: deceased.gear.map((g) => ({ ...g, equipped: false })),
+  };
+
+  return {
+    ...map,
+    nodes: map.nodes.map((n) =>
+      n.id === nodeId ? { ...n, corpses: [...(n.corpses ?? []), corpse] } : n
+    ),
+  };
+}
+
+/**
+ * Recovers an item (or all items) from a fallen survivor's corpse in the same room.
+ */
+export function lootCorpseInRoom(params: {
+  map: CampaignMap;
+  actor: CharacterProfile;
+  corpseId: string;
+  itemId?: string;
+}): { ok: boolean; map: CampaignMap; actor: CharacterProfile; taken: GearItem[] } {
+  const nodeId = getPlayerNodeId(params.map, params.actor);
+  const current = params.map.nodes.find((n) => n.id === nodeId);
+  const corpse = current?.corpses?.find((c) => c.id === params.corpseId);
+  if (!current || !corpse || corpse.loot.length === 0) {
+    return { ok: false, map: params.map, actor: params.actor, taken: [] };
+  }
+
+  const taken = params.itemId
+    ? corpse.loot.filter((g) => g.id === params.itemId)
+    : [...corpse.loot];
+  const remaining = params.itemId
+    ? corpse.loot.filter((g) => g.id !== params.itemId)
+    : [];
+
+  if (taken.length === 0) {
+    return { ok: false, map: params.map, actor: params.actor, taken: [] };
+  }
+
+  const nextGear = [...params.actor.gear, ...taken.map((g) => ({ ...g, equipped: false }))];
+  const nextActor: CharacterProfile = {
+    ...params.actor,
+    gear: nextGear,
+    inventory: nextGear.map((g) => g.name),
+  };
+
+  const nextMap: CampaignMap = {
+    ...params.map,
+    nodes: params.map.nodes.map((n) =>
+      n.id === current.id
+        ? {
+            ...n,
+            corpses: (n.corpses ?? []).map((c) =>
+              c.id === corpse.id ? { ...c, loot: remaining } : c
+            ),
+          }
+        : n
+    ),
+  };
+
+  return { ok: true, map: nextMap, actor: nextActor, taken };
+}

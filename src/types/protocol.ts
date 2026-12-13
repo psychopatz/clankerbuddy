@@ -176,6 +176,26 @@ export type WireMessage =
       itemId: string;
     }
   | {
+      type: 'INSPECT_ROOM_REQUEST';
+      featureId?: string;
+    }
+  | {
+      type: 'SCAVENGE_ROOM_REQUEST';
+    }
+  | {
+      type: 'UNLOCK_EXIT_REQUEST';
+      toNodeId: string;
+      keyItemId?: string;
+    }
+  | {
+      type: 'LOOT_CORPSE_REQUEST';
+      corpseId: string;
+      itemId?: string;
+    }
+  | {
+      type: 'RESPAWN_SURVIVOR_REQUEST';
+    }
+  | {
       type: 'PROFILE_UPDATE';
       profile: CharacterProfile;
     }

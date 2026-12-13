@@ -18,6 +18,7 @@ import { ensureBodyState } from '../sim/body';
 import { createInitialClock, inferInitialWeather } from '../sim/clock';
 import { ensurePhysiologyNeeds } from '../sim/physiology';
 import { ensureCharacterSkills } from '../sim/skills';
+import { ensureWorldGraph } from '../sim/worldGraph';
 import {
   clearAllMediaDb,
   collectRoomMediaIds,
@@ -117,13 +118,15 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     Array.isArray(raw.scene.entities)
       ? raw.scene
       : createInitialSceneState(baseWorld);
-  baseWorld.campaignMap =
+  baseWorld.campaignMap = ensureWorldGraph(
     raw?.campaignMap &&
-    Array.isArray(raw.campaignMap.nodes) &&
-    raw.campaignMap.nodes.length > 0 &&
-    typeof raw.campaignMap.activeNodeId === 'string'
+      Array.isArray(raw.campaignMap.nodes) &&
+      raw.campaignMap.nodes.length > 0 &&
+      typeof raw.campaignMap.activeNodeId === 'string'
       ? raw.campaignMap
-      : buildProceduralCampaignMap(baseWorld);
+      : buildProceduralCampaignMap(baseWorld),
+    baseWorld
+  );
   baseWorld.clock =
     raw?.clock && typeof raw.clock.totalMinutes === 'number'
       ? raw.clock

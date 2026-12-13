@@ -13,7 +13,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
 import { roomAmbience } from './services/audio/ambience';
-import { getActiveMapNode } from './services/rpg/campaignMap';
+import { getPlayerNode } from './services/sim/worldGraph';
 import { collectAdventureGallery } from './services/storage/gallery';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
 import { buildDynamicDocumentTitle } from './utils/pageTitle';
@@ -47,6 +47,8 @@ export function App() {
   const dismissPendingInvite = useRpgStore((s) => s.dismissPendingInvite);
   const roomId = useRpgStore((s) => s.roomId);
   const role = useRpgStore((s) => s.role);
+  const selfPeerId = useRpgStore((s) => s.selfPeerId);
+  const participants = useRpgStore((s) => s.participants);
   const hostDisconnected = useRpgStore((s) => s.hostDisconnected);
   const takeOverAsHost = useRpgStore((s) => s.takeOverAsHost);
   const world = useRpgStore((s) => s.world);
@@ -82,10 +84,12 @@ export function App() {
     [savedRooms]
   );
 
-  // Strict IN-GAME scope: strictly tied to the ACTIVE Campaign Map room node's own artwork!
+  // Strict IN-GAME scope: strictly tied to YOUR character's current room node (split-party aware)!
+  const myAccountId = activeAccount?.id || selfPeerId;
+  const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const activeMapNode = useMemo(
-    () => getActiveMapNode(world?.campaignMap),
-    [world?.campaignMap]
+    () => getPlayerNode(world?.campaignMap, myProfile),
+    [world?.campaignMap, myProfile?.currentNodeId]
   );
 
   const roomSlides = useMemo(() => {

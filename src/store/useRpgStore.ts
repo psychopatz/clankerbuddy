@@ -176,6 +176,7 @@ import {
 } from '../services/sim/body';
 import {
   advanceWorldClock,
+  getDaylightPhase,
   parseActionDurationMinutes,
   tickCharacterSimulation,
 } from '../services/sim/clock';
@@ -197,6 +198,17 @@ import {
   mapCategoryToSkill,
   SKILL_CATALOG,
 } from '../services/sim/skills';
+import {
+  dropCorpseInRoom,
+  ensureWorldGraph,
+  getPlayerNode,
+  inspectRoomFeature,
+  lootCorpseInRoom,
+  movePlayerToRoom,
+  regenWorldGraphOverMinutes,
+  scavengeCurrentRoom,
+  unlockRoomExit,
+} from '../services/sim/worldGraph';
 import {
   buildInviteUrl,
   generateRoomId,
@@ -470,6 +482,11 @@ interface RpgState {
   toggleEquipItemAction: (itemId: string) => void;
   consumeItemAction: (itemId: string) => void;
   tearClothingAction: (itemId: string) => void;
+  inspectRoomAction: (featureId?: string) => void;
+  scavengeRoomAction: () => void;
+  unlockExitAction: (toNodeId: string, keyItemId?: string) => void;
+  lootCorpseAction: (corpseId: string, itemId?: string) => void;
+  respawnNewSurvivorAction: () => void;
   advanceToNextSector: () => void;
   retreatToCamp: () => void;
   triggerGm: (mode?: 'respond' | 'continue') => Promise<void>;
@@ -1459,6 +1476,511 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  /** Helper: if a character transitions to Deceased, drop their corpse + gear in their room atomically. */
+  const handleCharacterDeathIfNeeded = (
+    prevActor: CharacterProfile,
+    nextActor: CharacterProfile,
+    map: WorldConfig['campaignMap'],
+    currentMinute: number
+  ): { actor: CharacterProfile; map: WorldConfig['campaignMap'] } => {
+    const justDied = Boolean(nextActor.body?.deceased && !prevActor.body?.deceased);
+    if (!justDied || !map) return { actor: nextActor, map };
+    const updatedMap = dropCorpseInRoom(map, nextActor, currentMinute);
+    return {
+      map: updatedMap,
+      actor: {
+        ...nextActor,
+        gear: [],
+        inventory: [],
+        condition: 'Deceased',
+        hp: 0,
+      },
+    };
+  };
+
+  /** Host-authoritative room/feature inspection (uncovers hidden exits & planted puzzle keys). */
+  const applyInspectRoomAsHost = (actorAccountId: string, featureId?: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world?.campaignMap) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+
+    const baseMap = ensureWorldGraph(state.world.campaignMap, state.world);
+    const res = inspectRoomFeature({ map: baseMap, actor, featureId });
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      res.minutesSpent
+    );
+
+    const activeNode = getPlayerNode(res.map, res.actor);
+    const ticked = tickCharacterSimulation({
+      profile: res.actor,
+      minutes: res.minutesSpent,
+      thermal: {
+        ambientTempC: nextWeather.ambientTempC,
+        weather: nextWeather.kind,
+        wind: nextWeather.wind,
+        indoor: activeNode?.indoor ?? true,
+        heatSource: activeNode?.heatSource,
+        activity: 'light',
+      },
+    });
+    const xpRes = awardSkillXp(
+      ensureCharacterSkills(ticked.profile.skills, ticked.profile.occupation),
+      'perception',
+      res.xpGained
+    );
+    let finalActor: CharacterProfile = { ...ticked.profile, skills: xpRes.skills };
+    let finalMap = regenWorldGraphOverMinutes(res.map, res.minutesSpent);
+
+    const deathCheck = handleCharacterDeathIfNeeded(
+      actor,
+      finalActor,
+      finalMap,
+      nextClock.totalMinutes
+    );
+    finalActor = deathCheck.actor;
+    finalMap = deathCheck.map ?? finalMap;
+
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      clock: nextClock,
+      weather: nextWeather,
+      campaignMap: finalMap,
+    };
+
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [finalActor.accountId]: finalActor },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: finalActor });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name}: ${res.summary} (+${res.minutesSpent}m)`,
+      timestamp: Date.now(),
+      deltas: [
+        {
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: res.summary,
+          ...(res.foundKey ? { itemGained: res.foundKey.name } : {}),
+        },
+      ],
+    });
+
+    if (xpRes.leveledUp) {
+      get().pushToast({
+        variant: 'success',
+        title: `${actor.name} · Perception Lv ${xpRes.newLevel}!`,
+        description: 'Keen observation sharpened your Perception skill.',
+      });
+    }
+  };
+
+  /** Host-authoritative risky Nd6 room scavenging against hidden regenerating room pools. */
+  const applyScavengeRoomAsHost = (actorAccountId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world?.campaignMap) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+
+    const baseMap = ensureWorldGraph(state.world.campaignMap, state.world);
+    const daylight = getDaylightPhase(state.world.clock);
+    const res = scavengeCurrentRoom({
+      map: baseMap,
+      actor,
+      participants: state.participants,
+      daylight,
+      currentMinute: state.world.clock?.totalMinutes ?? 510,
+    });
+
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      res.minutesSpent
+    );
+    const activeNode = getPlayerNode(res.map, res.actor);
+    const ticked = tickCharacterSimulation({
+      profile: res.actor,
+      minutes: res.minutesSpent,
+      thermal: {
+        ambientTempC: nextWeather.ambientTempC,
+        weather: nextWeather.kind,
+        wind: nextWeather.wind,
+        indoor: activeNode?.indoor ?? true,
+        heatSource: activeNode?.heatSource,
+        activity: 'moderate',
+      },
+    });
+    const xpRes = awardSkillXp(
+      ensureCharacterSkills(ticked.profile.skills, ticked.profile.occupation),
+      'scavenging',
+      res.xpGained
+    );
+    let finalActor: CharacterProfile = { ...ticked.profile, skills: xpRes.skills };
+    let finalMap = regenWorldGraphOverMinutes(res.map, res.minutesSpent);
+
+    const deathCheck = handleCharacterDeathIfNeeded(
+      actor,
+      finalActor,
+      finalMap,
+      nextClock.totalMinutes
+    );
+    finalActor = deathCheck.actor;
+    finalMap = deathCheck.map ?? finalMap;
+
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      clock: nextClock,
+      weather: nextWeather,
+      campaignMap: finalMap,
+    };
+
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [finalActor.accountId]: finalActor },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: finalActor });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name}: ${res.summary} (+${res.minutesSpent}m)`,
+      timestamp: Date.now(),
+      roll: res.roll,
+      deltas: [
+        {
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: res.summary,
+          ...(res.foundItem ? { itemGained: res.foundItem.name } : {}),
+          ...(res.woundSummary ? { conditionSet: 'Injured' } : {}),
+        },
+      ],
+    });
+
+    if (res.spawnedEnemy) {
+      get().pushToast({
+        variant: 'error',
+        title: 'Random Encounter!',
+        description: `${res.spawnedEnemy.name} was drawn by the scavenging noise!`,
+        durationMs: 4800,
+      });
+    } else if (res.woundSummary) {
+      get().pushToast({
+        variant: 'error',
+        title: 'Scavenge Mishap',
+        description: res.woundSummary,
+        durationMs: 4600,
+      });
+    } else if (res.foundItem) {
+      get().pushToast({
+        variant: 'success',
+        title: `Scavenged: ${res.foundItem.name}`,
+        description: res.summary,
+        durationMs: 3600,
+      });
+    }
+
+    if (xpRes.leveledUp) {
+      get().pushToast({
+        variant: 'success',
+        title: `${actor.name} · Scavenging Lv ${xpRes.newLevel}!`,
+        description: 'Better odds of clean finds and fewer cuts while rummaging.',
+      });
+    }
+  };
+
+  /** Host-authoritative door/lock puzzle unlock via planted key or Mechanics bypass. */
+  const applyUnlockExitAsHost = (
+    actorAccountId: string,
+    toNodeId: string,
+    keyItemId?: string
+  ) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world?.campaignMap) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+
+    const baseMap = ensureWorldGraph(state.world.campaignMap, state.world);
+    const res = unlockRoomExit({ map: baseMap, actor, toNodeId, keyItemId });
+    if (!res.ok) {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Passage Locked',
+        description: res.error || 'Missing key or bypass tool.',
+        durationMs: 4200,
+      });
+      return;
+    }
+
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      res.minutesSpent
+    );
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      clock: nextClock,
+      weather: nextWeather,
+      campaignMap: regenWorldGraphOverMinutes(res.map, res.minutesSpent),
+    };
+    set({ world: nextWorld });
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name}: ${res.summary}`,
+      timestamp: Date.now(),
+    });
+    get().pushToast({
+      variant: 'success',
+      title: 'Passage Unlocked',
+      description: res.summary,
+      durationMs: 3800,
+    });
+  };
+
+  /** Host-authoritative corpse gear recovery (recovers planted keys & survival supplies). */
+  const applyLootCorpseAsHost = (
+    actorAccountId: string,
+    corpseId: string,
+    itemId?: string
+  ) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world?.campaignMap) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+
+    const baseMap = ensureWorldGraph(state.world.campaignMap, state.world);
+    const res = lootCorpseInRoom({ map: baseMap, actor, corpseId, itemId });
+    if (!res.ok) return;
+
+    const nextWorld: WorldConfig = { ...state.world, campaignMap: res.map };
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [res.actor.accountId]: res.actor },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: res.actor });
+
+    const names = res.taken.map((g) => g.name).join(', ');
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name} recovered gear from fallen survivor: ${names}.`,
+      timestamp: Date.now(),
+      deltas: [
+        {
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: `Recovered ${names}`,
+          itemGained: names,
+        },
+      ],
+    });
+  };
+
+  /** Host-authoritative permadeath respawn: drops corpse if needed, resets player to create a new survivor at node-start. */
+  const applyRespawnSurvivorAsHost = (actorAccountId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world?.campaignMap) return;
+    const dead = state.participants[actorAccountId];
+    if (!dead || !dead.body?.deceased) return;
+
+    let nextMap = ensureWorldGraph(state.world.campaignMap, state.world);
+    if (dead.gear.length > 0) {
+      nextMap = dropCorpseInRoom(nextMap, dead, state.world.clock?.totalMinutes ?? 510);
+    }
+
+    const startNodeId = nextMap.nodes[0]?.id || 'node-start';
+    const resetProfile: CharacterProfile = {
+      ...dead,
+      name: 'Adventurer',
+      persona: '',
+      currentNodeId: startNodeId,
+      hp: 100,
+      maxHp: 100,
+      energy: 100,
+      maxEnergy: 100,
+      condition: 'Healthy',
+      bleedOutTicks: 0,
+      assistFrom: null,
+      body: createHealthyBody(),
+      needs: createInitialNeeds(),
+      bodyTempC: 37.0,
+      skills: createInitialSkills(),
+      stats: undefined,
+      traits: undefined,
+      setupComplete: false,
+      gear: [],
+      inventory: [],
+      abilities: [],
+    };
+
+    const nextWorld: WorldConfig = { ...state.world, campaignMap: nextMap };
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [actorAccountId]: resetProfile },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: resetProfile });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: 'gm',
+      authorName: 'World Chronicle',
+      content: `${dead.name}'s story has ended. A new survivor is preparing to enter at ${
+        nextMap.nodes[0]?.title || 'the start of the map'
+      }...`,
+      timestamp: Date.now(),
+    });
+  };
+
+  /** Host-authoritative per-player split-party travel across discovered & backtrackable World Graph exits. */
+  const applyPlayerTravelAsHost = (actorAccountId: string, nodeId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.roomId || !state.world?.campaignMap) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+
+    const baseMap = ensureWorldGraph(state.world.campaignMap, state.world);
+    const moved = movePlayerToRoom({ map: baseMap, actor, toNodeId: nodeId });
+
+    if (!moved.ok || !moved.enteredNode) {
+      // Fallback to legacy cleared-node travel if needed
+      const legacy = travelToCampaignNode(state.world, nodeId);
+      if (!legacy) {
+        get().pushToast({
+          variant: 'warning',
+          title: 'Cannot travel yet',
+          description:
+            moved.error || 'Inspect the current room to uncover exits or unlock the barrier first.',
+          durationMs: 4200,
+        });
+        return;
+      }
+      const nextWorld = legacy.world;
+      const updatedActor: CharacterProfile = { ...actor, currentNodeId: legacy.enteredNode.id };
+      set((s) => ({
+        world: nextWorld,
+        participants: { ...s.participants, [actor.accountId]: updatedActor },
+      }));
+      persistCurrentRoom();
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      broadcast({ type: 'PROFILE_UPDATE', profile: updatedActor });
+      return;
+    }
+
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      moved.minutesSpent
+    );
+    const ticked = tickCharacterSimulation({
+      profile: moved.actor,
+      minutes: moved.minutesSpent,
+      thermal: {
+        ambientTempC: nextWeather.ambientTempC,
+        weather: nextWeather.kind,
+        wind: nextWeather.wind,
+        indoor: moved.enteredNode.indoor ?? true,
+        heatSource: moved.enteredNode.heatSource,
+        activity: 'moderate',
+      },
+    });
+    let finalActor = ticked.profile;
+    let finalMap = regenWorldGraphOverMinutes(moved.map, moved.minutesSpent);
+
+    const deathCheck = handleCharacterDeathIfNeeded(
+      actor,
+      finalActor,
+      finalMap,
+      nextClock.totalMinutes
+    );
+    finalActor = deathCheck.actor;
+    finalMap = deathCheck.map ?? finalMap;
+
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      location: moved.enteredNode.title,
+      sceneThreat: moved.enteredNode.threatLabel,
+      clock: nextClock,
+      weather: nextWeather,
+      campaignMap: finalMap,
+    };
+
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [finalActor.accountId]: finalActor },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: finalActor });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'gm',
+      authorAccountId: actor.accountId,
+      authorName: 'World Map',
+      content: `${actor.name} moved to ${moved.enteredNode.title} (+${moved.minutesSpent}m) — ${moved.enteredNode.summary}`,
+      timestamp: Date.now(),
+      roundNumber:
+        nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+    });
+
+    get().pushToast({
+      variant: 'info',
+      title: `${actor.name} -> ${moved.enteredNode.title}`,
+      description: `${moved.enteredNode.indoor ? 'Indoors' : 'Outdoors'} · +${moved.minutesSpent} min`,
+      durationMs: 3600,
+    });
+
+    void get().triggerGm('continue');
+
+    const afterTravel = get();
+    if (
+      afterTravel.uiSettings.autoIllustrateRooms &&
+      !moved.enteredNode.imageDataUrl &&
+      afterTravel.imageStatus.state === 'idle'
+    ) {
+      const genre = resolveWorldRuleset(nextWorld).genre;
+      const autoPrompt = `${moved.enteredNode.title}, ${moved.enteredNode.summary}, ${moved.enteredNode.threatLabel}, ${genre} grounded environment, atmospheric wide shot`;
+      void afterTravel.requestSceneImage(autoPrompt);
+    }
+  };
+
   const maybeAutoTriggerFreeformGm = () => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
@@ -1797,12 +2319,25 @@ export const useRpgStore = create<RpgState>((set, get) => {
           });
         }
 
+        let updatedMap = consequence.updatedMap ?? curWorld.campaignMap;
+        if (updatedMap) {
+          updatedMap = regenWorldGraphOverMinutes(updatedMap, actTime.minutes);
+          const deathCheck = handleCharacterDeathIfNeeded(
+            consequence.updatedActor,
+            simActor,
+            updatedMap,
+            nextClock.totalMinutes
+          );
+          simActor = deathCheck.actor;
+          updatedMap = deathCheck.map;
+        }
+
         const nextWorld: WorldConfig = {
           ...curWorld,
           clock: nextClock,
           weather: nextWeather,
           scene: consequence.updatedScene,
-          ...(consequence.updatedMap ? { campaignMap: consequence.updatedMap } : {}),
+          ...(updatedMap ? { campaignMap: updatedMap } : {}),
         };
         set((s) => ({
           world: nextWorld,
@@ -4179,7 +4714,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'MAP_TRAVEL_REQUEST': {
         if (state.role === 'host') {
-          get().travelToMapNode(message.nodeId);
+          const moverId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (moverId) {
+            applyPlayerTravelAsHost(moverId, message.nodeId);
+          }
         }
         break;
       }
@@ -4255,6 +4793,56 @@ export const useRpgStore = create<RpgState>((set, get) => {
           const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
           if (actorId) {
             applyTearClothingAsHost(actorId, message.itemId);
+          }
+        }
+        break;
+      }
+
+      case 'INSPECT_ROOM_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyInspectRoomAsHost(actorId, message.featureId);
+          }
+        }
+        break;
+      }
+
+      case 'SCAVENGE_ROOM_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyScavengeRoomAsHost(actorId);
+          }
+        }
+        break;
+      }
+
+      case 'UNLOCK_EXIT_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyUnlockExitAsHost(actorId, message.toNodeId, message.keyItemId);
+          }
+        }
+        break;
+      }
+
+      case 'LOOT_CORPSE_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyLootCorpseAsHost(actorId, message.corpseId, message.itemId);
+          }
+        }
+        break;
+      }
+
+      case 'RESPAWN_SURVIVOR_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyRespawnSurvivorAsHost(actorId);
           }
         }
         break;
@@ -6048,75 +6636,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         return;
       }
 
-      const moved = travelToCampaignNode(state.world, nodeId);
-      if (!moved) {
-        get().pushToast({
-          variant: 'warning',
-          title: 'Path locked',
-          description: 'Clear the current room objective before advancing to the next node.',
-        });
-        return;
-      }
-
-      const { world: nextWorld, enteredNode } = moved;
-      // Entering a camp restores +1 HP and +1 Resource for online characters immediately
-      let nextParticipants = state.participants;
-      if (enteredNode.kind === 'camp') {
-        const updatedMap: Record<string, CharacterProfile> = { ...state.participants };
-        for (const acctId of state.onlineAccountIds) {
-          const p = updatedMap[acctId];
-          if (!p) continue;
-          updatedMap[acctId] = {
-            ...p,
-            hp: Math.min(p.maxHp, p.hp + 1),
-            energy: Math.min(p.maxEnergy, p.energy + 1),
-            condition: p.condition === 'Downed' ? 'Downed' : 'Healthy',
-          };
-        }
-        nextParticipants = updatedMap;
-      }
-
-      set({ world: nextWorld, participants: nextParticipants });
-      persistCurrentRoom();
-      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
-      if (enteredNode.kind === 'camp') {
-        for (const p of Object.values(nextParticipants)) {
-          broadcast({ type: 'PROFILE_UPDATE', profile: p });
-        }
-      }
-
-      commitEntryAsHost({
-        id: createId(),
-        seq: get().lastSeq + 1,
-        kind: 'system',
-        authorPeerId: 'gm',
-        authorName: 'Sector Map',
-        content: `Party entered [${enteredNode.kind.toUpperCase()}] ${enteredNode.title} — ${enteredNode.summary}`,
-        timestamp: Date.now(),
-        roundNumber:
-          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
-      });
-
-      get().pushToast({
-        variant: 'info',
-        title: `Entered: ${enteredNode.title}`,
-        description: `${enteredNode.kind.toUpperCase()} · ${enteredNode.objectiveLabel}`,
-        durationMs: 3600,
-      });
-
-      void get().triggerGm('continue');
-
-      // Optional Auto-Illustrate New Rooms: paint a bespoke room backdrop in the background
-      const afterTravel = get();
-      if (
-        afterTravel.uiSettings.autoIllustrateRooms &&
-        !enteredNode.imageDataUrl &&
-        afterTravel.imageStatus.state === 'idle'
-      ) {
-        const genre = resolveWorldRuleset(nextWorld).genre;
-        const autoPrompt = `${enteredNode.title}, ${enteredNode.summary}, ${enteredNode.threatLabel}, ${genre} tabletop RPG environment, atmospheric wide shot, dramatic lighting`;
-        void afterTravel.requestSceneImage(autoPrompt);
-      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyPlayerTravelAsHost(myAcctId, nodeId);
     },
 
     voteForMapNode: (nodeId) => {
@@ -6212,21 +6734,89 @@ export const useRpgStore = create<RpgState>((set, get) => {
       applyTearClothingAsHost(myAcctId, itemId);
     },
 
+    inspectRoomAction: (featureId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'INSPECT_ROOM_REQUEST', featureId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyInspectRoomAsHost(myAcctId, featureId);
+    },
+
+    scavengeRoomAction: () => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'SCAVENGE_ROOM_REQUEST' }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyScavengeRoomAsHost(myAcctId);
+    },
+
+    unlockExitAction: (toNodeId, keyItemId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'UNLOCK_EXIT_REQUEST', toNodeId, keyItemId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyUnlockExitAsHost(myAcctId, toNodeId, keyItemId);
+    },
+
+    lootCorpseAction: (corpseId, itemId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'LOOT_CORPSE_REQUEST', corpseId, itemId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyLootCorpseAsHost(myAcctId, corpseId, itemId);
+    },
+
+    respawnNewSurvivorAction: () => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'RESPAWN_SURVIVOR_REQUEST' }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyRespawnSurvivorAsHost(myAcctId);
+    },
+
     advanceToNextSector: () => {
       const state = get();
       if (state.role !== 'host' || !state.roomId || !state.world) return;
       const aiBusy = state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating';
       if (aiBusy) return;
 
-      const { world: nextWorld, sectorNumber } = buildNextSectorMap(state.world);
-      // Between sectors, standing players catch a breather (+2 HP, full Resource, cleared minor conditions)
+      const { world: builtNext, sectorNumber } = buildNextSectorMap(state.world);
+      const nextWorld: WorldConfig = {
+        ...builtNext,
+        ...(builtNext.campaignMap
+          ? { campaignMap: ensureWorldGraph(builtNext.campaignMap, builtNext) }
+          : {}),
+      };
+      const startNodeId = nextWorld.campaignMap?.nodes[0]?.id || 'node-start';
+      // Between sectors, standing players move to the new sector staging point and catch a breather
       const nextParticipants: Record<string, CharacterProfile> = { ...state.participants };
       for (const [acctId, p] of Object.entries(nextParticipants)) {
         nextParticipants[acctId] = {
           ...p,
-          hp: Math.min(p.maxHp, Math.max(2, p.hp + 2)),
+          currentNodeId: startNodeId,
+          hp: Math.min(p.maxHp, Math.max(25, p.hp + 15)),
           energy: p.maxEnergy,
-          condition: 'Healthy',
+          condition: p.body?.deceased ? 'Deceased' : 'Healthy',
           bleedOutTicks: 0,
         };
       }

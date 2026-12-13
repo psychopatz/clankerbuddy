@@ -12,7 +12,8 @@ import {
   Tent,
 } from 'lucide-react';
 import { getActiveMapNode, getAvailableNextNodes } from '../../services/rpg/campaignMap';
-import type { CampaignMap, CampaignMapNode, MapNodeKind } from '../../types/rpg';
+import { getPlayerVisibleExits } from '../../services/sim/worldGraph';
+import type { CampaignMap, CampaignMapNode, CharacterProfile, MapNodeKind } from '../../types/rpg';
 
 interface SectorMapViewProps {
   map: CampaignMap;
@@ -20,6 +21,8 @@ interface SectorMapViewProps {
   onVote?: (nodeId: string) => void;
   onlineCount?: number;
   myAccountId?: string;
+  playerNodeId?: string;
+  participants?: Record<string, CharacterProfile>;
   isHost?: boolean;
   disabled?: boolean;
 }
@@ -152,14 +155,41 @@ export function SectorMapView({
   onVote,
   onlineCount = 1,
   myAccountId,
+  playerNodeId,
+  participants,
   isHost = false,
   disabled = false,
 }: SectorMapViewProps) {
-  const active = getActiveMapNode(map);
-  const availableNext = getAvailableNextNodes(map);
+  const active =
+    (playerNodeId ? map.nodes.find((n) => n.id === playerNodeId) : undefined) ??
+    getActiveMapNode(map);
+  const visibleExits = active ? getPlayerVisibleExits(map, active.id) : [];
+  const discoveredUnlockedNext = visibleExits
+    .filter((ex) => !ex.locked || ex.unlocked)
+    .map((ex) => ex.targetNode);
+  const availableNext =
+    discoveredUnlockedNext.length > 0 ? discoveredUnlockedNext : getAvailableNextNodes(map);
   const availableIds = new Set(availableNext.map((n) => n.id));
   const visibleIds = getVisibleMapNodeIds(map);
+  if (active) {
+    visibleIds.add(active.id);
+    for (const ex of visibleExits) visibleIds.add(ex.toNodeId);
+  }
   const nodeById = new Map(map.nodes.map((n) => [n.id, n]));
+
+  // Map split-party players onto their current node pins
+  const playersByNode = new Map<string, CharacterProfile[]>();
+  if (participants) {
+    for (const p of Object.values(participants)) {
+      if (p.body?.deceased) continue;
+      const nid = p.currentNodeId || map.activeNodeId || map.nodes[0]?.id;
+      if (!nid) continue;
+      const list = playersByNode.get(nid) ?? [];
+      list.push(p);
+      playersByNode.set(nid, list);
+      visibleIds.add(nid);
+    }
+  }
 
   const visibleNodes = map.nodes.filter((n) => visibleIds.has(n.id));
   const hiddenCount = map.nodes.length - visibleNodes.length;
@@ -349,6 +379,21 @@ export function SectorMapView({
                 >
                   {node.title.length > 13 ? `${node.title.slice(0, 12)}…` : node.title}
                 </text>
+
+                {/* Split-Party Player Location Pins */}
+                {(playersByNode.get(node.id) ?? []).map((pl, pIdx) => (
+                  <g key={pl.accountId}>
+                    <title>{`${pl.name} is currently at ${node.title}`}</title>
+                    <circle
+                      cx={x - 10 + pIdx * 8}
+                      cy={y - 14}
+                      r={3.8}
+                      fill={pl.color || '#38bdf8'}
+                      stroke="#09090b"
+                      strokeWidth={1.2}
+                    />
+                  </g>
+                ))}
               </g>
             );
           })}

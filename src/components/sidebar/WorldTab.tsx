@@ -6,11 +6,17 @@ import {
   ChevronRight,
   Compass,
   Crown,
+  DoorOpen,
+  Eye,
   Flame,
+  KeyRound,
   Lock,
   MapPin,
+  Moon,
+  PackageSearch,
   Rocket,
   ScrollText,
+  Skull,
   Sparkles,
   Target,
   Users,
@@ -18,6 +24,13 @@ import {
 import { buildCampaignStatsSummary } from '../../services/rpg/campaignMap';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../../services/rpg/ruleset';
+import { getDaylightPhase } from '../../services/sim/clock';
+import {
+  computeCoopRoomBonus,
+  getPlayerNode,
+  getPlayerVisibleExits,
+  hasActiveLightInRoom,
+} from '../../services/sim/worldGraph';
 import { getActiveAccount, useRpgStore } from '../../store/useRpgStore';
 import { SectorMapView } from './SectorMapView';
 
@@ -33,6 +46,10 @@ export function WorldTab() {
   const summarizeStoryToMemory = useRpgStore((s) => s.summarizeStoryToMemory);
   const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
   const voteForMapNode = useRpgStore((s) => s.voteForMapNode);
+  const inspectRoomAction = useRpgStore((s) => s.inspectRoomAction);
+  const scavengeRoomAction = useRpgStore((s) => s.scavengeRoomAction);
+  const unlockExitAction = useRpgStore((s) => s.unlockExitAction);
+  const lootCorpseAction = useRpgStore((s) => s.lootCorpseAction);
   const advanceToNextSector = useRpgStore((s) => s.advanceToNextSector);
   const retreatToCamp = useRpgStore((s) => s.retreatToCamp);
 
@@ -42,6 +59,7 @@ export function WorldTab() {
 
   const isHost = role === 'host';
   const myAccountId = activeAccount?.id || selfPeerId;
+  const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
   const ruleset = resolveWorldRuleset(world);
   const diceLabel = DICE_PRESETS[world.dicePreset || '2d6']?.id || '2d6';
@@ -58,6 +76,20 @@ export function WorldTab() {
   const epilogueStats = campaignCompleted
     ? buildCampaignStatsSummary(entries, participants, world)
     : null;
+
+  const myNode = getPlayerNode(world.campaignMap, myProfile);
+  const myVisibleExits =
+    world.campaignMap && myNode ? getPlayerVisibleExits(world.campaignMap, myNode.id) : [];
+  const lightStatus = hasActiveLightInRoom(
+    participants,
+    myNode,
+    getDaylightPhase(world.clock)
+  );
+  const coopStatus = myNode ? computeCoopRoomBonus(participants, myNode.id) : null;
+  const uninspectedFeatures = (myNode?.features ?? []).filter((f) => !f.inspected);
+  const activeEnemies = (myNode?.enemies ?? []).filter((e) => !e.defeated);
+  const roomCorpses = (myNode?.corpses ?? []).filter((c) => c.loot.length > 0);
+  const isDead = Boolean(myProfile?.body?.deceased);
 
   return (
     <>
@@ -123,7 +155,7 @@ export function WorldTab() {
         </div>
       )}
 
-      {/* FTL / Binding of Isaac Branching Sector Map */}
+      {/* FTL / Binding of Isaac Branching Sector Map (Split-Party Player Pins & Backtracking) */}
       {world.campaignMap && (
         <SectorMapView
           map={world.campaignMap}
@@ -131,9 +163,225 @@ export function WorldTab() {
           onVote={voteForMapNode}
           onlineCount={Math.max(1, onlineAccountIds.length)}
           myAccountId={myAccountId}
+          playerNodeId={myNode?.id}
+          participants={participants}
           isHost={isHost}
-          disabled={aiBusy}
+          disabled={aiBusy || isDead}
         />
+      )}
+
+      {/* Grounded Room Explorer: Inspect Features, Scavenge Pool, Exits/Locks & Corpses */}
+      {myNode && (
+        <div className="space-y-2.5 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
+              <MapPin className="h-3.5 w-3.5 text-amber-400" />
+              {myNode.title}
+            </span>
+            <div className="flex flex-wrap gap-1 font-mono text-[9px]">
+              <span className="rounded bg-zinc-950 px-1.5 py-0.5 text-zinc-300">
+                {myNode.indoor ? 'INDOOR' : 'OUTDOOR'}
+              </span>
+              {myNode.heatSource && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
+                  HEATED
+                </span>
+              )}
+              {lightStatus.isDark && !lightStatus.hasLight && (
+                <span className="inline-flex items-center gap-0.5 rounded bg-indigo-950/90 px-1.5 py-0.5 text-indigo-200">
+                  <Moon className="h-2.5 w-2.5" />
+                  DARK (+1d6)
+                </span>
+              )}
+              {(myNode.noiseLevel ?? 0) >= 25 && (
+                <span className="rounded bg-rose-950/80 px-1.5 py-0.5 text-rose-200">
+                  NOISE {myNode.noiseLevel}%
+                </span>
+              )}
+              {coopStatus && coopStatus.bonus > 0 && (
+                <span
+                  className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200"
+                  title={`Together here: ${coopStatus.allyNames.join(', ')}`}
+                >
+                  CO-OP +1
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Primary Room Actions: Inspect & Risky Scavenge */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={aiBusy || isDead || uninspectedFeatures.length === 0}
+              onClick={() => inspectRoomAction(uninspectedFeatures[0]?.id)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/35 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-900/50 disabled:cursor-not-allowed disabled:opacity-40"
+              title="Search room features to uncover hidden exits, keys, and clues (+12m)"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              {uninspectedFeatures.length > 0
+                ? `Inspect (${uninspectedFeatures.length})`
+                : 'Searched'}
+            </button>
+            <button
+              type="button"
+              disabled={aiBusy || isDead}
+              onClick={() => scavengeRoomAction()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-900/45 disabled:cursor-not-allowed disabled:opacity-40"
+              title="Rummage for supplies (Nd6 roll · +20m · risk of cuts or attracting encounters)"
+            >
+              <PackageSearch className="h-3.5 w-3.5" />
+              Scavenge
+            </button>
+          </div>
+
+          {/* Inspectable Features */}
+          {myNode.features && myNode.features.length > 0 && (
+            <div className="space-y-1 border-t border-zinc-800/75 pt-2">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                Room Features
+              </div>
+              {myNode.features.map((feat) => (
+                <div
+                  key={feat.id}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-zinc-950/75 px-2 py-1 text-[11px]"
+                >
+                  <span
+                    className={`truncate ${
+                      feat.inspected ? 'text-zinc-500 line-through' : 'text-zinc-200'
+                    }`}
+                  >
+                    {feat.name}
+                  </span>
+                  {!feat.inspected ? (
+                    <button
+                      type="button"
+                      disabled={aiBusy || isDead}
+                      onClick={() => inspectRoomAction(feat.id)}
+                      className="shrink-0 rounded border border-sky-500/35 bg-sky-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-900/55 disabled:opacity-40"
+                    >
+                      Inspect
+                    </button>
+                  ) : (
+                    <span className="shrink-0 font-mono text-[9px] text-emerald-400/80">
+                      checked
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Discovered Exits, Backtracking & Key/Lock Puzzles */}
+          {myVisibleExits.length > 0 && (
+            <div className="space-y-1 border-t border-zinc-800/75 pt-2">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                Discovered Exits &amp; Routes
+              </div>
+              {myVisibleExits.map((ex) => {
+                const isLocked = Boolean(ex.locked && !ex.unlocked);
+                return (
+                  <div
+                    key={ex.toNodeId}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/80 px-2 py-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1 font-medium text-zinc-100">
+                        {isLocked ? (
+                          <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+                        ) : (
+                          <DoorOpen className="h-3 w-3 shrink-0 text-emerald-400" />
+                        )}
+                        <span className="truncate">{ex.targetNode.title}</span>
+                        {ex.isBacktrack && (
+                          <span className="rounded bg-zinc-800 px-1 font-mono text-[9px] text-zinc-400">
+                            back
+                          </span>
+                        )}
+                      </div>
+                      {isLocked && ex.requiredKeyName && (
+                        <div className="truncate text-[10px] text-amber-300/85">
+                          Needs {ex.requiredKeyName}
+                        </div>
+                      )}
+                    </div>
+                    {isLocked ? (
+                      <button
+                        type="button"
+                        disabled={aiBusy || isDead}
+                        onClick={() => unlockExitAction(ex.toNodeId)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
+                      >
+                        <KeyRound className="h-2.5 w-2.5" />
+                        Unlock
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={aiBusy || isDead}
+                        onClick={() => travelToMapNode(ex.toNodeId)}
+                        className="shrink-0 rounded border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40"
+                      >
+                        Move
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active Room Hostiles */}
+          {activeEnemies.length > 0 && (
+            <div className="space-y-1 border-t border-zinc-800/75 pt-2">
+              <div className="text-[10px] uppercase tracking-wider text-rose-400">
+                Active Hostiles Here ({activeEnemies.length})
+              </div>
+              {activeEnemies.map((en) => (
+                <div
+                  key={en.id}
+                  className="flex items-center justify-between rounded bg-rose-950/35 px-2 py-1 text-[11px] text-rose-200"
+                >
+                  <span className="truncate">{en.name}</span>
+                  <span className="font-mono text-[10px] text-rose-300">
+                    Vit {en.vitality}/{en.maxVitality}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Fallen Survivor Corpses & Recoverable Gear/Keys */}
+          {roomCorpses.length > 0 && (
+            <div className="space-y-1 border-t border-zinc-800/75 pt-2">
+              <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-amber-300">
+                <Skull className="h-3 w-3" />
+                Fallen Survivors ({roomCorpses.length})
+              </div>
+              {roomCorpses.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-zinc-950/85 px-2 py-1.5 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-zinc-200">{c.characterName}</div>
+                    <div className="truncate text-[10px] text-zinc-400">
+                      {c.loot.length} item{c.loot.length === 1 ? '' : 's'} ({c.loot.slice(0, 2).map((i) => i.name).join(', ')})
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isDead}
+                    onClick={() => lootCorpseAction(c.id)}
+                    className="shrink-0 rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
+                  >
+                    Recover
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Persistent Recurring NPCs & Factions */}

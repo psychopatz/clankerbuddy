@@ -543,6 +543,62 @@ export type MapNodeKind =
   | 'mystery'
   | 'boss';
 
+export type RoomLockType = 'key' | 'code' | 'barricade' | 'power';
+
+export interface RoomExit {
+  toNodeId: string;
+  label: string;
+  /** Undiscovered forward exits stay hidden until players inspect/search the room! */
+  discovered: boolean;
+  locked?: boolean;
+  lockType?: RoomLockType;
+  requiredKeyId?: string;
+  requiredKeyName?: string;
+  puzzleHint?: string;
+  unlocked?: boolean;
+}
+
+export interface RoomFeature {
+  id: string;
+  name: string;
+  kind: 'container' | 'door' | 'clue' | 'hazard' | 'fixture';
+  inspected: boolean;
+  /** Deterministically planted puzzle key found when this feature is inspected. */
+  containsKeyId?: string;
+  containsKeyName?: string;
+  /** Hidden exit revealed upon inspecting this feature. */
+  revealsExitTo?: string;
+  clueText?: string;
+}
+
+export interface RoomCorpse {
+  id: string;
+  characterName: string;
+  occupation?: OccupationId;
+  gender?: Gender;
+  diedAtMinute: number;
+  cause: string;
+  loot: GearItem[];
+}
+
+export interface RoomEnemy {
+  id: string;
+  name: string;
+  threatLevel: 1 | 2 | 3;
+  vitality: number;
+  maxVitality: number;
+  defeated?: boolean;
+}
+
+export type ScavengeLootTag =
+  | 'medical'
+  | 'food'
+  | 'water'
+  | 'clothing'
+  | 'tools'
+  | 'materials'
+  | 'light';
+
 export interface CampaignMapNode {
   id: string;
   layer: number; // 0 (Start) .. 3 (Final Goal / Boss)
@@ -560,6 +616,26 @@ export interface CampaignMapNode {
   cleared: boolean;
   /** Room-specific generated scene illustration bound strictly to this map node. */
   imageDataUrl?: string;
+  /** Grounded simulation properties for Phase R2 World Graph. */
+  indoor?: boolean;
+  heatSource?: boolean;
+  lightLevel?: 'bright' | 'dim' | 'dark';
+  /** 0..100 acoustic disturbance; high noise risks drawing wandering encounters. */
+  noiseLevel?: number;
+  /** Hidden 0..100 scavengeable resource pool that slowly regenerates over simulated hours. */
+  scavengeResource?: number;
+  scavengeMax?: number;
+  scavengeLootTags?: ScavengeLootTag[];
+  /** Inspection-gated & backtrackable connections. */
+  exits?: RoomExit[];
+  /** Inspectable physical features (containers, desks, doors, fuse boxes). */
+  features?: RoomFeature[];
+  /** Persisted deceased characters & their recoverable gear/keys. */
+  corpses?: RoomCorpse[];
+  /** Active hostiles inside this room (co-op allies in same room gain flanking advantage). */
+  enemies?: RoomEnemy[];
+  /** Dropped/leftover items sitting in this room. */
+  floorItems?: GearItem[];
 }
 
 export type NpcStance = 'hostile' | 'wary' | 'neutral' | 'allied';

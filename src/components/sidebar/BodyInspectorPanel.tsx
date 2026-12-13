@@ -129,6 +129,7 @@ export function BodyInspectorPanel() {
   const toggleEquipItemAction = useRpgStore((s) => s.toggleEquipItemAction);
   const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
   const tearClothingAction = useRpgStore((s) => s.tearClothingAction);
+  const respawnNewSurvivorAction = useRpgStore((s) => s.respawnNewSurvivorAction);
 
   const myAccountId = activeAccount?.id || selfPeerId;
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
@@ -397,6 +398,27 @@ export function BodyInspectorPanel() {
 
   return (
     <div className="space-y-3 text-xs">
+      {/* Permadeath Respawn Banner: fallen survivor leaves a lootable corpse; player rolls a fresh survivor at Map Start */}
+      {inspectingSelf && body.deceased && (
+        <div className="space-y-2 rounded-xl border border-rose-500/60 bg-rose-950/50 p-3 text-xs">
+          <div className="font-bold text-rose-200">
+            {activeTarget.name} Has Died
+          </div>
+          <p className="text-[11px] leading-snug text-rose-200/85">
+            {body.deathCause || 'Succumbed to fatal trauma.'} Their body and carried gear remain in
+            this room so survivors can recover key items. Roll a new survivor entering at the start
+            of the map.
+          </p>
+          <button
+            type="button"
+            onClick={() => respawnNewSurvivorAction()}
+            className="w-full rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-amber-400"
+          >
+            Create New Survivor (Spawn at Start)
+          </button>
+        </div>
+      )}
+
       {/* Patient Selector (treat yourself or teammates in the same room) */}
       {sameRoomPlayers.length > 1 && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-2.5 py-1.5">
