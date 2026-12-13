@@ -218,11 +218,25 @@ export interface OnnxLlmModelPreset {
 
 export const ONNX_LLM_MODEL_PRESETS: OnnxLlmModelPreset[] = [
   {
+    id: 'HuggingFaceTB/SmolLM2-135M-Instruct',
+    label: 'SmolLM2 135M Instruct',
+    sizeLabel: '~105 MB',
+    recommendedDtype: 'q4',
+    note: 'Fastest tiny model for CPU/WASM laptops & instant testing.',
+  },
+  {
     id: 'HuggingFaceTB/SmolLM2-360M-Instruct',
     label: 'SmolLM2 360M Instruct',
     sizeLabel: '~260 MB',
     recommendedDtype: 'q4',
-    note: 'Ultra-lightweight fallback that runs even on CPU/WASM laptops.',
+    note: 'Ultra-lightweight fallback that runs smoothly on CPU/WASM.',
+  },
+  {
+    id: 'onnx-community/LFM2-350M-ONNX',
+    label: 'Liquid LFM2 350M',
+    sizeLabel: '~250 MB',
+    recommendedDtype: 'q4',
+    note: 'Liquid AI hybrid model — very fast decoding on CPU/WASM.',
   },
   {
     id: 'onnx-community/Qwen2.5-0.5B-Instruct',
@@ -232,18 +246,60 @@ export const ONNX_LLM_MODEL_PRESETS: OnnxLlmModelPreset[] = [
     note: 'Fast browser-native instruct model; great default for quick testing.',
   },
   {
+    id: 'onnx-community/Qwen3-0.6B-ONNX',
+    label: 'Qwen3 0.6B',
+    sizeLabel: '~420 MB',
+    recommendedDtype: 'q4f16',
+    note: 'Newer Qwen3 0.6B architecture with crisp instruction following.',
+  },
+  {
+    id: 'onnx-community/LFM2-700M-ONNX',
+    label: 'Liquid LFM2 700M',
+    sizeLabel: '~480 MB',
+    recommendedDtype: 'q4f16',
+    note: 'Fast storytelling & low memory usage on laptops and desktops.',
+  },
+  {
     id: 'onnx-community/Llama-3.2-1B-Instruct-ONNX',
     label: 'Llama 3.2 1B Instruct',
     sizeLabel: '~750 MB',
     recommendedDtype: 'q4f16',
-    note: 'Solid RP narration quality for WebGPU PCs acting as party Server Manager.',
+    note: 'Solid RP narration quality for WebGPU PCs acting as Server Manager.',
+  },
+  {
+    id: 'onnx-community/gemma-3-1b-it-ONNX',
+    label: 'Gemma 3 1B Instruct',
+    sizeLabel: '~720 MB',
+    recommendedDtype: 'q4f16',
+    note: 'Expressive creative prose from Google Gemma 3 (WebGPU recommended).',
+  },
+  {
+    id: 'onnx-community/LFM2-1.2B-ONNX',
+    label: 'Liquid LFM2 1.2B',
+    sizeLabel: '~820 MB',
+    recommendedDtype: 'q4f16',
+    note: 'Balanced 1.2B hybrid model with fast long-context throughput.',
   },
   {
     id: 'onnx-community/Qwen2.5-1.5B-Instruct',
     label: 'Qwen2.5 1.5B Instruct',
     sizeLabel: '~1.0 GB',
     recommendedDtype: 'q4f16',
-    note: 'Best local in-browser coherence for strong desktop GPUs (WebGPU).',
+    note: 'Strong local coherence for desktop GPUs (WebGPU).',
+  },
+  {
+    id: 'HuggingFaceTB/SmolLM2-1.7B-Instruct',
+    label: 'SmolLM2 1.7B Instruct',
+    sizeLabel: '~1.1 GB',
+    recommendedDtype: 'q4f16',
+    note: 'Largest SmolLM2 instruct model for stronger WebGPU machines.',
+  },
+  {
+    id: 'onnx-community/Llama-3.2-3B-Instruct-ONNX',
+    label: 'Llama 3.2 3B Instruct',
+    sizeLabel: '~1.9 GB',
+    recommendedDtype: 'q4f16',
+    note: 'High-quality 3B GM for dedicated WebGPU Server Manager PCs.',
   },
 ];
 
@@ -272,10 +328,31 @@ export const ONNX_RAG_MODEL_PRESETS: OnnxRagModelPreset[] = [
   },
   {
     id: 'Xenova/bge-small-en-v1.5',
-    label: 'BGE Small EN v1.5 (Higher Accuracy)',
+    label: 'BGE Small EN v1.5 (Accurate)',
     sizeLabel: '~33 MB',
     dims: 384,
     note: 'Stronger long-story semantic recall for stronger PCs hosting RAG.',
+  },
+  {
+    id: 'Xenova/gte-small',
+    label: 'GTE Small (Narrative)',
+    sizeLabel: '~33 MB',
+    dims: 384,
+    note: 'Clean general-purpose embeddings with reliable scene matching.',
+  },
+  {
+    id: 'Xenova/paraphrase-multilingual-MiniLM-L12-v2',
+    label: 'Multilingual MiniLM L12',
+    sizeLabel: '~118 MB',
+    dims: 384,
+    note: 'Supports 50+ languages (great for English + Tagalog/Bisaya parties).',
+  },
+  {
+    id: 'Xenova/bge-base-en-v1.5',
+    label: 'BGE Base EN v1.5 (Pro)',
+    sizeLabel: '~110 MB',
+    dims: 768,
+    note: '768-dim high-precision recall for dedicated desktop Server Managers.',
   },
 ];
 

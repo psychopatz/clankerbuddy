@@ -1,6 +1,7 @@
 import { ONNX_LLM_MODEL_PRESETS } from '../../data/presets';
 import type { AiJobStatus, LlmSettings, ModelOption } from '../../types/rpg';
 import { HORDE_API_BASE, HORDE_CLIENT_AGENT, normalizeHordeApiKey } from '../horde/auth';
+import { isOnnxModelCached } from '../storage/onnxCache';
 import { generateViaOnnxLlm } from './onnxClient';
 import type { ChatMessage } from './promptBuilder';
 
@@ -526,12 +527,15 @@ export async function generateGmResponse(params: GenerateGmParams): Promise<Gene
     const shortName = modelId.split('/').pop() || modelId;
     const startedAt = Date.now();
     let genStartedAt = startedAt;
+    const cachedLocally = await isOnnxModelCached(modelId);
 
     params.onStatus({
       state: 'queued',
       model: `ONNX · ${shortName}`,
       provider: 'onnx',
-      phaseLabel: 'Initializing local ONNX worker...',
+      phaseLabel: cachedLocally
+        ? 'Loading downloaded ONNX model from cache into RAM...'
+        : 'Initializing local ONNX worker...',
       startedAt,
       timeoutMs: 300_000,
     });
@@ -553,7 +557,9 @@ export async function generateGmResponse(params: GenerateGmParams): Promise<Gene
             model: `ONNX · ${shortName}`,
             provider: 'onnx',
             progress: ws.progress ?? 5,
-            phaseLabel: `Downloading / loading ONNX weights (${ws.backend?.toUpperCase() || 'WASM'})...`,
+            phaseLabel: cachedLocally
+              ? `Loading cached ONNX model into RAM (${ws.backend?.toUpperCase() || 'WASM'})...`
+              : `Downloading ONNX weights (${ws.backend?.toUpperCase() || 'WASM'})...`,
             startedAt,
             timeoutMs: 300_000,
           });

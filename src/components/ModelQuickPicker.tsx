@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Cpu, Loader2, RefreshCw, Sliders } from 'lucide-react';
 import { getActiveModelLabel } from '../services/llm/client';
+import {
+  listCachedOnnxModels,
+  type CachedOnnxModelInfo,
+} from '../services/storage/onnxCache';
 import { useRpgStore } from '../store/useRpgStore';
 
 interface ModelQuickPickerProps {
@@ -13,6 +17,7 @@ export function ModelQuickPicker({
   compact = false,
 }: ModelQuickPickerProps) {
   const llmSettings = useRpgStore((s) => s.llmSettings);
+  const onnxLlmStatus = useRpgStore((s) => s.onnxLlmStatus);
   const availableModels = useRpgStore((s) => s.availableModels);
   const loadingModels = useRpgStore((s) => s.loadingModels);
   const modelLoadError = useRpgStore((s) => s.modelLoadError);
@@ -21,12 +26,16 @@ export function ModelQuickPicker({
 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [cachedModels, setCachedModels] = useState<Record<string, CachedOnnxModelInfo>>({});
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     if (availableModels.length === 0 && !loadingModels) {
       void refreshModels();
+    }
+    if (llmSettings.provider === 'onnx') {
+      void listCachedOnnxModels().then(setCachedModels);
     }
     const handleOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
@@ -36,7 +45,7 @@ export function ModelQuickPicker({
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, llmSettings.provider]);
 
   const isHorde = llmSettings.provider === 'horde';
   const isOnnx = llmSettings.provider === 'onnx';
@@ -180,8 +189,18 @@ export function ModelQuickPicker({
                     <span className="truncate font-mono text-[11px]">
                       {isOnnx ? m.label : m.id}
                     </span>
-                    <span className="shrink-0 text-[10px] text-zinc-500">
-                      {m.meta || (selected ? 'active' : '')}
+                    <span className="flex shrink-0 items-center gap-1.5 text-[10px] text-zinc-500">
+                      {isOnnx &&
+                        ((onnxLlmStatus.state === 'ready' && onnxLlmStatus.model === m.id) ? (
+                          <span className="rounded bg-emerald-500/20 px-1 py-0.2 font-semibold text-emerald-300">
+                            Loaded
+                          </span>
+                        ) : cachedModels[m.id] ? (
+                          <span className="rounded bg-emerald-500/15 px-1 py-0.2 font-semibold text-emerald-300">
+                            Downloaded
+                          </span>
+                        ) : null)}
+                      <span>{m.meta || (selected ? 'active' : '')}</span>
                     </span>
                   </button>
                 );

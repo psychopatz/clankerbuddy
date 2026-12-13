@@ -25,6 +25,11 @@ import {
 } from '../data/presets';
 import { detectLocalHardware } from '../services/compute/hardware';
 import { isAnonymousHordeKey } from '../services/horde/auth';
+import {
+  deleteCachedOnnxModel,
+  listCachedOnnxModels,
+  type CachedOnnxModelInfo,
+} from '../services/storage/onnxCache';
 import { clearVectorCache } from '../services/storage/vectorDb';
 import { useRpgStore } from '../store/useRpgStore';
 import type { OnnxDtype } from '../types/rpg';
@@ -67,12 +72,24 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
   const [showKey, setShowKey] = useState(false);
   const [filter, setFilter] = useState('');
   const [imageFilter, setImageFilter] = useState('');
+  const [cachedModels, setCachedModels] = useState<Record<string, CachedOnnxModelInfo>>({});
+
+  const refreshCachedModels = () => {
+    void listCachedOnnxModels().then(setCachedModels);
+  };
 
   useEffect(() => {
     if (open) {
       setSection(initialTab);
+      refreshCachedModels();
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (open && (onnxLlmStatus.state === 'ready' || ragWorkerStatus.state === 'ready')) {
+      refreshCachedModels();
+    }
+  }, [open, onnxLlmStatus.state, ragWorkerStatus.state]);
 
   useEffect(() => {
     if (
@@ -131,6 +148,29 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
       description: 'Archived story beats will re-embed automatically on the next turn.',
     });
   };
+
+  const handleDeleteCachedModel = async (modelId: string) => {
+    const removed = await deleteCachedOnnxModel(modelId);
+    refreshCachedModels();
+    if (removed > 0) {
+      pushToast({
+        variant: 'info',
+        title: 'Cached ONNX weights removed',
+        description: `Freed ${removed} cached file(s) for ${modelId}.`,
+      });
+    }
+  };
+
+  const selectedOnnxLlmId = llmSettings.onnxModel.trim();
+  const selectedOnnxLlmCached = Boolean(cachedModels[selectedOnnxLlmId]);
+  const selectedOnnxLlmLoaded =
+    (onnxLlmStatus.state === 'ready' || onnxLlmStatus.state === 'generating') &&
+    onnxLlmStatus.model === selectedOnnxLlmId;
+
+  const selectedOnnxRagId = ragSettings.onnxModel.trim();
+  const selectedOnnxRagCached = Boolean(cachedModels[selectedOnnxRagId]);
+  const selectedOnnxRagLoaded =
+    ragWorkerStatus.state === 'ready' && ragWorkerStatus.model === selectedOnnxRagId;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
@@ -318,9 +358,13 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                     with WebGPU; models cache in your browser after the first download.
                   </p>
 
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
                     {ONNX_LLM_MODEL_PRESETS.map((preset) => {
-                      const active = llmSettings.onnxModel.trim() === preset.id;
+                      const active = selectedOnnxLlmId === preset.id;
+                      const isCached = Boolean(cachedModels[preset.id]);
+                      const isLoaded =
+                        (onnxLlmStatus.state === 'ready' || onnxLlmStatus.state === 'generating') &&
+                        onnxLlmStatus.model === preset.id;
                       return (
                         <button
                           key={preset.id}
@@ -338,12 +382,25 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-semibold text-zinc-100">
+                            <span className="truncate text-xs font-semibold text-zinc-100">
                               {preset.label}
                             </span>
-                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
-                              {preset.sizeLabel}
-                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {isLoaded ? (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                  Loaded
+                                </span>
+                              ) : isCached ? (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                  Downloaded
+                                </span>
+                              ) : null}
+                              <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                                {preset.sizeLabel}
+                              </span>
+                            </div>
                           </div>
                           <p className="mt-1 text-[11px] leading-snug text-zinc-400">
                             {preset.note}
@@ -393,42 +450,60 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                       >
                         {onnxLlmStatus.state === 'loading' ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : selectedOnnxLlmLoaded ? (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
                         ) : (
                           <Download className="h-3.5 w-3.5" />
                         )}
-                        {onnxLlmStatus.state === 'ready' &&
-                        onnxLlmStatus.model === llmSettings.onnxModel.trim()
+                        {selectedOnnxLlmLoaded
                           ? 'Loaded'
-                          : 'Load Model'}
+                          : selectedOnnxLlmCached
+                            ? 'Load Cache'
+                            : 'Download'}
                       </button>
                     </div>
                   </div>
 
-                  {/* Live ONNX LLM Worker Status */}
+                  {/* Live ONNX LLM Worker & Cache Status */}
                   <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-zinc-300">
-                        ONNX LLM Worker:{' '}
+                        ONNX LLM Status:{' '}
                         <strong
                           className={
-                            onnxLlmStatus.state === 'ready'
+                            selectedOnnxLlmLoaded
                               ? 'text-emerald-400'
                               : onnxLlmStatus.state === 'error'
                                 ? 'text-rose-400'
-                                : 'text-violet-300'
+                                : selectedOnnxLlmCached
+                                  ? 'text-emerald-300'
+                                  : 'text-violet-300'
                           }
                         >
-                          {onnxLlmStatus.state === 'ready'
-                            ? `Ready (${onnxLlmStatus.backend?.toUpperCase() || 'WASM'} ${onnxLlmStatus.dtype || ''})`
+                          {selectedOnnxLlmLoaded
+                            ? `Downloaded & Loaded in RAM (${onnxLlmStatus.backend?.toUpperCase() || 'WASM'} ${onnxLlmStatus.dtype || ''})`
                             : onnxLlmStatus.state === 'generating'
                               ? 'Generating narration...'
                               : onnxLlmStatus.state === 'loading'
-                                ? `Downloading / Compiling (${onnxLlmStatus.progress ?? 0}%)`
+                                ? `${selectedOnnxLlmCached ? 'Loading from cache' : 'Downloading'} (${onnxLlmStatus.progress ?? 0}%)`
                                 : onnxLlmStatus.state === 'error'
                                   ? 'Error'
-                                  : 'Not loaded (click Load Model to warm up)'}
+                                  : selectedOnnxLlmCached
+                                    ? 'Downloaded (cached on disk — ready to load into RAM)'
+                                    : 'Not downloaded yet (click Download to cache locally)'}
                         </strong>
                       </span>
+                      {selectedOnnxLlmCached && onnxLlmStatus.state !== 'loading' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCachedModel(selectedOnnxLlmId)}
+                          className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-300"
+                          title="Delete downloaded ONNX weights from browser cache"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Delete Cache
+                        </button>
+                      )}
                     </div>
                     {onnxLlmStatus.state === 'loading' && (
                       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
@@ -998,27 +1073,43 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
 
               {ragSettings.provider === 'onnx' && (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="grid max-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
                     {ONNX_RAG_MODEL_PRESETS.map((preset) => {
-                      const active = ragSettings.onnxModel.trim() === preset.id;
+                      const active = selectedOnnxRagId === preset.id;
+                      const isCached = Boolean(cachedModels[preset.id]);
+                      const isLoaded =
+                        ragWorkerStatus.state === 'ready' && ragWorkerStatus.model === preset.id;
                       return (
                         <button
                           key={preset.id}
                           type="button"
                           onClick={() => updateRagSettings({ onnxModel: preset.id })}
-                          className={`rounded-xl border p-3 text-left transition ${
+                          className={`rounded-xl border p-2.5 text-left transition ${
                             active
                               ? 'border-violet-400/70 bg-violet-500/15'
                               : 'border-zinc-800 bg-zinc-900/60 hover:border-zinc-700'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-semibold text-zinc-100">
+                            <span className="truncate text-xs font-semibold text-zinc-100">
                               {preset.label.split(' (')[0]}
                             </span>
-                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
-                              {preset.sizeLabel}
-                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {isLoaded ? (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                  Loaded
+                                </span>
+                              ) : isCached ? (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                  Downloaded
+                                </span>
+                              ) : null}
+                              <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                                {preset.sizeLabel}
+                              </span>
+                            </div>
                           </div>
                           <p className="mt-1 text-[11px] leading-snug text-zinc-400">
                             {preset.note}
@@ -1048,49 +1139,69 @@ export function LlmDrawer({ open, onClose, initialTab = 'text' }: LlmDrawerProps
                       >
                         {ragWorkerStatus.state === 'loading' ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : selectedOnnxRagLoaded ? (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
                         ) : (
                           <Download className="h-3.5 w-3.5" />
                         )}
-                        {ragWorkerStatus.state === 'ready' &&
-                        ragWorkerStatus.model === ragSettings.onnxModel.trim()
+                        {selectedOnnxRagLoaded
                           ? 'Loaded'
-                          : 'Load Model'}
+                          : selectedOnnxRagCached
+                            ? 'Load Cache'
+                            : 'Download'}
                       </button>
                     </div>
                   </div>
 
-                  {/* Live ONNX Web Worker Status */}
+                  {/* Live ONNX Web Worker & Cache Status */}
                   <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-zinc-300">
-                        Web Worker Status:{' '}
+                        RAG Status:{' '}
                         <span
                           className={
-                            ragWorkerStatus.state === 'ready'
+                            selectedOnnxRagLoaded
                               ? 'text-emerald-400'
                               : ragWorkerStatus.state === 'error'
                                 ? 'text-rose-400'
-                                : 'text-violet-300'
+                                : selectedOnnxRagCached
+                                  ? 'text-emerald-300'
+                                  : 'text-violet-300'
                           }
                         >
-                          {ragWorkerStatus.state === 'ready'
-                            ? `Ready (${ragWorkerStatus.backend?.toUpperCase() || 'WASM'})`
+                          {selectedOnnxRagLoaded
+                            ? `Downloaded & Loaded (${ragWorkerStatus.backend?.toUpperCase() || 'WASM'})`
                             : ragWorkerStatus.state === 'loading'
-                              ? `Downloading / Compiling (${ragWorkerStatus.progress ?? 0}%)`
+                              ? `${selectedOnnxRagCached ? 'Loading from cache' : 'Downloading'} (${ragWorkerStatus.progress ?? 0}%)`
                               : ragWorkerStatus.state === 'error'
                                 ? 'Error (using BM25 fallback)'
-                                : 'Idle (auto-loads on first long turn, or click Load Model)'}
+                                : selectedOnnxRagCached
+                                  ? 'Downloaded (cached on disk — auto-loads on long turns)'
+                                  : 'Not downloaded yet (auto-loads on first long turn, or click Download)'}
                         </span>
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleClearVectors()}
-                        className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-300"
-                        title="Clear cached IndexedDB vectors"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        Clear Cache
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {selectedOnnxRagCached && ragWorkerStatus.state !== 'loading' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCachedModel(selectedOnnxRagId)}
+                            className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-300"
+                            title="Delete downloaded RAG ONNX model from browser cache"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Delete Model
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleClearVectors()}
+                          className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-300"
+                          title="Clear cached IndexedDB vectors"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Clear Vectors
+                        </button>
+                      </div>
                     </div>
 
                     {ragWorkerStatus.state === 'loading' && (
