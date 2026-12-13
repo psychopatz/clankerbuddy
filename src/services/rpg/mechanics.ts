@@ -104,7 +104,7 @@ export function mapCategoryToStatKey(category?: string | null): 'body' | 'mind' 
  * Stats, Traits, attached Gear/Ability, and Sweet-Spot Precision Toss.
  */
 export function computeCharacterRollModifiers(params: {
-  player?: Pick<CharacterProfile, 'stats' | 'traits' | 'condition'> | null;
+  player?: Pick<CharacterProfile, 'stats' | 'traits' | 'condition' | 'assistFrom'> | null;
   ruleset?: WorldRuleset | null;
   category?: string | null;
   actionText?: string;
@@ -146,6 +146,9 @@ export function computeCharacterRollModifiers(params: {
   }
   if (params.precisionBonus) {
     mods.push({ label: 'Precision Toss', value: 1 });
+  }
+  if (player?.assistFrom) {
+    mods.push({ label: `Assist (${player.assistFrom})`, value: 1 });
   }
   if (params.capabilityPenalty && params.capabilityPenalty < 0) {
     mods.push({ label: 'Improvised', value: params.capabilityPenalty });

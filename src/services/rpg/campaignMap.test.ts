@@ -3,6 +3,8 @@ import { getVisibleMapNodeIds } from '../../components/sidebar/SectorMapView';
 import type { WorldConfig } from '../../types/rpg';
 import {
   attachImageToActiveNode,
+  buildCampaignStatsSummary,
+  buildNextSectorMap,
   buildProceduralCampaignMap,
   getActiveMapNode,
   getAvailableNextNodes,
@@ -108,5 +110,32 @@ NODE_BOSS: boss | St. Jude Hospital Roof | Activate the shortwave repeater | Ape
     expect(upgraded.nodes.find((n) => n.id === 'node-start')?.title).toBe('Shuttered Pharmacy');
     expect(upgraded.nodes.find((n) => n.id === 'node-1a')?.title).toBe('Flooded Subway Tunnel');
     expect(upgraded.nodes.find((n) => n.id === 'node-boss')?.title).toBe('St. Jude Hospital Roof');
+  });
+
+  it('escalates into Sector 2+ and summarizes campaign epilogue stats', () => {
+    const world = makeWorld();
+    const { world: s2, sectorNumber } = buildNextSectorMap(world);
+    expect(sectorNumber).toBe(2);
+    expect(s2.campaignMap?.sectorNumber).toBe(2);
+    expect(s2.campaignMap?.completed).toBe(false);
+    expect(s2.campaignMap?.nodes.find((n) => n.kind === 'boss')?.progressMax).toBeGreaterThan(4);
+
+    const summary = buildCampaignStatsSummary(
+      [
+        {
+          kind: 'action',
+          authorName: 'Patrick',
+          roundNumber: 4,
+          roll: { band: 'crit', callMatch: 'exact' },
+        },
+        { kind: 'action', authorName: 'Mira', roundNumber: 4, roll: { band: 'hit' } },
+      ],
+      { p1: { name: 'Patrick' }, p2: { name: 'Mira' } },
+      s2
+    );
+    expect(summary.sectorNumber).toBe(2);
+    expect(summary.critsLanded).toBe(1);
+    expect(summary.exactCalls).toBe(1);
+    expect(summary.mvpName).toBe('Patrick');
   });
 });

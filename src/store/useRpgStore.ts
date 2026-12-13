@@ -54,6 +54,7 @@ import {
 import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
 import {
   attachImageToActiveNode,
+  buildNextSectorMap,
   generateCampaignMapWithAi,
   getActiveMapNode,
   markActiveNodeCleared,
@@ -63,6 +64,7 @@ import {
   buildContextualChoices,
   extractGmSceneUpdate,
   resolveTurnConsequences,
+  upsertCampaignNpc,
 } from '../services/rpg/director';
 import { clampCharacterStats, deriveCharacterPools } from '../services/rpg/aiAdjudicator';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
@@ -416,6 +418,11 @@ interface RpgState {
   rewindFromSeq: (fromSeq: number) => void;
   updateWorld: (patch: Partial<WorldConfig>) => void;
   travelToMapNode: (nodeId: string) => void;
+  voteForMapNode: (nodeId: string) => void;
+  assistAlly: (targetAccountId: string) => void;
+  transferItemToAlly: (itemId: string, targetAccountId: string) => void;
+  advanceToNextSector: () => void;
+  retreatToCamp: () => void;
   triggerGm: (mode?: 'respond' | 'continue') => Promise<void>;
   regenerateLastGm: () => Promise<void>;
   cancelGmGeneration: () => void;
@@ -930,6 +937,200 @@ export const useRpgStore = create<RpgState>((set, get) => {
     broadcast({ type: 'ENTRY_COMMIT', entry });
     notifyOocMessageIfFromOther(entry);
     notifyMechanicalDeltas(entry);
+  };
+
+  /** Host-authoritative multiplayer branch voting (auto-travels on majority or Host tie-break). */
+  const recordMapVoteAsHost = (voterAccountId: string, nodeId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world?.campaignMap) return;
+    const map = state.world.campaignMap;
+    const current = getActiveMapNode(map);
+    if (!current || (!current.cleared && current.kind !== 'camp')) return;
+    if (!current.nextNodeIds.includes(nodeId)) return;
+
+    const onlineCount = Math.max(1, state.onlineAccountIds.length);
+    // Solo play travels immediately without extra clicks
+    if (onlineCount <= 1) {
+      get().travelToMapNode(nodeId);
+      return;
+    }
+
+    const nextVotes = { ...(map.pathVotes ?? {}), [voterAccountId]: nodeId };
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      campaignMap: { ...map, pathVotes: nextVotes },
+    };
+    set({ world: nextWorld });
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+
+    const voterName = state.participants[voterAccountId]?.name || 'Player';
+    const targetNode = map.nodes.find((n) => n.id === nodeId);
+    let votesForTarget = 0;
+    for (const acctId of state.onlineAccountIds) {
+      if (nextVotes[acctId] === nodeId) votesForTarget += 1;
+    }
+
+    if (votesForTarget > onlineCount / 2 || votesForTarget >= onlineCount) {
+      get().travelToMapNode(nodeId);
+    } else {
+      get().pushToast({
+        variant: 'info',
+        title: `Route Vote · ${voterName}`,
+        description: `Voted for ${targetNode?.title || nodeId} (${votesForTarget}/${onlineCount} online).`,
+        durationMs: 3200,
+      });
+    }
+  };
+
+  /** Host-authoritative Party Assist (+1 bonus on ally's next roll, costs 1 Energy). */
+  const applyAssistAsHost = (helperAccountId: string, targetAccountId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+    if (helperAccountId === targetAccountId) return;
+    const helper = state.participants[helperAccountId];
+    const target = state.participants[targetAccountId];
+    if (!helper || !target) return;
+
+    if (helper.hp <= 0 || helper.condition.toLowerCase() === 'downed') {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Cannot assist while Downed',
+        description: `${helper.name} must be stabilized first.`,
+      });
+      return;
+    }
+    if ((helper.energy ?? 0) < 1) {
+      const resLabel = resolveWorldRuleset(state.world).resourceLabel;
+      get().pushToast({
+        variant: 'warning',
+        title: `Not enough ${resLabel}`,
+        description: `${helper.name} needs 1 ${resLabel} to assist an ally.`,
+      });
+      return;
+    }
+    if (target.assistFrom) {
+      get().pushToast({
+        variant: 'info',
+        title: `${target.name} is already assisted`,
+        description: `Already bolstered by ${target.assistFrom} (+1 on next roll).`,
+      });
+      return;
+    }
+
+    const resLabel = resolveWorldRuleset(state.world).resourceLabel;
+    const nextHelper: CharacterProfile = {
+      ...helper,
+      energy: Math.max(0, (helper.energy ?? 1) - 1),
+    };
+    const nextTarget: CharacterProfile = {
+      ...target,
+      assistFrom: helper.name,
+    };
+
+    set((s) => ({
+      participants: {
+        ...s.participants,
+        [helper.accountId]: nextHelper,
+        [target.accountId]: nextTarget,
+      },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'PROFILE_UPDATE', profile: nextHelper });
+    broadcast({ type: 'PROFILE_UPDATE', profile: nextTarget });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: helper.peerId || 'host',
+      authorAccountId: helper.accountId,
+      authorName: helper.name,
+      content: `${helper.name} sets up ${target.name} with a tactical assist (+1 on ${target.name}'s next roll).`,
+      timestamp: Date.now(),
+      roundNumber:
+        state.world.gameMode === 'round_robin' ? state.roundState.roundNumber : undefined,
+      deltas: [
+        {
+          actorAccountId: helper.accountId,
+          actorName: helper.name,
+          summary: `Assisted ${target.name} (-1 ${resLabel}, +1 on ${target.name}'s next roll)`,
+          energyDelta: -1,
+        },
+      ],
+    });
+  };
+
+  /** Host-authoritative atomic item transfer between party members (zero duplication). */
+  const applyItemTransferAsHost = (
+    senderAccountId: string,
+    itemId: string,
+    targetAccountId: string
+  ) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world) return;
+    if (senderAccountId === targetAccountId) return;
+    const sender = state.participants[senderAccountId];
+    const target = state.participants[targetAccountId];
+    if (!sender || !target) return;
+
+    const itemIdx = sender.gear.findIndex((g) => g.id === itemId);
+    if (itemIdx < 0) return;
+    if (target.gear.length >= 6) {
+      get().pushToast({
+        variant: 'warning',
+        title: `${target.name}'s pack is full`,
+        description: 'Characters can carry up to 6 items at a time.',
+      });
+      return;
+    }
+
+    const item = sender.gear[itemIdx];
+    const nextSenderGear = sender.gear.filter((_, idx) => idx !== itemIdx);
+    const nextTargetGear = [...target.gear, { ...item }];
+
+    const nextSender: CharacterProfile = {
+      ...sender,
+      gear: nextSenderGear,
+      inventory: nextSenderGear.map((g) => g.name),
+    };
+    const nextTarget: CharacterProfile = {
+      ...target,
+      gear: nextTargetGear,
+      inventory: nextTargetGear.map((g) => g.name),
+    };
+
+    set((s) => ({
+      participants: {
+        ...s.participants,
+        [sender.accountId]: nextSender,
+        [target.accountId]: nextTarget,
+      },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'PROFILE_UPDATE', profile: nextSender });
+    broadcast({ type: 'PROFILE_UPDATE', profile: nextTarget });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: sender.peerId || 'host',
+      authorAccountId: sender.accountId,
+      authorName: sender.name,
+      content: `${sender.name} passed ${item.name} to ${target.name}.`,
+      timestamp: Date.now(),
+      roundNumber:
+        state.world.gameMode === 'round_robin' ? state.roundState.roundNumber : undefined,
+      deltas: [
+        {
+          actorAccountId: target.accountId,
+          actorName: target.name,
+          summary: `Received ${item.name} from ${sender.name}`,
+          itemGained: item.name,
+        },
+      ],
+    });
   };
 
   const maybeAutoTriggerFreeformGm = () => {
@@ -1454,12 +1655,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
         pendingTransition: false,
       };
 
+      let updatedNpcs = activeWorld.npcs;
+      if (sceneEvo.npcUpdates && sceneEvo.npcUpdates.length > 0) {
+        for (const u of sceneEvo.npcUpdates) {
+          updatedNpcs = upsertCampaignNpc(updatedNpcs, u, currentNodeBefore?.id);
+        }
+      }
+
       activeWorld = {
         ...activeWorld,
         ...(sceneEvo.location ? { location: sceneEvo.location } : {}),
         ...(sceneEvo.threatLabel ? { sceneThreat: sceneEvo.threatLabel } : {}),
         scene: nextScene,
         ...(nextMap ? { campaignMap: nextMap } : {}),
+        ...(updatedNpcs ? { npcs: updatedNpcs } : {}),
       };
       set({ world: activeWorld });
       broadcast({ type: 'WORLD_UPDATE', world: activeWorld });
@@ -1734,20 +1943,38 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     if (fresh.world.gameMode === 'round_robin') {
       const latest = get();
-      // Recover +1 Energy (Mana/Stamina/Charge/Resolve) for online players each new round
-      const recoveredProfiles: CharacterProfile[] = [];
+      // Recover +1 Energy for standing players AND advance 3-tick Bleed-Out for Downed players
+      const changedProfiles: CharacterProfile[] = [];
       const nextParticipants = { ...latest.participants };
       for (const acctId of latest.onlineAccountIds) {
         const p = nextParticipants[acctId];
-        if (p && p.energy < p.maxEnergy) {
-          const updated = { ...p, energy: Math.min(p.maxEnergy, p.energy + 1) };
+        if (!p) continue;
+        if (p.hp <= 0 || p.condition.toLowerCase() === 'downed') {
+          const nextTicks = Math.min(3, (p.bleedOutTicks ?? 0) + 1);
+          const updated = { ...p, condition: 'Downed', bleedOutTicks: nextTicks };
           nextParticipants[acctId] = updated;
-          recoveredProfiles.push(updated);
+          changedProfiles.push(updated);
+          get().pushToast({
+            variant: 'error',
+            title:
+              nextTicks >= 3
+                ? `${p.name} Critical Bleed-Out (3/3)!`
+                : `${p.name} Bleeding Out (${nextTicks}/3)`,
+            description:
+              nextTicks >= 3
+                ? 'Stabilize immediately or trigger Emergency Retreat to Camp under World tab!'
+                : 'Heal or stabilize this downed teammate before the clock hits 3/3.',
+            durationMs: 4800,
+          });
+        } else if (p.energy < p.maxEnergy) {
+          const updated = { ...p, energy: Math.min(p.maxEnergy, p.energy + 1), bleedOutTicks: 0 };
+          nextParticipants[acctId] = updated;
+          changedProfiles.push(updated);
         }
       }
-      if (recoveredProfiles.length > 0) {
+      if (changedProfiles.length > 0) {
         set({ participants: nextParticipants });
-        for (const p of recoveredProfiles) {
+        for (const p of changedProfiles) {
           broadcast({ type: 'PROFILE_UPDATE', profile: p });
         }
       }
@@ -3372,6 +3599,36 @@ export const useRpgStore = create<RpgState>((set, get) => {
       case 'MAP_TRAVEL_REQUEST': {
         if (state.role === 'host') {
           get().travelToMapNode(message.nodeId);
+        }
+        break;
+      }
+
+      case 'MAP_VOTE_REQUEST': {
+        if (state.role === 'host') {
+          const voterId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (voterId) {
+            recordMapVoteAsHost(voterId, message.nodeId);
+          }
+        }
+        break;
+      }
+
+      case 'ASSIST_ALLY_REQUEST': {
+        if (state.role === 'host') {
+          const helperId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (helperId) {
+            applyAssistAsHost(helperId, message.targetAccountId);
+          }
+        }
+        break;
+      }
+
+      case 'ITEM_TRANSFER_REQUEST': {
+        if (state.role === 'host') {
+          const senderId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (senderId) {
+            applyItemTransferAsHost(senderId, message.itemId, message.targetAccountId);
+          }
         }
         break;
       }
@@ -5106,6 +5363,207 @@ export const useRpgStore = create<RpgState>((set, get) => {
         const autoPrompt = `${enteredNode.title}, ${enteredNode.summary}, ${enteredNode.threatLabel}, ${genre} tabletop RPG environment, atmospheric wide shot, dramatic lighting`;
         void afterTravel.requestSceneImage(autoPrompt);
       }
+    },
+
+    voteForMapNode: (nodeId) => {
+      const state = get();
+      if (!state.roomId || !state.world?.campaignMap) return;
+      const aiBusy = state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating';
+      if (aiBusy) return;
+
+      if (state.role === 'guest') {
+        broadcast({ type: 'MAP_VOTE_REQUEST', nodeId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      recordMapVoteAsHost(myAcctId, nodeId);
+    },
+
+    assistAlly: (targetAccountId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'ASSIST_ALLY_REQUEST', targetAccountId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyAssistAsHost(myAcctId, targetAccountId);
+    },
+
+    transferItemToAlly: (itemId, targetAccountId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast(
+          { type: 'ITEM_TRANSFER_REQUEST', itemId, targetAccountId },
+          state.hostPeerId ?? undefined
+        );
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyItemTransferAsHost(myAcctId, itemId, targetAccountId);
+    },
+
+    advanceToNextSector: () => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId || !state.world) return;
+      const aiBusy = state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating';
+      if (aiBusy) return;
+
+      const { world: nextWorld, sectorNumber } = buildNextSectorMap(state.world);
+      // Between sectors, standing players catch a breather (+2 HP, full Resource, cleared minor conditions)
+      const nextParticipants: Record<string, CharacterProfile> = { ...state.participants };
+      for (const [acctId, p] of Object.entries(nextParticipants)) {
+        nextParticipants[acctId] = {
+          ...p,
+          hp: Math.min(p.maxHp, Math.max(2, p.hp + 2)),
+          energy: p.maxEnergy,
+          condition: 'Healthy',
+          bleedOutTicks: 0,
+        };
+      }
+
+      set({ world: nextWorld, participants: nextParticipants });
+      persistCurrentRoom();
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      for (const p of Object.values(nextParticipants)) {
+        broadcast({ type: 'PROFILE_UPDATE', profile: p });
+      }
+
+      commitEntryAsHost({
+        id: createId(),
+        seq: get().lastSeq + 1,
+        kind: 'system',
+        authorPeerId: 'gm',
+        authorName: 'Sector Map',
+        content: `SECTOR ${sectorNumber} BEGINS! The party regroups (+2 HP, full Energy) and charts a deeper, more dangerous route toward "${nextWorld.campaignMap?.goalSummary}".`,
+        timestamp: Date.now(),
+        roundNumber:
+          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+      });
+
+      get().pushToast({
+        variant: 'success',
+        title: `Entered Sector ${sectorNumber}!`,
+        description: 'Escalated difficulty — charting fresh AI room blueprints...',
+        durationMs: 4500,
+      });
+
+      // Background AI charting for the new sector's Layers 1..3
+      const curRoomId = state.roomId;
+      if (nextWorld.campaignMap) {
+        const baseMap = nextWorld.campaignMap;
+        set((s) =>
+          s.roomId === curRoomId && s.world?.campaignMap
+            ? {
+                world: {
+                  ...s.world,
+                  campaignMap: { ...s.world.campaignMap, generating: true },
+                },
+              }
+            : s
+        );
+        void generateCampaignMapWithAi({
+          world: nextWorld,
+          baseMap,
+          settings: get().llmSettings,
+        })
+          .then((aiMap) => {
+            const cur = get();
+            if (cur.roomId !== curRoomId || !cur.world?.campaignMap) return;
+            const liveById = new Map(cur.world.campaignMap.nodes.map((n) => [n.id, n]));
+            const mergedNodes = aiMap.nodes.map((n) => {
+              const live = liveById.get(n.id);
+              return live && (live.visited || live.cleared || live.imageDataUrl) ? live : n;
+            });
+            const patchedWorld: WorldConfig = {
+              ...cur.world,
+              campaignMap: {
+                ...aiMap,
+                sectorNumber: cur.world.campaignMap.sectorNumber ?? sectorNumber,
+                activeNodeId: cur.world.campaignMap.activeNodeId,
+                generating: false,
+                nodes: mergedNodes,
+              },
+            };
+            set({ world: patchedWorld });
+            persistCurrentRoom();
+            broadcast({ type: 'WORLD_UPDATE', world: patchedWorld });
+          })
+          .catch(() => {
+            const cur = get();
+            if (cur.roomId !== curRoomId || !cur.world?.campaignMap) return;
+            const patchedWorld: WorldConfig = {
+              ...cur.world,
+              campaignMap: { ...cur.world.campaignMap, generating: false },
+            };
+            set({ world: patchedWorld });
+            persistCurrentRoom();
+          });
+      }
+
+      void get().triggerGm('continue');
+    },
+
+    retreatToCamp: () => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId || !state.world) return;
+      const nextParticipants: Record<string, CharacterProfile> = { ...state.participants };
+      for (const [acctId, p] of Object.entries(nextParticipants)) {
+        nextParticipants[acctId] = {
+          ...p,
+          hp: Math.max(2, Math.min(p.maxHp, p.hp + 2)),
+          energy: Math.min(p.maxEnergy, (p.energy ?? 0) + 2),
+          condition: 'Rattled',
+          bleedOutTicks: 0,
+        };
+      }
+
+      const prevScene = state.world.scene;
+      const nextScene = prevScene
+        ? {
+            ...prevScene,
+            objectiveProgress: Math.max(0, prevScene.objectiveProgress - 1),
+            threatProgress: Math.max(1, prevScene.threatProgress - 2),
+            phase: 'breather' as const,
+            phaseNote: 'Emergency tactical retreat — regroup, stabilize, and plan a fresh push.',
+          }
+        : undefined;
+
+      const nextWorld: WorldConfig = {
+        ...state.world,
+        ...(nextScene ? { scene: nextScene } : {}),
+      };
+
+      set({ world: nextWorld, participants: nextParticipants });
+      persistCurrentRoom();
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      for (const p of Object.values(nextParticipants)) {
+        broadcast({ type: 'PROFILE_UPDATE', profile: p });
+      }
+
+      commitEntryAsHost({
+        id: createId(),
+        seq: get().lastSeq + 1,
+        kind: 'system',
+        authorPeerId: 'gm',
+        authorName: 'Emergency Retreat',
+        content:
+          'The party executes a desperate tactical retreat to a defensible alcove — downed teammates are stabilized (min 2 HP), Threat eases (-2), but room momentum slips (-1 Objective).',
+        timestamp: Date.now(),
+        roundNumber:
+          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+      });
+
+      get().pushToast({
+        variant: 'warning',
+        title: 'Emergency Retreat to Shelter',
+        description: 'Party stabilized at safe alcove (-1 Objective, -2 Threat).',
+        durationMs: 4500,
+      });
     },
 
     triggerGm: async (mode = 'respond') => {

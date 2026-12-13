@@ -1,12 +1,14 @@
 import type {
   CampaignMap,
   CampaignMapNode,
+  CampaignNpc,
   CharacterAbility,
   CharacterProfile,
   DiceRoll,
   GearItem,
   MechanicalDelta,
   MissConsequenceKind,
+  NpcStance,
   SceneBeatPhase,
   SceneEntity,
   SceneState,
@@ -274,6 +276,9 @@ export function resolveTurnConsequences(params: {
     if (clearedCond) {
       recipient.condition = 'Healthy';
     }
+    if (recipient.hp > 0) {
+      recipient.bleedOutTicks = 0;
+    }
     if (recipient === actor) {
       hpDelta += healed;
       if (clearedCond) conditionSet = 'Healthy';
@@ -317,6 +322,9 @@ export function resolveTurnConsequences(params: {
 
   // 5. Resolve dice roll band consequences (phase-aware: loot_round, bonus_round, climax, ambush, breather)
   if (roll) {
+    if (actor.assistFrom) {
+      actor.assistFrom = null;
+    }
     const prevThreat = scene.threatProgress;
     const isLootRound = activePhase === 'loot_round';
     const isBonusRound = activePhase === 'bonus_round';
@@ -604,6 +612,13 @@ export function resolveTurnConsequences(params: {
   };
 }
 
+export interface ParsedNpcUpdate {
+  name: string;
+  stance?: NpcStance;
+  alive?: boolean;
+  note?: string;
+}
+
 export interface ParsedSceneEvolution {
   cleanedProse: string;
   phase?: SceneBeatPhase;
@@ -615,6 +630,38 @@ export interface ParsedSceneEvolution {
   objectiveLabel?: string;
   threatLabel?: string;
   entities?: SceneEntity[];
+  npcUpdates?: ParsedNpcUpdate[];
+}
+
+export function upsertCampaignNpc(
+  existing: CampaignNpc[] | undefined,
+  update: ParsedNpcUpdate,
+  activeNodeId?: string
+): CampaignNpc[] {
+  const list = [...(existing ?? [])];
+  const key = update.name.trim().toLowerCase();
+  const idx = list.findIndex((n) => n.name.trim().toLowerCase() === key);
+  if (idx >= 0) {
+    const prev = list[idx];
+    list[idx] = {
+      ...prev,
+      stance: update.stance ?? prev.stance,
+      alive: update.alive !== undefined ? update.alive : prev.alive,
+      ...(activeNodeId ? { lastSeenNodeId: activeNodeId } : {}),
+      ...(update.note ? { note: update.note } : {}),
+    };
+    return list;
+  }
+  const created: CampaignNpc = {
+    id: `npc-${Date.now().toString(36).slice(-4)}-${list.length}`,
+    name: trimAtWordBoundary(update.name, 34) || 'Unknown Contact',
+    role: 'Encountered NPC',
+    stance: update.stance ?? 'neutral',
+    alive: update.alive !== undefined ? update.alive : true,
+    ...(activeNodeId ? { lastSeenNodeId: activeNodeId } : {}),
+    ...(update.note ? { note: update.note } : {}),
+  };
+  return [...list.slice(-7), created];
 }
 
 function normalizePhaseToken(raw: string): SceneBeatPhase | undefined {
@@ -636,9 +683,9 @@ function normalizePhaseToken(raw: string): SceneBeatPhase | undefined {
 export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   const explicitRx =
     /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
-  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED:
+  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE:
   const headerlessRx =
-    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
+    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
 
   let block = '';
   let cleanedProse = rawProse;
@@ -674,11 +721,12 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   let objectiveLabel: string | undefined;
   let threatLabel: string | undefined;
   let entities: SceneEntity[] | undefined;
+  const npcUpdates: ParsedNpcUpdate[] = [];
 
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
     const m =
-      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
+      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
         line
       );
     if (!m) continue;
@@ -715,6 +763,30 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
       objectiveLabel = trimAtWordBoundary(val, 64);
     } else if (key === 'THREAT') {
       threatLabel = trimAtWordBoundary(val, 84);
+    } else if (key === 'NPC_STANCE' || key === 'NPC') {
+      const parts = val.split('|').map((p) => p.trim());
+      const npcName = trimAtWordBoundary(parts[0] || '', 34);
+      if (npcName.length >= 2) {
+        const rawStance = (parts[1] || '').toLowerCase();
+        const isDead = /dead|deceased|killed|slain/.test(rawStance);
+        const stance: NpcStance | undefined =
+          rawStance.includes('hostile')
+            ? 'hostile'
+            : rawStance.includes('wary') || rawStance.includes('suspicious')
+              ? 'wary'
+              : rawStance.includes('allied') || rawStance.includes('friendly')
+                ? 'allied'
+                : rawStance.includes('neutral')
+                  ? 'neutral'
+                  : undefined;
+        const note = parts[2] ? trimAtWordBoundary(parts[2], 70) : undefined;
+        npcUpdates.push({
+          name: npcName,
+          ...(stance ? { stance } : {}),
+          ...(isDead ? { alive: false } : {}),
+          ...(note ? { note } : {}),
+        });
+      }
     } else if (key.startsWith('TARGET')) {
       const names = val
         .split(/[,;|]+/)
@@ -743,6 +815,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     ...(objectiveLabel ? { objectiveLabel } : {}),
     ...(threatLabel ? { threatLabel } : {}),
     ...(entities ? { entities } : {}),
+    ...(npcUpdates.length > 0 ? { npcUpdates } : {}),
   };
 }
 

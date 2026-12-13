@@ -17,6 +17,10 @@ import type { CampaignMap, CampaignMapNode, MapNodeKind } from '../../types/rpg'
 interface SectorMapViewProps {
   map: CampaignMap;
   onTravel?: (nodeId: string) => void;
+  onVote?: (nodeId: string) => void;
+  onlineCount?: number;
+  myAccountId?: string;
+  isHost?: boolean;
   disabled?: boolean;
 }
 
@@ -142,7 +146,15 @@ export function getVisibleMapNodeIds(map: CampaignMap): Set<string> {
  * reveals only explored rooms and immediate next connected paths while shrouding
  * unexplored future layers until you advance.
  */
-export function SectorMapView({ map, onTravel, disabled = false }: SectorMapViewProps) {
+export function SectorMapView({
+  map,
+  onTravel,
+  onVote,
+  onlineCount = 1,
+  myAccountId,
+  isHost = false,
+  disabled = false,
+}: SectorMapViewProps) {
   const active = getActiveMapNode(map);
   const availableNext = getAvailableNextNodes(map);
   const availableIds = new Set(availableNext.map((n) => n.id));
@@ -151,13 +163,27 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
 
   const visibleNodes = map.nodes.filter((n) => visibleIds.has(n.id));
   const hiddenCount = map.nodes.length - visibleNodes.length;
+  const sectorNum = map.sectorNumber ?? 1;
+  const isMultiplayerVote = onlineCount > 1 && Boolean(onVote);
+  const votesByNode = new Map<string, number>();
+  for (const targetId of Object.values(map.pathVotes ?? {})) {
+    votesByNode.set(targetId, (votesByNode.get(targetId) ?? 0) + 1);
+  }
+  const myVote = myAccountId ? map.pathVotes?.[myAccountId] : undefined;
+  const handleSelectNode = (nodeId: string) => {
+    if (isMultiplayerVote) {
+      onVote?.(nodeId);
+    } else {
+      onTravel?.(nodeId);
+    }
+  };
 
   return (
     <div className="space-y-2 rounded-xl border border-zinc-800/85 bg-zinc-950/75 p-2.5">
       <div className="flex items-center justify-between gap-2 text-[10px]">
         <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-amber-300">
           <Sparkles className="h-3 w-3" />
-          Sector Route ({active ? `Stage ${active.layer + 1}/4` : 'Map'})
+          Sector {sectorNum} ({active ? `Stage ${active.layer + 1}/4` : 'Map'})
         </span>
         {map.generating ? (
           <span className="inline-flex items-center gap-1 text-sky-300">
@@ -245,7 +271,7 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
               <g
                 key={node.id}
                 onClick={() => {
-                  if (canClick) onTravel?.(node.id);
+                  if (canClick) handleSelectNode(node.id);
                 }}
                 className={canClick ? 'cursor-pointer' : 'cursor-default'}
               >
@@ -345,34 +371,71 @@ export function SectorMapView({ map, onTravel, disabled = false }: SectorMapView
         </svg>
       </div>
 
-      {/* Clickable Unlocked Paths Preview */}
-      {availableNext.length > 0 && onTravel && (
+      {/* Clickable Unlocked Paths Preview (Supports Solo Direct Travel & Multiplayer Path Voting) */}
+      {availableNext.length > 0 && (onTravel || onVote) && (
         <div className="space-y-1.5 pt-0.5">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-            Path Unlocked — Choose Next Room:
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+            <span>
+              {isMultiplayerVote
+                ? 'Path Unlocked — Vote Next Room:'
+                : 'Path Unlocked — Choose Next Room:'}
+            </span>
+            {isMultiplayerVote && (
+              <span className="font-mono text-[9px] text-zinc-400">
+                Majority / Host Go
+              </span>
+            )}
           </div>
           <div className="grid grid-cols-1 gap-1.5">
             {availableNext.map((next) => {
               const st = getNodeKindStyle(next.kind);
+              const voteCount = votesByNode.get(next.id) ?? 0;
+              const votedByMe = myVote === next.id;
               return (
-                <button
+                <div
                   key={next.id}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => onTravel(next.id)}
-                  className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-zinc-900/90 px-2.5 py-1.5 text-left text-[11px] transition hover:border-amber-400 hover:bg-amber-950/25 disabled:opacity-45"
+                  className={`flex items-stretch gap-1 rounded-lg border transition ${
+                    votedByMe
+                      ? 'border-emerald-400/70 bg-emerald-950/30'
+                      : 'border-amber-500/40 bg-zinc-900/90 hover:border-amber-400 hover:bg-amber-950/25'
+                  }`}
                 >
-                  <span
-                    className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => handleSelectNode(next.id)}
+                    className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left text-[11px] disabled:opacity-45"
                   >
-                    <NodeKindIcon kind={next.kind} className="h-2.5 w-2.5" />
-                    {st.label}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-semibold text-zinc-100">{next.title}</div>
-                    <div className="truncate text-[10px] text-zinc-400">{next.threatLabel}</div>
-                  </div>
-                </button>
+                    <span
+                      className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
+                    >
+                      <NodeKindIcon kind={next.kind} className="h-2.5 w-2.5" />
+                      {st.label}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-semibold text-zinc-100">{next.title}</span>
+                        {isMultiplayerVote && voteCount > 0 && (
+                          <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                            {voteCount}/{onlineCount}
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-[10px] text-zinc-400">{next.threatLabel}</div>
+                    </div>
+                  </button>
+                  {isMultiplayerVote && isHost && onTravel && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onTravel(next.id)}
+                      className="shrink-0 rounded-r-lg border-l border-zinc-800 bg-amber-500/15 px-2 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
+                      title="Host tie-break: travel immediately"
+                    >
+                      Go
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>

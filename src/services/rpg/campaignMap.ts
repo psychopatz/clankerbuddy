@@ -690,6 +690,7 @@ export function travelToCampaignNode(
   const nextMap: CampaignMap = {
     ...map,
     activeNodeId: target.id,
+    pathVotes: {},
     nodes: map.nodes.map((n) => {
       if (n.id === current.id) return { ...n, cleared: true };
       if (n.id === target.id) return { ...n, visited: true };
@@ -713,4 +714,119 @@ export function travelToCampaignNode(
   };
 
   return { world: nextWorld, enteredNode: { ...target, visited: true } };
+}
+
+/**
+ * Generates an escalated Sector N+1 FTL branching DAG after clearing the Boss node,
+ * preserving character sheets, HP, gear, and persistent NPCs while raising the stakes.
+ */
+export function buildNextSectorMap(world: WorldConfig): {
+  world: WorldConfig;
+  sectorNumber: number;
+} {
+  const prevSector = world.campaignMap?.sectorNumber ?? 1;
+  const nextSector = prevSector + 1;
+  const base = buildProceduralCampaignMap({
+    ...world,
+    location: `Sector ${nextSector} Staging Point`,
+    sceneThreat: `Escalated Sector ${nextSector} hostiles & hazards`,
+  });
+
+  const escalatedNodes = base.nodes.map((node) => {
+    if (node.kind === 'monster' || node.kind === 'boss') {
+      return {
+        ...node,
+        progressMax: Math.min(6, node.progressMax + Math.min(2, nextSector - 1)),
+      };
+    }
+    return node;
+  });
+
+  const nextMap: CampaignMap = {
+    ...base,
+    sectorNumber: nextSector,
+    goalSummary: `Sector ${nextSector}: ${base.goalSummary}`,
+    pathVotes: {},
+    completed: false,
+    nodes: escalatedNodes,
+  };
+
+  const startNode = nextMap.nodes[0];
+  const nextScene = syncSceneFromMapNode(
+    startNode,
+    (world.scene?.sceneNumber ?? 1) + 1,
+    1
+  );
+
+  return {
+    sectorNumber: nextSector,
+    world: {
+      ...world,
+      location: startNode.title,
+      sceneThreat: startNode.threatLabel,
+      scene: nextScene,
+      campaignMap: nextMap,
+    },
+  };
+}
+
+export interface CampaignStatsSummary {
+  sectorNumber: number;
+  roomsCleared: number;
+  totalRounds: number;
+  totalRolls: number;
+  critsLanded: number;
+  exactCalls: number;
+  mvpName: string | null;
+}
+
+export function buildCampaignStatsSummary(
+  entries: { kind: string; authorName?: string; roundNumber?: number; roll?: { band: string; callMatch?: string } }[],
+  participants: Record<string, { name: string }>,
+  world: WorldConfig | null
+): CampaignStatsSummary {
+  let totalRolls = 0;
+  let critsLanded = 0;
+  let exactCalls = 0;
+  let maxRound = 1;
+  const actorScores = new Map<string, number>();
+
+  for (const e of entries) {
+    if (typeof e.roundNumber === 'number' && e.roundNumber > maxRound) {
+      maxRound = e.roundNumber;
+    }
+    if (e.roll) {
+      totalRolls += 1;
+      const name = e.authorName || 'Adventurer';
+      const pts =
+        e.roll.band === 'crit' ? 4 : e.roll.band === 'hit' ? 2 : e.roll.band === 'mixed' ? 1 : 0;
+      actorScores.set(name, (actorScores.get(name) ?? 0) + pts);
+      if (e.roll.band === 'crit') critsLanded += 1;
+      if (e.roll.callMatch === 'exact') exactCalls += 1;
+    }
+  }
+
+  let mvpName: string | null = null;
+  let bestScore = -1;
+  for (const [name, score] of actorScores.entries()) {
+    if (score > bestScore) {
+      bestScore = score;
+      mvpName = name;
+    }
+  }
+  if (!mvpName) {
+    const first = Object.values(participants)[0];
+    mvpName = first?.name ?? null;
+  }
+
+  const roomsCleared = (world?.campaignMap?.nodes ?? []).filter((n) => n.cleared).length;
+  return {
+    sectorNumber: world?.campaignMap?.sectorNumber ?? 1,
+    roomsCleared,
+    totalRounds: maxRound,
+    totalRolls,
+    critsLanded,
+    exactCalls,
+    mvpName,
+  };
 }

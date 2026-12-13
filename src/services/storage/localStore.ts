@@ -101,6 +101,7 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     ruleset: raw?.ruleset,
     scene: raw?.scene,
     campaignMap: raw?.campaignMap,
+    ...(Array.isArray(raw?.npcs) ? { npcs: raw.npcs } : {}),
     activeModelLabel: typeof raw?.activeModelLabel === 'string' ? raw.activeModelLabel : undefined,
   };
 

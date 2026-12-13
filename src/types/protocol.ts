@@ -139,6 +139,19 @@ export type WireMessage =
       nodeId: string;
     }
   | {
+      type: 'MAP_VOTE_REQUEST';
+      nodeId: string;
+    }
+  | {
+      type: 'ASSIST_ALLY_REQUEST';
+      targetAccountId: string;
+    }
+  | {
+      type: 'ITEM_TRANSFER_REQUEST';
+      itemId: string;
+      targetAccountId: string;
+    }
+  | {
       type: 'PROFILE_UPDATE';
       profile: CharacterProfile;
     }

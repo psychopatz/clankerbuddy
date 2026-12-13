@@ -1,11 +1,14 @@
 import {
   Brain,
   Cpu,
+  Gift,
+  Handshake,
   Heart,
   Image as ImageIcon,
   Lock,
   PenLine,
   Server,
+  Skull,
   Sparkles,
   Unlock,
   UserX,
@@ -30,11 +33,14 @@ export function PartyTab() {
   const updateWorld = useRpgStore((s) => s.updateWorld);
   const pinComputeRole = useRpgStore((s) => s.pinComputeRole);
   const kickParticipant = useRpgStore((s) => s.kickParticipant);
+  const assistAlly = useRpgStore((s) => s.assistAlly);
+  const transferItemToAlly = useRpgStore((s) => s.transferItemToAlly);
 
   if (!world || !role) return null;
 
   const isHost = role === 'host';
   const myAccountId = activeAccount?.id || selfPeerId;
+  const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const onlineSet = new Set(onlineAccountIds);
   const ruleset = resolveWorldRuleset(world);
 
@@ -162,18 +168,81 @@ export function PartyTab() {
                       {ruleset.resourceLabel} {p.energy ?? 4}/{p.maxEnergy ?? 4}
                     </span>
                   </div>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      p.condition.toLowerCase() === 'downed'
-                        ? 'bg-rose-500/20 text-rose-300'
-                        : p.condition.toLowerCase() === 'healthy'
-                          ? 'bg-emerald-500/10 text-emerald-400'
-                          : 'bg-amber-500/15 text-amber-300'
-                    }`}
-                  >
-                    {p.condition}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {p.assistFrom && (
+                      <span
+                        className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200"
+                        title={`Bolstered by ${p.assistFrom} (+1 on next roll)`}
+                      >
+                        <Handshake className="h-2.5 w-2.5" />
+                        +1 Assist
+                      </span>
+                    )}
+                    {(p.hp <= 0 || p.condition.toLowerCase() === 'downed') &&
+                      (p.bleedOutTicks ?? 0) > 0 && (
+                        <span
+                          className="inline-flex items-center gap-0.5 rounded bg-rose-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-rose-200"
+                          title="3-tick Bleed-Out clock while Downed"
+                        >
+                          <Skull className="h-2.5 w-2.5" />
+                          Bleed {p.bleedOutTicks}/3
+                        </span>
+                      )}
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        p.condition.toLowerCase() === 'downed'
+                          ? 'bg-rose-500/20 text-rose-300'
+                          : p.condition.toLowerCase() === 'healthy'
+                            ? 'bg-emerald-500/10 text-emerald-400'
+                            : 'bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {p.condition}
+                    </span>
+                  </div>
                 </div>
+
+                {/* Party Cooperation: Assist (+1 next roll, costs 1 Resource) & Atomic Item Transfer */}
+                {!isSelf && online && myProfile && myProfile.hp > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/70 pt-1.5">
+                    <button
+                      type="button"
+                      disabled={(myProfile.energy ?? 0) < 1 || Boolean(p.assistFrom)}
+                      onClick={() => assistAlly(p.accountId)}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-950/35 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-950/60 disabled:cursor-not-allowed disabled:opacity-40"
+                      title={`Spend 1 ${ruleset.resourceLabel} to grant ${p.name} +1 on their next roll`}
+                    >
+                      <Handshake className="h-2.5 w-2.5" />
+                      {p.assistFrom ? 'Assisted' : `Assist (-1 ${ruleset.resourceLabel})`}
+                    </button>
+
+                    {myProfile.gear.length > 0 && p.gear.length < 6 && (
+                      <label className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/90 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                        <Gift className="h-2.5 w-2.5 text-amber-400" />
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            if (!id) return;
+                            transferItemToAlly(id, p.accountId);
+                            e.target.value = '';
+                          }}
+                          className="max-w-[110px] bg-transparent text-[10px] text-zinc-200 focus:outline-none"
+                          title={`Give an item from your pack to ${p.name}`}
+                        >
+                          <option value="" className="bg-zinc-950">
+                            Give item…
+                          </option>
+                          {myProfile.gear.map((g) => (
+                            <option key={g.id} value={g.id} className="bg-zinc-950">
+                              {g.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )}
 
                 {/* Owned Gear (Read-Only) */}
                 {(p.gear?.length > 0 || p.inventory.length > 0) && (

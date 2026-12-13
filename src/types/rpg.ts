@@ -296,12 +296,28 @@ export interface CampaignMapNode {
   imageDataUrl?: string;
 }
 
+export type NpcStance = 'hostile' | 'wary' | 'neutral' | 'allied';
+
+export interface CampaignNpc {
+  id: string;
+  name: string;
+  role: string;
+  stance: NpcStance;
+  alive: boolean;
+  lastSeenNodeId?: string;
+  note?: string;
+}
+
 export interface CampaignMap {
   source: 'ai' | 'procedural';
   model?: string;
+  /** Escalating multi-sector counter (1, 2, 3...). */
+  sectorNumber?: number;
   goalSummary: string;
   activeNodeId: string;
   nodes: CampaignMapNode[];
+  /** Multiplayer branch path votes: accountId -> target nodeId (cleared on travel). */
+  pathVotes?: Record<string, string>;
   generating?: boolean;
   completed?: boolean;
 }
@@ -374,6 +390,10 @@ export interface CharacterProfile {
   energy: number;
   maxEnergy: number;
   condition: string;
+  /** 0..3 bleed-out pressure ticks while Downed (0 HP); reset to 0 when stabilized/healed. */
+  bleedOutTicks?: number;
+  /** Name of an ally who assisted this character's next roll (+1 Assist bonus, consumed on roll). */
+  assistFrom?: string | null;
   stats?: CharacterStats;
   traits?: CharacterTrait[];
   /** Explicit flag marking that this character has completed session setup (prevents false modal re-triggers on Resume). */
@@ -428,6 +448,8 @@ export interface WorldConfig {
   ruleset?: WorldRuleset;
   scene?: SceneState;
   campaignMap?: CampaignMap;
+  /** Persistent recurring NPCs & factions tracked across rooms. */
+  npcs?: CampaignNpc[];
   activeModelLabel?: string;
 }
 

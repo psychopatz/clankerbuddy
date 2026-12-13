@@ -171,6 +171,20 @@ export function buildSystemContext(
           .join(' OR ')}`
       );
     }
+  } else if (world.campaignMap?.goalSummary) {
+    sceneLines.push(`Campaign Final Goal: ${world.campaignMap.goalSummary}`);
+  }
+  if (world.npcs && world.npcs.length > 0) {
+    const npcList = world.npcs
+      .slice(0, 5)
+      .map(
+        (n) =>
+          `${n.name} (${n.role}, ${n.alive ? n.stance.toUpperCase() : 'DECEASED'}${
+            n.note ? ` — ${n.note}` : ''
+          })`
+      )
+      .join('; ');
+    sceneLines.push(`Recurring NPCs & Factions: ${npcList}`);
   }
   if (world.location.trim()) {
     sceneLines.push(`Location: ${world.location.trim()}`);
@@ -358,7 +372,7 @@ export function buildRpgPrompt({
             : ' Keep strong narrative momentum toward the room Objective; emit PROGRESS: +1 inside DIRECTOR: when clever non-combat roleplay meaningfully advances the goal, or ROOM_CLEARED: yes once the room is overcome.';
 
   const schemaReminder =
-    ' Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: listing 2 concrete moves tagged [ROLL: Nd6|Category] (N=1..6 difficulty gauge: 1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]) and 1 "[SAFE] Open-ended:" hook, followed by a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional PROGRESS: +1, ROOM_CLEARED: yes, NOTE:, REWARD:).';
+    ' Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: listing 2 concrete moves tagged [ROLL: Nd6|Category] (N=1..6 difficulty gauge: 1d6 Easy, 2d6 Standard, 3d6 Hard, 4d6 Brutal, 5d6-6d6 Extreme; or [SAFE]) and 1 "[SAFE] Open-ended:" hook, followed by a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional PROGRESS: +1, ROOM_CLEARED: yes, NPC_STANCE: Name|hostile/wary/neutral/allied|note, NOTE:, REWARD:).';
 
   const latestInChar = entries
     .filter((e) => e.kind !== 'ooc' && e.content.trim().length > 0)

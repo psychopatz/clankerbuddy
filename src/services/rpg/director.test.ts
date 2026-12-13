@@ -5,6 +5,7 @@ import {
   createInitialSceneState,
   extractGmSceneUpdate,
   resolveTurnConsequences,
+  upsertCampaignNpc,
 } from './director';
 import { inspectActionCapabilities } from './loadout';
 import { buildWorldRuleset, createStarterLoadout, inferWorldGenre } from './ruleset';
@@ -248,5 +249,35 @@ TARGETS: Supply Cache, Creaking Stairwell, Back Alley Door`;
     expect(choices).toHaveLength(3);
     expect(choices[0].text).toContain('Mira');
     expect(choices[2].openEnded).toBe(true);
+  });
+
+  it('parses NPC_STANCE updates from DIRECTOR blocks and upserts persistent NPCs', () => {
+    const raw = `Dr. Vance lowers his lantern, eyeing your medkit with grudging respect.
+
+DIRECTOR:
+PHASE: standard
+NPC_STANCE: Dr. Vance | allied | Agreed to share the rooftop keycode`;
+
+    const evo = extractGmSceneUpdate(raw);
+    expect(evo.cleanedProse).not.toContain('NPC_STANCE');
+    expect(evo.npcUpdates).toHaveLength(1);
+    expect(evo.npcUpdates?.[0]).toMatchObject({
+      name: 'Dr. Vance',
+      stance: 'allied',
+      note: 'Agreed to share the rooftop keycode',
+    });
+
+    const list1 = upsertCampaignNpc([], evo.npcUpdates![0], 'node-1b');
+    expect(list1).toHaveLength(1);
+    expect(list1[0].stance).toBe('allied');
+
+    const list2 = upsertCampaignNpc(
+      list1,
+      { name: 'Dr. Vance', stance: 'hostile', note: 'Betrayed at the checkpoint' },
+      'node-2a'
+    );
+    expect(list2).toHaveLength(1);
+    expect(list2[0].stance).toBe('hostile');
+    expect(list2[0].lastSeenNodeId).toBe('node-2a');
   });
 });
