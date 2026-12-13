@@ -104,6 +104,10 @@ export interface RoundState {
   activeTurnAccountId: string | null;
   /** accountIds that already submitted an IC intent or passed in the current round. */
   actedAccountIds: string[];
+  /** True once at least one player submitted a non-timeout action in the current round. */
+  hasHumanAction?: boolean;
+  /** Set when all online players auto-passed via timeout so the GM doesn't loop while AFK. */
+  pausedReason?: string | null;
   turnStartedAt: number | null;
   turnDeadlineAt: number | null;
 }
@@ -177,6 +181,8 @@ export interface LlmSettings {
   // AI Horde v2 settings (00000 / 0000000000 = anonymous free tier)
   hordeApiKey: string;
   hordeModels: string[];
+  /** Allow <7B / small models on AI Horde Auto when larger workers are congested. */
+  hordeFastMode: boolean;
   // OpenAI-compatible API settings (OpenRouter, OpenAI, Groq, Ollama, LM Studio, KoboldCpp, etc.)
   openaiBaseUrl: string;
   openaiApiKey: string;

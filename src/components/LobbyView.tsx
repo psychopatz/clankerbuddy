@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -20,6 +21,7 @@ import {
   Users,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { DEFAULT_GM_INSTRUCTIONS, WORLD_PRESETS, type WorldPreset } from '../data/presets';
 import {
@@ -62,6 +64,7 @@ export function LobbyView({
 }: LobbyViewProps) {
   const activeAccount = useRpgStore(getActiveAccount);
   const llmSettings = useRpgStore((s) => s.llmSettings);
+  const updateLlmSettings = useRpgStore((s) => s.updateLlmSettings);
   const savedRooms = useRpgStore((s) => s.savedRooms);
   const transportError = useRpgStore((s) => s.transportError);
   const clearTransportError = useRpgStore((s) => s.clearTransportError);
@@ -893,6 +896,42 @@ export function LobbyView({
                 </div>
                 <div className="truncate text-xs text-zinc-300">{backendLabel}</div>
                 <ModelQuickPicker onOpenBackendSettings={onOpenLlmSettings} />
+                {llmSettings.provider === 'horde' && (
+                  <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/75 p-2.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 font-medium text-zinc-200">
+                        <Zap
+                          className={`h-3 w-3 ${
+                            llmSettings.hordeFastMode ? 'text-amber-400' : 'text-emerald-400'
+                          }`}
+                        />
+                        Fast Mode (&lt;7B Models)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateLlmSettings({ hordeFastMode: !llmSettings.hordeFastMode })
+                        }
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${
+                          llmSettings.hordeFastMode
+                            ? 'border-amber-400/70 bg-amber-500 text-zinc-950'
+                            : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                        }`}
+                      >
+                        {llmSettings.hordeFastMode ? 'ON (Fast)' : 'OFF (7B+ Only)'}
+                      </button>
+                    </div>
+                    {llmSettings.hordeFastMode && (
+                      <p className="mt-1.5 flex items-start gap-1 text-[10px] leading-snug text-amber-200/90">
+                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                        <span>
+                          Allows small 0.6B–4B workers during queue congestion — faster replies,
+                          lower story coherence.
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* 3. Room Access & Security */}

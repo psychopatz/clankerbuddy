@@ -9,6 +9,7 @@ import type {
   SubmitEntryKind,
   SuggestedChoice,
 } from '../../types/rpg';
+import { isBrokenChoiceText, trimAtWordBoundary } from './validator';
 
 export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
   '2d6': { id: '2d6', count: 2, sides: 6, min: 2, max: 12, label: '2d6 (2–12 · Classic PbtA)' },
@@ -256,10 +257,10 @@ export function buildSuggestedChoices(
         .replace(/^[-*•]\s*/, '')
         .replace(/^\d+[.)]\s*/, '')
         .replace(/^\*{1,2}([^*]+)\*{1,2}:\s*/, '$1 — ')
-        .replace(/^["']|["']$/g, '')
+        .replace(/^["'`“”]+|["'`“”]+$/g, '')
         .trim()
     )
-    .filter((t) => t.length >= 4)
+    .filter((t) => !isBrokenChoiceText(t))
     .slice(0, 2);
 
   const choices: SuggestedChoice[] = cleanedConcrete.map((text, idx) => {
@@ -277,13 +278,13 @@ export function buildSuggestedChoices(
     .trim()
     .replace(/^\d+[.)]\s*/, '')
     .replace(/^(?:\*{0,2})?(?:open[- ]ended|custom|other|your own move)(?:\*{0,2})?\s*[:—-]\s*/i, '')
-    .replace(/^["']|["']$/g, '')
+    .replace(/^["'`“”]+|["'`“”]+$/g, '')
     .trim();
 
   choices.push({
     id: 'choice-3-open',
     text:
-      cleanOpenHint.length >= 6
+      cleanOpenHint.length >= 6 && !isBrokenChoiceText(cleanOpenHint)
         ? cleanOpenHint
         : 'Do something else — describe your own custom action or plan',
     openEnded: true,
@@ -295,17 +296,17 @@ export function buildSuggestedChoices(
 }
 
 export function buildFallbackChoices(location?: string, sceneThreat?: string): SuggestedChoice[] {
-  const threat = sceneThreat?.trim();
-  const loc = location?.trim();
+  const threat = sceneThreat ? trimAtWordBoundary(sceneThreat, 56) : '';
+  const loc = location ? trimAtWordBoundary(location, 42) : '';
   const c1 = threat
-    ? `Assess and confront the immediate danger (${threat.slice(0, 55)})`
-    : 'Press forward cautiously and investigate the nearest lead';
+    ? `Confront the immediate threat: ${threat}`
+    : 'Press forward and confront the immediate threat head-on';
   const c2 = loc
-    ? `Look for leverage, cover, or a quieter route around ${loc.slice(0, 45)}`
-    : 'Hang back, scan the surroundings, and coordinate a safer angle';
+    ? `Search for cover, tools, or a safer route around ${loc}`
+    : 'Hang back, scan the surroundings, and look for leverage or cover';
   return buildSuggestedChoices(
     [c1, c2],
-    'Improvise your own move, speak in character, or use an item'
+    'Improvise your own move, speak in character, or coordinate with the party'
   );
 }
 
@@ -324,6 +325,8 @@ export function createInitialRoundState(
     turnOrder: uniqueOrder,
     activeTurnAccountId: active,
     actedAccountIds: [],
+    hasHumanAction: false,
+    pausedReason: null,
     turnStartedAt: active ? now : null,
     turnDeadlineAt: deadline,
   };
@@ -392,8 +395,11 @@ export function advanceTurnQueue(
   actingAccountId: string,
   onlineAccountIds: string[],
   turnTimerSec: number,
-  now = Date.now()
-): { roundState: RoundState; roundComplete: boolean } {
+  now = Date.now(),
+  options?: { isTimeout?: boolean }
+): { roundState: RoundState; roundComplete: boolean; pausedForAfk?: boolean } {
+  const isTimeout = Boolean(options?.isTimeout);
+  const hasHumanAction = Boolean(current.hasHumanAction) || !isTimeout;
   const actedAccountIds = current.actedAccountIds.includes(actingAccountId)
     ? current.actedAccountIds
     : [...current.actedAccountIds, actingAccountId];
@@ -402,6 +408,8 @@ export function advanceTurnQueue(
     {
       ...current,
       actedAccountIds,
+      hasHumanAction,
+      pausedReason: isTimeout ? current.pausedReason ?? null : null,
     },
     onlineAccountIds,
     turnTimerSec,
@@ -409,21 +417,48 @@ export function advanceTurnQueue(
   );
 
   if (roundReadyToResolve) {
+    // If every online player timed out with zero real actions, pause the round instead of firing the GM in an AFK loop
+    if (!hasHumanAction) {
+      const firstActive = roundState.turnOrder[0] ?? null;
+      return {
+        roundState: {
+          ...roundState,
+          phase: 'collecting',
+          actedAccountIds: [],
+          activeTurnAccountId: firstActive,
+          hasHumanAction: false,
+          pausedReason: 'Turn timer paused after everyone timed out — act to resume.',
+          turnStartedAt: null,
+          turnDeadlineAt: null,
+        },
+        roundComplete: false,
+        pausedForAfk: true,
+      };
+    }
+
     return {
       roundState: {
         ...roundState,
         phase: 'resolving',
         activeTurnAccountId: null,
+        hasHumanAction,
+        pausedReason: null,
         turnStartedAt: null,
         turnDeadlineAt: null,
       },
       roundComplete: true,
+      pausedForAfk: false,
     };
   }
 
   return {
-    roundState,
+    roundState: {
+      ...roundState,
+      hasHumanAction,
+      pausedReason: isTimeout ? current.pausedReason ?? null : null,
+    },
     roundComplete: false,
+    pausedForAfk: false,
   };
 }
 
@@ -450,6 +485,8 @@ export function startNextRound(
     turnOrder: rotated,
     activeTurnAccountId: active,
     actedAccountIds: [],
+    hasHumanAction: false,
+    pausedReason: null,
     turnStartedAt: active ? now : null,
     turnDeadlineAt: active && turnTimerSec > 0 ? now + turnTimerSec * 1000 : null,
   };
@@ -548,9 +585,17 @@ export function parseGmResponseWithChoices(
     if (numberedLines.length >= 2) {
       const concrete = numberedLines.slice(0, 2);
       const openHint = numberedLines[2];
+      const built = buildSuggestedChoices(concrete, openHint);
+      // Only accept parsed choices if both concrete moves survived placeholder/meta filtering
+      if (built.filter((c) => !c.openEnded).length >= 2) {
+        return {
+          content: narrative || sanitized,
+          choices: built,
+        };
+      }
       return {
         content: narrative || sanitized,
-        choices: buildSuggestedChoices(concrete, openHint),
+        choices: buildFallbackChoices(fallbackContext?.location, fallbackContext?.sceneThreat),
       };
     }
   }

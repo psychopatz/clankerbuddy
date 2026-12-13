@@ -13,6 +13,7 @@ import {
   fetchAvailableModels,
   generateGmResponse,
   getActiveModelLabel,
+  isSmallOrDebugHordeModel,
   resumeHordeTextJob,
 } from '../services/llm/client';
 import {
@@ -41,6 +42,7 @@ import {
   startNextRound,
   syncRoundQueue,
 } from '../services/rpg/mechanics';
+import { validateGmOutput } from '../services/rpg/validator';
 import {
   clearPendingJob,
   deleteRoomRecord,
@@ -121,6 +123,8 @@ let activeAbortController: AbortController | null = null;
 let activeLocalJobId: string | null = null;
 let activeRemoteJobId: string | null = null;
 let activeRemoteLlmPeerId: string | null = null;
+let stickyHordeModel: string | null = null;
+const sessionExcludedHordeModels = new Set<string>();
 
 interface ActiveLlmAttemptContext {
   mode: 'respond' | 'continue' | 'digest';
@@ -128,6 +132,7 @@ interface ActiveLlmAttemptContext {
   recentWindowEntries: number;
   remainingCandidateAccountIds: string[];
   startedAt: number;
+  validationRetries: number;
 }
 let activeLlmAttempt: ActiveLlmAttemptContext | null = null;
 
@@ -415,7 +420,8 @@ interface RpgState {
     accountId: string,
     patch: Partial<Pick<CharacterProfile, 'hp' | 'maxHp' | 'condition' | 'inventory'>>
   ) => void;
-  skipActiveTurn: (reason?: string) => void;
+  skipActiveTurn: (reason?: string, isTimeout?: boolean) => void;
+  resumePausedRound: () => void;
   forceResolveRound: () => void;
   summarizeStoryToMemory: () => Promise<void>;
   submitEntry: (
@@ -840,6 +846,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     diceId?: DicePresetId;
     calledNumber?: number;
     throwVector?: DiceThrowVector;
+    isTimeout?: boolean;
     clientMsgId?: string;
     rejectPeerId?: string;
   }) => {
@@ -927,25 +934,41 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     const finalizeCommit = () => {
       if (!get().roomId) return;
-      commitEntryAsHost(entry);
 
-      if (isOoc) return;
-
-      if (get().world?.gameMode === 'round_robin') {
+      if (!isOoc && get().world?.gameMode === 'round_robin') {
         const fresh = get();
-        const { roundState, roundComplete } = advanceTurnQueue(
+        const { roundState, roundComplete, pausedForAfk } = advanceTurnQueue(
           fresh.roundState,
           params.accountId,
           fresh.onlineAccountIds,
-          fresh.world!.turnTimerSec
+          fresh.world!.turnTimerSec,
+          Date.now(),
+          { isTimeout: params.isTimeout }
         );
+
+        // If every player timed out with zero real actions, pause cleanly without spamming AFK passes or firing the GM
+        if (pausedForAfk) {
+          setAndBroadcastRoundState(roundState);
+          get().pushToast({
+            variant: 'info',
+            title: `Round ${roundState.roundNumber} paused (AFK)`,
+            description: 'Turn timer paused until a player submits an action.',
+          });
+          return;
+        }
+
+        commitEntryAsHost(entry);
         setAndBroadcastRoundState(roundState);
         if (roundComplete) {
           void get().triggerGm('respond');
         }
-      } else {
-        maybeAutoTriggerFreeformGm();
+        return;
       }
+
+      commitEntryAsHost(entry);
+
+      if (isOoc) return;
+      maybeAutoTriggerFreeformGm();
     };
 
     // If this turn involves a dice roll, broadcast the physics throw to ALL players first
@@ -990,6 +1013,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     rawText: string;
     model: string;
     runnerAccountId?: string;
+    skipValidation?: boolean;
   }) => {
     const fresh = get();
     if (!fresh.roomId || !fresh.world) return;
@@ -1001,30 +1025,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
       (params.runnerAccountId && fresh.participants[params.runnerAccountId]?.name) ||
       fresh.aiStatus.runnerName ||
       'Host';
-
-    if (params.runnerAccountId) {
-      recordPeerJobOutcome(params.runnerAccountId, 'llm', true);
-    }
-    clearPendingJob(fresh.roomId, 'llm');
-
-    const telemetry: GenerationTelemetry = {
-      kind: 'llm',
-      runnerAccountId: params.runnerAccountId,
-      runnerName,
-      provider: runnerCap?.llmProvider || fresh.aiStatus.provider || 'horde',
-      model: params.model,
-      durationMs,
-      estimatedTokens: fresh.lastRagMeta?.estimatedTokens,
-      recalledCount: fresh.lastRagMeta?.recalledCount,
-      timestamp: Date.now(),
-    };
-    set({ lastLlmTelemetry: telemetry, interruptedLlm: null });
-    broadcastComputeStateAsHost();
-
-    activeLlmAttempt = null;
-    activeRemoteLlmPeerId = null;
+    const activeProvider = runnerCap?.llmProvider || fresh.aiStatus.provider || fresh.llmSettings.provider;
 
     if (params.mode === 'digest') {
+      if (params.runnerAccountId) {
+        recordPeerJobOutcome(params.runnerAccountId, 'llm', true);
+      }
+      clearPendingJob(fresh.roomId, 'llm');
+      activeLlmAttempt = null;
+      activeRemoteLlmPeerId = null;
+
       const cleanedDigest = params.rawText.trim();
       const normalizedBullets = cleanedDigest.startsWith('-')
         ? cleanedDigest
@@ -1040,10 +1050,101 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     const participantNames = Object.values(fresh.participants).map((p) => p.name);
-    const parsed = parseGmResponseWithChoices(params.rawText, participantNames, {
-      location: fresh.world.location,
-      sceneThreat: fresh.world.sceneThreat,
+    const validation = validateGmOutput({
+      rawText: params.rawText,
+      participantNames,
+      fallbackContext: {
+        location: fresh.world.location,
+        sceneThreat: fresh.world.sceneThreat,
+      },
     });
+
+    if (!params.skipValidation && !validation.valid) {
+      const badModel = params.model.trim();
+      const isHordeWorker =
+        activeProvider === 'horde' &&
+        badModel &&
+        badModel !== 'AI Horde' &&
+        !badModel.includes('(Recovered)');
+
+      if (isHordeWorker) {
+        sessionExcludedHordeModels.add(badModel);
+        if (stickyHordeModel === badModel) {
+          stickyHordeModel = null;
+        }
+      }
+
+      if (activeLlmAttempt && activeLlmAttempt.validationRetries < 1) {
+        activeLlmAttempt.validationRetries += 1;
+        const selfAccountId = getActiveAccount(fresh)?.id || fresh.selfPeerId;
+        const nextAcct =
+          activeLlmAttempt.remainingCandidateAccountIds.shift() ||
+          params.runnerAccountId ||
+          selfAccountId;
+        get().pushToast({
+          variant: 'warning',
+          title: 'Filtered broken GM output',
+          description: `${validation.reason || 'Incoherent output'} Retrying with another worker...`,
+        });
+        void launchLlmOnCandidateAsHost(nextAcct);
+        return;
+      }
+
+      if (params.runnerAccountId) {
+        recordPeerJobOutcome(params.runnerAccountId, 'llm', false);
+      }
+      clearPendingJob(fresh.roomId, 'llm');
+      activeLlmAttempt = null;
+      activeRemoteLlmPeerId = null;
+      updateAndBroadcastAiStatus({
+        state: 'error',
+        error: `Blocked incoherent output from ${params.model || 'worker'} (${
+          validation.reason || 'invalid reply'
+        }). Click Retry to try another model.`,
+      });
+      return;
+    }
+
+    // Lock sticky Horde model on first valid response so voice/coherence stay consistent across rounds
+    if (
+      activeProvider === 'horde' &&
+      params.model &&
+      params.model !== 'AI Horde' &&
+      !params.model.includes('(Recovered)') &&
+      (fresh.llmSettings.hordeFastMode || !isSmallOrDebugHordeModel(params.model))
+    ) {
+      stickyHordeModel = params.model;
+    }
+
+    if (params.runnerAccountId) {
+      recordPeerJobOutcome(params.runnerAccountId, 'llm', true);
+    }
+    clearPendingJob(fresh.roomId, 'llm');
+
+    const telemetry: GenerationTelemetry = {
+      kind: 'llm',
+      runnerAccountId: params.runnerAccountId,
+      runnerName,
+      provider: activeProvider,
+      model: params.model,
+      durationMs,
+      estimatedTokens: fresh.lastRagMeta?.estimatedTokens,
+      recalledCount: fresh.lastRagMeta?.recalledCount,
+      timestamp: Date.now(),
+    };
+    set({ lastLlmTelemetry: telemetry, interruptedLlm: null });
+    broadcastComputeStateAsHost();
+
+    activeLlmAttempt = null;
+    activeRemoteLlmPeerId = null;
+
+    const parsed = validation.parsed.content
+      ? validation.parsed
+      : parseGmResponseWithChoices(params.rawText, participantNames, {
+          location: fresh.world.location,
+          sceneThreat: fresh.world.sceneThreat,
+        });
+
     const nextSeq = fresh.lastSeq + 1;
     const gmEntry: StoryEntry = {
       id: createId(),
@@ -1342,6 +1443,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     activeLocalJobId = params.jobId;
 
     const settings = get().llmSettings;
+    const compactMode =
+      (settings.provider === 'horde' && Boolean(settings.hordeFastMode)) ||
+      (settings.provider === 'onnx' && isSmallOrDebugHordeModel(settings.onnxModel));
+    const effectiveSettings: LlmSettings = compactMode
+      ? {
+          ...settings,
+          maxLength: Math.min(settings.maxLength, 220),
+        }
+      : settings;
+
     const participantList = Object.values(params.participants);
     const runnerName =
       (params.runnerAccountId && params.participants[params.runnerAccountId]?.name) ||
@@ -1365,9 +1476,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roundState: params.roundState,
         recalledMemories: params.recalledMemories ?? [],
         recentWindowEntries: params.recentWindowEntries,
+        compactMode,
         mode: params.mode,
-        maxContextLength: settings.maxContextLength,
-        maxLength: settings.maxLength,
+        maxContextLength: effectiveSettings.maxContextLength,
+        maxLength: effectiveSettings.maxLength,
       });
       prompt = built.prompt;
       messages = built.messages;
@@ -1418,7 +1530,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         prompt,
         messages,
         stopSequences,
-        settings,
+        settings: effectiveSettings,
+        preferredModel: stickyHordeModel,
+        excludedModels: Array.from(sessionExcludedHordeModels),
         signal: abortController.signal,
         onStatus: reportStatus,
       });
@@ -1825,6 +1939,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       recentWindowEntries,
       remainingCandidateAccountIds: fallbacks.slice(0, 2),
       startedAt: Date.now(),
+      validationRetries: 0,
     };
 
     await launchLlmOnCandidateAsHost(primary || selfAccountId);
@@ -2851,7 +2966,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             return;
           }
           if (Date.now() >= cur.roundState.turnDeadlineAt) {
-            get().skipActiveTurn('Turn timer expired — held position.');
+            get().skipActiveTurn('Turn timer expired — held position.', true);
           }
         }, 1000);
       }
@@ -3053,6 +3168,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const providerChanged = prev.provider !== next.provider;
       const baseChanged = prev.openaiBaseUrl !== next.openaiBaseUrl;
       const keyChanged = prev.hordeApiKey !== next.hordeApiKey;
+      if (
+        providerChanged ||
+        prev.hordeFastMode !== next.hordeFastMode ||
+        JSON.stringify(prev.hordeModels) !== JSON.stringify(next.hordeModels)
+      ) {
+        stickyHordeModel = null;
+      }
       set({
         llmSettings: next,
         ...(providerChanged || baseChanged ? { availableModels: [], modelLoadError: null } : {}),
@@ -3474,6 +3596,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       stopTimers();
       peerToAccountMap.clear();
       kickedAccountIds.clear();
+      stickyHordeModel = null;
+      sessionExcludedHordeModels.clear();
       guestHadSynced = false;
       guestLostHost = false;
       if (activeTransport) {
@@ -3598,7 +3722,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       broadcast({ type: 'PROFILE_UPDATE', profile: updated });
     },
 
-    skipActiveTurn: (reason = 'Turn skipped by Host.') => {
+    skipActiveTurn: (reason = 'Turn skipped by Host.', isTimeout = false) => {
       const state = get();
       if (state.role !== 'host' || !state.world || state.world.gameMode !== 'round_robin') return;
       if (state.roundState.phase !== 'collecting' || !state.roundState.activeTurnAccountId) return;
@@ -3610,6 +3734,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
         peerId: activeProfile?.peerId || activeId,
         kind: 'pass',
         content: reason,
+        isTimeout,
+      });
+    },
+
+    resumePausedRound: () => {
+      const state = get();
+      if (state.role !== 'host' || !state.world || state.world.gameMode !== 'round_robin') return;
+      const now = Date.now();
+      const firstActive =
+        state.roundState.activeTurnAccountId ||
+        state.roundState.turnOrder[0] ||
+        state.onlineAccountIds[0] ||
+        null;
+      setAndBroadcastRoundState({
+        ...state.roundState,
+        phase: 'collecting',
+        activeTurnAccountId: firstActive,
+        pausedReason: null,
+        turnStartedAt: firstActive ? now : null,
+        turnDeadlineAt:
+          firstActive && state.world.turnTimerSec > 0
+            ? now + state.world.turnTimerSec * 1000
+            : null,
       });
     },
 
@@ -3919,6 +4066,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         rawText: recovered.partialText!,
         model: `${recovered.model} (Recovered)`,
         runnerAccountId: getActiveAccount(state)?.id || state.selfPeerId,
+        skipValidation: true,
       });
       get().pushToast({
         variant: 'success',

@@ -5,7 +5,9 @@ import {
   Flame,
   MapPin,
   MessageCircle,
+  PauseCircle,
   PenLine,
+  Play,
   SkipForward,
   Sparkles,
   Swords,
@@ -36,6 +38,7 @@ export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
   const activeAccount = useRpgStore(getActiveAccount);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const skipActiveTurn = useRpgStore((s) => s.skipActiveTurn);
+  const resumePausedRound = useRpgStore((s) => s.resumePausedRound);
   const forceResolveRound = useRpgStore((s) => s.forceResolveRound);
 
   const [now, setNow] = useState(() => Date.now());
@@ -191,7 +194,27 @@ export function RoundHud({ oocOpen, oocCount, onToggleOoc }: RoundHudProps) {
             </div>
 
             <div className="flex items-center gap-1.5">
-              {isMyTurn && (
+              {roundState.pausedReason && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 text-[11px] font-semibold text-amber-200"
+                  title={roundState.pausedReason}
+                >
+                  <PauseCircle className="h-3 w-3 text-amber-400" />
+                  Paused (AFK)
+                </span>
+              )}
+              {isHost && roundState.pausedReason && !aiBusy && (
+                <button
+                  type="button"
+                  onClick={resumePausedRound}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                  title="Restart the turn timer for this round"
+                >
+                  <Play className="h-3 w-3" />
+                  Resume Timer
+                </button>
+              )}
+              {isMyTurn && !roundState.pausedReason && (
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                   Your Turn
                 </span>

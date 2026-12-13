@@ -204,6 +204,10 @@ export function loadLlmSettings(): LlmSettings {
       provider,
       onnxModel,
       onnxDtype,
+      hordeFastMode:
+        typeof parsed.hordeFastMode === 'boolean'
+          ? parsed.hordeFastMode
+          : DEFAULT_LLM_SETTINGS.hordeFastMode,
       hordeModels: Array.isArray(parsed.hordeModels)
         ? parsed.hordeModels
         : DEFAULT_LLM_SETTINGS.hordeModels,

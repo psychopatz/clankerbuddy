@@ -1,0 +1,144 @@
+import { parseGmResponseWithChoices, type ParsedGmResponse } from './mechanics';
+
+export interface GmValidationResult {
+  valid: boolean;
+  reason?: string;
+  parsed: ParsedGmResponse;
+}
+
+const PROMPT_ECHO_PATTERNS: { pattern: RegExp; label: string }[] = [
+  { pattern: /(?:^|\n)\s*PARTY\s*\(\d+\s+HUMAN/i, label: 'echoed PARTY prompt header' },
+  { pattern: /(?:^|\n)\s*PINNED STORY MEMORY\s*:/i, label: 'echoed PINNED STORY MEMORY header' },
+  { pattern: /(?:^|\n)\s*CURRENT SCENE STATE\s*:/i, label: 'echoed CURRENT SCENE STATE header' },
+  { pattern: /(?:^|\n)\s*CHAOS\s*\(CONFLICT\)\s*:/i, label: 'echoed malformed CHAOS block' },
+  { pattern: /(?:^|\n)\s*CHRONICLE\s*\(RECENT\)\s*:/i, label: 'echoed CHRONICLE header' },
+  { pattern: /(?:^|\n)\s*RECALLED PAST EVENTS/i, label: 'echoed RECALLED PAST EVENTS header' },
+  { pattern: /ANTI-GODMODING RULE\s*:/i, label: 'echoed system rules' },
+  { pattern: /\[Attempted Action by\s+/i, label: 'echoed bracketed player action tag' },
+  { pattern: /\[Risky Attempt by\s+/i, label: 'echoed bracketed risky action tag' },
+  { pattern: /\[Speech by\s+/i, label: 'echoed bracketed speech tag' },
+  { pattern: /(?:^|\n)\s*Scene state:\s*\n-\s*Round:/i, label: 'echoed Scene state block' },
+  { pattern: /(?:^|\n)\s*Party roster:\s*\n-\s*/i, label: 'echoed Party roster block' },
+];
+
+const PLACEHOLDER_PATTERNS: RegExp[] = [
+  /<\s*Concrete\b[^>]*>/i,
+  /<\s*Alternative\b[^>]*>/i,
+  /<\s*Short\s+creative\b[^>]*>/i,
+  /<\s*evocative\b[^>]*>/i,
+  /<\s*specific\s+starting\b[^>]*>/i,
+  /<\s*urgent\s+active\b[^>]*>/i,
+  /\[Open-ended:\s*</i,
+];
+
+const META_LEAK_PATTERNS: RegExp[] = [
+  /\(Or something like that\.\s*Wait,\s*the user said/i,
+  /\bI should follow suit with a more structured\b/i,
+  /\bAs an AI language model\b/i,
+  /\bWait,\s*let me re-read the prompt\b/i,
+];
+
+/**
+ * Returns true if a suggested choice line contains template placeholder garbage,
+ * meta-commentary, or prompt tags so it can be discarded cleanly.
+ */
+export function isBrokenChoiceText(text: string): boolean {
+  const clean = text.trim();
+  if (clean.length < 6) return true;
+  if (PLACEHOLDER_PATTERNS.some((rx) => rx.test(clean))) return true;
+  if (META_LEAK_PATTERNS.some((rx) => rx.test(clean))) return true;
+  if (/^<[^>]{4,}>$/.test(clean)) return true;
+  if (/\[(?:Attempted Action|Risky Attempt|Speech by|Scene Event)/i.test(clean)) return true;
+  return false;
+}
+
+/**
+ * Trims descriptive text cleanly on a word boundary without leaving hanging
+ * quotes or broken mid-word fragments (e.g. `"A derelict coastal town where a local hospit`).
+ */
+export function trimAtWordBoundary(text: string, maxChars: number): string {
+  const normalized = text
+    .replace(/\s+/g, ' ')
+    .replace(/^["'`“”]+|["'`“”]+$/g, '')
+    .trim();
+  if (!normalized || normalized.length <= maxChars) return normalized;
+  const slice = normalized.slice(0, maxChars);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxChars * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return cut.replace(/[,;:\-–—("'`“]+$/, '').trim();
+}
+
+/**
+ * Validates raw GM output BEFORE committing to the room chronicle so prompt-echoes,
+ * `<placeholder>` leaks, meta-thinking, or empty/choices-only replies never poison
+ * the story feed or future RAG/context windows.
+ */
+export function validateGmOutput(params: {
+  rawText: string;
+  participantNames: string[];
+  fallbackContext?: { location?: string; sceneThreat?: string };
+  minWords?: number;
+}): GmValidationResult {
+  const { rawText, participantNames, fallbackContext, minWords = 18 } = params;
+  const trimmed = rawText.trim();
+
+  if (!trimmed) {
+    return {
+      valid: false,
+      reason: 'Model returned an empty response.',
+      parsed: { content: '', choices: [] },
+    };
+  }
+
+  // Reject choices-only outputs (no narrative prose before CHOICES:)
+  if (/^\s*(?:\*{0,2}|#{1,3}\s*)?(?:CHOICES|OPTIONS)\s*:?/i.test(trimmed)) {
+    return {
+      valid: false,
+      reason: 'Model returned only a CHOICES list without narrating the scene.',
+      parsed: { content: '', choices: [] },
+    };
+  }
+
+  for (const { pattern, label } of PROMPT_ECHO_PATTERNS) {
+    if (pattern.test(trimmed)) {
+      return {
+        valid: false,
+        reason: `Model ${label}.`,
+        parsed: { content: '', choices: [] },
+      };
+    }
+  }
+
+  if (META_LEAK_PATTERNS.some((rx) => rx.test(trimmed))) {
+    return {
+      valid: false,
+      reason: 'Model leaked out-of-character meta commentary.',
+      parsed: { content: '', choices: [] },
+    };
+  }
+
+  const parsed = parseGmResponseWithChoices(trimmed, participantNames, fallbackContext);
+
+  if (PLACEHOLDER_PATTERNS.some((rx) => rx.test(parsed.content))) {
+    return {
+      valid: false,
+      reason: 'Model echoed template placeholders instead of story prose.',
+      parsed,
+    };
+  }
+
+  const words = parsed.content
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (words.length < minWords) {
+    return {
+      valid: false,
+      reason: `Narrative prose too short (${words.length} words).`,
+      parsed,
+    };
+  }
+
+  return { valid: true, parsed };
+}

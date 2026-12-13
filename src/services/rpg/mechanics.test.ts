@@ -130,6 +130,40 @@ CHOICES:
     expect(afterLeave.roundReadyToResolve).toBe(true);
   });
 
+  it('pauses the round instead of firing GM when every online player times out AFK', () => {
+    const r1 = createInitialRoundState(['acct-a', 'acct-b'], 60, 1_000);
+    const t1 = advanceTurnQueue(r1, 'acct-a', ['acct-a', 'acct-b'], 60, 61_000, {
+      isTimeout: true,
+    });
+    expect(t1.roundComplete).toBe(false);
+    expect(t1.pausedForAfk).toBe(false);
+
+    const t2 = advanceTurnQueue(t1.roundState, 'acct-b', ['acct-a', 'acct-b'], 60, 121_000, {
+      isTimeout: true,
+    });
+    expect(t2.roundComplete).toBe(false);
+    expect(t2.pausedForAfk).toBe(true);
+    expect(t2.roundState.phase).toBe('collecting');
+    expect(t2.roundState.turnDeadlineAt).toBeNull();
+    expect(t2.roundState.pausedReason).toBeTruthy();
+
+    // If at least one player acted before the second timed out, the round STILL resolves normally
+    const humanFirst = advanceTurnQueue(r1, 'acct-a', ['acct-a', 'acct-b'], 60, 10_000, {
+      isTimeout: false,
+    });
+    const secondTimeout = advanceTurnQueue(
+      humanFirst.roundState,
+      'acct-b',
+      ['acct-a', 'acct-b'],
+      60,
+      70_000,
+      { isTimeout: true }
+    );
+    expect(secondTimeout.pausedForAfk).toBe(false);
+    expect(secondTimeout.roundComplete).toBe(true);
+    expect(secondTimeout.roundState.phase).toBe('resolving');
+  });
+
   it('sanitizes GM prefixes, small-model meta notes, and hijacked player dialogue', () => {
     const raw = `GM: (Note: This is a starting point for our game.)
 

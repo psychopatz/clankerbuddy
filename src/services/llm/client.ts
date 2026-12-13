@@ -9,11 +9,113 @@ const POLL_INTERVAL_MS = 2500;
 const MAX_WAIT_MS = 180_000;
 const OPENAI_TIMEOUT_MS = 120_000;
 
-interface HordeModelRaw {
+export interface HordeModelRaw {
   name: string;
   count: number;
   queued: number;
   eta: number;
+}
+
+const HORDE_TEXT_MODELS_CACHE_MS = 45_000;
+let cachedHordeTextModels: { fetchedAt: number; models: HordeModelRaw[] } | null = null;
+
+/**
+ * Classifies whether an AI Horde text model is a sub-7B / tiny / debug worker
+ * (e.g., 0.5B, 0.6B, 1B, 2B, 3B, 4B, E2B, debug-*) that tends to lose coherence
+ * unless Fast Mode is explicitly enabled.
+ */
+export function isSmallOrDebugHordeModel(modelName: string): boolean {
+  const lower = modelName.toLowerCase();
+  if (/(?:^|[/_\-\s])(debug|test|tiny|nano|smollm|pythia|gpt2|opt-)/i.test(lower)) {
+    return true;
+  }
+  // Match explicit parameter sizes like 0.5b, 0.6b, 1b, 1.5b, 2b, 3b, 4b, e2b, e4b, 360m, 500m
+  const millionMatch = /(?:^|[/_\-\s])(\d{2,4})m(?:[/_\-\s.]|$)/i.exec(lower);
+  if (millionMatch) {
+    return true;
+  }
+  const billionMatch = /(?:^|[/_\-\s])e?(\d+(?:\.\d+)?)b(?:[/_\-\s.]|$)/i.exec(lower);
+  if (billionMatch) {
+    const sizeB = parseFloat(billionMatch[1]);
+    if (Number.isFinite(sizeB) && sizeB > 0 && sizeB < 7) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function selectHordeAutoModels(params: {
+  liveModels: HordeModelRaw[];
+  fastMode: boolean;
+  preferredModel?: string | null;
+  excludedModels?: string[];
+}): { models: string[]; usedFastFallback: boolean } {
+  const excluded = new Set((params.excludedModels ?? []).map((m) => m.trim().toLowerCase()));
+  const online = params.liveModels.filter(
+    (m) => m.count > 0 && !excluded.has(m.name.trim().toLowerCase())
+  );
+
+  if (online.length === 0) {
+    return { models: [], usedFastFallback: false };
+  }
+
+  // Rank by fast ETA + worker capacity
+  const rank = (list: HordeModelRaw[]) =>
+    [...list].sort((a, b) => {
+      const scoreA = a.eta - Math.min(30, a.count * 6) + (a.queued || 0) * 4;
+      const scoreB = b.eta - Math.min(30, b.count * 6) + (b.queued || 0) * 4;
+      return scoreA - scoreB || b.count - a.count;
+    });
+
+  const qualityPool = online.filter((m) => !isSmallOrDebugHordeModel(m.name));
+  const targetPool = params.fastMode
+    ? online
+    : qualityPool.length > 0
+      ? qualityPool
+      : online;
+
+  const usedFastFallback = !params.fastMode && qualityPool.length === 0;
+  const ranked = rank(targetPool).map((m) => m.name);
+
+  // Honor session-sticky preferred model first if still online & eligible
+  const preferred = params.preferredModel?.trim();
+  if (preferred && targetPool.some((m) => m.name === preferred)) {
+    const others = ranked.filter((name) => name !== preferred);
+    return {
+      models: [preferred, ...others.slice(0, 3)],
+      usedFastFallback,
+    };
+  }
+
+  return {
+    models: ranked.slice(0, 4),
+    usedFastFallback,
+  };
+}
+
+async function fetchLiveHordeTextModels(signal?: AbortSignal): Promise<HordeModelRaw[]> {
+  if (
+    cachedHordeTextModels &&
+    Date.now() - cachedHordeTextModels.fetchedAt < HORDE_TEXT_MODELS_CACHE_MS
+  ) {
+    return cachedHordeTextModels.models;
+  }
+
+  try {
+    const res = await fetch(`${HORDE_API_BASE}/status/models?type=text`, {
+      headers: {
+        'Client-Agent': HORDE_CLIENT_AGENT,
+        Accept: 'application/json',
+      },
+      signal,
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as HordeModelRaw[];
+    cachedHordeTextModels = { fetchedAt: Date.now(), models: data };
+    return data;
+  } catch {
+    return cachedHordeTextModels?.models ?? [];
+  }
 }
 
 interface HordeAsyncResponse {
@@ -45,7 +147,7 @@ export function getActiveModelLabel(settings: LlmSettings): string {
     return settings.openaiModel.trim() || 'Unset Model';
   }
   if (settings.hordeModels.length === 0) {
-    return 'AI Horde (Auto)';
+    return settings.hordeFastMode ? 'AI Horde (Fast <7B)' : 'AI Horde (Auto 7B+)';
   }
   if (settings.hordeModels.length === 1) {
     return settings.hordeModels[0];
@@ -161,6 +263,8 @@ export interface GenerateGmParams {
   messages: ChatMessage[];
   stopSequences: string[];
   settings: LlmSettings;
+  preferredModel?: string | null;
+  excludedModels?: string[];
   signal?: AbortSignal;
   onStatus: (status: AiJobStatus) => void;
 }
@@ -295,18 +399,49 @@ async function generateViaHorde({
   prompt,
   stopSequences,
   settings,
+  preferredModel,
+  excludedModels,
   signal,
   onStatus,
 }: GenerateGmParams): Promise<GenerateGmResult> {
   const apiKey = normalizeHordeApiKey(settings.hordeApiKey);
   const startedAt = Date.now();
-  const modelLabel = getActiveModelLabel(settings);
+
+  let targetModels: string[] = [];
+  let allowDowngrade = Boolean(settings.hordeFastMode);
+  let phaseLabel = 'Submitting request to AI Horde...';
+  let modelLabel = getActiveModelLabel(settings);
+
+  if (settings.hordeModels.length > 0) {
+    const excluded = new Set((excludedModels ?? []).map((m) => m.trim().toLowerCase()));
+    const remaining = settings.hordeModels.filter((m) => !excluded.has(m.trim().toLowerCase()));
+    targetModels = remaining.length > 0 ? remaining : settings.hordeModels;
+    allowDowngrade = Boolean(settings.hordeFastMode);
+  } else {
+    const live = await fetchLiveHordeTextModels(signal);
+    const picked = selectHordeAutoModels({
+      liveModels: live,
+      fastMode: Boolean(settings.hordeFastMode),
+      preferredModel,
+      excludedModels,
+    });
+    targetModels = picked.models;
+    if (targetModels.length > 0) {
+      modelLabel = `${targetModels[0]}${targetModels.length > 1 ? ` (+${targetModels.length - 1})` : ''}`;
+      if (picked.usedFastFallback) {
+        phaseLabel = 'No 7B+ Horde workers online — falling back to available worker...';
+        allowDowngrade = true;
+      } else if (preferredModel && targetModels[0] === preferredModel) {
+        phaseLabel = `Requesting sticky session model (${preferredModel})...`;
+      }
+    }
+  }
 
   onStatus({
     state: 'queued',
     model: modelLabel,
     provider: 'horde',
-    phaseLabel: 'Submitting request to AI Horde...',
+    phaseLabel,
     startedAt,
     timeoutMs: MAX_WAIT_MS,
   });
@@ -324,11 +459,11 @@ async function generateViaHorde({
     },
     trusted_workers: false,
     slow_workers: true,
-    allow_downgrade: true,
+    allow_downgrade: allowDowngrade,
   };
 
-  if (settings.hordeModels.length > 0) {
-    body.models = settings.hordeModels;
+  if (targetModels.length > 0) {
+    body.models = targetModels;
   }
 
   const submitRes = await fetch(`${HORDE_API_BASE}/generate/text/async`, {

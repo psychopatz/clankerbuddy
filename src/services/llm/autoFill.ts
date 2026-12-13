@@ -1,4 +1,5 @@
 import type { AiJobStatus, LlmSettings } from '../../types/rpg';
+import { isBrokenChoiceText, trimAtWordBoundary } from '../rpg/validator';
 import { generateGmResponse } from './client';
 import type { ChatMessage } from './promptBuilder';
 
@@ -139,20 +140,25 @@ export function parseGeneratedScenario(
     .map((line) => (line.startsWith('-') ? line : `- ${line.replace(/^[*•]\s*/, '')}`))
     .join('\n');
 
-  const c1 = (
-    extracted.CHOICE1 || `Confront the immediate threat at ${location} head-on`
-  ).replace(/^\d+[.)]\s*/, '');
-  const c2 = (
-    extracted.CHOICE2 || `Scout the surroundings quietly for cover, clues, or leverage`
-  ).replace(/^\d+[.)]\s*/, '');
-  const c3 = (
-    extracted.CHOICE3 || `Improvise your own plan, speak in character, or use your gear`
-  ).replace(/^(?:open[- ]ended\s*:\s*|\d+[.)]\s*)/i, '');
+  const rawC1 = (extracted.CHOICE1 || '').replace(/^\d+[.)]\s*/, '').trim();
+  const rawC2 = (extracted.CHOICE2 || '').replace(/^\d+[.)]\s*/, '').trim();
+  const rawC3 = (extracted.CHOICE3 || '').replace(/^(?:open[- ]ended\s*:\s*|\d+[.)]\s*)/i, '').trim();
+
+  const cleanLoc = trimAtWordBoundary(location, 42);
+  const c1 = !isBrokenChoiceText(rawC1)
+    ? rawC1
+    : `Confront the immediate threat at ${cleanLoc || 'the scene'} head-on`;
+  const c2 = !isBrokenChoiceText(rawC2)
+    ? rawC2
+    : `Scout the surroundings quietly for cover, clues, or leverage`;
+  const c3 = !isBrokenChoiceText(rawC3)
+    ? rawC3
+    : `Improvise your own plan, speak in character, or use your gear`;
 
   return {
-    title,
-    location,
-    sceneThreat,
+    title: trimAtWordBoundary(title, 72) || 'Custom Adventure',
+    location: trimAtWordBoundary(location, 96) || 'Frontier Outpost',
+    sceneThreat: trimAtWordBoundary(sceneThreat, 160) || 'Rising danger closes in on the party',
     setting,
     openingScene,
     memoryNotes,
@@ -178,18 +184,18 @@ export async function generateScenarioFromIdea(params: {
       : '';
 
   const system = `You are a tabletop RPG campaign designer. Expand the user's short idea into a rich, immediately playable multiplayer RPG setup.${variationHint}
-Output ONLY these exact labeled fields in plain text (no intro, no markdown code fences):
-TITLE: <evocative 2-5 word campaign title>
-LOCATION: <specific starting location>
-THREAT: <urgent active threat or stakes in 1 concise line>
-SETTING: <2-3 vivid sentences describing the world, tone, factions, and rules>
-OPENING: <3-4 atmospheric sentences dropping the party straight into the opening scene with a concrete hook; do not control player actions>
+Output ONLY these labeled plain-text fields with real content (no intro, no markdown code fences, no angle-bracket placeholders):
+TITLE: short 2 to 5 word campaign title
+LOCATION: concise starting location name (under 10 words)
+THREAT: one concise urgent active threat
+SETTING: 2 to 3 vivid sentences describing the world, tone, and factions
+OPENING: 3 to 4 atmospheric sentences dropping the party into the opening scene with a concrete hook without controlling player actions
 MEMORY:
-- <key fact or objective 1>
-- <key fact or NPC/item 2>
-CHOICE1: <concrete risky or bold opening move, 8-14 words>
-CHOICE2: <alternative stealthy, investigative, or social move, 8-14 words>
-CHOICE3: <short creative open-ended prompt inviting custom moves>`;
+- first key lore fact or objective
+- second key NPC, hazard, or lead
+CHOICE1: one concrete bold opening move in 8 to 14 words
+CHOICE2: one alternative stealthy, investigative, or social move in 8 to 14 words
+CHOICE3: one short open-ended prompt inviting custom moves`;
 
   const user = `Campaign Idea: ${cleanIdea}`;
   const messages: ChatMessage[] = [

@@ -143,14 +143,15 @@ describe('buildRpgPrompt', () => {
       maxLength: 260,
     });
 
-    expect(built.prompt).toContain('PARTY (3 HUMAN PLAYERS)');
+    expect(built.prompt).toContain('Party roster (3 human players):');
     expect(built.prompt).toContain('Location: Helix Tower Loading Bay');
     expect(built.prompt).toContain('HP 4/6 | Bruised | Items: Medkit');
     expect(built.prompt).toContain('2d6 Roll: 5 (2+3) = MISS');
     expect(built.prompt).toContain('Kael (@psychopatz)');
     expect(built.prompt).toContain('[Speech by Mira]: "Keep it quiet, two guards just walked past."');
     expect(built.prompt).toContain('[Kael (@sam) holds position and watches cautiously]');
-    expect(built.prompt).toContain("Resolve Round 2's player intents");
+    expect(built.prompt).toContain('Resolve Round 2 in 2 to 3 vivid in-world paragraphs');
+    expect(built.prompt).toContain('React to all active players (Kael (@psychopatz), Mira, Kael (@sam))');
     expect(built.prompt).not.toContain('brb grabbing water lol');
     expect(built.includedEntries).toBe(4);
 
