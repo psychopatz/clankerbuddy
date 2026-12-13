@@ -1,11 +1,15 @@
-import type { DebugWireEvent } from '../../types/rpg';
+import type { DebugLlmExchange, DebugWireEvent } from '../../types/rpg';
 
 export const DEBUG_KEYS = ['debug', 'clankerbuddy:debug'] as const;
 const MAX_WIRE_LOG = 80;
+const MAX_LLM_EXCHANGES = 12;
 
 let wireLog: DebugWireEvent[] = [];
 let wireSeq = 0;
 const wireListeners = new Set<() => void>();
+
+let llmExchanges: DebugLlmExchange[] = [];
+const llmListeners = new Set<() => void>();
 
 export function isDebugModeEnabled(): boolean {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
@@ -77,4 +81,52 @@ export function clearWireEvents(): void {
 export function subscribeWireEvents(listener: () => void): () => void {
   wireListeners.add(listener);
   return () => wireListeners.delete(listener);
+}
+
+/**
+ * Records or updates an outgoing LLM prompt payload + raw response + parsed schema
+ * in memory (zero API keys stored) so the Debug Inspector shows the exact round-trip.
+ */
+export function upsertLlmExchange(exchange: DebugLlmExchange): void {
+  const idx = llmExchanges.findIndex((e) => e.id === exchange.id);
+  if (idx >= 0) {
+    const next = [...llmExchanges];
+    next[idx] = { ...next[idx], ...exchange };
+    llmExchanges = next;
+  } else {
+    llmExchanges = [...llmExchanges.slice(-(MAX_LLM_EXCHANGES - 1)), exchange];
+  }
+  for (const fn of llmListeners) {
+    fn();
+  }
+}
+
+export function patchLlmExchange(
+  id: string,
+  patch: Partial<Omit<DebugLlmExchange, 'id'>>
+): void {
+  const idx = llmExchanges.findIndex((e) => e.id === id);
+  if (idx < 0) return;
+  const next = [...llmExchanges];
+  next[idx] = { ...next[idx], ...patch };
+  llmExchanges = next;
+  for (const fn of llmListeners) {
+    fn();
+  }
+}
+
+export function getLlmExchanges(): DebugLlmExchange[] {
+  return llmExchanges;
+}
+
+export function clearLlmExchanges(): void {
+  llmExchanges = [];
+  for (const fn of llmListeners) {
+    fn();
+  }
+}
+
+export function subscribeLlmExchanges(listener: () => void): () => void {
+  llmListeners.add(listener);
+  return () => llmListeners.delete(listener);
 }

@@ -373,37 +373,129 @@ export function roll2d6(category?: string | null, rng: () => number = Math.rando
   return rollDiceWithCall({ diceId: '2d6', category, rng });
 }
 
+const VALID_DICE_IDS = new Set<DicePresetId>([
+  '2d6',
+  '3d6',
+  '4d6',
+  '1d20',
+  '2d10',
+  '1d12',
+  '1d6',
+]);
+
+function parseDiceTagToken(rawToken: string): { diceId?: DicePresetId; diceCount?: number } {
+  const m = /(\d)\s*d\s*(6|10|12|20)/i.exec(rawToken);
+  if (!m) return {};
+  const count = Math.max(1, Math.min(6, Number(m[1])));
+  const sides = Number(m[2]);
+  const exact = `${count}d${sides}` as DicePresetId;
+  if (VALID_DICE_IDS.has(exact)) {
+    return { diceId: exact, diceCount: count };
+  }
+  const baseId: DicePresetId =
+    sides === 20 ? '1d20' : sides === 12 ? '1d12' : sides === 10 ? '2d10' : '2d6';
+  return { diceId: baseId, diceCount: count };
+}
+
+/**
+ * Parses an optional LLM agentic prefix tag on a choice line:
+ *   `[ROLL: 3d6 | Scavenge] Pry open the safe`
+ *   `[ROLL: 1d20 | Combat] Charge the brute`
+ *   `[ROLL] Leap across the gap`
+ *   `[SAFE] Catch your breath and inspect the ledger`
+ */
+function parseAgenticChoiceLine(rawLine: string): {
+  text: string;
+  explicitRoll?: boolean;
+  diceId?: DicePresetId;
+  diceCount?: number;
+  category?: string | null;
+} {
+  let clean = rawLine
+    .trim()
+    .replace(/^[-*•]\s*/, '')
+    .replace(/^\d+[.)]\s*/, '')
+    .trim();
+
+  // [SAFE] tag
+  const safeRx = /^\[(?:SAFE|NO[- ]?ROLL|FREE)\]\s*/i;
+  if (safeRx.test(clean)) {
+    clean = clean.replace(safeRx, '').trim();
+    return { text: clean, explicitRoll: false };
+  }
+
+  // [ROLL: 3d6 | Scavenge] or [ROLL: Stealth] or [ROLL]
+  const rollRx = /^\[ROLL(?:\s*[:|-]\s*([^\]]+))?\]\s*/i;
+  const rm = rollRx.exec(clean);
+  if (rm) {
+    clean = clean.slice(rm[0].length).trim();
+    const meta = (rm[1] || '').trim();
+    let diceId: DicePresetId | undefined;
+    let diceCount: number | undefined;
+    let category: string | null = null;
+
+    if (meta) {
+      const parts = meta
+        .split(/[|/,]+/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      for (const p of parts) {
+        const parsedDice = parseDiceTagToken(p);
+        if (parsedDice.diceId) {
+          diceId = parsedDice.diceId;
+          diceCount = parsedDice.diceCount;
+        } else if (!category && p.length >= 2) {
+          category = p.slice(0, 24);
+        }
+      }
+    }
+
+    return {
+      text: clean,
+      explicitRoll: true,
+      diceId,
+      diceCount,
+      category,
+    };
+  }
+
+  return { text: clean };
+}
+
 export function buildSuggestedChoices(
   concreteTexts: string[],
   openEndedHint?: string
 ): SuggestedChoice[] {
-  const cleanedConcrete = concreteTexts
-    .map((t) =>
-      t
-        .trim()
-        .replace(/^[-*•]\s*/, '')
-        .replace(/^\d+[.)]\s*/, '')
+  const parsedItems = concreteTexts
+    .map((raw) => {
+      const parsed = parseAgenticChoiceLine(raw);
+      const cleanedText = parsed.text
         .replace(/^\*{1,2}([^*]+)\*{1,2}:\s*/, '$1 — ')
         .replace(/^["'`“”]+|["'`“”]+$/g, '')
-        .trim()
-    )
-    .filter((t) => !isBrokenChoiceText(t))
+        .trim();
+      return { ...parsed, text: cleanedText };
+    })
+    .filter((item) => !isBrokenChoiceText(item.text))
     .slice(0, 2);
 
-  const choices: SuggestedChoice[] = cleanedConcrete.map((text, idx) => {
-    const risk = assessActionRisk('action', text);
+  const choices: SuggestedChoice[] = parsedItems.map((item, idx) => {
+    const risk = assessActionRisk('action', item.text);
+    const hasDirective = item.explicitRoll !== undefined;
+    const autoRoll = hasDirective ? Boolean(item.explicitRoll) : risk.requiresRoll;
     return {
       id: `choice-${idx + 1}`,
-      text,
+      text: item.text,
       openEnded: false,
-      autoRoll: risk.requiresRoll,
-      rollCategory: risk.category,
+      autoRoll,
+      rollCategory: autoRoll ? item.category || risk.category || 'Check' : null,
+      ...(autoRoll && item.diceId ? { diceId: item.diceId } : {}),
+      ...(autoRoll && item.diceCount ? { diceCount: item.diceCount } : {}),
+      ...(hasDirective ? { llmDirected: true } : {}),
     };
   });
 
-  const cleanOpenHint = (openEndedHint || '')
-    .trim()
-    .replace(/^\d+[.)]\s*/, '')
+  const parsedOpen = parseAgenticChoiceLine(openEndedHint || '');
+  const cleanOpenHint = parsedOpen.text
     .replace(/^(?:\*{0,2})?(?:open[- ]ended|custom|other|your own move)(?:\*{0,2})?\s*[:—-]\s*/i, '')
     .replace(/^["'`“”]+|["'`“”]+$/g, '')
     .trim();
@@ -415,8 +507,10 @@ export function buildSuggestedChoices(
         ? cleanOpenHint
         : 'Do something else — describe your own custom action or plan',
     openEnded: true,
-    autoRoll: false,
-    rollCategory: null,
+    autoRoll: Boolean(parsedOpen.explicitRoll),
+    rollCategory: parsedOpen.explicitRoll ? parsedOpen.category || 'Check' : null,
+    ...(parsedOpen.explicitRoll && parsedOpen.diceId ? { diceId: parsedOpen.diceId } : {}),
+    ...(parsedOpen.explicitRoll && parsedOpen.diceCount ? { diceCount: parsedOpen.diceCount } : {}),
   });
 
   return choices;

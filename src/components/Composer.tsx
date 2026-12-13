@@ -19,7 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
-import { assessActionRisk } from '../services/rpg/mechanics';
+import { assessActionRisk, getDiceSpec } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import {
   computeFreeformTurnTracker,
@@ -76,6 +76,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const ruleset = world ? resolveWorldRuleset(world) : null;
   const activeDiceId = world?.dicePreset || '2d6';
+  const activeScenePhase = world?.scene?.phase || 'standard';
+  const isBonusDieBeat = activeScenePhase === 'loot_round' || activeScenePhase === 'bonus_round';
   const isDowned = Boolean(
     myProfile && (myProfile.hp <= 0 || myProfile.condition.toLowerCase() === 'downed')
   );
@@ -140,14 +142,14 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     return [];
   }, [entries]);
 
+  const selectedChoice = useMemo(
+    () => (selectedChoiceId ? latestChoices.find((c) => c.id === selectedChoiceId) ?? null : null),
+    [selectedChoiceId, latestChoices]
+  );
+
   const riskPreview = useMemo(
     () => assessActionRisk(kind, text, { forceRoll }),
     [kind, text, forceRoll]
-  );
-
-  const autoTriggeredRoll = useMemo(
-    () => assessActionRisk(kind, text, { forceRoll: false }).requiresRoll,
-    [kind, text]
   );
 
   const capabilityPreview = useMemo(() => {
@@ -161,10 +163,26 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     });
   }, [text, myProfile, world, selectedItemId, selectedAbilityId]);
 
+  const choiceDirectedRoll = Boolean(
+    selectedChoice && !selectedChoice.openEnded && selectedChoice.llmDirected && kind === 'action'
+  );
   const effectiveNeedsRoll =
-    riskPreview.requiresRoll ||
     capabilityPreview?.status === 'no_magic' ||
-    capabilityPreview?.status === 'unowned_improvised';
+    capabilityPreview?.status === 'unowned_improvised' ||
+    forceRoll ||
+    (choiceDirectedRoll ? selectedChoice!.autoRoll : riskPreview.requiresRoll);
+
+  const effectiveDiceId = selectedChoice?.diceId || activeDiceId;
+  const baseDiceSpec = getDiceSpec(effectiveDiceId, selectedChoice?.diceCount);
+  const effectiveDiceCount =
+    selectedChoice?.diceCount ??
+    (isBonusDieBeat ? Math.min(6, baseDiceSpec.count + 1) : baseDiceSpec.count);
+  const effectiveDiceNotation = `${effectiveDiceCount}d${baseDiceSpec.sides}`;
+  const effectiveCategory =
+    selectedChoice?.rollCategory ||
+    riskPreview.category ||
+    capabilityPreview?.linkedAbility?.category ||
+    'Check';
 
   const targetOptions = useMemo(() => {
     const opts: { key: string; label: string; accountId?: string; kind: 'ally' | 'entity' }[] = [];
@@ -207,15 +225,15 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       setText('');
       return;
     }
-    // Open the interactive physics dice tray & called-number picker for any risky/forced roll
+    // Open the interactive physics dice tray & called-number picker for any risky/forced/LLM-directed roll
     if (effectiveNeedsRoll) {
       openRollTray({
         kind,
         content: clean,
-        category:
-          riskPreview.category || capabilityPreview?.linkedAbility?.category || 'Check',
-        forceRoll,
-        diceId: activeDiceId,
+        category: effectiveCategory,
+        forceRoll: forceRoll || Boolean(choiceDirectedRoll && selectedChoice?.autoRoll),
+        diceId: effectiveDiceId,
+        diceCount: effectiveDiceCount,
         usedItemId: selectedItemId ?? undefined,
         usedAbilityId: selectedAbilityId ?? undefined,
         targetLabel: selectedTarget?.label,
@@ -400,19 +418,55 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                             )}
                             {choice.text}
                           </span>
-                          {!choice.openEnded && choice.autoRoll && (
+                          {!choice.openEnded && choice.autoRoll ? (
                             <span
                               className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/30 bg-rose-950/50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-rose-200"
-                              title={`Triggers automatic roll (${choice.rollCategory || 'Risk'})`}
+                              title={`Triggers ${choice.diceCount ? `${choice.diceCount}d${getDiceSpec(choice.diceId || activeDiceId).sides}` : choice.diceId || activeDiceId} roll (${choice.rollCategory || 'Check'})`}
                             >
                               <Dices className="h-2.5 w-2.5 text-rose-400" />
-                              {choice.rollCategory || activeDiceId}
+                              {choice.diceCount
+                                ? `${choice.diceCount}d${getDiceSpec(choice.diceId || activeDiceId).sides}`
+                                : choice.diceId || activeDiceId}
+                              {choice.rollCategory ? ` · ${choice.rollCategory}` : ''}
                             </span>
-                          )}
+                          ) : !choice.openEnded && choice.llmDirected ? (
+                            <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-emerald-500/30 bg-emerald-950/40 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-200">
+                              <ShieldCheck className="h-2.5 w-2.5 text-emerald-400" />
+                              Safe
+                            </span>
+                          ) : null}
                         </button>
                       );
                     })}
                   </div>
+                )}
+              </div>
+            )}
+
+            {/* Special Round Beat Banner (Loot Round, Bonus Round, Breather, Ambush, Climax) */}
+            {!disconnectedGuest && activeScenePhase !== 'standard' && world?.scene?.phaseNote && (
+              <div
+                className={`flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] ${
+                  activeScenePhase === 'loot_round'
+                    ? 'border-amber-500/40 bg-amber-950/35 text-amber-200'
+                    : activeScenePhase === 'bonus_round'
+                      ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
+                      : activeScenePhase === 'breather'
+                        ? 'border-sky-500/40 bg-sky-950/35 text-sky-200'
+                        : activeScenePhase === 'climax'
+                          ? 'border-violet-500/45 bg-violet-950/35 text-violet-200'
+                          : 'border-rose-500/40 bg-rose-950/35 text-rose-200'
+                }`}
+              >
+                <Sparkles className="h-3 w-3 shrink-0" />
+                <span className="font-mono text-[10px] font-bold uppercase">
+                  {activeScenePhase.replace('_', ' ')}:
+                </span>
+                <span className="truncate">{world.scene.phaseNote}</span>
+                {isBonusDieBeat && (
+                  <span className="ml-auto shrink-0 rounded bg-black/35 px-1.5 py-0.5 font-mono text-[9px] font-bold">
+                    +1 Bonus Die
+                  </span>
                 )}
               </div>
             )}
@@ -575,25 +629,27 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   </button>
                 </div>
 
-                {/* Live Smart Auto-Detector Status */}
+                {/* Live Smart / LLM-Directed Roll Detector Status */}
                 {text.trim().length > 0 &&
-                  (riskPreview.requiresRoll ? (
+                  (effectiveNeedsRoll ? (
                     <span
                       className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-950/45 px-2.5 py-0.5 text-xs font-medium text-rose-200"
-                      title="Host automatically rolls 2d6 (2-6 Miss, 7-9 Mixed, 10-12 Strong Hit)"
+                      title="Opens the 3D interactive physics dice tray"
                     >
                       <Dices className="h-3.5 w-3.5 text-rose-400" />
-                      {riskPreview.reason}
+                      {choiceDirectedRoll
+                        ? `GM Roll · ${effectiveDiceNotation} (${effectiveCategory})`
+                        : `${effectiveDiceNotation} · ${effectiveCategory}`}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs text-zinc-300">
                       <ShieldCheck className="h-3.5 w-3.5 text-emerald-400/80" />
-                      {riskPreview.reason}
+                      {choiceDirectedRoll ? 'GM-marked safe move' : riskPreview.reason}
                     </span>
                   ))}
 
-                {/* Optional opt-in Force 2d6 */}
-                {!autoTriggeredRoll && (
+                {/* Optional opt-in Force Roll */}
+                {!effectiveNeedsRoll && (
                   <button
                     type="button"
                     onClick={() => setForceRoll((v) => !v)}
@@ -602,10 +658,10 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                         ? 'border-rose-500/50 bg-rose-500/15 font-medium text-rose-200'
                         : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200'
                     }`}
-                    title="Optionally request a 2d6 roll even on a safe action or tense dialogue"
+                    title={`Optionally request a ${effectiveDiceNotation} roll even on a safe action or tense dialogue`}
                   >
                     <Dices className="h-3.5 w-3.5" />
-                    {forceRoll ? '2d6 Forced' : '+ Roll 2d6'}
+                    {forceRoll ? `${effectiveDiceNotation} Forced` : `+ Roll ${effectiveDiceNotation}`}
                   </button>
                 )}
               </div>
@@ -704,7 +760,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                {effectiveNeedsRoll ? `Throw ${activeDiceId}` : 'Send'}
+                {effectiveNeedsRoll ? `Throw ${effectiveDiceNotation}` : 'Send'}
               </button>
             </div>
           </>

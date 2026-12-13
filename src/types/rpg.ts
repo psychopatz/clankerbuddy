@@ -112,6 +112,11 @@ export interface SuggestedChoice {
   openEnded: boolean;
   autoRoll: boolean;
   rollCategory?: string | null;
+  /** Optional dice pool explicitly requested by the LLM's agentic schema (e.g. [ROLL: 3d6 | Scavenge]). */
+  diceId?: DicePresetId;
+  diceCount?: number;
+  /** True when the LLM schema explicitly marked this choice as [ROLL: ...] or [SAFE]. */
+  llmDirected?: boolean;
 }
 
 export type RoundPhase = 'collecting' | 'resolving';
@@ -242,6 +247,14 @@ export interface SceneEntity {
   kind: 'objective' | 'hazard' | 'lead' | 'npc';
 }
 
+export type SceneBeatPhase =
+  | 'standard'
+  | 'loot_round'
+  | 'bonus_round'
+  | 'breather'
+  | 'ambush'
+  | 'climax';
+
 export interface SceneState {
   sceneNumber: number;
   objectiveLabel: string;
@@ -252,6 +265,10 @@ export interface SceneState {
   threatMax: number;
   entities: SceneEntity[];
   lastEvent?: string | null;
+  /** Active LLM-directed special round beat (standard, loot_round, bonus_round, breather, ambush, climax). */
+  phase?: SceneBeatPhase;
+  /** Short 1-line spotlight banner describing why this special beat is happening. */
+  phaseNote?: string | null;
   /** True on the round immediately following a scene clear so the GM shifts location/objective/targets cleanly. */
   pendingTransition?: boolean;
 }
@@ -543,6 +560,38 @@ export interface DebugWireEvent {
   peerId?: string;
   bytes: number;
   timestamp: number;
+}
+
+export interface DebugLlmExchange {
+  id: string;
+  timestamp: number;
+  mode: 'respond' | 'continue' | 'digest';
+  provider: string;
+  model: string;
+  runnerName: string;
+  compactMode: boolean;
+  estimatedTokens: number;
+  includedEntries: number;
+  recalledCount: number;
+  /** Full sanitized request payload sent to the backend (never includes API keys). */
+  requestPayload: {
+    prompt: string;
+    messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
+    stopSequences: string[];
+    params: Record<string, unknown>;
+  };
+  /** Verbatim raw output returned by the LLM before sanitization or stripping. */
+  rawResponse?: string;
+  /** Parsed narrative & agentic director/choices schema produced from rawResponse. */
+  parsedResult?: {
+    valid: boolean;
+    validationReason?: string;
+    prose?: string;
+    director?: Record<string, unknown> | null;
+    choices?: SuggestedChoice[];
+  };
+  durationMs?: number;
+  error?: string;
 }
 
 export interface ModelOption {

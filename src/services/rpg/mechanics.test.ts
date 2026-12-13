@@ -93,6 +93,32 @@ CHOICES:
     });
   });
 
+  it('parses agentic LLM roll tags ([ROLL: 3d6 | Scavenge], [SAFE]) on suggested choices', () => {
+    const raw = `The vault hatch hisses open, revealing dust-covered crates and a flickering terminal.
+
+CHOICES:
+1. [ROLL: 3d6 | Scavenge] Crack open the armored medical supply locker
+2. [SAFE] Regroup by the doorway and inspect the wall schematic
+3. [SAFE] Open-ended: Trade items with your partner or call out down the hall`;
+
+    const parsed = parseGmResponseWithChoices(raw, ['Patrick']);
+    expect(parsed.choices).toHaveLength(3);
+    expect(parsed.choices[0]).toMatchObject({
+      text: 'Crack open the armored medical supply locker',
+      autoRoll: true,
+      diceId: '3d6',
+      diceCount: 3,
+      rollCategory: 'Scavenge',
+      llmDirected: true,
+    });
+    expect(parsed.choices[1]).toMatchObject({
+      text: 'Regroup by the doorway and inspect the wall schematic',
+      autoRoll: false,
+      llmDirected: true,
+    });
+    expect(parsed.choices[2].openEnded).toBe(true);
+  });
+
   it('strips truncated CHOICES headers from prose even when cut off after 1 item', () => {
     const truncated = `The air tastes of ash and old fear while heavy footsteps creak overhead.
 

@@ -3,6 +3,7 @@ import { DEFAULT_GM_INSTRUCTIONS, PLAYER_COLORS, WORLD_PRESETS } from '../data/p
 import { playSoundEffect, primeAudioContext } from '../services/audio/sfx';
 import { selectComputeCandidates } from '../services/compute/balancer';
 import { detectLocalHardware } from '../services/compute/hardware';
+import { patchLlmExchange, upsertLlmExchange } from '../services/debug/debugMode';
 import { fetchHordeUserInfo, isAnonymousHordeKey } from '../services/horde/auth';
 import {
   buildSceneImagePrompt,
@@ -212,6 +213,7 @@ export interface PendingLocalRoll {
   category: string;
   forceRoll?: boolean;
   diceId: DicePresetId;
+  diceCount?: number;
   usedItemId?: string;
   usedAbilityId?: string;
   targetLabel?: string;
@@ -739,6 +741,25 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
   };
 
+  const notifyOocMessageIfFromOther = (entry: StoryEntry) => {
+    if (entry.kind !== 'ooc') return;
+    const state = get();
+    const myAccountId = getActiveAccount(state)?.id || state.selfPeerId;
+    const isFromSelf =
+      (entry.authorAccountId && entry.authorAccountId === myAccountId) ||
+      entry.authorPeerId === state.selfPeerId;
+    if (isFromSelf) return;
+
+    const preview = entry.content.trim().slice(0, 120);
+    playSoundEffect('turn', state.soundEnabled);
+    get().pushToast({
+      variant: 'info',
+      title: `OOC · ${entry.authorName || 'Player'}`,
+      description: preview.length < entry.content.trim().length ? `${preview}…` : preview,
+      durationMs: 4200,
+    });
+  };
+
   const commitEntryAsHost = (entry: StoryEntry) => {
     set((s) => {
       const nextTyping = { ...s.typingPeers };
@@ -752,6 +773,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
     persistCurrentRoom();
     broadcast({ type: 'ENTRY_COMMIT', entry });
+    notifyOocMessageIfFromOther(entry);
   };
 
   const maybeAutoTriggerFreeformGm = () => {
@@ -1080,6 +1102,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
   };
 
   const finalizeAiOutputAsHost = (params: {
+    jobId?: string;
     mode: 'respond' | 'continue' | 'digest';
     rawText: string;
     model: string;
@@ -1131,6 +1154,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
 
     if (!params.skipValidation && !validation.valid) {
+      if (params.jobId) {
+        patchLlmExchange(params.jobId, {
+          model: params.model,
+          rawResponse: params.rawText,
+          durationMs,
+          parsedResult: {
+            valid: false,
+            validationReason: validation.reason,
+          },
+        });
+      }
       const badModel = params.model.trim();
       const isHordeWorker =
         activeProvider === 'horde' &&
@@ -1216,19 +1250,30 @@ export const useRpgStore = create<RpgState>((set, get) => {
           sceneThreat: fresh.world.sceneThreat,
         });
 
-    // Apply optional dynamic SCENE_UPDATE block from GM (evolves location/objective/threat/entities across long sessions)
+    // Apply optional dynamic DIRECTOR: / SCENE_UPDATE: block from GM
+    // (lets the LLM agentically trigger loot_round, bonus_round, breather, ambush, climax, rewards & scene transitions)
     const sceneEvo = extractGmSceneUpdate(rawParsed.content);
     let activeWorld = fresh.world;
-    if (
-      sceneEvo.location ||
-      sceneEvo.objectiveLabel ||
-      sceneEvo.threatLabel ||
-      sceneEvo.entities ||
-      activeWorld.scene?.pendingTransition
-    ) {
+    const hasDirectorChange = Boolean(
+      sceneEvo.phase ||
+        sceneEvo.phaseNote ||
+        sceneEvo.location ||
+        sceneEvo.objectiveLabel ||
+        sceneEvo.threatLabel ||
+        sceneEvo.entities ||
+        activeWorld.scene?.pendingTransition
+    );
+
+    if (hasDirectorChange) {
       const nextScene = activeWorld.scene
         ? {
             ...activeWorld.scene,
+            ...(sceneEvo.phase ? { phase: sceneEvo.phase } : {}),
+            ...(sceneEvo.phaseNote !== undefined
+              ? { phaseNote: sceneEvo.phaseNote }
+              : sceneEvo.phase === 'standard'
+                ? { phaseNote: null }
+                : {}),
             ...(sceneEvo.objectiveLabel ? { objectiveLabel: sceneEvo.objectiveLabel } : {}),
             ...(sceneEvo.threatLabel ? { threatLabel: sceneEvo.threatLabel } : {}),
             ...(sceneEvo.entities ? { entities: sceneEvo.entities } : {}),
@@ -1243,6 +1288,45 @@ export const useRpgStore = create<RpgState>((set, get) => {
       };
       set({ world: activeWorld });
       broadcast({ type: 'WORLD_UPDATE', world: activeWorld });
+
+      if (sceneEvo.phase && sceneEvo.phase !== 'standard') {
+        get().pushToast({
+          variant: 'info',
+          title: `Special Beat: ${sceneEvo.phase.replace('_', ' ').toUpperCase()}`,
+          description:
+            sceneEvo.phaseNote || 'The Game Master shifted the pacing of this round!',
+          durationMs: 4200,
+        });
+      }
+    }
+
+    // Apply Engine-Law-capped REWARD item from DIRECTOR: (if any, max 6 items per character)
+    let directorRewardSummary: string | null = null;
+    if (sceneEvo.rewardItem) {
+      const converted = upgradeLegacyInventory([sceneEvo.rewardItem])[0];
+      if (converted) {
+        const latestState = get();
+        const recipientId =
+          latestState.roundState.actedAccountIds[latestState.roundState.actedAccountIds.length - 1] ||
+          latestState.onlineAccountIds[0] ||
+          Object.keys(latestState.participants)[0];
+        const recipient = recipientId ? latestState.participants[recipientId] : undefined;
+        if (recipient && recipient.gear.length < 6) {
+          const updatedRecipient: CharacterProfile = {
+            ...recipient,
+            gear: [...recipient.gear, converted],
+            inventory: [...recipient.gear.map((g) => g.name), converted.name],
+          };
+          set((s) => ({
+            participants: {
+              ...s.participants,
+              [recipient.accountId]: updatedRecipient,
+            },
+          }));
+          broadcast({ type: 'PROFILE_UPDATE', profile: updatedRecipient });
+          directorRewardSummary = `${recipient.name} gained ${converted.name}`;
+        }
+      }
     }
 
     const useEngineChoices =
@@ -1255,6 +1339,32 @@ export const useRpgStore = create<RpgState>((set, get) => {
         })
       : rawParsed.choices;
 
+    const cleanNarrative = sceneEvo.cleanedProse || rawParsed.content;
+    if (params.jobId) {
+      patchLlmExchange(params.jobId, {
+        model: params.model,
+        rawResponse: params.rawText,
+        durationMs,
+        parsedResult: {
+          valid: true,
+          prose: cleanNarrative,
+          director:
+            hasDirectorChange || sceneEvo.rewardItem
+              ? {
+                  phase: sceneEvo.phase,
+                  phaseNote: sceneEvo.phaseNote,
+                  rewardItem: sceneEvo.rewardItem,
+                  location: sceneEvo.location,
+                  objectiveLabel: sceneEvo.objectiveLabel,
+                  threatLabel: sceneEvo.threatLabel,
+                  entities: sceneEvo.entities?.map((e) => e.name),
+                }
+              : null,
+          choices: finalChoices,
+        },
+      });
+    }
+
     const nextSeq = fresh.lastSeq + 1;
     const gmEntry: StoryEntry = {
       id: createId(),
@@ -1262,11 +1372,22 @@ export const useRpgStore = create<RpgState>((set, get) => {
       kind: 'gm',
       authorPeerId: 'gm',
       authorName: 'Game Master',
-      content: sceneEvo.cleanedProse || rawParsed.content,
+      content: cleanNarrative,
       timestamp: Date.now(),
       model: params.model,
       roundNumber:
         activeWorld.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
+      ...(directorRewardSummary
+        ? {
+            deltas: [
+              {
+                actorName: 'Game Master',
+                summary: directorRewardSummary,
+                itemGained: sceneEvo.rewardItem,
+              },
+            ],
+          }
+        : {}),
       choices: finalChoices,
     };
 
@@ -1564,7 +1685,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const effectiveSettings: LlmSettings = compactMode
       ? {
           ...settings,
-          maxLength: Math.min(settings.maxLength, 220),
+          maxLength: Math.min(settings.maxLength, 280),
         }
       : settings;
 
@@ -1577,12 +1698,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     let prompt: string;
     let messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
     let stopSequences: string[];
+    let estimatedTokens = 0;
+    let includedEntries = 0;
+    let recalledCount = params.recalledMemories?.length ?? 0;
 
     if (params.mode === 'digest') {
       const digest = buildDigestPrompt(params.world, participantList, params.entries);
       prompt = digest.prompt;
       messages = digest.messages;
       stopSequences = ['\n###', '\nCHRONICLE:'];
+      estimatedTokens = Math.ceil(prompt.length / 3.5);
     } else {
       const built = buildRpgPrompt({
         world: params.world,
@@ -1599,6 +1724,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
       prompt = built.prompt;
       messages = built.messages;
       stopSequences = built.stopSequences;
+      estimatedTokens = built.estimatedTokens;
+      includedEntries = built.includedEntries;
+      recalledCount = built.recalledCount;
 
       if (!params.replyToHostPeerId) {
         set((s) => ({
@@ -1611,6 +1739,35 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     const jobStartedAt = Date.now();
+    // Record full sanitized prompt payload for the Debug Inspector (zero API keys)
+    upsertLlmExchange({
+      id: params.jobId,
+      timestamp: jobStartedAt,
+      mode: params.mode,
+      provider: effectiveSettings.provider,
+      model: roomRuntime.stickyHordeModel || getActiveModelLabel(effectiveSettings),
+      runnerName,
+      compactMode,
+      estimatedTokens,
+      includedEntries,
+      recalledCount,
+      requestPayload: {
+        prompt,
+        messages,
+        stopSequences,
+        params: {
+          maxContextLength: effectiveSettings.maxContextLength,
+          maxLength: effectiveSettings.maxLength,
+          temperature: effectiveSettings.temperature,
+          repPen: effectiveSettings.repPen,
+          topP: effectiveSettings.topP,
+          hordeFastMode: effectiveSettings.hordeFastMode,
+          hordeModels: effectiveSettings.hordeModels,
+          stickyModel: roomRuntime.stickyHordeModel,
+          excludedModels: Array.from(roomRuntime.excludedHordeModels),
+        },
+      },
+    });
     let lastRemoteStatusSentAt = 0;
     let lastRemoteState: AiJobStatus['state'] = 'idle';
     const reportStatus = (status: AiJobStatus) => {
@@ -1656,6 +1813,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (!fresh.roomId || roomRuntime.localLlmJobId !== params.jobId) return;
 
       if (params.replyToHostPeerId) {
+        patchLlmExchange(params.jobId, {
+          model: result.model,
+          rawResponse: result.text,
+          durationMs: Date.now() - jobStartedAt,
+        });
         broadcast(
           {
             type: 'AI_JOB_RESULT',
@@ -1668,6 +1830,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         );
       } else {
         finalizeAiOutputAsHost({
+          jobId: params.jobId,
           mode: params.mode,
           rawText: result.text,
           model: result.model,
@@ -1676,6 +1839,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     } catch (err) {
       const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      patchLlmExchange(params.jobId, {
+        durationMs: Date.now() - jobStartedAt,
+        error: isAbort
+          ? 'Cancelled'
+          : err instanceof Error
+            ? err.message
+            : 'LLM generation failed.',
+      });
       if (params.replyToHostPeerId) {
         broadcast(
           {
@@ -2771,6 +2942,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         if (message.entry.imageDataUrl) {
           playSoundEffect('image_ready', get().soundEnabled);
         }
+        notifyOocMessageIfFromOther(message.entry);
         persistCurrentRoom();
         break;
       }

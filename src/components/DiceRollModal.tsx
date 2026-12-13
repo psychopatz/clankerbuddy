@@ -40,7 +40,7 @@ export function DiceRollModal() {
   // Reset tray defaults & spawn a fresh dynamic Sweet-Spot Ring whenever a new throw opens
   useEffect(() => {
     if (!pendingLocalRoll) return;
-    const spec = getDiceSpec(pendingLocalRoll.diceId);
+    const spec = getDiceSpec(pendingLocalRoll.diceId, pendingLocalRoll.diceCount);
     setDiceId(spec.id);
     setDiceCount(spec.count);
     setCalledNumber(Math.round((spec.min + spec.max) / 2));

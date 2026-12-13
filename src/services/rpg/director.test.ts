@@ -3,6 +3,7 @@ import type { CharacterProfile, WorldConfig } from '../../types/rpg';
 import {
   buildContextualChoices,
   createInitialSceneState,
+  extractGmSceneUpdate,
   resolveTurnConsequences,
 } from './director';
 import { inspectActionCapabilities } from './loadout';
@@ -161,6 +162,51 @@ describe('Scene Director, Ruleset & Owned Loadout Harness', () => {
     expect(healRes.updatedTargetActor?.hp).toBe(2);
     expect(healRes.updatedTargetActor?.condition).toBe('Healthy');
     expect(healRes.updatedActor.gear.find((g) => g.id === healItem.id)?.uses).toBe(1);
+  });
+
+  it('parses DIRECTOR blocks for loot_round / bonus_round / rewards and applies loot_round mechanics', () => {
+    const world = makeTestWorld('survival');
+    const player = makeTestPlayer(world);
+
+    const rawGm = `The emergency locker clicks open, spilling sealed ration packs and a spare radio coil onto the wet tile.
+
+DIRECTOR:
+PHASE: loot_round
+NOTE: Unlocked pharmacy supply cache — grab what you can before the upstairs footsteps descend!
+REWARD: Sealed Trauma Kit
+TARGETS: Supply Cache, Creaking Stairwell, Back Alley Door`;
+
+    const evo = extractGmSceneUpdate(rawGm);
+    expect(evo.cleanedProse).not.toContain('DIRECTOR:');
+    expect(evo.phase).toBe('loot_round');
+    expect(evo.phaseNote).toContain('Unlocked pharmacy supply cache');
+    expect(evo.rewardItem).toBe('Sealed Trauma Kit');
+    expect(evo.entities).toHaveLength(3);
+
+    // During loot_round, a Mixed roll awards gear with 0 Threat increase, and a Miss takes 0 HP damage!
+    const lootWorld: WorldConfig = {
+      ...world,
+      scene: { ...world.scene!, phase: 'loot_round', phaseNote: evo.phaseNote },
+    };
+    const lootMiss = resolveTurnConsequences({
+      actor: player,
+      targetActor: null,
+      world: lootWorld,
+      roll: { dice: [1, 2], total: 3, band: 'miss', label: 'Miss' },
+      inspection: { status: 'ok', warning: null, linkedItem: null, linkedAbility: null, rollModifier: 0 },
+    });
+    expect(lootMiss.updatedActor.hp).toBe(player.hp); // 0 HP damage in loot_round!
+    expect(lootMiss.updatedScene.threatProgress).toBe(1);
+
+    const lootMixed = resolveTurnConsequences({
+      actor: player,
+      targetActor: null,
+      world: lootWorld,
+      roll: { dice: [4, 4], total: 8, band: 'mixed', label: 'Mixed Success' },
+      inspection: { status: 'ok', warning: null, linkedItem: null, linkedAbility: null, rollModifier: 0 },
+    });
+    expect(lootMixed.updatedActor.gear.length).toBe(player.gear.length + 1);
+    expect(lootMixed.updatedScene.threatProgress).toBe(0);
   });
 
   it('generates contextual choices prioritizing downed teammates and active scene entities', () => {

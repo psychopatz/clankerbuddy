@@ -5,6 +5,7 @@ import {
   Bug,
   Copy,
   Cpu,
+  FileCode2,
   HardDrive,
   Network,
   Radio,
@@ -14,10 +15,13 @@ import {
 } from 'lucide-react';
 import { detectLocalHardware } from '../services/compute/hardware';
 import {
+  clearLlmExchanges,
   clearWireEvents,
+  getLlmExchanges,
   getWireEvents,
   isDebugModeEnabled,
   setDebugModeEnabled,
+  subscribeLlmExchanges,
   subscribeWireEvents,
 } from '../services/debug/debugMode';
 import { getStorageBreakdown } from '../services/storage/localStore';
@@ -26,7 +30,12 @@ import {
   getTransportDebugSnapshot,
   useRpgStore,
 } from '../store/useRpgStore';
-import type { DebugWireEvent, PeerNetworkStats, RelaySocketDetail } from '../types/rpg';
+import type {
+  DebugLlmExchange,
+  DebugWireEvent,
+  PeerNetworkStats,
+  RelaySocketDetail,
+} from '../types/rpg';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -51,11 +60,17 @@ function formatClock(ts: number): string {
 export function DebugPanel() {
   const [enabled, setEnabled] = useState<boolean>(() => isDebugModeEnabled());
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'network' | 'wire'>('overview');
+  const [tab, setTab] = useState<'overview' | 'payload' | 'network' | 'wire'>('overview');
   const [relays, setRelays] = useState<RelaySocketDetail[]>([]);
   const [peerStats, setPeerStats] = useState<PeerNetworkStats[]>([]);
   const [wireEvents, setWireEvents] = useState<DebugWireEvent[]>(() => getWireEvents());
+  const [llmExchanges, setLlmExchanges] = useState<DebugLlmExchange[]>(() => getLlmExchanges());
+  const [selectedExchangeId, setSelectedExchangeId] = useState<string | null>(null);
+  const [payloadSubTab, setPayloadSubTab] = useState<'prompt' | 'messages' | 'response' | 'parsed'>(
+    'prompt'
+  );
   const [copiedDump, setCopiedDump] = useState(false);
+  const [copiedPayload, setCopiedPayload] = useState(false);
 
   const roomId = useRpgStore((s) => s.roomId);
   const role = useRpgStore((s) => s.role);
@@ -107,11 +122,14 @@ export function DebugPanel() {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 2000);
     const unsubWire = subscribeWireEvents(() => setWireEvents([...getWireEvents()]));
+    const unsubLlm = subscribeLlmExchanges(() => setLlmExchanges([...getLlmExchanges()]));
+    setLlmExchanges([...getLlmExchanges()]);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
       unsubWire();
+      unsubLlm();
     };
   }, [enabled, open]);
 
@@ -140,6 +158,7 @@ export function DebugPanel() {
       peerCapabilities,
       peerNetworkStats: peerStats,
       relays,
+      llmExchanges,
       storageBreakdown: storageRows,
     };
     try {
@@ -212,7 +231,7 @@ export function DebugPanel() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-zinc-800 bg-zinc-900/50 px-3 py-1.5">
+      <div className="flex flex-wrap gap-1 border-b border-zinc-800 bg-zinc-900/50 px-3 py-1.5">
         <button
           type="button"
           onClick={() => setTab('overview')}
@@ -223,7 +242,19 @@ export function DebugPanel() {
           }`}
         >
           <Cpu className="h-3 w-3" />
-          Generation &amp; Compute
+          Compute
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('payload')}
+          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+            tab === 'payload'
+              ? 'bg-amber-500/20 text-amber-200'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <FileCode2 className="h-3 w-3" />
+          Payload / Prompt ({llmExchanges.length})
         </button>
         <button
           type="button"
@@ -235,7 +266,7 @@ export function DebugPanel() {
           }`}
         >
           <Network className="h-3 w-3" />
-          Peers, IPs &amp; Relays ({peerStats.length})
+          Peers ({peerStats.length})
         </button>
         <button
           type="button"
@@ -247,7 +278,7 @@ export function DebugPanel() {
           }`}
         >
           <Activity className="h-3 w-3" />
-          Wire Log ({wireEvents.length})
+          Wire ({wireEvents.length})
         </button>
       </div>
 
@@ -438,6 +469,177 @@ export function DebugPanel() {
             </div>
           </>
         )}
+
+        {tab === 'payload' && (() => {
+          const newestFirst = [...llmExchanges].reverse();
+          const activeEx =
+            newestFirst.find((e) => e.id === selectedExchangeId) ?? newestFirst[0] ?? null;
+
+          const copyActiveView = async () => {
+            if (!activeEx) return;
+            const text =
+              payloadSubTab === 'prompt'
+                ? activeEx.requestPayload.prompt
+                : payloadSubTab === 'messages'
+                  ? JSON.stringify(
+                      {
+                        params: activeEx.requestPayload.params,
+                        stopSequences: activeEx.requestPayload.stopSequences,
+                        messages: activeEx.requestPayload.messages,
+                      },
+                      null,
+                      2
+                    )
+                  : payloadSubTab === 'response'
+                    ? activeEx.rawResponse ?? activeEx.error ?? '(pending...)'
+                    : JSON.stringify(activeEx.parsedResult ?? null, null, 2);
+            try {
+              await navigator.clipboard.writeText(text);
+              setCopiedPayload(true);
+              setTimeout(() => setCopiedPayload(false), 1600);
+            } catch {
+              // ignore
+            }
+          };
+
+          return (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] uppercase tracking-wider text-amber-300">
+                  LLM Prompt Payloads &amp; Raw Responses
+                </span>
+                <div className="flex items-center gap-1">
+                  {activeEx && (
+                    <button
+                      type="button"
+                      onClick={() => void copyActiveView()}
+                      className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-200 hover:border-amber-500/50 hover:text-amber-200"
+                    >
+                      <Copy className="h-2.5 w-2.5" />
+                      {copiedPayload ? 'Copied!' : 'Copy View'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearLlmExchanges();
+                      setSelectedExchangeId(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              {newestFirst.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-zinc-800 p-5 text-center text-zinc-500">
+                  Run a GM turn to inspect the exact outgoing prompt, chat messages payload, raw
+                  LLM output, and parsed DIRECTOR/CHOICES schema here.
+                </div>
+              ) : (
+                <>
+                  {/* Exchange Picker */}
+                  <div className="flex gap-1 overflow-x-auto pb-1">
+                    {newestFirst.map((ex, i) => {
+                      const isSel = activeEx?.id === ex.id;
+                      return (
+                        <button
+                          key={ex.id}
+                          type="button"
+                          onClick={() => setSelectedExchangeId(ex.id)}
+                          className={`shrink-0 rounded-md border px-2 py-1 text-left text-[10px] transition ${
+                            isSel
+                              ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
+                              : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <div className="font-semibold">
+                            #{newestFirst.length - i} {ex.mode} · {formatClock(ex.timestamp)}
+                          </div>
+                          <div className="text-[9px] opacity-80">
+                            ~{ex.estimatedTokens}t · {ex.provider}
+                            {ex.error ? ' · ERR' : ex.rawResponse ? ' · OK' : ' · ...'}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {activeEx && (
+                    <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/60 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-zinc-300">
+                        <span className="truncate font-semibold text-zinc-100">
+                          {activeEx.model} [{activeEx.provider}]
+                        </span>
+                        <span className="text-zinc-400">
+                          ~{activeEx.estimatedTokens} tok · {activeEx.includedEntries} turns ·{' '}
+                          {activeEx.recalledCount} RAG
+                          {activeEx.compactMode ? ' · COMPACT' : ''}
+                          {activeEx.durationMs ? ` · ${formatDuration(activeEx.durationMs)}` : ''}
+                        </span>
+                      </div>
+
+                      {/* Sub-tabs */}
+                      <div className="grid grid-cols-4 gap-1 rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[10px]">
+                        {(
+                          [
+                            ['prompt', 'Raw Prompt'],
+                            ['messages', 'JSON Payload'],
+                            ['response', 'Raw Output'],
+                            ['parsed', 'Parsed Schema'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setPayloadSubTab(id)}
+                            className={`rounded py-1 font-semibold transition ${
+                              payloadSubTab === id
+                                ? 'bg-amber-500/20 text-amber-200'
+                                : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {activeEx.error && (
+                        <div className="rounded border border-rose-500/40 bg-rose-950/40 px-2 py-1 text-[10px] text-rose-200">
+                          Error: {activeEx.error}
+                        </div>
+                      )}
+
+                      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800/90 bg-zinc-950 p-2.5 text-[10px] leading-relaxed text-zinc-200">
+                        {payloadSubTab === 'prompt'
+                          ? activeEx.requestPayload.prompt
+                          : payloadSubTab === 'messages'
+                            ? JSON.stringify(
+                                {
+                                  params: activeEx.requestPayload.params,
+                                  stopSequences: activeEx.requestPayload.stopSequences,
+                                  messages: activeEx.requestPayload.messages,
+                                },
+                                null,
+                                2
+                              )
+                            : payloadSubTab === 'response'
+                              ? activeEx.rawResponse ?? '(Waiting for LLM response...)'
+                              : JSON.stringify(
+                                  activeEx.parsedResult ?? { status: 'Not parsed yet' },
+                                  null,
+                                  2
+                                )}
+                      </pre>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
 
         {tab === 'network' && (
           <>

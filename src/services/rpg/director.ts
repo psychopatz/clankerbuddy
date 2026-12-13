@@ -4,6 +4,7 @@ import type {
   DiceRoll,
   GearItem,
   MechanicalDelta,
+  SceneBeatPhase,
   SceneEntity,
   SceneState,
   SuggestedChoice,
@@ -122,6 +123,8 @@ export function createInitialSceneState(
     threatMax: 6,
     entities,
     lastEvent: null,
+    phase: 'standard',
+    phaseNote: null,
     pendingTransition: false,
   };
 }
@@ -172,14 +175,31 @@ export function resolveTurnConsequences(params: {
 
   const deltas: MechanicalDelta[] = [];
 
+  const activePhase: SceneBeatPhase = scene.phase ?? 'standard';
+
   if (isPass) {
-    if (actor.energy < actor.maxEnergy) {
-      actor.energy = Math.min(actor.maxEnergy, actor.energy + 1);
+    const isBreather = activePhase === 'breather';
+    const energyGain = isBreather ? 2 : 1;
+    const prevEnergy = actor.energy;
+    actor.energy = Math.min(actor.maxEnergy, actor.energy + energyGain);
+    const actualEnergy = actor.energy - prevEnergy;
+    let actualHp = 0;
+    if (isBreather && actor.hp > 0 && actor.hp < actor.maxHp) {
+      actor.hp = Math.min(actor.maxHp, actor.hp + 1);
+      actualHp = 1;
+    }
+    if (actualEnergy > 0 || actualHp > 0) {
       deltas.push({
         actorAccountId: actor.accountId,
         actorName: actor.name,
-        summary: `Recovered +1 ${ruleset.resourceLabel} (${actor.energy}/${actor.maxEnergy}) while holding position.`,
-        energyDelta: 1,
+        summary: `Rested${isBreather ? ' (Breather)' : ''}: ${[
+          actualHp > 0 ? `+${actualHp} HP` : '',
+          actualEnergy > 0 ? `+${actualEnergy} ${ruleset.resourceLabel}` : '',
+        ]
+          .filter(Boolean)
+          .join(', ')}.`,
+        ...(actualHp > 0 ? { hpDelta: actualHp } : {}),
+        ...(actualEnergy > 0 ? { energyDelta: actualEnergy } : {}),
       });
     }
     return {
@@ -287,22 +307,28 @@ export function resolveTurnConsequences(params: {
     );
   }
 
-  // 5. Resolve dice roll band consequences
+  // 5. Resolve dice roll band consequences (phase-aware: loot_round, bonus_round, climax, ambush, breather)
   if (roll) {
     const prevThreat = scene.threatProgress;
+    const isLootRound = activePhase === 'loot_round';
+    const isBonusRound = activePhase === 'bonus_round';
+    const isClimax = activePhase === 'climax';
 
     if (roll.band === 'miss') {
-      const dmg = scene.threatProgress >= 4 ? 2 : 1;
-      actor.hp = Math.max(0, actor.hp - dmg);
-      hpDelta -= dmg;
-      scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 2);
+      const dmg = isLootRound ? 0 : scene.threatProgress >= 4 || activePhase === 'ambush' ? 2 : 1;
+      if (dmg > 0) {
+        actor.hp = Math.max(0, actor.hp - dmg);
+        hpDelta -= dmg;
+      }
+      const threatAdd = isLootRound ? 1 : 2;
+      scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + threatAdd);
       threatDelta += scene.threatProgress - prevThreat;
 
       if (actor.hp === 0) {
         actor.condition = 'Downed';
         conditionSet = 'Downed';
         summaryParts.push(`took -${dmg} HP (0/${actor.maxHp} — DOWNED!)`);
-      } else if (actor.condition === 'Healthy') {
+      } else if (dmg > 0 && actor.condition === 'Healthy') {
         const nextCond = deriveContextualCondition(
           actionContent,
           scene.threatLabel,
@@ -312,16 +338,27 @@ export function resolveTurnConsequences(params: {
         actor.condition = nextCond;
         conditionSet = nextCond;
         summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp}) and became ${nextCond}`);
+      } else if (isLootRound) {
+        summaryParts.push(`scavenge came up empty (+1 Threat -> ${scene.threatProgress}/${scene.threatMax})`);
       } else {
         summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp})`);
       }
     } else if (roll.band === 'mixed') {
-      const objGain = ability?.effect === 'progress' ? 2 : 1;
+      const objGain = ability?.effect === 'progress' || isBonusRound ? 2 : 1;
       scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + objGain);
       objectiveDelta += objGain;
-      scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
-      threatDelta += scene.threatProgress - prevThreat;
-      if (scene.threatProgress >= 4 && actor.hp > 1) {
+      const threatAdd = isLootRound ? 0 : 1;
+      if (threatAdd > 0) {
+        scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + threatAdd);
+        threatDelta += scene.threatProgress - prevThreat;
+      }
+      if (isLootRound && actor.gear.length < 6) {
+        const loot = drawSceneRewardItem(ruleset, scene.sceneNumber + roll.total, world.location);
+        actor.gear.push(loot);
+        actor.inventory = actor.gear.map((g) => g.name);
+        itemGained = loot.name;
+        summaryParts.push(`Loot Round find: ${loot.name} (Objective ${scene.objectiveProgress}/${scene.objectiveMax})`);
+      } else if (!isLootRound && scene.threatProgress >= 4 && actor.hp > 1) {
         actor.hp -= 1;
         hpDelta -= 1;
         summaryParts.push(
@@ -333,21 +370,36 @@ export function resolveTurnConsequences(params: {
         );
       }
     } else if (roll.band === 'hit') {
-      const objGain = ability?.effect === 'progress' ? 2 : 1;
+      const objGain = ability?.effect === 'progress' || isBonusRound || isClimax ? 2 : 1;
       scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + objGain);
       objectiveDelta += objGain;
-      if (actor.condition !== 'Healthy' && actor.condition !== 'Downed') {
+      if (isBonusRound && actor.energy < actor.maxEnergy) {
+        actor.energy = Math.min(actor.maxEnergy, actor.energy + 1);
+        energyDelta += 1;
+      }
+      if (isLootRound && actor.gear.length < 6) {
+        const loot = drawSceneRewardItem(ruleset, scene.sceneNumber + roll.total, world.location);
+        actor.gear.push(loot);
+        actor.inventory = actor.gear.map((g) => g.name);
+        itemGained = loot.name;
+        summaryParts.push(`Loot Round hit! Claimed ${loot.name} (Objective ${scene.objectiveProgress}/${scene.objectiveMax})`);
+      } else if (actor.condition !== 'Healthy' && actor.condition !== 'Downed') {
         actor.condition = 'Healthy';
         conditionSet = 'Healthy';
         summaryParts.push(
           `advanced Objective (${scene.objectiveProgress}/${scene.objectiveMax}) and shook off injury`
         );
       } else {
-        summaryParts.push(`advanced Objective (${scene.objectiveProgress}/${scene.objectiveMax})`);
+        summaryParts.push(
+          `advanced Objective (${scene.objectiveProgress}/${scene.objectiveMax})${
+            isBonusRound ? ` + Bonus momentum` : ''
+          }`
+        );
       }
     } else if (roll.band === 'crit') {
-      scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + 2);
-      objectiveDelta += 2;
+      const objGain = isClimax ? 3 : 2;
+      scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + objGain);
+      objectiveDelta += objGain;
       if (scene.threatProgress > 0) {
         scene.threatProgress = Math.max(0, scene.threatProgress - 1);
         threatDelta -= 1;
@@ -433,20 +485,35 @@ export function resolveTurnConsequences(params: {
 
 export interface ParsedSceneEvolution {
   cleanedProse: string;
+  phase?: SceneBeatPhase;
+  phaseNote?: string;
+  rewardItem?: string;
   location?: string;
   objectiveLabel?: string;
   threatLabel?: string;
   entities?: SceneEntity[];
 }
 
+function normalizePhaseToken(raw: string): SceneBeatPhase | undefined {
+  const v = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (v === 'standard' || v === 'normal' || v === 'tactical') return 'standard';
+  if (v === 'loot_round' || v === 'loot' || v === 'scavenge' || v === 'treasure') return 'loot_round';
+  if (v === 'bonus_round' || v === 'bonus' || v === 'momentum') return 'bonus_round';
+  if (v === 'breather' || v === 'camp' || v === 'rest' || v === 'safe') return 'breather';
+  if (v === 'ambush' || v === 'danger' || v === 'trap') return 'ambush';
+  if (v === 'climax' || v === 'boss' || v === 'showdown') return 'climax';
+  return undefined;
+}
+
 /**
- * Extracts and strips an optional trailing `SCENE_UPDATE:` block emitted by the GM
- * when a scene clears or escalates, evolving objectives/hazards/targets dynamically
- * across long campaigns with zero extra LLM calls.
+ * Extracts and strips an optional trailing `DIRECTOR:` (or legacy `SCENE_UPDATE:`) block
+ * emitted by the GM in a single lightweight pass, letting the LLM agentically shift scene
+ * phase (loot_round, bonus_round, breather, ambush, climax), grant earned rewards, and evolve
+ * location/objective/threat/targets dynamically across long campaigns.
  */
 export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   const rx =
-    /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)SCENE_UPDATE(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
+    /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
   const match = rx.exec(rawProse);
   if (!match) {
     return { cleanedProse: rawProse };
@@ -459,6 +526,9 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     rawProse.slice(match.index + match[0].length).trimStart()
   ).trim();
 
+  let phase: SceneBeatPhase | undefined;
+  let phaseNote: string | undefined;
+  let rewardItem: string | undefined;
   let location: string | undefined;
   let objectiveLabel: string | undefined;
   let threatLabel: string | undefined;
@@ -466,16 +536,35 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
 
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
-    const m = /^(LOCATION|OBJECTIVE|THREAT|TARGETS?)\s*:\s*(.+)$/i.exec(line);
+    const m = /^(PHASE|BEAT|NOTE|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?)\s*:\s*(.+)$/i.exec(
+      line
+    );
     if (!m) continue;
     const key = m[1].toUpperCase();
     const val = m[2].trim();
-    if (!val || val.length < 3 || /^<[^>]+>$/.test(val)) continue;
+    if (
+      !val ||
+      val.length < 2 ||
+      /^<[^>]+>$/.test(val) ||
+      /^(?:none|n\/a|null|unchanged|same|-)$/i.test(val)
+    ) {
+      continue;
+    }
 
-    if (key === 'LOCATION') location = trimAtWordBoundary(val, 80);
-    else if (key === 'OBJECTIVE') objectiveLabel = trimAtWordBoundary(val, 60);
-    else if (key === 'THREAT') threatLabel = trimAtWordBoundary(val, 80);
-    else if (key.startsWith('TARGET')) {
+    if (key === 'PHASE' || key === 'BEAT') {
+      const norm = normalizePhaseToken(val);
+      if (norm) phase = norm;
+    } else if (key === 'NOTE') {
+      phaseNote = trimAtWordBoundary(val, 110);
+    } else if (key === 'REWARD' || key === 'LOOT') {
+      rewardItem = trimAtWordBoundary(val, 36);
+    } else if (key === 'LOCATION') {
+      location = trimAtWordBoundary(val, 80);
+    } else if (key === 'OBJECTIVE') {
+      objectiveLabel = trimAtWordBoundary(val, 64);
+    } else if (key === 'THREAT') {
+      threatLabel = trimAtWordBoundary(val, 84);
+    } else if (key.startsWith('TARGET')) {
       const names = val
         .split(/[,;|]+/)
         .map((s) => trimAtWordBoundary(s, 36))
@@ -492,7 +581,16 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     }
   }
 
-  return { cleanedProse, location, objectiveLabel, threatLabel, entities };
+  return {
+    cleanedProse,
+    ...(phase ? { phase } : {}),
+    ...(phaseNote ? { phaseNote } : {}),
+    ...(rewardItem ? { rewardItem } : {}),
+    ...(location ? { location } : {}),
+    ...(objectiveLabel ? { objectiveLabel } : {}),
+    ...(threatLabel ? { threatLabel } : {}),
+    ...(entities ? { entities } : {}),
+  };
 }
 
 /**

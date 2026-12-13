@@ -157,12 +157,18 @@ export function buildSystemContext(
     sceneLines.push(`Location: ${world.location.trim()}`);
   }
   if (world.scene) {
+    const phase = world.scene.phase || 'standard';
     sceneLines.push(
       `Objective (Scene ${world.scene.sceneNumber}): ${world.scene.objectiveLabel} (${world.scene.objectiveProgress}/${world.scene.objectiveMax})`
     );
     sceneLines.push(
       `Threat: ${world.scene.threatLabel} (${world.scene.threatProgress}/${world.scene.threatMax})`
     );
+    if (phase !== 'standard') {
+      sceneLines.push(
+        `Active round beat: ${phase.toUpperCase()}${world.scene.phaseNote ? ` — ${world.scene.phaseNote}` : ''}`
+      );
+    }
     if (world.scene.entities.length > 0) {
       sceneLines.push(
         `Visible objects & targets: ${world.scene.entities.map((e) => e.name).join(', ')}`
@@ -316,15 +322,22 @@ export function buildRpgPrompt({
       : '';
 
   const sceneShiftHint = world.scene?.pendingTransition
-    ? ' Because the previous Scene Objective was cleared, advance the party into the next beat and include a compact SCENE_UPDATE: section (LOCATION:, OBJECTIVE:, THREAT:, TARGETS: 3 comma-separated objects/hazards) right before CHOICES:.'
-    : '';
+    ? ' The previous Scene Objective was cleared — transition cleanly into a new beat (consider PHASE: loot_round or breather) and include LOCATION:, OBJECTIVE:, THREAT:, and TARGETS: (3 comma-separated objects/hazards) inside DIRECTOR:.'
+    : world.scene && world.scene.objectiveProgress >= world.scene.objectiveMax - 1
+      ? ' The Objective is 1 step from completion — raise tension (consider PHASE: climax) and point the prose directly at the decisive moment.'
+      : world.scene && world.scene.threatProgress >= 4
+        ? ' Threat is high — escalate pressure visibly (consider PHASE: ambush or climax) without breaking location continuity.'
+        : ' Keep strong narrative direction toward the Objective; use PHASE: loot_round, bonus_round, breather, ambush, or climax inside DIRECTOR: whenever the story earns a special beat.';
+
+  const schemaReminder =
+    ' End with a compact DIRECTOR: block (PHASE: standard|loot_round|bonus_round|breather|ambush|climax; optional NOTE:/REWARD:/LOCATION:/OBJECTIVE:/THREAT:/TARGETS:) followed by CHOICES: listing 2 concrete moves tagged [ROLL: 2d6|Category] (or 3d6/1d20 or [SAFE]) and 1 "[SAFE] Open-ended:" custom hook.';
 
   const roundDirective =
     mode === 'continue'
-      ? `Continue narrating the scene directly in-world as GM without acting for any player.${multiActorNote}${sceneShiftHint} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`
+      ? `Continue narrating the scene directly in-world as GM without acting for any player.${multiActorNote}${sceneShiftHint}${schemaReminder}`
       : world.gameMode === 'round_robin' && roundState
-        ? `Resolve Round ${roundState.roundNumber} in 2 to 3 vivid in-world paragraphs honoring every dice roll result, then set up the immediate situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${sceneShiftHint} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`
-        : `Respond directly in-world in 2 to 3 vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${sceneShiftHint} End with a CHOICES: section listing 2 concrete moves and 1 "Open-ended:" custom hook.`;
+        ? `Resolve Round ${roundState.roundNumber} in 2 to 3 vivid in-world paragraphs honoring every dice roll result, then set up the immediate situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${sceneShiftHint}${schemaReminder}`
+        : `Respond directly in-world in 2 to 3 vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${sceneShiftHint}${schemaReminder}`;
 
   const footer = `\n[${roundDirective}]\nGM:`;
 
