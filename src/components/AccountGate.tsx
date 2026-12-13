@@ -24,9 +24,10 @@ import { ClankerBuddyLogo } from './ClankerBuddyLogo';
 
 interface AccountGateProps {
   pendingInvite: ParsedInvite | null;
+  onDismissInvite?: () => void;
 }
 
-export function AccountGate({ pendingInvite }: AccountGateProps) {
+export function AccountGate({ pendingInvite, onDismissInvite }: AccountGateProps) {
   const accounts = useRpgStore((s) => s.accounts);
   const llmSettings = useRpgStore((s) => s.llmSettings);
   const createLocalAccount = useRpgStore((s) => s.createLocalAccount);
@@ -135,16 +136,31 @@ export function AccountGate({ pendingInvite }: AccountGateProps) {
         </div>
 
         {pendingInvite && (
-          <div className="flex items-start gap-3 rounded-xl border border-sky-500/30 bg-sky-950/30 p-3.5 text-xs text-sky-200">
-            <Users className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
-            <div>
-              <div className="font-semibold">
-                Invited to room <code className="rounded bg-sky-950 px-1.5 py-0.5">{pendingInvite.roomId}</code>
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-950/30 p-3.5 text-xs text-sky-200">
+            <div className="flex items-start gap-3">
+              <Users className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+              <div>
+                <div className="font-semibold">
+                  Invited to room{' '}
+                  <code className="rounded bg-sky-950 px-1.5 py-0.5">{pendingInvite.roomId}</code>
+                </div>
+                <p className="mt-0.5 text-sky-300/80">
+                  Create or select your local profile below and you&apos;ll be taken straight to
+                  join this adventure.
+                </p>
               </div>
-              <p className="mt-0.5 text-sky-300/80">
-                Create or select your local profile below and you&apos;ll be taken straight to join this adventure.
-              </p>
             </div>
+            {onDismissInvite && (
+              <button
+                type="button"
+                onClick={onDismissInvite}
+                className="rounded-lg p-1 text-sky-300/70 hover:bg-sky-500/20 hover:text-sky-100"
+                title="Dismiss invite and clear URL room link"
+                aria-label="Dismiss invite"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         )}
 

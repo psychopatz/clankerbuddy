@@ -18,11 +18,12 @@ import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar } from './components/WorldSidebar';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
-import { parseInviteFromHash } from './utils/invite';
 import { buildDynamicDocumentTitle } from './utils/pageTitle';
 
 export function App() {
   const activeAccount = useRpgStore(getActiveAccount);
+  const pendingInvite = useRpgStore((s) => s.pendingInvite);
+  const dismissPendingInvite = useRpgStore((s) => s.dismissPendingInvite);
   const roomId = useRpgStore((s) => s.roomId);
   const world = useRpgStore((s) => s.world);
   const roundState = useRpgStore((s) => s.roundState);
@@ -40,9 +41,6 @@ export function App() {
   const [llmOpen, setLlmOpen] = useState(false);
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [lobbyHasActiveWork, setLobbyHasActiveWork] = useState(false);
-  const [initialInvite] = useState(() =>
-    typeof window !== 'undefined' ? parseInviteFromHash(window.location.hash) : null
-  );
 
   const oocCount = entries.filter((e) => e.kind === 'ooc').length;
 
@@ -102,7 +100,7 @@ export function App() {
   if (!activeAccount) {
     return (
       <>
-        <AccountGate pendingInvite={initialInvite} />
+        <AccountGate pendingInvite={pendingInvite} onDismissInvite={dismissPendingInvite} />
         <ToastContainer />
         <DebugPanel />
         <ConfirmDialog />
@@ -114,9 +112,9 @@ export function App() {
     return (
       <>
         <LobbyView
-          initialJoinRoomId={initialInvite?.roomId ?? ''}
-          initialJoinPassphrase={initialInvite?.passphrase ?? ''}
-          initialRequiresPassphrase={initialInvite?.requiresPassphrase ?? false}
+          initialJoinRoomId={pendingInvite?.roomId ?? ''}
+          initialJoinPassphrase={pendingInvite?.passphrase ?? ''}
+          initialRequiresPassphrase={pendingInvite?.requiresPassphrase ?? false}
           onOpenLlmSettings={() => setLlmOpen(true)}
           onWorkStateChange={setLobbyHasActiveWork}
         />

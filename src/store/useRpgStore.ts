@@ -107,7 +107,23 @@ import type {
   TypingPeerInfo,
   WorldConfig,
 } from '../types/rpg';
-import { buildInviteUrl, generateRoomId } from '../utils/invite';
+import { clearUrlHash } from '../services/room/runtime';
+import {
+  computeFreeformTurnTracker,
+  createId,
+  makeRoomRecord,
+  sanitizeInitialInvite,
+  stripHeavyMedia,
+} from '../services/room/helpers';
+import {
+  buildInviteUrl,
+  generateRoomId,
+  parseInviteFromHash,
+  type ParsedInvite,
+} from '../utils/invite';
+
+export { computeFreeformTurnTracker };
+export type { TurnTrackerInfo } from '../services/room/helpers';
 
 const IDLE_AI: AiJobStatus = { state: 'idle' };
 const IDLE_IMAGE: ImageJobStatus = { state: 'idle' };
@@ -190,72 +206,8 @@ const peerToAccountMap = new Map<string, string>();
 const kickedAccountIds = new Set<string>();
 const toastTimers = new Map<string, number>();
 
-function createId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
 function makeRoomRecordFromState(state: RpgState): RoomRecord | null {
-  if (!state.roomId || !state.role || !state.world) return null;
-  return {
-    roomId: state.roomId,
-    role: state.role,
-    createdAt: state.roomCreatedAt || Date.now(),
-    updatedAt: Date.now(),
-    world: state.world,
-    participants: state.participants,
-    entries: state.entries,
-    lastSeq: state.lastSeq,
-    roundState: state.roundState,
-  };
-}
-
-export interface TurnTrackerInfo {
-  actedAccountIds: string[];
-  waitingNames: string[];
-  totalPlayers: number;
-}
-
-export function computeFreeformTurnTracker(
-  entries: StoryEntry[],
-  participants: Record<string, CharacterProfile>,
-  onlineAccountIds: string[]
-): TurnTrackerInfo {
-  let lastGmIndex = -1;
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    if (entries[i].kind === 'gm') {
-      lastGmIndex = i;
-      break;
-    }
-  }
-
-  const actedSet = new Set<string>();
-  for (let i = lastGmIndex + 1; i < entries.length; i += 1) {
-    const e = entries[i];
-    if (
-      e.kind === 'action' ||
-      e.kind === 'risky_action' ||
-      e.kind === 'dialogue' ||
-      e.kind === 'pass'
-    ) {
-      const id = e.authorAccountId || e.authorPeerId;
-      actedSet.add(id);
-    }
-  }
-
-  const onlineSet = new Set(onlineAccountIds);
-  const activePlayers = Object.values(participants).filter((p) => onlineSet.has(p.accountId));
-  const waitingNames = activePlayers
-    .filter((p) => !actedSet.has(p.accountId))
-    .map((p) => p.name);
-
-  return {
-    actedAccountIds: Array.from(actedSet),
-    waitingNames,
-    totalPlayers: activePlayers.length,
-  };
+  return makeRoomRecord(state);
 }
 
 export function getActiveAccount(
@@ -317,6 +269,7 @@ interface RpgState {
   // Local-only client accounts (strictly localStorage)
   accounts: LocalAccount[];
   activeAccountId: string | null;
+  pendingInvite: ParsedInvite | null;
 
   // Audio & UI notifications
   soundEnabled: boolean;
@@ -390,6 +343,7 @@ interface RpgState {
   updateActiveAccount: (patch: Partial<Omit<LocalAccount, 'id' | 'createdAt'>>) => void;
   deleteLocalAccount: (accountId: string) => void;
   signOutLocalAccount: () => void;
+  dismissPendingInvite: () => void;
 
   // LLM, Image, Horde Key, ONNX & RAG actions
   updateLlmSettings: (patch: Partial<LlmSettings>) => void;
@@ -460,6 +414,14 @@ const initialAccounts = loadAccounts();
 const storedActiveId = loadActiveAccountId();
 const initialActiveAccountId =
   storedActiveId && initialAccounts.some((a) => a.id === storedActiveId) ? storedActiveId : null;
+const initialSavedRooms = loadRoomsMap();
+const rawUrlInvite =
+  typeof window !== 'undefined' ? parseInviteFromHash(window.location.hash) : null;
+const initialPendingInvite = sanitizeInitialInvite(rawUrlInvite, initialSavedRooms);
+if (rawUrlInvite && !initialPendingInvite) {
+  // Stale hash belonged to one of our own locally hosted rooms — strip it cleanly
+  clearUrlHash();
+}
 
 const EMPTY_ROUND: RoundState = {
   roundNumber: 1,
@@ -1260,19 +1222,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       title: 'Scene illustration ready',
       description: `Rendered via ${params.model} and synced to the party.`,
     });
-  };
-
-  const stripHeavyMedia = (
-    entries: StoryEntry[],
-    participants: Record<string, CharacterProfile>
-  ) => {
-    const lightEntries: StoryEntry[] = entries.map(({ imageDataUrl: _img, ...rest }) => rest);
-    const lightParticipants: Record<string, CharacterProfile> = {};
-    for (const [k, p] of Object.entries(participants)) {
-      const { avatarDataUrl: _av, ...rest } = p;
-      lightParticipants[k] = rest;
-    }
-    return { lightEntries, lightParticipants };
   };
 
   /**
@@ -2991,6 +2940,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
   return {
     accounts: initialAccounts,
     activeAccountId: initialActiveAccountId,
+    pendingInvite: initialPendingInvite,
 
     soundEnabled: loadSoundEnabled(),
     toasts: [],
@@ -3011,7 +2961,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     ragWorkerStatus: getRagWorkerStatus(),
     onnxLlmStatus: getOnnxLlmStatus(),
 
-    savedRooms: loadRoomsMap(),
+    savedRooms: initialSavedRooms,
 
     roomId: null,
     passphrase: '',
@@ -3157,7 +3107,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     signOutLocalAccount: () => {
       saveActiveAccountId(null);
-      set({ activeAccountId: null });
+      clearUrlHash();
+      set({ activeAccountId: null, pendingInvite: null });
+    },
+
+    dismissPendingInvite: () => {
+      clearUrlHash();
+      set({ pendingInvite: null });
     },
 
     updateLlmSettings: (patch) => {
@@ -3403,6 +3359,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roomId: finalRoomId,
         passphrase: passphrase.trim(),
         role: 'host',
+        pendingInvite: null,
         roomCreatedAt: now,
         synced: true,
         world: normalizedWorld,
@@ -3461,6 +3418,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roomId: record.roomId,
         passphrase: passphrase.trim(),
         role: 'host',
+        pendingInvite: null,
         roomCreatedAt: record.createdAt,
         synced: true,
         world: normalizedWorld,
@@ -3574,6 +3532,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roomId: cleanId,
         passphrase: passphrase.trim(),
         role: 'guest',
+        pendingInvite: null,
         roomCreatedAt: existing?.createdAt ?? Date.now(),
         synced: false,
         world: fallbackWorld,
@@ -3604,13 +3563,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
         await activeTransport.disconnect();
         activeTransport = null;
       }
-      if (typeof window !== 'undefined' && window.location.hash) {
-        window.history.replaceState(null, '', window.location.pathname);
-      }
+      clearUrlHash();
       set({
         roomId: null,
         passphrase: '',
         role: null,
+        pendingInvite: null,
         hostPeerId: null,
         aiRunnerPeerId: null,
         connectionState: 'disconnected',
