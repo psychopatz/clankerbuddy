@@ -79,7 +79,7 @@ export function RoomHeader({
   };
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950/95 px-4 py-2.5">
+    <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-zinc-950/95 px-4 py-2.5 backdrop-blur-md">
       <div className="flex min-w-0 items-center gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">

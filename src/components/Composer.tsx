@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Dices,
   Lock,
   MessageCircle,
@@ -45,6 +47,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const [forceRoll, setForceRoll] = useState(false);
   const [openPlaceholder, setOpenPlaceholder] = useState<string | null>(null);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
+  const [choicesExpanded, setChoicesExpanded] = useState(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
 
@@ -82,7 +85,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     return [];
   }, [entries]);
 
-  // Live preview using the exact same risk detector the Host executes on commit
   const riskPreview = useMemo(
     () => assessActionRisk(kind, text, { forceRoll }),
     [kind, text, forceRoll]
@@ -141,20 +143,19 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     }, 0);
   };
 
-  const placeholder =
-    openPlaceholder
-      ? `Open-ended: ${openPlaceholder}`
-      : kind === 'action'
-        ? 'Describe what your character tries to do... (auto-rolls 2d6 on risky moves)'
-        : 'Speak in character...';
+  const placeholder = openPlaceholder
+    ? `Open-ended: ${openPlaceholder}`
+    : kind === 'action'
+      ? 'Describe what your character tries to do... (auto-rolls 2d6 on risky moves)'
+      : 'Speak in character...';
 
   return (
-    <div className="border-t border-zinc-800 bg-zinc-950 px-4 py-3">
+    <div className="shrink-0 border-t border-zinc-800/90 bg-zinc-950/95 px-4 py-3 backdrop-blur-md">
       <div className="mx-auto max-w-3xl space-y-2.5">
         {isRoundRobin &&
         !disconnectedGuest &&
         (roundState.phase === 'resolving' || !isMyTurnInRoundRobin) ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-xs text-zinc-300">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/80 px-4 py-3 text-sm text-zinc-200">
             <div className="flex items-center gap-2.5">
               <Lock className="h-4 w-4 shrink-0 text-amber-400" />
               <span>
@@ -176,7 +177,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
             <button
               type="button"
               onClick={onOpenOoc}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-950/35 px-2.5 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-950/60"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/40 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-950/70"
             >
               <MessageCircle className="h-3.5 w-3.5" />
               Chat in OOC
@@ -184,68 +185,92 @@ export function Composer({ onOpenOoc }: ComposerProps) {
           </div>
         ) : (
           <>
-            {/* 3 Recommended Choices (2 Concrete + 3rd Open-Ended) */}
+            {/* 3 Recommended Moves — full-width stacked rows with ZERO text truncation */}
             {!disconnectedGuest && latestChoices.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                  <span className="inline-flex items-center gap-1 font-medium text-zinc-400">
-                    <Sparkles className="h-3 w-3 text-amber-400" />
-                    Suggested Moves (click to fill &amp; customize, or write your own)
+              <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-2.5">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                    Suggested Moves
+                    <span className="hidden text-zinc-500 sm:inline">
+                      — click one to load &amp; edit, or write your own below
+                    </span>
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setChoicesExpanded((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                  >
+                    {choicesExpanded ? (
+                      <>
+                        Hide
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </>
+                    ) : (
+                      <>
+                        Show ({latestChoices.length})
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      </>
+                    )}
+                  </button>
                 </div>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-                  {latestChoices.map((choice, idx) => {
-                    const isSelected = selectedChoiceId === choice.id;
-                    return (
-                      <button
-                        key={choice.id}
-                        type="button"
-                        disabled={icLocked}
-                        onClick={() => handlePickChoice(choice)}
-                        className={`flex flex-col justify-between gap-1.5 rounded-xl border px-3 py-2 text-left transition disabled:opacity-40 ${
-                          choice.openEnded
-                            ? isSelected
-                              ? 'border-sky-400/70 bg-sky-500/15 text-sky-100'
-                              : 'border-dashed border-zinc-700 bg-zinc-900/50 text-zinc-200 hover:border-sky-500/50 hover:bg-sky-950/25'
-                            : isSelected
-                              ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
-                              : 'border-zinc-800 bg-zinc-900/75 text-zinc-200 hover:border-amber-500/45 hover:bg-zinc-900'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
+
+                {choicesExpanded && (
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    {latestChoices.map((choice, idx) => {
+                      const isSelected = selectedChoiceId === choice.id;
+                      return (
+                        <button
+                          key={choice.id}
+                          type="button"
+                          disabled={icLocked}
+                          onClick={() => handlePickChoice(choice)}
+                          className={`group flex w-full items-start gap-3 rounded-lg border px-3 py-2 text-left transition disabled:opacity-40 ${
+                            choice.openEnded
+                              ? isSelected
+                                ? 'border-sky-400/75 bg-sky-500/15 text-sky-50'
+                                : 'border-dashed border-zinc-700/90 bg-zinc-950/60 text-zinc-200 hover:border-sky-500/50 hover:bg-sky-950/25'
+                              : isSelected
+                                ? 'border-amber-400/75 bg-amber-500/15 text-amber-50'
+                                : 'border-zinc-800 bg-zinc-950/75 text-zinc-100 hover:border-amber-500/50 hover:bg-zinc-900'
+                          }`}
+                        >
+                          {/* Numbered badge */}
                           <span
-                            className={`inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide ${
-                              choice.openEnded ? 'text-sky-300' : 'text-amber-300'
+                            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold ${
+                              choice.openEnded
+                                ? 'bg-sky-500/20 text-sky-300'
+                                : 'bg-amber-500/20 text-amber-300'
                             }`}
                           >
-                            {choice.openEnded ? (
-                              <>
-                                <PenLine className="h-2.5 w-2.5" />
-                                3. Open-Ended
-                              </>
-                            ) : (
-                              <>
-                                {idx + 1}. Option
-                              </>
-                            )}
+                            {choice.openEnded ? <PenLine className="h-3 w-3" /> : idx + 1}
                           </span>
+
+                          {/* Full unwrapped readable text */}
+                          <span className="min-w-0 flex-1 text-[13px] leading-relaxed text-zinc-100">
+                            {choice.openEnded && (
+                              <span className="mr-1.5 font-semibold text-sky-300">
+                                Open-Ended:
+                              </span>
+                            )}
+                            {choice.text}
+                          </span>
+
+                          {/* Risk indicator badge */}
                           {!choice.openEnded && choice.autoRoll && (
                             <span
-                              className="inline-flex items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-rose-300"
+                              className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-500/30 bg-rose-950/50 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200"
                               title={`Triggers automatic 2d6 roll (${choice.rollCategory || 'Risk'})`}
                             >
-                              <Dices className="h-2.5 w-2.5" />
-                              2d6
+                              <Dices className="h-3 w-3 text-rose-400" />
+                              {choice.rollCategory ? `${choice.rollCategory} · 2d6` : '2d6'}
                             </span>
                           )}
-                        </div>
-                        <span className="line-clamp-2 text-[11px] leading-snug text-zinc-300">
-                          {choice.text}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -256,7 +281,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   <button
                     type="button"
                     onClick={() => setKind('action')}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
                       kind === 'action'
                         ? 'bg-zinc-800 text-amber-300'
                         : 'text-zinc-400 hover:text-zinc-200'
@@ -268,7 +293,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   <button
                     type="button"
                     onClick={() => setKind('dialogue')}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
                       kind === 'dialogue'
                         ? 'bg-zinc-800 text-sky-300'
                         : 'text-zinc-400 hover:text-zinc-200'
@@ -280,36 +305,35 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 </div>
 
                 {/* Live Smart Auto-Detector Status */}
-                {text.trim().length > 0 && (
-                  riskPreview.requiresRoll ? (
+                {text.trim().length > 0 &&
+                  (riskPreview.requiresRoll ? (
                     <span
-                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-950/40 px-2.5 py-0.5 text-[11px] font-medium text-rose-200"
+                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-950/45 px-2.5 py-0.5 text-xs font-medium text-rose-200"
                       title="Host automatically rolls 2d6 (2-6 Miss, 7-9 Mixed, 10-12 Strong Hit)"
                     >
-                      <Dices className="h-3 w-3 text-rose-400" />
+                      <Dices className="h-3.5 w-3.5 text-rose-400" />
                       {riskPreview.reason}
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-[11px] text-zinc-400">
-                      <ShieldCheck className="h-3 w-3 text-emerald-400/80" />
+                    <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs text-zinc-300">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400/80" />
                       {riskPreview.reason}
                     </span>
-                  )
-                )}
+                  ))}
 
-                {/* Optional opt-in Force 2d6 (players can add a roll, never suppress an auto-detected risk) */}
+                {/* Optional opt-in Force 2d6 */}
                 {!autoTriggeredRoll && (
                   <button
                     type="button"
                     onClick={() => setForceRoll((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition ${
+                    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition ${
                       forceRoll
                         ? 'border-rose-500/50 bg-rose-500/15 font-medium text-rose-200'
-                        : 'border-zinc-800 bg-zinc-900/70 text-zinc-500 hover:text-zinc-300'
+                        : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200'
                     }`}
                     title="Optionally request a 2d6 roll even on a safe action or tense dialogue"
                   >
-                    <Dices className="h-3 w-3" />
+                    <Dices className="h-3.5 w-3.5" />
                     {forceRoll ? '2d6 Forced' : '+ Roll 2d6'}
                   </button>
                 )}
@@ -318,7 +342,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
                 {maxChars > 0 && (
                   <span
-                    className={`font-mono text-[11px] ${
+                    className={`font-mono text-xs ${
                       overCharCap ? 'font-semibold text-rose-400' : 'text-zinc-500'
                     }`}
                   >
@@ -331,7 +355,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                     type="button"
                     disabled={icLocked}
                     onClick={handlePass}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-zinc-500 hover:text-zinc-100 disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 hover:text-white disabled:opacity-40"
                     title="Hold position and pass your turn to the next player"
                   >
                     <SkipForward className="h-3.5 w-3.5" />
@@ -340,7 +364,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 ) : (
                   <>
                     {world?.triggerMode === 'all_acted' && freeformTracker.totalPlayers > 1 && (
-                      <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px]">
+                      <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs">
                         {freeformTracker.waitingNames.length > 0
                           ? `Waiting on: ${freeformTracker.waitingNames.join(', ')}`
                           : 'All players acted'}
@@ -350,7 +374,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                       type="button"
                       disabled={aiBusy || disconnectedGuest}
                       onClick={() => void triggerGm('respond')}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
                       title="Ask the AI Game Master to narrate the next scene"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
@@ -384,19 +408,19 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 placeholder={
                   disconnectedGuest ? 'Waiting for Host connection to sync...' : placeholder
                 }
-                className={`max-h-36 min-h-[52px] flex-1 resize-y rounded-xl border bg-zinc-900 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 ${
+                className={`max-h-36 min-h-[54px] flex-1 resize-y rounded-xl border bg-zinc-900/90 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 ${
                   overCharCap
                     ? 'border-rose-500/70 focus:border-rose-500'
                     : riskPreview.requiresRoll
-                      ? 'border-rose-500/40 focus:border-rose-400'
-                      : 'border-zinc-800 focus:border-amber-500/60'
+                      ? 'border-rose-500/45 focus:border-rose-400'
+                      : 'border-zinc-700/80 focus:border-amber-500/70'
                 }`}
               />
               <button
                 type="button"
                 disabled={icLocked || !text.trim() || overCharCap}
                 onClick={handleSubmit}
-                className={`inline-flex h-[52px] items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                className={`inline-flex h-[54px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                   riskPreview.requiresRoll
                     ? 'bg-rose-500 text-zinc-950 hover:bg-rose-400'
                     : 'bg-amber-500 text-zinc-950 hover:bg-amber-400'

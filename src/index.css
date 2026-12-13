@@ -5,6 +5,7 @@
   body,
   #root {
     height: 100%;
+    background-color: #09090b;
   }
 
   ::-webkit-scrollbar {
@@ -26,9 +27,16 @@
   }
 }
 
+.rpg-stage-bg {
+  background-color: #09090b;
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(245, 158, 11, 0.055), transparent 70%),
+    radial-gradient(ellipse 60% 35% at 50% 100%, rgba(56, 189, 248, 0.035), transparent 75%);
+}
+
 .rpg-prose p {
-  margin-bottom: 0.65rem;
-  line-height: 1.7;
+  margin-bottom: 0.75rem;
+  line-height: 1.78;
 }
 
 .rpg-prose p:last-child {
@@ -46,7 +54,7 @@
 
 .rpg-prose ul,
 .rpg-prose ol {
-  margin: 0.5rem 0 0.75rem 1.25rem;
+  margin: 0.55rem 0 0.8rem 1.3rem;
 }
 
 .rpg-prose ul {
@@ -59,10 +67,10 @@
 
 .rpg-prose blockquote {
   border-left: 2px solid #f59e0b;
-  padding-left: 0.75rem;
+  padding-left: 0.85rem;
   color: #d4d4d8;
   font-style: italic;
-  margin: 0.5rem 0;
+  margin: 0.6rem 0;
 }
 
 .rpg-prose code {

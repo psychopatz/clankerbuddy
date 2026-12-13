@@ -191,16 +191,16 @@ export function StoryFeed() {
               )}
 
               <article
-                className={`group relative rounded-xl border px-4 py-3.5 transition ${
+                className={`group relative rounded-2xl border px-5 py-4 shadow-sm transition ${
                   isGm
-                    ? 'border-amber-500/25 bg-gradient-to-b from-amber-950/20 to-zinc-900/70'
+                    ? 'border-amber-500/30 border-l-2 border-l-amber-400/75 bg-gradient-to-b from-amber-950/25 via-zinc-900/80 to-zinc-900/75'
                     : isSystemImage
-                      ? 'border-emerald-500/25 bg-zinc-900/80'
+                      ? 'border-emerald-500/25 bg-zinc-900/85'
                       : isPass
-                        ? 'border-zinc-800/70 bg-zinc-900/40'
+                        ? 'border-zinc-800/70 bg-zinc-900/45'
                         : isRisky
-                          ? 'border-rose-500/25 bg-zinc-900/85'
-                          : 'border-zinc-800 bg-zinc-900/80'
+                          ? 'border-rose-500/30 bg-zinc-900/90'
+                          : 'border-zinc-800/90 bg-zinc-900/85'
                 }`}
               >
                 <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -312,19 +312,19 @@ export function StoryFeed() {
                     </div>
                   </div>
                 ) : isSystemImage ? (
-                  <p className="text-xs italic text-zinc-400">{entry.content}</p>
+                  <p className="text-sm italic leading-relaxed text-zinc-300">{entry.content}</p>
                 ) : isGm ? (
-                  <div className="rpg-prose text-[15px] text-zinc-200">
+                  <div className="rpg-prose break-words text-[15.5px] text-zinc-100">
                     <Markdown remarkPlugins={[remarkGfm]}>{entry.content}</Markdown>
                   </div>
                 ) : entry.kind === 'dialogue' ? (
-                  <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-zinc-100">
+                  <p className="whitespace-pre-wrap break-words text-[15.5px] leading-relaxed text-zinc-100">
                     &ldquo;{entry.content.replace(/^"|"$/g, '')}&rdquo;
                   </p>
                 ) : isPass ? (
-                  <p className="text-xs italic text-zinc-500">{entry.content}</p>
+                  <p className="text-sm italic text-zinc-400">{entry.content}</p>
                 ) : (
-                  <p className="whitespace-pre-wrap text-[15px] italic leading-relaxed text-zinc-200">
+                  <p className="whitespace-pre-wrap break-words text-[15.5px] italic leading-relaxed text-zinc-200">
                     {entry.content}
                   </p>
                 )}
