@@ -3,9 +3,19 @@ import type { ChatMessage } from './promptBuilder';
 
 type StatusListener = (status: OnnxLlmWorkerStatus) => void;
 
+export interface OnnxStreamChunk {
+  text: string;
+  tokensGenerated: number;
+  maxTokens: number;
+  tokensPerSec: number;
+  backend: string;
+  dtype: string;
+}
+
 interface PendingLlmReq {
   resolve: (value: { text?: string; model?: string; backend?: string; dtype?: string }) => void;
   reject: (err: Error) => void;
+  onToken?: (chunk: OnnxStreamChunk) => void;
 }
 
 let llmWorker: Worker | null = null;
@@ -65,9 +75,20 @@ function getOrCreateWorker(): Worker | null {
             error?: string;
           }
         | {
+            type: 'TOKEN';
+            id: string;
+            text: string;
+            tokensGenerated: number;
+            maxTokens: number;
+            tokensPerSec: number;
+            backend: string;
+            dtype: string;
+          }
+        | {
             type: 'RESULT';
             id: string;
             ok: boolean;
+            cancelled?: boolean;
             text?: string;
             model?: string;
             backend?: string;
@@ -89,6 +110,19 @@ function getOrCreateWorker(): Worker | null {
         return;
       }
 
+      if (data.type === 'TOKEN') {
+        const pending = pendingRequests.get(data.id);
+        pending?.onToken?.({
+          text: data.text,
+          tokensGenerated: data.tokensGenerated,
+          maxTokens: data.maxTokens,
+          tokensPerSec: data.tokensPerSec,
+          backend: data.backend,
+          dtype: data.dtype,
+        });
+        return;
+      }
+
       if (data.type === 'RESULT') {
         const pending = pendingRequests.get(data.id);
         if (!pending) return;
@@ -100,6 +134,8 @@ function getOrCreateWorker(): Worker | null {
             backend: data.backend,
             dtype: data.dtype,
           });
+        } else if (data.cancelled) {
+          pending.reject(new DOMException('Cancelled', 'AbortError'));
         } else {
           pending.reject(new Error(data.error || 'ONNX LLM worker error.'));
         }
@@ -157,6 +193,11 @@ export async function warmupOnnxLlmModel(modelId: string, dtype: OnnxDtype): Pro
   });
 }
 
+const PREFILL_TIMEOUT_MS = 90_000;
+const TOKEN_STALL_TIMEOUT_MS = 45_000;
+const DOWNLOAD_TIMEOUT_MS = 300_000;
+const MAX_TOTAL_GEN_MS = 360_000;
+
 export async function generateViaOnnxLlm(params: {
   modelId: string;
   dtype: OnnxDtype;
@@ -165,8 +206,10 @@ export async function generateViaOnnxLlm(params: {
   temperature: number;
   topP: number;
   repPen: number;
+  stopSequences?: string[];
   signal?: AbortSignal;
   onWorkerStatus?: (status: OnnxLlmWorkerStatus) => void;
+  onStreamToken?: (chunk: OnnxStreamChunk) => void;
 }): Promise<{ text: string; model: string }> {
   const worker = getOrCreateWorker();
   if (!worker) {
@@ -178,70 +221,120 @@ export async function generateViaOnnxLlm(params: {
   const cleanId = params.modelId.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
 
   return new Promise((resolve, reject) => {
-    let timer: number | null = null;
-    let phase: 'loading' | 'generating' = 'loading';
+    let stallTimer: number | null = null;
+    let totalTimer: number | null = null;
+    let abortFallbackTimer: number | null = null;
+    let settled = false;
+    let phase: 'loading' | 'prefill' | 'streaming' = 'loading';
 
-    const armTimer = (ms: number, label: string) => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
+    const clearTimers = () => {
+      if (stallTimer !== null) {
+        window.clearTimeout(stallTimer);
+        stallTimer = null;
       }
-      timer = window.setTimeout(() => {
-        cleanup();
-        resetWorker(label);
-        emitStatus({ state: 'error', model: cleanId, error: label });
-        reject(new Error(label));
-      }, ms);
+      if (totalTimer !== null) {
+        window.clearTimeout(totalTimer);
+        totalTimer = null;
+      }
+      if (abortFallbackTimer !== null) {
+        window.clearTimeout(abortFallbackTimer);
+        abortFallbackTimer = null;
+      }
+    };
+
+    const failWithTimeout = (label: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resetWorker(label);
+      emitStatus({ state: 'error', model: cleanId, error: label });
+      reject(new Error(label));
+    };
+
+    const armStallTimer = (ms: number, label: string) => {
+      if (stallTimer !== null) {
+        window.clearTimeout(stallTimer);
+      }
+      stallTimer = window.setTimeout(() => failWithTimeout(label), ms);
     };
 
     const unsub = subscribeOnnxLlmStatus((st) => {
       params.onWorkerStatus?.(st);
       if (st.state === 'loading' && phase !== 'loading') {
         phase = 'loading';
-        armTimer(300_000, 'ONNX model download timed out after 5 minutes.');
-      } else if (st.state === 'generating' && phase !== 'generating') {
-        phase = 'generating';
-        armTimer(
-          180_000,
-          'Local ONNX generation timed out after 3 minutes. Try a smaller model or enable WebGPU.'
+        armStallTimer(DOWNLOAD_TIMEOUT_MS, 'ONNX model download timed out after 5 minutes.');
+      } else if (st.state === 'generating' && phase === 'loading') {
+        phase = 'prefill';
+        armStallTimer(
+          PREFILL_TIMEOUT_MS,
+          'Local ONNX prompt prefill stalled for 90s. Try a smaller model, shorter prompt, or enable WebGPU.'
         );
+        if (totalTimer === null) {
+          totalTimer = window.setTimeout(
+            () => failWithTimeout('Local ONNX generation exceeded the 6-minute overall cap.'),
+            MAX_TOTAL_GEN_MS
+          );
+        }
       }
     });
 
     const cleanup = () => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
+      clearTimers();
       unsub();
       params.signal?.removeEventListener('abort', onAbort);
       pendingRequests.delete(id);
     };
 
     const onAbort = () => {
-      cleanup();
-      resetWorker('Cancelled');
-      emitStatus({ state: 'idle' });
-      reject(new DOMException('Cancelled', 'AbortError'));
+      if (settled) return;
+      // Try graceful interrupt first so the downloaded model stays loaded in RAM!
+      try {
+        worker.postMessage({ type: 'ABORT', id });
+      } catch {
+        // ignore
+      }
+      // If the worker is mid-prefill/hung and doesn't respond within 2.5s, hard-reset it
+      abortFallbackTimer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resetWorker('Cancelled');
+          emitStatus({ state: 'idle' });
+          reject(new DOMException('Cancelled', 'AbortError'));
+        }
+      }, 2500);
     };
 
     if (params.signal?.aborted) {
-      onAbort();
+      settled = true;
+      cleanup();
+      reject(new DOMException('Cancelled', 'AbortError'));
       return;
     }
     params.signal?.addEventListener('abort', onAbort, { once: true });
 
-    // Start with a 5-minute budget if model still needs downloading, or 3 minutes if already loaded
     const alreadyReady = workerStatus.state === 'ready' && workerStatus.model === cleanId;
-    phase = alreadyReady ? 'generating' : 'loading';
-    armTimer(
-      alreadyReady ? 180_000 : 300_000,
+    phase = alreadyReady ? 'prefill' : 'loading';
+    armStallTimer(
+      alreadyReady ? PREFILL_TIMEOUT_MS : DOWNLOAD_TIMEOUT_MS,
       alreadyReady
-        ? 'Local ONNX generation timed out after 3 minutes.'
+        ? 'Local ONNX prompt prefill stalled for 90s.'
         : 'ONNX model download timed out after 5 minutes.'
     );
 
     pendingRequests.set(id, {
+      onToken: (chunk) => {
+        phase = 'streaming';
+        // Reset the per-token stall watchdog on every emitted token!
+        armStallTimer(
+          TOKEN_STALL_TIMEOUT_MS,
+          'Local ONNX generation halted (no new token for 45s).'
+        );
+        params.onStreamToken?.(chunk);
+      },
       resolve: (val) => {
+        if (settled) return;
+        settled = true;
         cleanup();
         const text = (val.text || '').trim();
         if (!text) {
@@ -256,6 +349,8 @@ export async function generateViaOnnxLlm(params: {
         });
       },
       reject: (err) => {
+        if (settled) return;
+        settled = true;
         cleanup();
         reject(err);
       },
@@ -271,6 +366,7 @@ export async function generateViaOnnxLlm(params: {
       temperature: params.temperature,
       topP: params.topP,
       repPen: params.repPen,
+      stopSequences: params.stopSequences,
     });
   });
 }

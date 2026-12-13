@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, Clock, Loader2, RefreshCw, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Clock, Loader2, RefreshCw, X, Zap } from 'lucide-react';
 import type { AiJobStatus } from '../types/rpg';
 
 interface JobProgressCardProps {
@@ -25,6 +25,7 @@ export function JobProgressCard({
   compact = false,
 }: JobProgressCardProps) {
   const [now, setNow] = useState(() => Date.now());
+  const streamBoxRef = useRef<HTMLDivElement | null>(null);
   const isActive = status.state === 'queued' || status.state === 'generating';
 
   useEffect(() => {
@@ -33,6 +34,13 @@ export function JobProgressCard({
     const id = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [isActive, status.startedAt]);
+
+  useEffect(() => {
+    const el = streamBoxRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [status.partialText]);
 
   if (status.state === 'idle') return null;
 
@@ -76,10 +84,20 @@ export function JobProgressCard({
   const timeoutSec = status.timeoutMs ? Math.round(status.timeoutMs / 1000) : 180;
   const nearTimeout = timeoutSec > 0 && elapsedSec >= Math.floor(timeoutSec * 0.72);
 
-  // Compute progress bar percentage when we have explicit ONNX download % or Horde ETA
+  // Compute progress bar percentage from explicit download/token progress or Horde ETA
   let progressPct: number | null = null;
   if (typeof status.progress === 'number' && Number.isFinite(status.progress)) {
     progressPct = Math.max(2, Math.min(100, Math.round(status.progress)));
+  } else if (
+    typeof status.tokensGenerated === 'number' &&
+    typeof status.maxTokens === 'number' &&
+    status.maxTokens > 0 &&
+    status.tokensGenerated > 0
+  ) {
+    progressPct = Math.max(
+      3,
+      Math.min(98, Math.round((status.tokensGenerated / status.maxTokens) * 100))
+    );
   } else if (status.waitTime !== undefined && status.waitTime >= 0) {
     const totalEst = Math.max(1, elapsedSec + status.waitTime);
     progressPct = Math.max(6, Math.min(95, Math.round((elapsedSec / totalEst) * 100)));
@@ -105,6 +123,8 @@ export function JobProgressCard({
           ? 'AI Horde'
           : null;
 
+  const hasLiveText = Boolean(status.partialText && status.partialText.trim().length > 0);
+
   return (
     <div
       className={`rounded-xl border border-amber-500/35 bg-amber-950/30 text-amber-100 ${
@@ -123,6 +143,15 @@ export function JobProgressCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {typeof status.tokensPerSec === 'number' && status.tokensPerSec > 0 && (
+            <span
+              className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300"
+              title="Live generation speed"
+            >
+              <Zap className="h-2.5 w-2.5" />
+              {status.tokensPerSec} tok/s
+            </span>
+          )}
           <span
             className={`inline-flex items-center gap-1 font-mono text-[11px] ${
               nearTimeout ? 'font-semibold text-rose-300' : 'text-amber-300/90'
@@ -149,7 +178,7 @@ export function JobProgressCard({
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-900/90">
         {progressPct !== null ? (
           <div
-            className="h-full rounded-full bg-amber-400 transition-all duration-300"
+            className="h-full rounded-full bg-amber-400 transition-all duration-200"
             style={{ width: `${progressPct}%` }}
           />
         ) : (
@@ -157,13 +186,30 @@ export function JobProgressCard({
         )}
       </div>
 
-      {/* Sub-details: Model + Queue/ETA + Timeout hint */}
+      {/* Live Streaming Output Preview */}
+      {hasLiveText && (
+        <div
+          ref={streamBoxRef}
+          className="mt-2 max-h-36 overflow-y-auto rounded-lg border border-zinc-800/90 bg-zinc-950/85 px-3 py-2 font-sans text-xs leading-relaxed whitespace-pre-wrap text-zinc-200"
+        >
+          {status.partialText}
+          <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-amber-400 align-middle" />
+        </div>
+      )}
+
+      {/* Sub-details: Model + Token Counter / Queue + Timeout hint */}
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px] text-zinc-400">
         <span className="truncate font-mono">
           {status.model ? `Model: ${status.model}` : 'Waiting for worker assignment...'}
         </span>
         <div className="flex items-center gap-2">
-          {typeof status.progress === 'number' && (
+          {typeof status.tokensGenerated === 'number' && status.tokensGenerated > 0 && (
+            <span className="font-mono font-semibold text-amber-300">
+              {status.tokensGenerated}
+              {status.maxTokens ? ` / ${status.maxTokens}` : ''} tok
+            </span>
+          )}
+          {typeof status.progress === 'number' && !status.tokensGenerated && (
             <span className="font-mono font-semibold text-amber-300">{status.progress}%</span>
           )}
           {status.queuePosition !== undefined && (

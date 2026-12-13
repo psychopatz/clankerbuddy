@@ -362,7 +362,7 @@ async function generateViaOpenAiCompat({
     max_tokens: settings.maxLength,
     temperature: settings.temperature,
     top_p: settings.topP,
-    stream: false,
+    stream: true,
   };
 
   if (stopSequences.length > 0) {
@@ -402,10 +402,9 @@ async function generateViaOpenAiCompat({
     );
   }
 
-  clearTimeout(timer);
-  signal?.removeEventListener('abort', onExternalAbort);
-
   if (!res.ok) {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
     let detail = `LLM API error (${res.status})`;
     try {
       const errJson = (await res.json()) as { error?: { message?: string }; message?: string };
@@ -415,6 +414,94 @@ async function generateViaOpenAiCompat({
     }
     throw new Error(detail);
   }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+
+  // Streaming SSE path
+  if (contentType.includes('text/event-stream') && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = '';
+    let accumulated = '';
+    let resolvedModel = model;
+    let chunkCount = 0;
+    let firstTokenAt: number | null = null;
+    let lastEmitAt = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payloadStr = line.slice(5).trim();
+          if (!payloadStr || payloadStr === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payloadStr) as {
+              model?: string;
+              choices?: { delta?: { content?: string }; text?: string }[];
+            };
+            if (parsed.model) resolvedModel = parsed.model;
+            const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.text ?? '';
+            if (delta) {
+              if (firstTokenAt === null) firstTokenAt = Date.now();
+              accumulated += delta;
+              chunkCount += 1;
+              const now = Date.now();
+              if (now - lastEmitAt >= 90) {
+                lastEmitAt = now;
+                const elapsedSec = Math.max(0.15, (now - firstTokenAt) / 1000);
+                const approxTokens = Math.max(chunkCount, Math.ceil(accumulated.length / 3.8));
+                onStatus({
+                  state: 'generating',
+                  model: resolvedModel,
+                  provider: 'openai-compat',
+                  phaseLabel: `Streaming from ${hostLabel}...`,
+                  partialText: accumulated,
+                  tokensGenerated: approxTokens,
+                  maxTokens: settings.maxLength,
+                  tokensPerSec: Number((approxTokens / elapsedSec).toFixed(1)),
+                  progress: Math.min(96, Math.round((approxTokens / Math.max(1, settings.maxLength)) * 100)),
+                  startedAt,
+                  timeoutMs: OPENAI_TIMEOUT_MS,
+                });
+              }
+            }
+          } catch {
+            // Ignore keep-alive comments or partial non-JSON SSE frames
+          }
+        }
+      }
+    } catch (err) {
+      if (timedOut) {
+        throw new Error(
+          `Endpoint ${hostLabel} timed out after ${Math.round(OPENAI_TIMEOUT_MS / 1000)}s.`
+        );
+      }
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw new DOMException('Cancelled', 'AbortError');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    const finalText = accumulated.trim();
+    if (!finalText) {
+      throw new Error('The streaming LLM endpoint returned an empty response.');
+    }
+    return { text: finalText, model: resolvedModel };
+  }
+
+  // Fallback non-streaming JSON path (for proxies that ignore stream: true)
+  clearTimeout(timer);
+  signal?.removeEventListener('abort', onExternalAbort);
 
   const data = (await res.json()) as {
     model?: string;
@@ -457,6 +544,7 @@ export async function generateGmResponse(params: GenerateGmParams): Promise<Gene
       temperature: params.settings.temperature,
       topP: params.settings.topP,
       repPen: params.settings.repPen,
+      stopSequences: params.stopSequences,
       signal: params.signal,
       onWorkerStatus: (ws) => {
         if (ws.state === 'loading') {
@@ -475,11 +563,32 @@ export async function generateGmResponse(params: GenerateGmParams): Promise<Gene
             state: 'generating',
             model: `ONNX · ${shortName} (${ws.backend?.toUpperCase() || 'WASM'} ${ws.dtype || ''})`,
             provider: 'onnx',
-            phaseLabel: `Generating locally on ${ws.backend?.toUpperCase() || 'WASM'}...`,
+            phaseLabel: `Reading prompt (prefill) on ${ws.backend?.toUpperCase() || 'WASM'}...`,
+            maxTokens: params.settings.maxLength,
+            tokensGenerated: 0,
             startedAt: genStartedAt,
-            timeoutMs: 180_000,
+            timeoutMs: 360_000,
           });
         }
+      },
+      onStreamToken: (chunk) => {
+        const pct = Math.min(
+          98,
+          Math.max(2, Math.round((chunk.tokensGenerated / Math.max(1, chunk.maxTokens)) * 100))
+        );
+        params.onStatus({
+          state: 'generating',
+          model: `ONNX · ${shortName} (${chunk.backend.toUpperCase()} ${chunk.dtype})`,
+          provider: 'onnx',
+          phaseLabel: `Streaming locally on ${chunk.backend.toUpperCase()}...`,
+          partialText: chunk.text,
+          tokensGenerated: chunk.tokensGenerated,
+          maxTokens: chunk.maxTokens,
+          tokensPerSec: chunk.tokensPerSec,
+          progress: pct,
+          startedAt: genStartedAt,
+          timeoutMs: 360_000,
+        });
       },
     });
   }

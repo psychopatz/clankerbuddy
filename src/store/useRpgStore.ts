@@ -610,10 +610,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }));
   };
 
+  let lastAiStatusBroadcastAt = 0;
+  let lastAiStatusBroadcastState: AiJobStatus['state'] = 'idle';
+
   const updateAndBroadcastAiStatus = (status: AiJobStatus) => {
     set({ aiStatus: status });
     if (get().role === 'host') {
-      broadcast({ type: 'AI_STATUS', status });
+      const now = Date.now();
+      const stateChanged = status.state !== lastAiStatusBroadcastState;
+      const isStreamingUpdate = status.state === 'generating' && Boolean(status.partialText);
+      if (stateChanged || !isStreamingUpdate || now - lastAiStatusBroadcastAt >= 320) {
+        lastAiStatusBroadcastAt = now;
+        lastAiStatusBroadcastState = status.state;
+        broadcast({ type: 'AI_STATUS', status });
+      }
     }
   };
 
@@ -1249,6 +1259,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     const jobStartedAt = Date.now();
+    let lastRemoteStatusSentAt = 0;
+    let lastRemoteState: AiJobStatus['state'] = 'idle';
     const reportStatus = (status: AiJobStatus) => {
       const enriched: AiJobStatus = {
         ...status,
@@ -1256,14 +1268,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
         runnerName,
         runnerAccountId: params.runnerAccountId,
         provider: status.provider || settings.provider,
-        startedAt: jobStartedAt,
+        startedAt: status.startedAt ?? jobStartedAt,
       };
       if (params.replyToHostPeerId) {
         set({ aiStatus: enriched });
-        broadcast(
-          { type: 'AI_JOB_STATUS', jobId: params.jobId, status: enriched },
-          params.replyToHostPeerId
-        );
+        const now = Date.now();
+        const stateChanged = enriched.state !== lastRemoteState;
+        const isStreamingUpdate = enriched.state === 'generating' && Boolean(enriched.partialText);
+        if (stateChanged || !isStreamingUpdate || now - lastRemoteStatusSentAt >= 320) {
+          lastRemoteStatusSentAt = now;
+          lastRemoteState = enriched.state;
+          broadcast(
+            { type: 'AI_JOB_STATUS', jobId: params.jobId, status: enriched },
+            params.replyToHostPeerId
+          );
+        }
       } else {
         updateAndBroadcastAiStatus(enriched);
       }

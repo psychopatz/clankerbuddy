@@ -319,6 +319,10 @@ export interface AiJobStatus {
   waitTime?: number;
   progress?: number;
   phaseLabel?: string;
+  partialText?: string;
+  tokensGenerated?: number;
+  maxTokens?: number;
+  tokensPerSec?: number;
   model?: string;
   provider?: string;
   runnerName?: string;

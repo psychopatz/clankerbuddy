@@ -198,10 +198,14 @@ CHOICE3: <short creative open-ended prompt inviting custom moves>`;
   ];
   const prompt = `${system}\n\n${user}\n\nTITLE:`;
 
-  // Give scenario generation enough token room (at least 420 tokens) so OPENING & CHOICES don't clip
+  // Local ONNX WASM/WebGPU works best with a tight 260-token cap so it completes quickly;
+  // remote APIs / Horde get 420+ tokens for extra detail.
+  const isLocalOnnx = params.settings.provider === 'onnx';
   const adjustedSettings: LlmSettings = {
     ...params.settings,
-    maxLength: Math.max(420, params.settings.maxLength),
+    maxLength: isLocalOnnx
+      ? Math.min(260, Math.max(180, params.settings.maxLength))
+      : Math.max(420, params.settings.maxLength),
     temperature: Math.min(1.15, Math.max(0.75, params.settings.temperature)),
   };
 

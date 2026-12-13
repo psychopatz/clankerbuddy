@@ -1,5 +1,10 @@
 /// <reference lib="webworker" />
-import { env, pipeline } from '@huggingface/transformers';
+import {
+  env,
+  InterruptableStoppingCriteria,
+  pipeline,
+  TextStreamer,
+} from '@huggingface/transformers';
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -9,17 +14,21 @@ interface ChatMessage {
   content: string;
 }
 
-type GeneratorFn = (
-  input: string | ChatMessage[],
-  options?: Record<string, unknown>
-) => Promise<
-  Array<{
-    generated_text: string | ChatMessage[];
-  }>
->;
+interface LoadedTextGenPipeline {
+  (
+    input: string | ChatMessage[],
+    options?: Record<string, unknown>
+  ): Promise<
+    Array<{
+      generated_text: string | ChatMessage[];
+    }>
+  >;
+  tokenizer: ConstructorParameters<typeof TextStreamer>[0];
+}
 
 type WorkerRequest =
   | { type: 'LOAD'; id: string; modelId: string; dtype: 'q4f16' | 'q4' | 'q8' }
+  | { type: 'ABORT'; id: string }
   | {
       type: 'GENERATE';
       id: string;
@@ -30,13 +39,18 @@ type WorkerRequest =
       temperature: number;
       topP: number;
       repPen: number;
+      stopSequences?: string[];
     };
 
 let loadedKey: string | null = null;
 let loadedModelId: string | null = null;
 let loadedBackend: string = 'wasm';
 let loadedDtype: string = 'q4';
-let generatorPromise: Promise<GeneratorFn> | null = null;
+let generatorPromise: Promise<LoadedTextGenPipeline> | null = null;
+
+let activeJobId: string | null = null;
+let activeStoppingCriteria: InterruptableStoppingCriteria | null = null;
+let activeAbortedByUser = false;
 
 function postStatus(payload: {
   type: 'STATUS';
@@ -50,10 +64,40 @@ function postStatus(payload: {
   self.postMessage(payload);
 }
 
+/**
+ * Detects runaway small-model repetition loops (e.g., repeating the same 30+ char phrase 3x)
+ * so WASM stops early instead of burning all remaining tokens in an infinite loop.
+ */
+function hasRepetitionLoop(text: string): boolean {
+  if (text.length < 120) return false;
+  const tail = text.slice(-180);
+  for (let len = 24; len <= 56; len += 8) {
+    if (tail.length < len * 3) continue;
+    const chunk = tail.slice(-len);
+    const prev1 = tail.slice(-len * 2, -len);
+    const prev2 = tail.slice(-len * 3, -len * 2);
+    if (chunk === prev1 && prev1 === prev2 && chunk.trim().length >= 12) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function trimAtStopSequence(text: string, stopSequences: string[]): { text: string; hit: boolean } {
+  for (const seq of stopSequences) {
+    if (!seq) continue;
+    const idx = text.indexOf(seq);
+    if (idx !== -1 && idx > 15) {
+      return { text: text.slice(0, idx).trim(), hit: true };
+    }
+  }
+  return { text, hit: false };
+}
+
 async function ensureGenerator(
   modelId: string,
   preferredDtype: 'q4f16' | 'q4' | 'q8'
-): Promise<GeneratorFn> {
+): Promise<LoadedTextGenPipeline> {
   const rawId = modelId.trim();
   const cleanId =
     rawId === 'onnx-community/SmolLM2-360M-Instruct'
@@ -86,7 +130,7 @@ async function ensureGenerator(
     const tryLoad = async (
       device: 'webgpu' | 'wasm',
       dtype: 'q4f16' | 'q4' | 'q8'
-    ): Promise<GeneratorFn> => {
+    ): Promise<LoadedTextGenPipeline> => {
       const pipe = await pipeline('text-generation', cleanId, {
         device,
         dtype,
@@ -105,11 +149,11 @@ async function ensureGenerator(
       });
       loadedBackend = device;
       loadedDtype = dtype;
-      return pipe as unknown as GeneratorFn;
+      return pipe as unknown as LoadedTextGenPipeline;
     };
 
     try {
-      let pipe: GeneratorFn;
+      let pipe: LoadedTextGenPipeline;
       if (hasWebGpu) {
         pipe = await tryLoad('webgpu', preferredDtype)
           .catch(() => tryLoad('webgpu', 'q4'))
@@ -145,6 +189,14 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
   if (!msg) return;
 
+  if (msg.type === 'ABORT') {
+    if (activeJobId === msg.id && activeStoppingCriteria) {
+      activeAbortedByUser = true;
+      activeStoppingCriteria.interrupt();
+    }
+    return;
+  }
+
   if (msg.type === 'LOAD') {
     try {
       await ensureGenerator(msg.modelId, msg.dtype);
@@ -167,8 +219,16 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   }
 
   if (msg.type === 'GENERATE') {
+    const stoppingCriteria = new InterruptableStoppingCriteria();
+    activeJobId = msg.id;
+    activeStoppingCriteria = stoppingCriteria;
+    activeAbortedByUser = false;
+
     try {
       const pipe = await ensureGenerator(msg.modelId, msg.dtype);
+      const maxNewTokens = Math.max(48, Math.min(512, Math.round(msg.maxNewTokens || 240)));
+      const stopSequences = Array.isArray(msg.stopSequences) ? msg.stopSequences : [];
+
       postStatus({
         type: 'STATUS',
         state: 'generating',
@@ -177,21 +237,113 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         dtype: loadedDtype,
       });
 
+      let accumulated = '';
+      let tokensGenerated = 0;
+      let firstTokenAt: number | null = null;
+      let lastEmitAt = 0;
+      let stoppedByGuard = false;
+
+      const emitTokenUpdate = (force = false) => {
+        const now = Date.now();
+        if (!force && now - lastEmitAt < 90) return;
+        lastEmitAt = now;
+        const elapsedSec = firstTokenAt ? Math.max(0.15, (now - firstTokenAt) / 1000) : 0.15;
+        const tokensPerSec =
+          tokensGenerated > 0 ? Number((tokensGenerated / elapsedSec).toFixed(1)) : 0;
+        self.postMessage({
+          type: 'TOKEN',
+          id: msg.id,
+          text: accumulated,
+          tokensGenerated,
+          maxTokens: maxNewTokens,
+          tokensPerSec,
+          backend: loadedBackend,
+          dtype: loadedDtype,
+        });
+      };
+
+      const streamer = new TextStreamer(pipe.tokenizer, {
+        skip_prompt: true,
+        skip_special_tokens: true,
+        token_callback_function: () => {
+          if (firstTokenAt === null) {
+            firstTokenAt = Date.now();
+          }
+          tokensGenerated += 1;
+          // Emit periodically even while multi-byte/subword pieces buffer
+          if (tokensGenerated === 1 || tokensGenerated % 4 === 0) {
+            emitTokenUpdate(false);
+          }
+        },
+        callback_function: (chunk: string) => {
+          if (!chunk) return;
+          accumulated += chunk;
+
+          if (stopSequences.length > 0) {
+            const checked = trimAtStopSequence(accumulated, stopSequences);
+            if (checked.hit) {
+              accumulated = checked.text;
+              stoppedByGuard = true;
+              stoppingCriteria.interrupt();
+              emitTokenUpdate(true);
+              return;
+            }
+          }
+
+          if (hasRepetitionLoop(accumulated)) {
+            stoppedByGuard = true;
+            stoppingCriteria.interrupt();
+          }
+
+          emitTokenUpdate(false);
+        },
+      });
+
       const doSample = msg.temperature > 0.05;
       const output = await pipe(msg.messages, {
-        max_new_tokens: Math.max(48, Math.min(512, Math.round(msg.maxNewTokens || 240))),
+        max_new_tokens: maxNewTokens,
         do_sample: doSample,
         ...(doSample ? { temperature: msg.temperature, top_p: msg.topP } : {}),
         repetition_penalty: Math.max(1.0, Math.min(1.3, msg.repPen || 1.08)),
+        streamer,
+        stopping_criteria: stoppingCriteria,
       });
 
-      const first = output?.[0]?.generated_text;
-      let text = '';
-      if (Array.isArray(first)) {
-        const lastMsg = first[first.length - 1];
-        text = typeof lastMsg?.content === 'string' ? lastMsg.content.trim() : '';
-      } else if (typeof first === 'string') {
-        text = first.trim();
+      // Emit final flushed stream state
+      emitTokenUpdate(true);
+
+      if (activeAbortedByUser) {
+        postStatus({
+          type: 'STATUS',
+          state: 'ready',
+          model: loadedModelId || msg.modelId,
+          progress: 100,
+          backend: loadedBackend,
+          dtype: loadedDtype,
+        });
+        self.postMessage({
+          type: 'RESULT',
+          id: msg.id,
+          ok: false,
+          cancelled: true,
+          error: 'Cancelled',
+        });
+        return;
+      }
+
+      let finalText = accumulated.trim();
+      if (!finalText) {
+        const first = output?.[0]?.generated_text;
+        if (Array.isArray(first)) {
+          const lastMsg = first[first.length - 1];
+          finalText = typeof lastMsg?.content === 'string' ? lastMsg.content.trim() : '';
+        } else if (typeof first === 'string') {
+          finalText = first.trim();
+        }
+      }
+
+      if (stopSequences.length > 0 && !stoppedByGuard) {
+        finalText = trimAtStopSequence(finalText, stopSequences).text;
       }
 
       postStatus({
@@ -207,7 +359,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         type: 'RESULT',
         id: msg.id,
         ok: true,
-        text,
+        text: finalText,
         model: `${loadedModelId || msg.modelId} (${loadedBackend.toUpperCase()} ${loadedDtype})`,
       });
     } catch (err) {
@@ -216,6 +368,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         type: 'STATUS',
         state: 'ready',
         model: loadedModelId || msg.modelId,
+        progress: 100,
         backend: loadedBackend,
         dtype: loadedDtype,
       });
@@ -225,6 +378,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         ok: false,
         error: errorMsg,
       });
+    } finally {
+      if (activeJobId === msg.id) {
+        activeJobId = null;
+        activeStoppingCriteria = null;
+        activeAbortedByUser = false;
+      }
     }
   }
 };
