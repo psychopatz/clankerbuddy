@@ -9,6 +9,7 @@ import type {
 import { getActiveMapNode } from '../rpg/campaignMap';
 import { resolveWorldRuleset } from '../rpg/ruleset';
 import { formatWorldClock, getDaylightPhase } from '../sim/clock';
+import { formatRoomNpcsForPrompt } from '../sim/npcs';
 import { formatExceptionOnlyStatus } from '../sim/physiology';
 import { SKILL_CATALOG, SKILL_ORDER } from '../sim/skills';
 import {
@@ -426,6 +427,12 @@ export function buildLiveWorldTruthBlock(params: {
         );
       }
 
+      // Room-scoped NPCs & Traders ONLY (unvisited NPCs in other rooms cost 0 tokens!)
+      const roomNpcLines = formatRoomNpcsForPrompt(world.npcs, node.id, world.schema?.currency);
+      for (const npcLine of roomNpcLines) {
+        lines.push(npcLine);
+      }
+
       if (roomPlayers.length >= 2) {
         lines.push(`  Co-op presence: ${roomPlayers.map((p) => p.name).join(' & ')} are together here.`);
       }
@@ -435,17 +442,16 @@ export function buildLiveWorldTruthBlock(params: {
     if (world.sceneThreat.trim()) {
       lines.push(`- Threat: ${world.sceneThreat.trim()}`);
     }
-  }
-
-  if (world.npcs && world.npcs.length > 0) {
-    const npcList = world.npcs
-      .slice(0, 5)
-      .map(
-        (n) =>
-          `${n.name} (${n.alive ? n.stance.toUpperCase() : 'DECEASED'}${n.note ? ` — ${n.note}` : ''})`
-      )
-      .join('; ');
-    lines.push(`- Known NPCs: ${npcList}`);
+    if (world.npcs && world.npcs.length > 0) {
+      const npcList = world.npcs
+        .slice(0, 5)
+        .map(
+          (n) =>
+            `${n.name} (${n.alive ? n.stance.toUpperCase() : 'DECEASED'}${n.note ? ` — ${n.note}` : ''})`
+        )
+        .join('; ');
+      lines.push(`- Known NPCs: ${npcList}`);
+    }
   }
 
   if (participants.length > 0) {
@@ -594,7 +600,7 @@ export function buildRpgPrompt({
     .filter(Boolean)
     .join(', ');
 
-  const schemaReminder = ` Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: with 2 concrete moves tagged [ROLL: Nd6|Category] (or [SAFE]) and 1 "[SAFE] Open-ended:" hook. Only emit a compact DIRECTOR: block if state changed (optional: WOUND_DETAIL:, CRAFT:, TIME_MINS:, NPC_STANCE:, ${
+  const schemaReminder = ` Immediately after the 2 concise paragraphs (~120-180 words), output CHOICES: with 2 concrete moves tagged [ROLL: Nd6|Category] (or [SAFE]) and 1 "[SAFE] Open-ended:" hook. Only emit a compact DIRECTOR: block if state changed (optional: WOUND_DETAIL:, CRAFT:, TIME_MINS:, NPC_TRUST: Name|+/-N|note, NPC_STANCE:, ${
     extraDirectorTags ? `${extraDirectorTags}, ` : ''
   }PHASE: standard|breather|ambush|climax, PROGRESS: +1, ROOM_CLEARED: yes).`;
 

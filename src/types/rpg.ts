@@ -874,14 +874,42 @@ export interface CampaignMapNode {
 
 export type NpcStance = 'hostile' | 'wary' | 'neutral' | 'allied';
 
+export interface NpcStockItem {
+  item: GearItem;
+  basePrice: number;
+  qty: number;
+  maxQty: number;
+  /** Minimum trust required before the trader offers this item. */
+  minTrust?: number;
+}
+
 export interface CampaignNpc {
   id: string;
   name: string;
   role: string;
+  gender?: Gender;
+  personality?: string;
   stance: NpcStance;
+  /** Numeric trust (-100..+100) driving stance, trade prices, and follower loyalty. */
+  trust?: number;
   alive: boolean;
+  homeNodeId?: string;
+  currentNodeId?: string;
   lastSeenNodeId?: string;
   note?: string;
+  /** Trader / Economy fields (zero-hallucination finite stock & wallet). */
+  isTrader?: boolean;
+  wallet?: number;
+  maxWallet?: number;
+  wantedTags?: string[];
+  stock?: NpcStockItem[];
+  lastRestockMinute?: number;
+  /** Follower / Companion fields. */
+  followingAccountId?: string | null;
+  recruitCost?: number;
+  health?: number; // 0..100
+  bleeding?: boolean;
+  pack?: GearItem[];
 }
 
 export interface CampaignMap {

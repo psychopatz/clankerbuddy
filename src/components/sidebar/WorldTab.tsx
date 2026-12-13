@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  Bandage,
   BookMarked,
   ChevronDown,
   ChevronRight,
+  Coins,
   Compass,
   Crown,
   DoorOpen,
@@ -16,21 +18,27 @@ import {
   PackageSearch,
   Rocket,
   ScrollText,
+  ShoppingBag,
   Skull,
   Sparkles,
   Target,
+  UserCheck,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { buildCampaignStatsSummary } from '../../services/rpg/campaignMap';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../../services/rpg/ruleset';
 import { getDaylightPhase } from '../../services/sim/clock';
+import { computeNpcTradePrice, getNpcsInRoom, getNpcTrust } from '../../services/sim/npcs';
+import { ensureCharacterSkills } from '../../services/sim/skills';
 import {
   computeCoopRoomBonus,
   getPlayerNode,
   getPlayerVisibleExits,
   hasActiveLightInRoom,
 } from '../../services/sim/worldGraph';
+import { estimateItemBaseValue } from '../../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../../store/useRpgStore';
 import { SectorMapView } from './SectorMapView';
 
@@ -50,10 +58,14 @@ export function WorldTab() {
   const scavengeRoomAction = useRpgStore((s) => s.scavengeRoomAction);
   const unlockExitAction = useRpgStore((s) => s.unlockExitAction);
   const lootCorpseAction = useRpgStore((s) => s.lootCorpseAction);
+  const tradeWithNpcAction = useRpgStore((s) => s.tradeWithNpcAction);
+  const recruitNpcAction = useRpgStore((s) => s.recruitNpcAction);
+  const healNpcAction = useRpgStore((s) => s.healNpcAction);
   const advanceToNextSector = useRpgStore((s) => s.advanceToNextSector);
   const retreatToCamp = useRpgStore((s) => s.retreatToCamp);
 
   const [loreOpen, setLoreOpen] = useState(false);
+  const [openTradeNpcId, setOpenTradeNpcId] = useState<string | null>(null);
 
   if (!world || !role) return null;
 
@@ -85,10 +97,20 @@ export function WorldTab() {
     myNode,
     getDaylightPhase(world.clock)
   );
-  const coopStatus = myNode ? computeCoopRoomBonus(participants, myNode.id) : null;
+  const coopStatus = myNode ? computeCoopRoomBonus(participants, myNode.id, world.npcs) : null;
   const uninspectedFeatures = (myNode?.features ?? []).filter((f) => !f.inspected);
   const activeEnemies = (myNode?.enemies ?? []).filter((e) => !e.defeated);
   const roomCorpses = (myNode?.corpses ?? []).filter((c) => c.loot.length > 0);
+  const roomNpcs = myNode ? getNpcsInRoom(world.npcs, myNode.id) : [];
+  const otherNpcs = (world.npcs ?? []).filter(
+    (n) => !roomNpcs.some((rn) => rn.id === n.id)
+  );
+  const currency = world.schema?.currency;
+  const currSym = currency?.symbol || '$';
+  const myWallet = myProfile?.wallet ?? (currency?.startingBalance ?? 40);
+  const myPersuasion = myProfile
+    ? ensureCharacterSkills(myProfile.skills, myProfile.occupation).persuasion.level
+    : 0;
   const isDead = Boolean(myProfile?.body?.deceased);
 
   return (
@@ -384,42 +406,278 @@ export function WorldTab() {
         </div>
       )}
 
-      {/* Persistent Recurring NPCs & Factions */}
-      {world.npcs && world.npcs.length > 0 && (
-        <div className="space-y-1.5 rounded-xl border border-zinc-800/85 bg-zinc-900/50 p-3 text-xs">
+      {/* Grounded Room-Bound NPCs, Traders & Followers */}
+      {roomNpcs.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+              <Users className="h-3.5 w-3.5 text-sky-400" />
+              People Here ({roomNpcs.length})
+            </span>
+            {!currency?.barterOnly && (
+              <span className="inline-flex items-center gap-1 rounded bg-zinc-950 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                <Coins className="h-3 w-3" />
+                {currSym}
+                {myWallet}
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {roomNpcs.map((npc) => {
+              const trust = getNpcTrust(npc);
+              const isFollower = Boolean(npc.followingAccountId && npc.followingAccountId === myAccountId);
+              const tradeOpen = openTradeNpcId === npc.id;
+              const stockAvailable = (npc.stock ?? []).filter((s) => s.qty > 0);
+              const sellableGear = (myProfile?.gear ?? []).filter((g) => g.kind !== 'key');
+
+              return (
+                <div
+                  key={npc.id}
+                  className="space-y-2 rounded-lg border border-zinc-800/85 bg-zinc-950/80 p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`truncate font-semibold ${
+                            npc.alive ? 'text-zinc-100' : 'text-zinc-500 line-through'
+                          }`}
+                        >
+                          {npc.name}
+                        </span>
+                        {isFollower && (
+                          <span className="rounded bg-emerald-500/20 px-1.5 py-0.2 font-mono text-[9px] font-bold text-emerald-300">
+                            FOLLOWER
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-[10px] text-zinc-400">
+                        {npc.role}
+                        {npc.personality ? ` · ${npc.personality}` : ''}
+                      </div>
+                      {npc.note && (
+                        <div className="mt-0.5 truncate text-[10px] text-amber-200/80">
+                          {npc.note}
+                        </div>
+                      )}
+                    </div>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                        !npc.alive
+                          ? 'bg-zinc-800 text-zinc-400'
+                          : npc.stance === 'allied'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : npc.stance === 'hostile'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : npc.stance === 'wary'
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-sky-500/15 text-sky-300'
+                      }`}
+                    >
+                      {npc.alive ? `${npc.stance} ${trust >= 0 ? `+${trust}` : trust}` : 'deceased'}
+                    </span>
+                  </div>
+
+                  {npc.alive && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {npc.isTrader && npc.stance !== 'hostile' && (
+                        <button
+                          type="button"
+                          disabled={isDead}
+                          onClick={() => setOpenTradeNpcId(tradeOpen ? null : npc.id)}
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition disabled:opacity-40 ${
+                            tradeOpen
+                              ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                              : 'border-amber-500/40 bg-amber-950/30 text-amber-200 hover:bg-amber-900/45'
+                          }`}
+                        >
+                          <ShoppingBag className="h-2.5 w-2.5" />
+                          {tradeOpen ? 'Close Trade' : `Trade (${stockAvailable.length})`}
+                        </button>
+                      )}
+
+                      {npc.stance !== 'hostile' && (
+                        <button
+                          type="button"
+                          disabled={isDead}
+                          onClick={() => recruitNpcAction(npc.id, isFollower)}
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition disabled:opacity-40 ${
+                            isFollower
+                              ? 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-rose-500/50 hover:text-rose-200'
+                              : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-900/50'
+                          }`}
+                        >
+                          {isFollower ? (
+                            <>
+                              <UserCheck className="h-2.5 w-2.5" />
+                              Dismiss
+                            </>
+                          ) : (
+                            <>
+                              <UserPlus className="h-2.5 w-2.5" />
+                              {trust >= 25 || currency?.barterOnly
+                                ? 'Recruit (Free)'
+                                : `Hire (${currSym}${npc.recruitCost ?? 30})`}
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {((npc.health ?? 100) < 95 || npc.bleeding) && (
+                        <button
+                          type="button"
+                          disabled={isDead}
+                          onClick={() => healNpcAction(npc.id)}
+                          className="inline-flex items-center gap-1 rounded border border-rose-500/45 bg-rose-950/35 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/50 disabled:opacity-40"
+                        >
+                          <Bandage className="h-2.5 w-2.5" />
+                          Bandage ({Math.round(npc.health ?? 60)}%)
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Grounded Trade Drawer (Finite Stock & Wallet — Zero Hallucination) */}
+                  {tradeOpen && npc.alive && (
+                    <div className="space-y-2 border-t border-zinc-800/80 pt-2 text-[10px]">
+                      <div className="flex items-center justify-between text-zinc-400">
+                        <span>
+                          Buys: {(npc.wantedTags ?? []).join(', ') || 'General salvage'}
+                        </span>
+                        {!currency?.barterOnly && (
+                          <span className="font-mono text-zinc-300">
+                            Cash: {currSym}
+                            {npc.wallet ?? 0}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Buy from NPC Stock */}
+                      {stockAvailable.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="font-semibold uppercase tracking-wider text-zinc-500">
+                            For Sale
+                          </div>
+                          {stockAvailable.map((s) => {
+                            const buyPrice = currency?.barterOnly
+                              ? 0
+                              : computeNpcTradePrice({
+                                  basePrice: s.basePrice,
+                                  trust,
+                                  persuasionLevel: myPersuasion,
+                                  mode: 'buy',
+                                });
+                            return (
+                              <div
+                                key={s.item.id}
+                                className="flex items-center justify-between gap-2 rounded bg-zinc-900/90 px-2 py-1"
+                              >
+                                <span className="truncate text-zinc-200">
+                                  {s.item.name} <span className="font-mono text-zinc-500">×{s.qty}</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={!currency?.barterOnly && myWallet < buyPrice}
+                                  onClick={() => tradeWithNpcAction(npc.id, 'buy', s.item.id)}
+                                  className="shrink-0 rounded border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 font-mono font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-35"
+                                >
+                                  {currency?.barterOnly ? 'Take' : `Buy ${currSym}${buyPrice}`}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Sell from Player Pack */}
+                      {sellableGear.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="font-semibold uppercase tracking-wider text-zinc-500">
+                            Sell From Your Pack
+                          </div>
+                          {sellableGear.slice(0, 6).map((item) => {
+                            const wanted = (npc.wantedTags ?? []).some((w) =>
+                              item.tags.some((t) => t.toLowerCase().includes(w.toLowerCase()))
+                            );
+                            const sellPrice = currency?.barterOnly
+                              ? 0
+                              : computeNpcTradePrice({
+                                  basePrice: estimateItemBaseValue(item),
+                                  trust,
+                                  persuasionLevel: myPersuasion,
+                                  mode: 'sell',
+                                  matchesWanted: wanted,
+                                });
+                            return (
+                              <div
+                                key={item.id}
+                                className="flex items-center justify-between gap-2 rounded bg-zinc-900/70 px-2 py-1"
+                              >
+                                <span className="truncate text-zinc-300">
+                                  {item.name}
+                                  {wanted && (
+                                    <span className="ml-1 text-[9px] text-amber-300">★ wanted</span>
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={!currency?.barterOnly && (npc.wallet ?? 0) < sellPrice}
+                                  onClick={() => tradeWithNpcAction(npc.id, 'sell', item.id)}
+                                  className="shrink-0 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-35"
+                                >
+                                  {currency?.barterOnly ? 'Gift' : `Sell ${currSym}${sellPrice}`}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Other Known NPCs Elsewhere on the Map */}
+      {otherNpcs.length > 0 && (
+        <div className="space-y-1.5 rounded-xl border border-zinc-800/85 bg-zinc-900/45 p-3 text-xs">
           <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-            <Users className="h-3 w-3 text-sky-400" />
-            Known NPCs &amp; Factions ({world.npcs.length})
+            <Users className="h-3 w-3 text-zinc-500" />
+            NPCs Elsewhere ({otherNpcs.length})
           </div>
           <div className="space-y-1">
-            {world.npcs.map((npc) => (
-              <div
-                key={npc.id}
-                className="flex items-start justify-between gap-2 rounded-lg bg-zinc-950/75 px-2.5 py-1.5 text-[11px]"
-              >
-                <div className="min-w-0">
-                  <div className={`font-semibold ${npc.alive ? 'text-zinc-100' : 'text-zinc-500 line-through'}`}>
-                    {npc.name}
-                  </div>
-                  {npc.note && <div className="truncate text-[10px] text-zinc-400">{npc.note}</div>}
-                </div>
-                <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
-                    !npc.alive
-                      ? 'bg-zinc-800 text-zinc-400'
-                      : npc.stance === 'allied'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : npc.stance === 'hostile'
-                          ? 'bg-rose-500/20 text-rose-300'
-                          : npc.stance === 'wary'
-                            ? 'bg-amber-500/20 text-amber-300'
-                            : 'bg-sky-500/15 text-sky-300'
-                  }`}
+            {otherNpcs.map((npc) => {
+              const locNode = world.campaignMap?.nodes.find(
+                (n) => n.id === (npc.currentNodeId || npc.homeNodeId || npc.lastSeenNodeId)
+              );
+              return (
+                <div
+                  key={npc.id}
+                  className="flex items-start justify-between gap-2 rounded-lg bg-zinc-950/75 px-2.5 py-1.5 text-[11px]"
                 >
-                  {npc.alive ? npc.stance : 'deceased'}
-                </span>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <div
+                      className={`font-semibold ${
+                        npc.alive ? 'text-zinc-200' : 'text-zinc-500 line-through'
+                      }`}
+                    >
+                      {npc.name}
+                    </div>
+                    <div className="truncate text-[10px] text-zinc-500">
+                      {npc.role}
+                      {locNode ? ` · at ${locNode.title}` : ''}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[9px] uppercase text-zinc-300">
+                    {npc.alive ? npc.stance : 'deceased'}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

@@ -16,6 +16,7 @@ import {
 import { CRAFT_RECIPES, executeCraftRecipe } from './crafting';
 import { tearClothingToRags, toggleEquipItem } from './equipment';
 import { consumeNutritionItem, ensurePhysiologyNeeds } from './physiology';
+import { executeNpcTrade, getNpcsInRoom, recruitOrDismissFollower } from './npcs';
 import { awardSkillXp, ensureCharacterSkills } from './skills';
 import {
   ensureWorldGraph,
@@ -520,6 +521,108 @@ export function compileAndExecuteTextIntents(params: {
         world = { ...world, campaignMap: res.map };
         mutated = true;
         extraMinutes += res.minutesSpent;
+        deltas.push({
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: res.summary,
+        });
+      } else if (res.error) {
+        warnings.push(res.error);
+      }
+    }
+  }
+
+  // 9. GROUNDED NPC TRADING & FOLLOWER RECRUITING ("I buy the bandage from Mei", "I sell my crowbar to Carlos", "I hire Samira")
+  if (world.npcs && world.npcs.length > 0) {
+    const myNodeId = getPlayerNodeId(world.campaignMap, actor);
+    const roomNpcs = getNpcsInRoom(world.npcs, myNodeId).filter((n) => n.alive);
+    const mentionedNpc =
+      roomNpcs.find((n) => {
+        const first = n.name.split(/\s+/)[0];
+        return (
+          new RegExp(`\\b${escapeRx(n.name)}\\b`, 'i').test(text) ||
+          (first.length >= 3 && new RegExp(`\\b${escapeRx(first)}\\b`, 'i').test(text))
+        );
+      }) ?? (roomNpcs.length === 1 ? roomNpcs[0] : undefined);
+
+    if (mentionedNpc && /\b(buy|purchase|acquire)\b/.test(lower)) {
+      const stockItem = (mentionedNpc.stock ?? []).find(
+        (s) =>
+          s.qty > 0 &&
+          (lower.includes(s.item.name.toLowerCase()) ||
+            s.item.name
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .some((w) => w.length >= 4 && lower.includes(w)))
+      );
+      if (stockItem) {
+        const res = executeNpcTrade({
+          actor,
+          npcs: world.npcs,
+          npcId: mentionedNpc.id,
+          mode: 'buy',
+          itemId: stockItem.item.id,
+          currency: world.schema?.currency,
+          playerNodeId: myNodeId,
+        });
+        if (res.ok) {
+          actor = res.actor;
+          world = { ...world, npcs: res.npcs };
+          mutated = true;
+          extraMinutes += 5;
+          deltas.push({
+            actorAccountId: actor.accountId,
+            actorName: actor.name,
+            summary: res.summary,
+            itemGained: stockItem.item.name,
+          });
+        } else if (res.error) {
+          warnings.push(res.error);
+        }
+      }
+    } else if (mentionedNpc && /\b(sell|trade away|pawn)\b/.test(lower)) {
+      const owned = matchOwnedItemInText(text, actor.gear, (g) => g.kind !== 'key');
+      if (owned) {
+        const res = executeNpcTrade({
+          actor,
+          npcs: world.npcs,
+          npcId: mentionedNpc.id,
+          mode: 'sell',
+          itemId: owned.id,
+          currency: world.schema?.currency,
+          playerNodeId: myNodeId,
+        });
+        if (res.ok) {
+          actor = res.actor;
+          world = { ...world, npcs: res.npcs };
+          mutated = true;
+          extraMinutes += 5;
+          deltas.push({
+            actorAccountId: actor.accountId,
+            actorName: actor.name,
+            summary: res.summary,
+            itemUsed: owned.name,
+          });
+        } else if (res.error) {
+          warnings.push(res.error);
+        }
+      }
+    } else if (
+      mentionedNpc &&
+      /\b(recruit|hire|come with me|follow me|join us|team up with)\b/.test(lower)
+    ) {
+      const res = recruitOrDismissFollower({
+        actor,
+        npcs: world.npcs,
+        npcId: mentionedNpc.id,
+        currency: world.schema?.currency,
+        playerNodeId: myNodeId,
+      });
+      if (res.ok) {
+        actor = res.actor;
+        world = { ...world, npcs: res.npcs };
+        mutated = true;
+        extraMinutes += 5;
         deltas.push({
           actorAccountId: actor.accountId,
           actorName: actor.name,

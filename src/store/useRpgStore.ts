@@ -192,6 +192,14 @@ import {
 } from '../services/sim/equipment';
 import { compileAndExecuteTextIntents } from '../services/sim/intentCompiler';
 import {
+  adjustNpcTrustByName,
+  executeNpcTrade,
+  healFollowerNpc,
+  moveFollowersWithLeader,
+  recruitOrDismissFollower,
+  restockNpcsOverMinutes,
+} from '../services/sim/npcs';
+import {
   consumeNutritionItem,
   createInitialNeeds,
   ensurePhysiologyNeeds,
@@ -502,6 +510,9 @@ interface RpgState {
   unlockExitAction: (toNodeId: string, keyItemId?: string) => void;
   lootCorpseAction: (corpseId: string, itemId?: string) => void;
   respawnNewSurvivorAction: () => void;
+  tradeWithNpcAction: (npcId: string, mode: 'buy' | 'sell', itemId: string) => void;
+  recruitNpcAction: (npcId: string, dismiss?: boolean) => void;
+  healNpcAction: (npcId: string) => void;
   advanceToNextSector: () => void;
   retreatToCamp: () => void;
   triggerGm: (mode?: 'respond' | 'continue') => Promise<void>;
@@ -2103,6 +2114,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
       clock: nextClock,
       weather: nextWeather,
       campaignMap: finalMap,
+      ...(state.world.npcs
+        ? {
+            npcs: restockNpcsOverMinutes(
+              moveFollowersWithLeader(state.world.npcs, actor.accountId, moved.enteredNode.id),
+              nextClock.totalMinutes
+            ),
+          }
+        : {}),
     };
 
     set((s) => ({
@@ -2185,6 +2204,179 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const autoPrompt = `${moved.enteredNode.title}, ${moved.enteredNode.summary}, ${moved.enteredNode.threatLabel}, ${genre} grounded environment, atmospheric wide shot`;
       void afterTravel.requestSceneImage(autoPrompt);
     }
+  };
+
+  /** Host-authoritative atomic NPC Buy/Sell trading (finite stock & wallet). */
+  const applyNpcTradeAsHost = (
+    actorAccountId: string,
+    npcId: string,
+    mode: 'buy' | 'sell',
+    itemId: string
+  ) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world || !state.world.npcs) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+    const myNodeId = getPlayerNodeId(state.world.campaignMap, actor);
+
+    const res = executeNpcTrade({
+      actor,
+      npcs: state.world.npcs,
+      npcId,
+      mode,
+      itemId,
+      currency: state.world.schema?.currency,
+      playerNodeId: myNodeId,
+    });
+    if (!res.ok) {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Trade unavailable',
+        description: res.error || 'Could not complete trade.',
+        durationMs: 3600,
+      });
+      return;
+    }
+
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      5,
+      Math.random,
+      state.world.schema
+    );
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      clock: nextClock,
+      weather: nextWeather,
+      npcs: restockNpcsOverMinutes(res.npcs, nextClock.totalMinutes),
+    };
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [res.actor.accountId]: res.actor },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: res.actor });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name}: ${res.summary}`,
+      timestamp: Date.now(),
+      deltas: [
+        {
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary: res.summary,
+        },
+      ],
+    });
+  };
+
+  /** Host-authoritative Follower recruit/hire or dismiss. */
+  const applyNpcRecruitAsHost = (
+    actorAccountId: string,
+    npcId: string,
+    dismiss = false
+  ) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world || !state.world.npcs) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+    const myNodeId = getPlayerNodeId(state.world.campaignMap, actor);
+
+    const res = recruitOrDismissFollower({
+      actor,
+      npcs: state.world.npcs,
+      npcId,
+      dismiss,
+      currency: state.world.schema?.currency,
+      playerNodeId: myNodeId,
+    });
+    if (!res.ok) {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Follower request declined',
+        description: res.error || 'Cannot recruit right now.',
+        durationMs: 3800,
+      });
+      return;
+    }
+
+    const nextWorld: WorldConfig = { ...state.world, npcs: res.npcs };
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [res.actor.accountId]: res.actor },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: res.actor });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name}: ${res.summary}`,
+      timestamp: Date.now(),
+    });
+    get().pushToast({
+      variant: 'success',
+      title: dismiss ? 'Follower Dismissed' : 'Follower Joined!',
+      description: res.summary,
+      durationMs: 3800,
+    });
+  };
+
+  /** Host-authoritative bandaging of a wounded NPC/follower in the same room. */
+  const applyNpcHealAsHost = (actorAccountId: string, npcId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.world || !state.world.npcs) return;
+    const actor = state.participants[actorAccountId];
+    if (!actor || actor.body?.deceased) return;
+    const myNodeId = getPlayerNodeId(state.world.campaignMap, actor);
+
+    const res = healFollowerNpc({
+      actor,
+      npcs: state.world.npcs,
+      npcId,
+      playerNodeId: myNodeId,
+    });
+    if (!res.ok) {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Cannot treat NPC',
+        description: res.error || 'Requires bandage.',
+      });
+      return;
+    }
+
+    const nextWorld: WorldConfig = { ...state.world, npcs: res.npcs };
+    set((s) => ({
+      world: nextWorld,
+      participants: { ...s.participants, [res.actor.accountId]: res.actor },
+    }));
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    broadcast({ type: 'PROFILE_UPDATE', profile: res.actor });
+
+    commitEntryAsHost({
+      id: createId(),
+      seq: get().lastSeq + 1,
+      kind: 'system',
+      authorPeerId: actor.peerId || 'host',
+      authorAccountId: actor.accountId,
+      authorName: actor.name,
+      content: `${actor.name}: ${res.summary}`,
+      timestamp: Date.now(),
+    });
   };
 
   const maybeAutoTriggerFreeformGm = () => {
@@ -2907,6 +3099,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (sceneEvo.npcUpdates && sceneEvo.npcUpdates.length > 0) {
         for (const u of sceneEvo.npcUpdates) {
           updatedNpcs = upsertCampaignNpc(updatedNpcs, u, currentNodeBefore?.id);
+        }
+      }
+      if (sceneEvo.npcTrustUpdates && sceneEvo.npcTrustUpdates.length > 0) {
+        for (const tu of sceneEvo.npcTrustUpdates) {
+          updatedNpcs = adjustNpcTrustByName(
+            updatedNpcs,
+            tu.name,
+            tu.delta,
+            tu.note,
+            currentNodeBefore?.id
+          );
         }
       }
 
@@ -5288,6 +5491,36 @@ export const useRpgStore = create<RpgState>((set, get) => {
         break;
       }
 
+      case 'NPC_TRADE_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyNpcTradeAsHost(actorId, message.npcId, message.mode, message.itemId);
+          }
+        }
+        break;
+      }
+
+      case 'NPC_RECRUIT_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyNpcRecruitAsHost(actorId, message.npcId, message.dismiss);
+          }
+        }
+        break;
+      }
+
+      case 'NPC_HEAL_REQUEST': {
+        if (state.role === 'host') {
+          const actorId = roomRuntime.peerToAccountMap.get(fromPeerId);
+          if (actorId) {
+            applyNpcHealAsHost(actorId, message.npcId);
+          }
+        }
+        break;
+      }
+
       case 'PROFILE_UPDATE': {
         const accountId = message.profile.accountId || fromPeerId;
         const existing = state.participants[accountId];
@@ -7251,6 +7484,42 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
       if (!myAcctId) return;
       applyRespawnSurvivorAsHost(myAcctId);
+    },
+
+    tradeWithNpcAction: (npcId, mode, itemId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'NPC_TRADE_REQUEST', npcId, mode, itemId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyNpcTradeAsHost(myAcctId, npcId, mode, itemId);
+    },
+
+    recruitNpcAction: (npcId, dismiss = false) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'NPC_RECRUIT_REQUEST', npcId, dismiss }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyNpcRecruitAsHost(myAcctId, npcId, dismiss);
+    },
+
+    healNpcAction: (npcId) => {
+      const state = get();
+      if (!state.roomId || !state.world) return;
+      if (state.role === 'guest') {
+        broadcast({ type: 'NPC_HEAL_REQUEST', npcId }, state.hostPeerId ?? undefined);
+        return;
+      }
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!myAcctId) return;
+      applyNpcHealAsHost(myAcctId, npcId);
     },
 
     advanceToNextSector: () => {

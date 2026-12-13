@@ -16,6 +16,7 @@ import {
 } from '../rpg/ruleset';
 import { ensureBodyState } from '../sim/body';
 import { createInitialClock, inferInitialWeather } from '../sim/clock';
+import { seedWorldNpcs } from '../sim/npcs';
 import { ensurePhysiologyNeeds } from '../sim/physiology';
 import { ensureCharacterSkills } from '../sim/skills';
 import { ensureWorldGraph } from '../sim/worldGraph';
@@ -137,6 +138,9 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     raw?.weather && typeof raw.weather.ambientTempC === 'number'
       ? raw.weather
       : inferInitialWeather(baseWorld);
+  if ((!baseWorld.npcs || baseWorld.npcs.length === 0) && baseWorld.campaignMap) {
+    baseWorld.npcs = seedWorldNpcs(baseWorld, baseWorld.campaignMap);
+  }
 
   return baseWorld;
 }

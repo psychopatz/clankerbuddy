@@ -1,6 +1,7 @@
 import type {
   CampaignMap,
   CampaignMapNode,
+  CampaignNpc,
   CharacterProfile,
   DaylightPhase,
   DicePresetId,
@@ -316,12 +317,13 @@ export function hasActiveLightInRoom(
 }
 
 /**
- * Co-op room teamwork bonus: 2+ standing players in the same room gain +1 Flanking/Teamwork
- * on combat, breaching, and risky encounters.
+ * Co-op room teamwork bonus: 2+ standing players OR a player + living follower in the same room
+ * gain +1 Flanking/Teamwork on combat, breaching, and risky encounters.
  */
 export function computeCoopRoomBonus(
   participants: Record<string, CharacterProfile>,
-  nodeId: string
+  nodeId: string,
+  npcs?: CampaignNpc[]
 ): { standingCount: number; allyNames: string[]; bonus: number } {
   const standing = Object.values(participants).filter(
     (p) =>
@@ -329,10 +331,17 @@ export function computeCoopRoomBonus(
       !p.body?.incapacitated &&
       (p.currentNodeId || 'node-start') === nodeId
   );
+  const followersHere = (npcs ?? []).filter(
+    (n) =>
+      n.alive &&
+      Boolean(n.followingAccountId) &&
+      (n.currentNodeId || n.homeNodeId) === nodeId
+  );
+  const totalCount = standing.length + followersHere.length;
   return {
-    standingCount: standing.length,
-    allyNames: standing.map((p) => p.name),
-    bonus: standing.length >= 2 ? 1 : 0,
+    standingCount: totalCount,
+    allyNames: [...standing.map((p) => p.name), ...followersHere.map((f) => `${f.name} (Follower)`)],
+    bonus: totalCount >= 2 ? 1 : 0,
   };
 }
 

@@ -639,6 +639,12 @@ export interface ParsedMeterChange {
   reason?: string;
 }
 
+export interface ParsedNpcTrustUpdate {
+  name: string;
+  delta: number;
+  note?: string;
+}
+
 export interface ParsedSceneEvolution {
   cleanedProse: string;
   phase?: SceneBeatPhase;
@@ -651,6 +657,7 @@ export interface ParsedSceneEvolution {
   threatLabel?: string;
   entities?: SceneEntity[];
   npcUpdates?: ParsedNpcUpdate[];
+  npcTrustUpdates?: ParsedNpcTrustUpdate[];
   woundDetails?: ParsedWoundDetail[];
   craftRequests?: ParsedCraftRequest[];
   meterChanges?: ParsedMeterChange[];
@@ -708,9 +715,9 @@ function normalizePhaseToken(raw: string): SceneBeatPhase | undefined {
 export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   const explicitRx =
     /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
-  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / WOUND_DETAIL: / CRAFT: / TIME_MINS: / METER: / WEATHER:
+  // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / NPC_TRUST: / WOUND_DETAIL: / CRAFT: / TIME_MINS: / METER: / WEATHER:
   const headerlessRx =
-    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
+    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_TRUST|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
 
   let block = '';
   let cleanedProse = rawProse;
@@ -747,6 +754,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   let threatLabel: string | undefined;
   let entities: SceneEntity[] | undefined;
   const npcUpdates: ParsedNpcUpdate[] = [];
+  const npcTrustUpdates: ParsedNpcTrustUpdate[] = [];
   const woundDetails: ParsedWoundDetail[] = [];
   const craftRequests: ParsedCraftRequest[] = [];
   const meterChanges: ParsedMeterChange[] = [];
@@ -759,7 +767,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
     const m =
-      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
+      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_TRUST|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
         line
       );
     if (!m) continue;
@@ -846,6 +854,19 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
       if (outputName.length >= 3 && ingredientNames.length > 0) {
         craftRequests.push({ outputName, ingredientNames });
       }
+    } else if (key === 'NPC_TRUST') {
+      const parts = val.split('|').map((p) => p.trim());
+      const npcName = trimAtWordBoundary(parts[0] || '', 34);
+      const rawDelta = Number((parts[1] || '').replace(/[^0-9+-.]/g, ''));
+      if (npcName.length >= 2 && Number.isFinite(rawDelta) && rawDelta !== 0) {
+        const clamped = Math.max(-30, Math.min(30, Math.round(rawDelta)));
+        const note = parts[2] ? trimAtWordBoundary(parts[2], 70) : undefined;
+        npcTrustUpdates.push({
+          name: npcName,
+          delta: clamped,
+          ...(note ? { note } : {}),
+        });
+      }
     } else if (key === 'NPC_STANCE' || key === 'NPC') {
       const parts = val.split('|').map((p) => p.trim());
       const npcName = trimAtWordBoundary(parts[0] || '', 34);
@@ -899,6 +920,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     ...(threatLabel ? { threatLabel } : {}),
     ...(entities ? { entities } : {}),
     ...(npcUpdates.length > 0 ? { npcUpdates } : {}),
+    ...(npcTrustUpdates.length > 0 ? { npcTrustUpdates } : {}),
     ...(woundDetails.length > 0 ? { woundDetails } : {}),
     ...(craftRequests.length > 0 ? { craftRequests } : {}),
     ...(meterChanges.length > 0 ? { meterChanges } : {}),

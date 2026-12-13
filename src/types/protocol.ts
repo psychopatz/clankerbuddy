@@ -200,6 +200,21 @@ export type WireMessage =
       recipeId: string;
     }
   | {
+      type: 'NPC_TRADE_REQUEST';
+      npcId: string;
+      mode: 'buy' | 'sell';
+      itemId: string;
+    }
+  | {
+      type: 'NPC_RECRUIT_REQUEST';
+      npcId: string;
+      dismiss?: boolean;
+    }
+  | {
+      type: 'NPC_HEAL_REQUEST';
+      npcId: string;
+    }
+  | {
       type: 'PROFILE_UPDATE';
       profile: CharacterProfile;
     }
