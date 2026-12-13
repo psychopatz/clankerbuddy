@@ -4,6 +4,7 @@ import type {
   ComputePolicy,
   DiceBroadcastEvent,
   DicePresetId,
+  DiceSweetSpot,
   DiceThrowVector,
   GenerationTelemetry,
   ImageJobStatus,
@@ -85,7 +86,9 @@ export type WireMessage =
       content: string;
       forceRoll?: boolean;
       diceId?: DicePresetId;
+      diceCount?: number;
       calledNumber?: number;
+      sweetSpot?: DiceSweetSpot;
       throwVector?: DiceThrowVector;
       usedItemId?: string;
       usedAbilityId?: string;

@@ -11,7 +11,7 @@ import {
 } from './mechanics';
 
 describe('rpg mechanics', () => {
-  it('rolls 2d6 into miss / mixed / hit bands deterministically with category', () => {
+  it('rolls 2d6 into miss / mixed / hit / crit bands deterministically with category', () => {
     expect(roll2d6('Combat', () => 0.0)).toMatchObject({
       dice: [1, 1],
       total: 2,
@@ -24,10 +24,16 @@ describe('rpg mechanics', () => {
       band: 'mixed',
       category: 'Stealth',
     });
+    expect(roll2d6('Athletics', () => 0.7)).toMatchObject({
+      dice: [5, 5],
+      total: 10,
+      band: 'hit',
+      category: 'Athletics',
+    });
     expect(roll2d6('Athletics', () => 0.9)).toMatchObject({
       dice: [6, 6],
       total: 12,
-      band: 'hit',
+      band: 'crit',
       category: 'Athletics',
     });
   });

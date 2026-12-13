@@ -77,6 +77,42 @@
   }
 }
 
+@keyframes cbKenBurns1 {
+  0% {
+    transform: scale(1.04) translate3d(-1.5%, -1%, 0);
+  }
+  100% {
+    transform: scale(1.13) translate3d(1.8%, 1.2%, 0);
+  }
+}
+
+@keyframes cbKenBurns2 {
+  0% {
+    transform: scale(1.12) translate3d(1.6%, -1.2%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(-1.6%, 1.4%, 0);
+  }
+}
+
+@keyframes cbKenBurns3 {
+  0% {
+    transform: scale(1.05) translate3d(0%, 1.6%, 0);
+  }
+  100% {
+    transform: scale(1.14) translate3d(-1.2%, -1.6%, 0);
+  }
+}
+
+@keyframes cbKenBurns4 {
+  0% {
+    transform: scale(1.11) translate3d(-1.4%, 1%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(1.4%, -1.2%, 0);
+  }
+}
+
 @keyframes cbTurnGlow {
   0%,
   100% {
@@ -113,6 +149,26 @@
   will-change: transform;
 }
 
+.cb-kb-1 {
+  animation: cbKenBurns1 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.cb-kb-2 {
+  animation: cbKenBurns2 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.cb-kb-3 {
+  animation: cbKenBurns3 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.cb-kb-4 {
+  animation: cbKenBurns4 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
 .cb-turn-active {
   animation: cbTurnGlow 2.4s ease-in-out infinite;
 }
@@ -136,6 +192,10 @@
   .cb-animate-modal,
   .cb-animate-toast,
   .cb-animate-backdrop,
+  .cb-kb-1,
+  .cb-kb-2,
+  .cb-kb-3,
+  .cb-kb-4,
   .cb-turn-active,
   .cb-progress-sheen::after {
     animation: none !important;

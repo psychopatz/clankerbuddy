@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import { AccountGate } from './components/AccountGate';
+import { AdventureBackdrop } from './components/AdventureBackdrop';
 import { Composer } from './components/Composer';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { DebugPanel } from './components/DebugPanel';
@@ -12,17 +13,18 @@ import { LobbyView } from './components/LobbyView';
 import { OocDrawer } from './components/OocDrawer';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
-import { SceneBackdrop } from './components/SceneBackdrop';
 import { SessionCharacterModal } from './components/SessionCharacterModal';
 import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar } from './components/WorldSidebar';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
+import { collectAdventureGallery } from './services/storage/gallery';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
 import { buildDynamicDocumentTitle } from './utils/pageTitle';
 
 export function App() {
   const activeAccount = useRpgStore(getActiveAccount);
+  const savedRooms = useRpgStore((s) => s.savedRooms);
   const pendingInvite = useRpgStore((s) => s.pendingInvite);
   const dismissPendingInvite = useRpgStore((s) => s.dismissPendingInvite);
   const roomId = useRpgStore((s) => s.roomId);
@@ -45,7 +47,13 @@ export function App() {
 
   const oocCount = entries.filter((e) => e.kind === 'ooc').length;
 
-  // Automatically pick the newest generated scene illustration as the atmospheric room backdrop
+  // Collect all unique generated adventure illustrations across all saved campaigns + current room
+  const adventureSlides = useMemo(
+    () => collectAdventureGallery(savedRooms, entries, world?.title || ''),
+    [savedRooms, entries, world?.title]
+  );
+
+  // Newest scene illustration in the active room (used when idle in-room)
   const latestSceneImageUrl = useMemo(() => {
     for (let i = entries.length - 1; i >= 0; i -= 1) {
       if (entries[i].imageDataUrl) {
@@ -54,6 +62,13 @@ export function App() {
     }
     return null;
   }, [entries]);
+
+  const isGeneratingNow =
+    aiStatus.state === 'queued' ||
+    aiStatus.state === 'generating' ||
+    imageStatus.state === 'queued' ||
+    imageStatus.state === 'generating' ||
+    lobbyHasActiveWork;
 
   // Dynamic context-aware browser tab title
   useEffect(() => {
@@ -100,36 +115,47 @@ export function App() {
 
   if (!activeAccount) {
     return (
-      <>
-        <AccountGate pendingInvite={pendingInvite} onDismissInvite={dismissPendingInvite} />
+      <div className="rpg-stage-bg relative min-h-full text-zinc-100">
+        <AdventureBackdrop slides={adventureSlides} showcaseActive showCaption />
+        <div className="relative z-10 min-h-full">
+          <AccountGate pendingInvite={pendingInvite} onDismissInvite={dismissPendingInvite} />
+        </div>
         <ToastContainer />
         <DebugPanel />
         <ConfirmDialog />
-      </>
+      </div>
     );
   }
 
   if (!roomId) {
     return (
-      <>
-        <LobbyView
-          initialJoinRoomId={pendingInvite?.roomId ?? ''}
-          initialJoinPassphrase={pendingInvite?.passphrase ?? ''}
-          initialRequiresPassphrase={pendingInvite?.requiresPassphrase ?? false}
-          onOpenLlmSettings={() => setLlmOpen(true)}
-          onWorkStateChange={setLobbyHasActiveWork}
-        />
+      <div className="rpg-stage-bg relative min-h-full text-zinc-100">
+        <AdventureBackdrop slides={adventureSlides} showcaseActive showCaption />
+        <div className="relative z-10 min-h-full">
+          <LobbyView
+            initialJoinRoomId={pendingInvite?.roomId ?? ''}
+            initialJoinPassphrase={pendingInvite?.passphrase ?? ''}
+            initialRequiresPassphrase={pendingInvite?.requiresPassphrase ?? false}
+            onOpenLlmSettings={() => setLlmOpen(true)}
+            onWorkStateChange={setLobbyHasActiveWork}
+          />
+        </div>
         <LlmDrawer open={llmOpen} onClose={() => setLlmOpen(false)} />
         <ToastContainer />
         <DebugPanel />
         <ConfirmDialog />
-      </>
+      </div>
     );
   }
 
   return (
     <div className="rpg-stage-bg relative flex h-dvh flex-col overflow-hidden text-zinc-100">
-      <SceneBackdrop imageUrl={latestSceneImageUrl} />
+      <AdventureBackdrop
+        slides={adventureSlides}
+        showcaseActive={isGeneratingNow || !latestSceneImageUrl}
+        pinnedRoomImage={latestSceneImageUrl}
+        showCaption={isGeneratingNow}
+      />
 
       <div className="relative z-10 flex h-full flex-col overflow-hidden">
         <RoomHeader

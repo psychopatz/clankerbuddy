@@ -78,8 +78,8 @@ function RollResultCard({ roll }: { roll: DiceRoll }) {
             {diceNotation}
           </span>
 
-          {/* Individual Rolled Die Faces */}
-          <div className="inline-flex items-center gap-1 font-mono">
+          {/* Individual Rolled Die Faces + Modifiers */}
+          <div className="inline-flex flex-wrap items-center gap-1 font-mono">
             {roll.dice.map((face, i) => (
               <span
                 key={i}
@@ -88,6 +88,19 @@ function RollResultCard({ roll }: { roll: DiceRoll }) {
                 {face}
               </span>
             ))}
+            {roll.modifiers &&
+              roll.modifiers.map((mod, idx) => (
+                <span
+                  key={idx}
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                    mod.value > 0
+                      ? 'bg-emerald-500/20 text-emerald-200'
+                      : 'bg-rose-500/20 text-rose-200'
+                  }`}
+                >
+                  {mod.value > 0 ? `+${mod.value}` : mod.value} {mod.label}
+                </span>
+              ))}
             <span className="px-0.5 text-zinc-400">=</span>
             <span className="rounded-md bg-black/40 px-2 py-0.5 text-sm font-extrabold text-white">
               {roll.total}

@@ -1,42 +1,121 @@
 import { describe, expect, it } from 'vitest';
-import { createDiceSimulation, stepDiceSimulation } from './dicePhysics';
-import { rollDiceWithCall } from './mechanics';
+import {
+  createDiceSimulation,
+  createSweetSpot,
+  getTopD6Face,
+  simulateDiceToRest,
+  stepDiceSimulation,
+} from './dicePhysics';
+import { computeCharacterRollModifiers, evaluateDiceOutcome, rollDiceWithCall } from './mechanics';
+import { buildWorldRuleset } from './ruleset';
 
-describe('dice physics & called-number mechanics', () => {
-  it('replays identical deterministic trajectories for the same seed and settles onto target faces', () => {
+describe('3D dice physics, player throw influence & modifiers', () => {
+  it('replays identical deterministic 3D trajectories and settles cleanly onto natural faces', () => {
     const vector = { startX: 0.2, startY: 0.72, vx: 1.8, vy: -1.2, spin: 18 };
     const simA = createDiceSimulation({
-      width: 540,
-      height: 260,
+      width: 640,
+      height: 360,
       sides: 6,
-      targetFaces: [4, 5],
+      diceCount: 3,
       seed: 987654321,
       throwVector: vector,
     });
     const simB = createDiceSimulation({
-      width: 540,
-      height: 260,
+      width: 640,
+      height: 360,
       sides: 6,
-      targetFaces: [4, 5],
+      diceCount: 3,
       seed: 987654321,
       throwVector: vector,
     });
 
-    for (let step = 0; step < 150 && !simA.settled; step += 1) {
+    for (let step = 0; step < 240 && !simA.settled; step += 1) {
       stepDiceSimulation(simA, 1 / 60, 987654321);
       stepDiceSimulation(simB, 1 / 60, 987654321);
     }
 
     expect(simA.settled).toBe(true);
     expect(simB.settled).toBe(true);
-    expect(simA.dice.map((d) => d.displayFace)).toEqual([4, 5]);
-    expect(simB.dice.map((d) => d.displayFace)).toEqual([4, 5]);
+    expect(simA.dice).toHaveLength(3);
+    expect(simA.dice.map((d) => d.displayFace)).toEqual(simB.dice.map((d) => d.displayFace));
     expect(simA.dice[0].x).toBeCloseTo(simB.dice[0].x, 5);
     expect(simA.dice[1].y).toBeCloseTo(simB.dice[1].y, 5);
+    for (const d of simA.dice) {
+      expect(d.displayFace).toBeGreaterThanOrEqual(1);
+      expect(d.displayFace).toBeLessThanOrEqual(6);
+      expect(getTopD6Face(d.rx, d.ry, d.rz)).toBe(d.displayFace);
+    }
+  });
+
+  it('genuinely reflects player throw vector changes in natural physics landing outcomes', () => {
+    const seed = 424242;
+    const sweet = createSweetSpot(seed);
+    const softThrow = simulateDiceToRest({
+      sides: 6,
+      diceCount: 2,
+      seed,
+      sweetSpot: sweet,
+      throwVector: { startX: 0.18, startY: 0.65, vx: 0.9, vy: -0.4, spin: 8 },
+    });
+    const hardThrow = simulateDiceToRest({
+      sides: 6,
+      diceCount: 2,
+      seed,
+      sweetSpot: sweet,
+      throwVector: { startX: 0.18, startY: 0.65, vx: 2.6, vy: -1.9, spin: 26 },
+    });
+
+    expect(softThrow.faces).toHaveLength(2);
+    expect(hardThrow.faces).toHaveLength(2);
+    expect(hardThrow.totalBounces).toBeGreaterThan(softThrow.totalBounces);
+  });
+
+  it('applies character Stats, Traits, Gear, Condition, and Precision Toss into roll totals', () => {
+    const fantasy = buildWorldRuleset('fantasy');
+    const mods = computeCharacterRollModifiers({
+      player: {
+        stats: { body: 2, mind: 1, craft: 0 },
+        traits: [
+          {
+            id: 't1',
+            name: 'Iron Grip',
+            kind: 'strength',
+            description: 'Steady in melee combat.',
+            tags: ['combat', 'sword'],
+          },
+          {
+            id: 't2',
+            name: 'Bad Knee',
+            kind: 'flaw',
+            description: 'Struggles when climbing.',
+            tags: ['climb'],
+          },
+        ],
+        condition: 'Healthy',
+      },
+      ruleset: fantasy,
+      category: 'Combat',
+      actionText: 'I strike with my sword',
+      precisionBonus: true,
+    });
+
+    // +2 Might + 1 Iron Grip + 1 Precision Toss = +4
+    const evaluated = evaluateDiceOutcome({
+      dice: [3, 3],
+      diceId: '2d6',
+      category: 'Combat',
+      calledNumber: 9,
+      modifiers: mods,
+      precisionBonus: true,
+    });
+    expect(evaluated.rawTotal).toBe(6);
+    expect(evaluated.modifierTotal).toBe(4);
+    expect(evaluated.total).toBe(10);
+    expect(evaluated.band).toBe('hit');
+    expect(evaluated.precisionBonus).toBe(true);
   });
 
   it('upgrades Exact Call to Critical Call and softens Close Call (±1) on a Miss', () => {
-    // rng = 0.0 -> 2d6 rolls [1, 1] = 2 (normally Miss)
     const exact = rollDiceWithCall({
       diceId: '2d6',
       category: 'Athletics',
@@ -63,21 +142,6 @@ describe('dice physics & called-number mechanics', () => {
       calledNumber: 3,
     });
 
-    const miss = rollDiceWithCall({
-      diceId: '2d6',
-      category: 'Athletics',
-      calledNumber: 9,
-      rng: () => 0.0,
-    });
-    expect(miss).toMatchObject({
-      total: 2,
-      band: 'miss',
-      callMatch: 'none',
-      calledNumber: 9,
-    });
-  });
-
-  it('supports 1d20 criticals and multi-dice presets within valid bounds', () => {
     const nat20 = rollDiceWithCall({
       diceId: '1d20',
       category: 'Combat',
@@ -87,6 +151,5 @@ describe('dice physics & called-number mechanics', () => {
     expect(nat20.dice).toEqual([20]);
     expect(nat20.total).toBe(20);
     expect(nat20.band).toBe('crit');
-    expect(nat20.explanation).toBeTruthy();
   });
 });

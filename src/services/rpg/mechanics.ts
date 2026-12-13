@@ -1,26 +1,112 @@
 import type {
   CallMatchKind,
+  CharacterAbility,
+  CharacterProfile,
   DicePresetId,
   DiceRoll,
   DiceSpec,
+  GearItem,
   RiskAssessment,
   RollBand,
+  RollModifierItem,
   RoundState,
   SubmitEntryKind,
   SuggestedChoice,
+  WorldRuleset,
 } from '../../types/rpg';
 import { isBrokenChoiceText, trimAtWordBoundary } from './validator';
 
 export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
   '2d6': { id: '2d6', count: 2, sides: 6, min: 2, max: 12, label: '2d6 (2–12 · Classic PbtA)' },
+  '3d6': { id: '3d6', count: 3, sides: 6, min: 3, max: 18, label: '3d6 (3–18 · Bell Curve)' },
+  '4d6': { id: '4d6', count: 4, sides: 6, min: 4, max: 24, label: '4d6 (4–24 · Heavy Pool)' },
   '1d20': { id: '1d20', count: 1, sides: 20, min: 1, max: 20, label: '1d20 (1–20 · Tabletop D20)' },
-  '2d10': { id: '2d10', count: 2, sides: 10, min: 2, max: 20, label: '2d10 (2–20 · Bell Curve)' },
+  '2d10': { id: '2d10', count: 2, sides: 10, min: 2, max: 20, label: '2d10 (2–20 · Twin Ten)' },
   '1d12': { id: '1d12', count: 1, sides: 12, min: 1, max: 12, label: '1d12 (1–12 · Gritty)' },
   '1d6': { id: '1d6', count: 1, sides: 6, min: 1, max: 6, label: '1d6 (1–6 · Quick Die)' },
 };
 
-export function getDiceSpec(id?: DicePresetId): DiceSpec {
-  return (id && DICE_PRESETS[id]) || DICE_PRESETS['2d6'];
+export function getDiceSpec(id?: DicePresetId, countOverride?: number): DiceSpec {
+  const base = (id && DICE_PRESETS[id]) || DICE_PRESETS['2d6'];
+  if (typeof countOverride === 'number' && Number.isFinite(countOverride)) {
+    const count = Math.max(1, Math.min(6, Math.round(countOverride)));
+    return {
+      ...base,
+      count,
+      min: count,
+      max: count * base.sides,
+      label: `${count}d${base.sides} (${count}–${count * base.sides})`,
+    };
+  }
+  return base;
+}
+
+export function mapCategoryToStatKey(category?: string | null): 'body' | 'mind' | 'craft' {
+  const c = (category || '').toLowerCase();
+  if (c.includes('combat') || c.includes('athletics')) return 'body';
+  if (c.includes('arcane') || c.includes('social') || c.includes('investigat')) return 'mind';
+  return 'craft';
+}
+
+/**
+ * Computes transparent player-skill & character-sheet roll modifiers from
+ * Stats, Traits, attached Gear/Ability, and Sweet-Spot Precision Toss.
+ */
+export function computeCharacterRollModifiers(params: {
+  player?: Pick<CharacterProfile, 'stats' | 'traits' | 'condition'> | null;
+  ruleset?: WorldRuleset | null;
+  category?: string | null;
+  actionText?: string;
+  linkedItem?: GearItem | null;
+  linkedAbility?: CharacterAbility | null;
+  precisionBonus?: boolean;
+  capabilityPenalty?: number;
+}): RollModifierItem[] {
+  const mods: RollModifierItem[] = [];
+  const { player, ruleset, category, actionText = '', linkedItem, linkedAbility } = params;
+
+  if (player?.stats) {
+    const statKey = mapCategoryToStatKey(category);
+    const statVal = player.stats[statKey] ?? 0;
+    if (statVal !== 0) {
+      const statLabel = ruleset?.statLabels?.[statKey] || statKey.toUpperCase();
+      mods.push({ label: statLabel, value: statVal });
+    }
+  }
+
+  if (player?.traits && player.traits.length > 0) {
+    const hay = `${category || ''} ${actionText}`.toLowerCase();
+    for (const trait of player.traits) {
+      const matched = trait.tags.some((t) => t.length >= 3 && hay.includes(t.toLowerCase()));
+      if (matched) {
+        mods.push({
+          label: trait.name,
+          value: trait.kind === 'strength' ? 1 : -1,
+        });
+      }
+    }
+  }
+
+  if (linkedItem?.bonus && linkedItem.bonus !== 0) {
+    mods.push({ label: linkedItem.name, value: linkedItem.bonus });
+  }
+  if (linkedAbility?.bonus && linkedAbility.bonus !== 0) {
+    mods.push({ label: linkedAbility.name, value: linkedAbility.bonus });
+  }
+  if (params.precisionBonus) {
+    mods.push({ label: 'Precision Toss', value: 1 });
+  }
+  if (params.capabilityPenalty && params.capabilityPenalty < 0) {
+    mods.push({ label: 'Improvised', value: params.capabilityPenalty });
+  }
+
+  // Condition drag when wounded/impaired
+  const cond = (player?.condition || '').trim().toLowerCase();
+  if (cond && cond !== 'healthy' && cond !== 'downed') {
+    mods.push({ label: player!.condition, value: -1 });
+  }
+
+  return mods;
 }
 
 export function cryptoRandomUnit(): number {
@@ -153,49 +239,54 @@ export function assessActionRisk(
   };
 }
 
-export function rollDiceWithCall(params?: {
+/**
+ * Unified outcome evaluator for BOTH physics-resolved natural faces AND direct RNG rolls.
+ * Incorporates Character Stats, Traits, Gear/Ability bonuses, Sweet-Spot Precision Toss,
+ * and Called-Number risk/reward fairly across any dice count & sides.
+ */
+export function evaluateDiceOutcome(params: {
+  dice: number[];
   diceId?: DicePresetId;
+  sides?: number;
   category?: string | null;
   calledNumber?: number;
-  rng?: () => number;
+  modifiers?: RollModifierItem[];
+  precisionBonus?: boolean;
 }): DiceRoll {
-  const spec = getDiceSpec(params?.diceId);
-  const rng = params?.rng ?? cryptoRandomUnit;
-  const dice: number[] = [];
-  for (let i = 0; i < spec.count; i += 1) {
-    dice.push(Math.floor(rng() * spec.sides) + 1);
-  }
-  const total = dice.reduce((sum, v) => sum + v, 0);
+  const count = Math.max(1, params.dice.length);
+  const spec = getDiceSpec(params.diceId, count);
+  const sides = params.sides ?? spec.sides;
+  const minRaw = count;
+  const maxRaw = count * sides;
+  const rawTotal = params.dice.reduce((sum, v) => sum + v, 0);
+  const modifiers = params.modifiers ?? [];
+  const modifierTotal = modifiers.reduce((sum, m) => sum + m.value, 0);
+  const total = rawTotal + modifierTotal;
 
-  // Determine base outcome band scaled cleanly to the dice range
+  // Determine base outcome band using effective total scaled to the dice range
   let band: RollBand;
-  if (spec.id === '2d6') {
-    band = total <= 6 ? 'miss' : total <= 9 ? 'mixed' : 'hit';
-  } else if (spec.id === '1d20') {
-    band = total === 20 ? 'crit' : total <= 7 ? 'miss' : total <= 14 ? 'mixed' : 'hit';
-  } else if (spec.id === '1d6') {
+  if (count === 2 && sides === 6) {
+    band = total >= 12 ? 'crit' : total <= 6 ? 'miss' : total <= 9 ? 'mixed' : 'hit';
+  } else if (count === 1 && sides === 20) {
+    band = rawTotal === 20 || total >= 20 ? 'crit' : total <= 7 ? 'miss' : total <= 14 ? 'mixed' : 'hit';
+  } else if (count === 1 && sides === 6) {
     band = total <= 2 ? 'miss' : total <= 4 ? 'mixed' : 'hit';
   } else {
-    const pct = (total - spec.min) / Math.max(1, spec.max - spec.min);
-    band = pct < 0.42 ? 'miss' : pct < 0.76 ? 'mixed' : 'hit';
+    const pct = (total - minRaw) / Math.max(1, maxRaw - minRaw);
+    band = pct >= 0.94 ? 'crit' : pct < 0.42 ? 'miss' : pct < 0.74 ? 'mixed' : 'hit';
   }
 
-  // Evaluate player's Called Number (fair bonus without letting players rig the dice!)
+  // Called Number compares against the raw natural dice total (so players call the physical roll!)
   let cleanCalled: number | undefined;
   let callMatch: CallMatchKind | undefined;
-  if (
-    typeof params?.calledNumber === 'number' &&
-    Number.isFinite(params.calledNumber)
-  ) {
-    cleanCalled = Math.max(spec.min, Math.min(spec.max, Math.round(params.calledNumber)));
-    const diff = Math.abs(total - cleanCalled);
+  if (typeof params.calledNumber === 'number' && Number.isFinite(params.calledNumber)) {
+    cleanCalled = Math.max(minRaw, Math.min(maxRaw, Math.round(params.calledNumber)));
+    const diff = Math.abs(rawTotal - cleanCalled);
     if (diff === 0) {
       callMatch = 'exact';
-      // Calling the exact number upgrades the roll to a Critical Jackpot!
       band = 'crit';
     } else if (diff === 1) {
       callMatch = 'close';
-      // Close call softens a Miss into a Mixed Success!
       if (band === 'miss') {
         band = 'mixed';
       }
@@ -204,42 +295,78 @@ export function rollDiceWithCall(params?: {
     }
   }
 
+  const modSummary =
+    modifiers.length > 0
+      ? ` (${modifiers.map((m) => `${m.value > 0 ? '+' : ''}${m.value} ${m.label}`).join(', ')})`
+      : '';
+
   let label: string;
   let explanation: string;
   if (band === 'crit') {
     label = callMatch === 'exact' ? 'Critical Call!' : 'Critical Hit!';
     explanation =
       callMatch === 'exact'
-        ? `Exact match on your called ${cleanCalled}! Extraordinary stroke of luck & bonus momentum.`
-        : 'Extraordinary critical success with maximum impact and advantage.';
+        ? `Exact match on your called ${cleanCalled}${modSummary}! Extraordinary stroke of luck & bonus momentum.`
+        : `Extraordinary critical success${modSummary} with maximum impact and advantage.`;
   } else if (band === 'hit') {
     label = 'Strong Hit';
     explanation =
       callMatch === 'close'
-        ? `Clean success with a Lucky Edge (called ${cleanCalled}, off by just 1).`
-        : 'Clean success — you pull it off cleanly with momentum.';
+        ? `Clean success with a Lucky Edge (called ${cleanCalled}, off by 1)${modSummary}.`
+        : `Clean success${modSummary} — you pull it off cleanly with momentum.`;
   } else if (band === 'mixed') {
     label = 'Mixed Success';
     explanation =
       callMatch === 'close'
-        ? `Saved from failure by a Close Call (called ${cleanCalled}) — succeeds with a tradeoff or cost.`
-        : 'Partial success — you succeed, but with a cost, noise, or new complication.';
+        ? `Saved from failure by a Close Call (called ${cleanCalled})${modSummary} — succeeds with a tradeoff.`
+        : `Partial success${modSummary} — you succeed, but with a cost, noise, or new complication.`;
   } else {
     label = 'Miss';
-    explanation = 'Fails or backfires — the Game Master introduces concrete danger or setback.';
+    explanation = `Fails or backfires${modSummary} — the Game Master introduces concrete danger or setback.`;
   }
 
   return {
-    diceId: spec.id,
-    sides: spec.sides,
-    dice,
+    diceId: params.diceId ?? spec.id,
+    sides,
+    diceCount: count,
+    dice: [...params.dice],
+    rawTotal,
+    modifierTotal,
+    ...(modifiers.length > 0 ? { modifiers } : {}),
+    ...(params.precisionBonus ? { precisionBonus: true } : {}),
     total,
     band,
     label,
     explanation,
-    ...(params?.category ? { category: params.category } : {}),
+    ...(params.category ? { category: params.category } : {}),
     ...(cleanCalled !== undefined ? { calledNumber: cleanCalled, callMatch } : {}),
   };
+}
+
+export function rollDiceWithCall(params?: {
+  diceId?: DicePresetId;
+  diceCount?: number;
+  category?: string | null;
+  calledNumber?: number;
+  modifiers?: RollModifierItem[];
+  precisionBonus?: boolean;
+  rng?: () => number;
+}): DiceRoll {
+  const spec = getDiceSpec(params?.diceId, params?.diceCount);
+  const rng = params?.rng ?? cryptoRandomUnit;
+  const dice: number[] = [];
+  for (let i = 0; i < spec.count; i += 1) {
+    dice.push(Math.floor(rng() * spec.sides) + 1);
+  }
+  return evaluateDiceOutcome({
+    dice,
+    diceId: spec.id,
+    sides: spec.sides,
+    category: params?.category,
+    calledNumber: params?.calledNumber,
+    modifiers: params?.modifiers,
+    precisionBonus: params?.precisionBonus,
+  });
 }
 
 export function roll2d6(category?: string | null, rng: () => number = Math.random): DiceRoll {

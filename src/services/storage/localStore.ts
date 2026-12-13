@@ -79,6 +79,8 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     dicePreset:
       raw?.dicePreset === '1d20' ||
       raw?.dicePreset === '2d10' ||
+      raw?.dicePreset === '3d6' ||
+      raw?.dicePreset === '4d6' ||
       raw?.dicePreset === '1d12' ||
       raw?.dicePreset === '1d6'
         ? raw.dicePreset

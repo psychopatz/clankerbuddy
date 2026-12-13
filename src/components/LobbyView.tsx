@@ -305,7 +305,7 @@ export function LobbyView({
   };
 
   return (
-    <div className="rpg-stage-bg min-h-full px-4 py-6 text-zinc-100">
+    <div className="min-h-full px-4 py-6 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
           <div className="flex items-center gap-3">

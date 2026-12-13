@@ -29,7 +29,7 @@ export type BalancingMode = 'auto' | 'manual';
 
 export type RollBand = 'miss' | 'mixed' | 'hit' | 'crit';
 
-export type DicePresetId = '2d6' | '1d20' | '2d10' | '1d12' | '1d6';
+export type DicePresetId = '2d6' | '3d6' | '4d6' | '1d20' | '2d10' | '1d12' | '1d6';
 
 export interface DiceSpec {
   id: DicePresetId;
@@ -42,6 +42,12 @@ export interface DiceSpec {
 
 export type CallMatchKind = 'exact' | 'close' | 'none';
 
+export interface DiceSweetSpot {
+  x: number;      // normalized 0..1 inside tray
+  y: number;      // normalized 0..1 inside tray
+  radius: number; // normalized radius relative to tray height
+}
+
 export interface DiceThrowVector {
   startX: number; // normalized 0..1 inside tray
   startY: number; // normalized 0..1 inside tray
@@ -50,10 +56,23 @@ export interface DiceThrowVector {
   spin: number;   // radians/sec impulse
 }
 
+export interface RollModifierItem {
+  label: string;
+  value: number;
+}
+
 export interface DiceRoll {
   diceId?: DicePresetId;
   sides?: number;
+  diceCount?: number;
   dice: number[];
+  /** Sum of raw rolled die faces before modifiers. */
+  rawTotal?: number;
+  /** Sum of Stat + Trait + Gear/Ability + Precision bonuses. */
+  modifierTotal?: number;
+  modifiers?: RollModifierItem[];
+  precisionBonus?: boolean;
+  /** Final effective total (rawTotal + modifierTotal). */
   total: number;
   band: RollBand;
   label: string;
@@ -72,8 +91,10 @@ export interface DiceBroadcastEvent {
   actionContent: string;
   category: string;
   diceId: DicePresetId;
+  diceCount?: number;
   calledNumber: number;
   seed: number;
+  sweetSpot?: DiceSweetSpot;
   throwVector: DiceThrowVector;
   roll: DiceRoll;
   createdAt: number;
@@ -224,6 +245,20 @@ export interface MechanicalDelta {
   capabilityStatus?: CapabilityCheckStatus;
 }
 
+export interface CharacterStats {
+  body: number;
+  mind: number;
+  craft: number;
+}
+
+export interface CharacterTrait {
+  id: string;
+  name: string;
+  kind: 'strength' | 'flaw';
+  description: string;
+  tags: string[];
+}
+
 export interface CharacterProfile {
   /** Canonical stable player identity across reconnects/refreshes. */
   accountId: string;
@@ -240,6 +275,8 @@ export interface CharacterProfile {
   energy: number;
   maxEnergy: number;
   condition: string;
+  stats?: CharacterStats;
+  traits?: CharacterTrait[];
   /** Display names kept in sync with `gear` for backward compatibility. */
   inventory: string[];
   gear: GearItem[];

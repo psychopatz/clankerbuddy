@@ -34,20 +34,22 @@ import {
   assessActionRisk,
   buildFallbackChoices,
   buildSuggestedChoices,
+  computeCharacterRollModifiers,
   createInitialRoundState,
+  evaluateDiceOutcome,
   generateRollSeed,
   getDiceSpec,
   parseGmResponseWithChoices,
-  rollDiceWithCall,
   startNextRound,
   syncRoundQueue,
 } from '../services/rpg/mechanics';
+import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
 import {
   buildContextualChoices,
   resolveTurnConsequences,
 } from '../services/rpg/director';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
-import { upgradeLegacyInventory } from '../services/rpg/ruleset';
+import { resolveWorldRuleset, upgradeLegacyInventory } from '../services/rpg/ruleset';
 import { validateGmOutput } from '../services/rpg/validator';
 import {
   clearPendingJob,
@@ -83,6 +85,8 @@ import type {
   ComputeRole,
   DiceBroadcastEvent,
   DicePresetId,
+  DiceRoll,
+  DiceSweetSpot,
   DiceThrowVector,
   GearItem,
   GenerationTelemetry,
@@ -348,7 +352,9 @@ interface RpgState {
     options?: {
       forceRoll?: boolean;
       diceId?: DicePresetId;
+      diceCount?: number;
       calledNumber?: number;
+      sweetSpot?: DiceSweetSpot;
       throwVector?: DiceThrowVector;
       usedItemId?: string;
       usedAbilityId?: string;
@@ -656,11 +662,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       accountId,
       peerId,
       handle: acct?.handle.trim() || (role === 'host' ? 'host' : 'player'),
-      name:
-        existing?.name && existing.name !== 'Adventurer'
-          ? existing.name
-          : acct?.characterName?.trim() || 'Adventurer',
-      persona: existing?.persona ?? acct?.persona?.trim() ?? '',
+      name: existing?.name && existing.name !== 'Adventurer' ? existing.name : 'Adventurer',
+      persona: existing?.persona ?? '',
       role,
       color: acct?.color || PLAYER_COLORS[0],
       avatarDataUrl: acct?.avatarDataUrl,
@@ -669,6 +672,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       energy: existing?.energy ?? 4,
       maxEnergy: existing?.maxEnergy ?? 4,
       condition: existing?.condition || 'Healthy',
+      stats: existing?.stats,
+      traits: existing?.traits,
       inventory: gear.length > 0 ? gear.map((g) => g.name) : existing?.inventory ?? [],
       gear,
       abilities,
@@ -771,7 +776,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
     content: string;
     forceRoll?: boolean;
     diceId?: DicePresetId;
+    diceCount?: number;
     calledNumber?: number;
+    sweetSpot?: DiceSweetSpot;
     throwVector?: DiceThrowVector;
     usedItemId?: string;
     usedAbilityId?: string;
@@ -868,7 +875,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const nextSeq = get().lastSeq + 1;
     const risk = assessActionRisk(params.kind, clean, { forceRoll: params.forceRoll });
     const diceId = params.diceId || state.world.dicePreset || '2d6';
-    const spec = getDiceSpec(diceId);
+    const spec = getDiceSpec(diceId, params.diceCount);
     const defaultCall = Math.round((spec.min + spec.max) / 2);
     const effectiveCall =
       typeof params.calledNumber === 'number' && Number.isFinite(params.calledNumber)
@@ -881,13 +888,48 @@ export const useRpgStore = create<RpgState>((set, get) => {
         inspection.status === 'no_magic' ||
         inspection.status === 'unowned_improvised');
 
-    const roll = needsRoll
-      ? rollDiceWithCall({
-          diceId,
-          category: risk.category || inspection.linkedAbility?.category || 'Check',
-          calledNumber: effectiveCall,
-        })
-      : undefined;
+    const rollCategory = risk.category || inspection.linkedAbility?.category || 'Check';
+    const rollSeed = generateRollSeed();
+    const throwVector: DiceThrowVector = params.throwVector ?? {
+      startX: 0.2,
+      startY: 0.68,
+      vx: 1.55,
+      vy: -1.05,
+      spin: 17,
+    };
+    const effectiveSweetSpot = params.sweetSpot ?? createSweetSpot(rollSeed);
+
+    let roll: DiceRoll | undefined;
+    if (needsRoll) {
+      // Simulate the EXACT deterministic 3D physics from the player's throw vector + Host crypto seed!
+      const phys = simulateDiceToRest({
+        sides: spec.sides,
+        diceCount: spec.count,
+        seed: rollSeed,
+        sweetSpot: effectiveSweetSpot,
+        throwVector,
+      });
+      const ruleset = resolveWorldRuleset(state.world);
+      const modifiers = computeCharacterRollModifiers({
+        player: sender,
+        ruleset,
+        category: rollCategory,
+        actionText: clean,
+        linkedItem: inspection.linkedItem,
+        linkedAbility: inspection.linkedAbility,
+        precisionBonus: phys.precisionHit,
+        capabilityPenalty: inspection.rollModifier < 0 ? inspection.rollModifier : 0,
+      });
+      roll = evaluateDiceOutcome({
+        dice: phys.faces,
+        diceId,
+        sides: spec.sides,
+        category: rollCategory,
+        calledNumber: effectiveCall,
+        modifiers,
+        precisionBonus: phys.precisionHit,
+      });
+    }
 
     // Deterministic Engine-First Consequence Resolution (HP, Energy, Conditions, Items, Clocks)
     const consequence =
@@ -1002,24 +1044,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
         actorColor: sender?.color || PLAYER_COLORS[0],
         actorAvatarUrl: sender?.avatarDataUrl,
         actionContent: clean,
-        category: risk.category || inspection.linkedAbility?.category || 'Check',
+        category: rollCategory,
         diceId,
+        diceCount: spec.count,
         calledNumber: effectiveCall,
-        seed: generateRollSeed(),
-        throwVector: params.throwVector ?? {
-          startX: 0.22,
-          startY: 0.72,
-          vx: 1.55,
-          vy: -1.15,
-          spin: 16,
-        },
+        seed: rollSeed,
+        sweetSpot: effectiveSweetSpot,
+        throwVector,
         roll,
         createdAt: Date.now(),
       };
       set({ activeDiceEvent: event, pendingLocalRoll: null });
       broadcast({ type: 'DICE_BROADCAST', event });
       if (typeof window !== 'undefined') {
-        window.setTimeout(applyConsequencesAndCommit, 2050);
+        window.setTimeout(applyConsequencesAndCommit, 2200);
       } else {
         applyConsequencesAndCommit();
       }
@@ -2641,7 +2679,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
           content: message.content,
           forceRoll: message.forceRoll,
           diceId: message.diceId,
+          diceCount: message.diceCount,
           calledNumber: message.calledNumber,
+          sweetSpot: message.sweetSpot,
           throwVector: message.throwVector,
           usedItemId: message.usedItemId,
           usedAbilityId: message.usedAbilityId,
@@ -3995,7 +4035,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
           content: clean,
           forceRoll: options?.forceRoll,
           diceId: options?.diceId,
+          diceCount: options?.diceCount,
           calledNumber: options?.calledNumber,
+          sweetSpot: options?.sweetSpot,
           throwVector: options?.throwVector,
           usedItemId: options?.usedItemId,
           usedAbilityId: options?.usedAbilityId,
@@ -4011,7 +4053,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
             content: clean,
             ...(options?.forceRoll ? { forceRoll: true } : {}),
             ...(options?.diceId ? { diceId: options.diceId } : {}),
+            ...(options?.diceCount ? { diceCount: options.diceCount } : {}),
             ...(options?.calledNumber !== undefined ? { calledNumber: options.calledNumber } : {}),
+            ...(options?.sweetSpot ? { sweetSpot: options.sweetSpot } : {}),
             ...(options?.throwVector ? { throwVector: options.throwVector } : {}),
             ...(options?.usedItemId ? { usedItemId: options.usedItemId } : {}),
             ...(options?.usedAbilityId ? { usedAbilityId: options.usedAbilityId } : {}),

@@ -178,23 +178,27 @@ export function resolveWishLoadout(params: {
   diceId: DicePresetId;
   calledNumber?: number;
   throwVector?: DiceThrowVector;
+  preResolvedRoll?: DiceRoll;
+  preResolvedSeed?: number;
   rng?: () => number;
 }): WishRollOutcome {
   const { mode, wishText, ruleset, persona = '', diceId, calledNumber, throwVector } = params;
   const rng = params.rng ?? cryptoRandomUnit;
-  const seed = generateRollSeed();
+  const seed = params.preResolvedSeed ?? generateRollSeed();
 
   // Compute tier penalty in refinement mode for rare items
   const wishes = parseWishList(wishText);
   const candidates = wishes.map((w) => classifyWishItem(w, ruleset));
   const rareCount = candidates.filter((c) => c.tier === 'rare').length;
 
-  const roll = rollDiceWithCall({
-    diceId,
-    category: mode === 'random' ? 'Random RNG Kit' : 'Loadout Wish Roll',
-    calledNumber,
-    rng,
-  });
+  const roll =
+    params.preResolvedRoll ??
+    rollDiceWithCall({
+      diceId,
+      category: mode === 'random' ? 'Random RNG Kit' : 'Loadout Wish Roll',
+      calledNumber,
+      rng,
+    });
 
   // Apply rare-item tension in refinement mode: a Miss or Mixed on a heavy wish can downgrade/complicate it
   const effectiveBand: DiceRoll['band'] =

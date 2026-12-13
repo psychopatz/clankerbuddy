@@ -43,7 +43,7 @@ export function AccountGate({ pendingInvite, onDismissInvite }: AccountGateProps
   };
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-zinc-950 px-4 py-10 text-zinc-100">
+    <div className="flex min-h-full items-center justify-center px-4 py-10 text-zinc-100">
       <div className="w-full max-w-lg space-y-5">
         <div className="text-center">
           <div className="mb-3 flex justify-center">
