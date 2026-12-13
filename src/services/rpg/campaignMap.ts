@@ -316,168 +316,395 @@ const GENRE_TEMPLATES: Record<'survival' | 'fantasy' | 'scifi' | 'horror', Genre
 };
 
 /**
- * Builds an instant, zero-dead-end 4-layer FTL/Isaac branching campaign DAG (8 rooms)
- * anchored to the campaign's real starting scene and end goal.
+ * Builds an instant, zero-dead-end configurable N-room branching World Graph (5..24 rooms)
+ * supporting both `expedition` (converging on a final Boss/Goal room) and `sandbox`
+ * (interconnected living district loops), anchored strictly to `schema.geography` when set.
  */
 export function buildProceduralCampaignMap(
-  world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'memoryNotes' | 'ruleset'>
+  world: Pick<
+    WorldConfig,
+    'title' | 'setting' | 'location' | 'sceneThreat' | 'memoryNotes' | 'ruleset' | 'schema'
+  >
 ): CampaignMap {
   const ruleset = resolveWorldRuleset(world);
   const core = toCoreGenreKey(ruleset.genre);
   const tpl = GENRE_TEMPLATES[core];
   const goalSummary = extractCampaignGoal(world);
 
+  const geo = world.schema?.geography;
+  const requestedCount = geo?.mapRoomCount ?? 7;
+  const roomCount = Math.max(5, Math.min(24, Math.round(requestedCount)));
+  const mapMode: 'expedition' | 'sandbox' = geo?.mapMode === 'sandbox' ? 'sandbox' : 'expedition';
+  const regionAnchor = geo?.regionAnchor?.trim() || '';
+  const allowedPlaces = (geo?.allowedPlaceTypes ?? []).filter((p) => p.trim().length > 0);
+
   const startLoc = trimAtWordBoundary(world.location || 'Starting Area', 42) || 'Starting Area';
   const startThreat =
     trimAtWordBoundary(world.sceneThreat || 'Immediate danger closing in', 58) ||
     'Immediate danger closing in';
 
-  const nodes: CampaignMapNode[] = [
-    // Layer 0: Start
-    {
-      id: 'node-start',
-      layer: 0,
-      lane: 1,
-      nextNodeIds: ['node-1a', 'node-1b'],
-      kind: 'start',
-      title: startLoc,
-      summary: `Opening staging point for ${world.title || 'the adventure'}.`,
-      objectiveLabel: trimAtWordBoundary(`Break out of ${startLoc} toward ${goalSummary}`, 60),
-      threatLabel: startThreat,
-      entities: makeEntities('start', goalSummary, startThreat.split(';')[0], startLoc),
-      progressMax: defaultProgressMaxForKind('start'),
-      visited: true,
-      cleared: false,
-    },
-    // Layer 1: 2 branching rooms (Monster vs Loot)
-    {
-      id: 'node-1a',
-      layer: 1,
-      lane: 0,
-      nextNodeIds: ['node-2a', 'node-2b'],
-      kind: tpl.l1a.kind,
-      title: tpl.l1a.title,
-      summary: tpl.l1a.summary,
-      objectiveLabel: tpl.l1a.objective,
-      threatLabel: tpl.l1a.threat,
-      entities: makeEntities('1a', tpl.l1a.objective, tpl.l1a.threat, tpl.l1a.lead),
-      progressMax: defaultProgressMaxForKind(tpl.l1a.kind),
-      rewardHint: tpl.l1a.reward,
-      visited: false,
-      cleared: false,
-    },
-    {
-      id: 'node-1b',
-      layer: 1,
-      lane: 2,
-      nextNodeIds: ['node-2b', 'node-2c'],
-      kind: tpl.l1b.kind,
-      title: tpl.l1b.title,
-      summary: tpl.l1b.summary,
-      objectiveLabel: tpl.l1b.objective,
-      threatLabel: tpl.l1b.threat,
-      entities: makeEntities('1b', tpl.l1b.objective, tpl.l1b.threat, tpl.l1b.lead),
-      progressMax: defaultProgressMaxForKind(tpl.l1b.kind),
-      rewardHint: tpl.l1b.reward,
-      visited: false,
-      cleared: false,
-    },
-    // Layer 2: 3 branching rooms (Incident / Camp / Mystery) converging on Boss
-    {
-      id: 'node-2a',
-      layer: 2,
-      lane: 0,
-      nextNodeIds: ['node-boss'],
-      kind: tpl.l2a.kind,
-      title: tpl.l2a.title,
-      summary: tpl.l2a.summary,
-      objectiveLabel: tpl.l2a.objective,
-      threatLabel: tpl.l2a.threat,
-      entities: makeEntities('2a', tpl.l2a.objective, tpl.l2a.threat, tpl.l2a.lead),
-      progressMax: defaultProgressMaxForKind(tpl.l2a.kind),
-      rewardHint: tpl.l2a.reward,
-      visited: false,
-      cleared: false,
-    },
-    {
-      id: 'node-2b',
-      layer: 2,
-      lane: 1,
-      nextNodeIds: ['node-boss'],
-      kind: tpl.l2b.kind,
-      title: tpl.l2b.title,
-      summary: tpl.l2b.summary,
-      objectiveLabel: tpl.l2b.objective,
-      threatLabel: tpl.l2b.threat,
-      entities: makeEntities('2b', tpl.l2b.objective, tpl.l2b.threat, tpl.l2b.lead),
-      progressMax: defaultProgressMaxForKind(tpl.l2b.kind),
-      rewardHint: tpl.l2b.reward,
-      visited: false,
-      cleared: false,
-    },
-    {
-      id: 'node-2c',
-      layer: 2,
-      lane: 2,
-      nextNodeIds: ['node-boss'],
-      kind: tpl.l2c.kind,
-      title: tpl.l2c.title,
-      summary: tpl.l2c.summary,
-      objectiveLabel: tpl.l2c.objective,
-      threatLabel: tpl.l2c.threat,
-      entities: makeEntities('2c', tpl.l2c.objective, tpl.l2c.threat, tpl.l2c.lead),
-      progressMax: defaultProgressMaxForKind(tpl.l2c.kind),
-      rewardHint: tpl.l2c.reward,
-      visited: false,
-      cleared: false,
-    },
-    // Layer 3: Final Boss / Goal Room
-    {
-      id: 'node-boss',
-      layer: 3,
-      lane: 1,
-      nextNodeIds: [],
-      kind: 'boss',
-      title: tpl.boss.title,
-      summary: tpl.boss.summary,
-      objectiveLabel: goalSummary,
-      threatLabel: tpl.boss.threat,
-      entities: makeEntities('boss', goalSummary, tpl.boss.threat, tpl.boss.lead),
-      progressMax: defaultProgressMaxForKind('boss'),
-      rewardHint: tpl.boss.reward,
-      visited: false,
-      cleared: false,
-    },
-  ];
+  // Fast-path classic 7-room Expedition topology (preserves exact IDs for backward compatibility & tests)
+  if (roomCount === 7 && mapMode === 'expedition') {
+    const pickGeoTitle = (fallback: string, idx: number): string => {
+      if (allowedPlaces.length === 0) return fallback;
+      return trimAtWordBoundary(allowedPlaces[idx % allowedPlaces.length], 40);
+    };
+    const pickGeoSummary = (fallback: string, title: string): string => {
+      if (!regionAnchor && allowedPlaces.length === 0) return fallback;
+      return trimAtWordBoundary(
+        `${title}${regionAnchor ? ` in ${regionAnchor}` : ''} — search carefully for supplies and routes.`,
+        125
+      );
+    };
+
+    const t1a = pickGeoTitle(tpl.l1a.title, 0);
+    const t1b = pickGeoTitle(tpl.l1b.title, 1);
+    const t2a = pickGeoTitle(tpl.l2a.title, 2);
+    const t2b = pickGeoTitle(tpl.l2b.title, 3);
+    const t2c = pickGeoTitle(tpl.l2c.title, 4);
+    const tBoss =
+      allowedPlaces.length > 5
+        ? trimAtWordBoundary(allowedPlaces[5], 40)
+        : regionAnchor
+          ? trimAtWordBoundary(`${regionAnchor.split('—')[0].trim()} Core`, 40)
+          : tpl.boss.title;
+
+    const nodes: CampaignMapNode[] = [
+      {
+        id: 'node-start',
+        layer: 0,
+        lane: 1,
+        nextNodeIds: ['node-1a', 'node-1b'],
+        kind: 'start',
+        title: startLoc,
+        summary: `Opening staging point for ${world.title || 'the adventure'}.`,
+        objectiveLabel: trimAtWordBoundary(`Break out of ${startLoc} toward ${goalSummary}`, 60),
+        threatLabel: startThreat,
+        entities: makeEntities('start', goalSummary, startThreat.split(';')[0], startLoc),
+        progressMax: defaultProgressMaxForKind('start'),
+        visited: true,
+        cleared: false,
+      },
+      {
+        id: 'node-1a',
+        layer: 1,
+        lane: 0,
+        nextNodeIds: ['node-2a', 'node-2b'],
+        kind: tpl.l1a.kind,
+        title: t1a,
+        summary: pickGeoSummary(tpl.l1a.summary, t1a),
+        objectiveLabel: tpl.l1a.objective,
+        threatLabel: tpl.l1a.threat,
+        entities: makeEntities('1a', tpl.l1a.objective, tpl.l1a.threat, t1a),
+        progressMax: defaultProgressMaxForKind(tpl.l1a.kind),
+        rewardHint: tpl.l1a.reward,
+        visited: false,
+        cleared: false,
+      },
+      {
+        id: 'node-1b',
+        layer: 1,
+        lane: 2,
+        nextNodeIds: ['node-2b', 'node-2c'],
+        kind: tpl.l1b.kind,
+        title: t1b,
+        summary: pickGeoSummary(tpl.l1b.summary, t1b),
+        objectiveLabel: tpl.l1b.objective,
+        threatLabel: tpl.l1b.threat,
+        entities: makeEntities('1b', tpl.l1b.objective, tpl.l1b.threat, t1b),
+        progressMax: defaultProgressMaxForKind(tpl.l1b.kind),
+        rewardHint: tpl.l1b.reward,
+        visited: false,
+        cleared: false,
+      },
+      {
+        id: 'node-2a',
+        layer: 2,
+        lane: 0,
+        nextNodeIds: ['node-boss'],
+        kind: tpl.l2a.kind,
+        title: t2a,
+        summary: pickGeoSummary(tpl.l2a.summary, t2a),
+        objectiveLabel: tpl.l2a.objective,
+        threatLabel: tpl.l2a.threat,
+        entities: makeEntities('2a', tpl.l2a.objective, tpl.l2a.threat, t2a),
+        progressMax: defaultProgressMaxForKind(tpl.l2a.kind),
+        rewardHint: tpl.l2a.reward,
+        visited: false,
+        cleared: false,
+      },
+      {
+        id: 'node-2b',
+        layer: 2,
+        lane: 1,
+        nextNodeIds: ['node-boss'],
+        kind: tpl.l2b.kind,
+        title: t2b,
+        summary: pickGeoSummary(tpl.l2b.summary, t2b),
+        objectiveLabel: tpl.l2b.objective,
+        threatLabel: tpl.l2b.threat,
+        entities: makeEntities('2b', tpl.l2b.objective, tpl.l2b.threat, t2b),
+        progressMax: defaultProgressMaxForKind(tpl.l2b.kind),
+        rewardHint: tpl.l2b.reward,
+        visited: false,
+        cleared: false,
+      },
+      {
+        id: 'node-2c',
+        layer: 2,
+        lane: 2,
+        nextNodeIds: ['node-boss'],
+        kind: tpl.l2c.kind,
+        title: t2c,
+        summary: pickGeoSummary(tpl.l2c.summary, t2c),
+        objectiveLabel: tpl.l2c.objective,
+        threatLabel: tpl.l2c.threat,
+        entities: makeEntities('2c', tpl.l2c.objective, tpl.l2c.threat, t2c),
+        progressMax: defaultProgressMaxForKind(tpl.l2c.kind),
+        rewardHint: tpl.l2c.reward,
+        visited: false,
+        cleared: false,
+      },
+      {
+        id: 'node-boss',
+        layer: 3,
+        lane: 1,
+        nextNodeIds: [],
+        kind: 'boss',
+        title: tBoss,
+        summary: pickGeoSummary(tpl.boss.summary, tBoss),
+        objectiveLabel: goalSummary,
+        threatLabel: tpl.boss.threat,
+        entities: makeEntities('boss', goalSummary, tpl.boss.threat, tBoss),
+        progressMax: defaultProgressMaxForKind('boss'),
+        rewardHint: tpl.boss.reward,
+        visited: false,
+        cleared: false,
+      },
+    ];
+
+    return {
+      source: 'procedural',
+      mapMode: 'expedition',
+      goalSummary,
+      activeNodeId: 'node-start',
+      nodes,
+      completed: false,
+    };
+  }
+
+  // Dynamic Configurable N-Room Topology (5..24 rooms, Expedition OR Open Living Sandbox)
+  const middleBudget = mapMode === 'expedition' ? Math.max(3, roomCount - 2) : Math.max(4, roomCount - 1);
+  const middleLayerCount = Math.max(2, Math.min(8, Math.ceil(middleBudget / 2.6)));
+
+  const layerSizes: number[] = [];
+  let left = middleBudget;
+  for (let i = 0; i < middleLayerCount; i += 1) {
+    const remainingLayers = middleLayerCount - i;
+    const avg = Math.ceil(left / remainingLayers);
+    const sz = Math.max(1, Math.min(3, avg));
+    layerSizes.push(sz);
+    left -= sz;
+  }
+
+  const templatePool = [tpl.l1a, tpl.l1b, tpl.l2a, tpl.l2b, tpl.l2c];
+  const kindCycle: MapNodeKind[] = ['monster', 'loot', 'incident', 'camp', 'mystery'];
+  const laneLetters = ['a', 'b', 'c'];
+
+  const layers: CampaignMapNode[][] = [];
+  const startNode: CampaignMapNode = {
+    id: 'node-start',
+    layer: 0,
+    lane: 1,
+    nextNodeIds: [],
+    kind: 'start',
+    title: startLoc,
+    summary: `Opening staging point for ${world.title || 'the adventure'}.`,
+    objectiveLabel: trimAtWordBoundary(`Explore ${startLoc} and chart surrounding routes`, 60),
+    threatLabel: startThreat,
+    entities: makeEntities('start', goalSummary, startThreat.split(';')[0], startLoc),
+    progressMax: defaultProgressMaxForKind('start'),
+    visited: true,
+    cleared: false,
+  };
+  layers.push([startNode]);
+
+  let placeIdx = 0;
+  for (let lIdx = 0; lIdx < layerSizes.length; lIdx += 1) {
+    const layerNum = lIdx + 1;
+    const count = layerSizes[lIdx];
+    const lanePositions = count === 1 ? [1] : count === 2 ? [0, 2] : [0, 1, 2];
+    const layerNodes: CampaignMapNode[] = [];
+
+    for (let j = 0; j < count; j += 1) {
+      const id = `node-${layerNum}${laneLetters[j]}`;
+      const baseTpl = templatePool[placeIdx % templatePool.length];
+      const kind: MapNodeKind =
+        layerNum === 1 && j === 1
+          ? 'loot'
+          : layerNum >= 2 && j === 1 && layerNum % 2 === 0
+            ? 'camp'
+            : kindCycle[placeIdx % kindCycle.length];
+
+      const rawPlace =
+        allowedPlaces.length > 0
+          ? allowedPlaces[placeIdx % allowedPlaces.length]
+          : baseTpl.title;
+      const suffix =
+        allowedPlaces.length > 0 && placeIdx >= allowedPlaces.length
+          ? ` #${Math.floor(placeIdx / allowedPlaces.length) + 1}`
+          : '';
+      const title = trimAtWordBoundary(`${rawPlace}${suffix}`, 40);
+      const summary =
+        regionAnchor || allowedPlaces.length > 0
+          ? trimAtWordBoundary(
+              `${title}${regionAnchor ? ` (${regionAnchor.split('—')[0].trim()})` : ''} — ${baseTpl.objective}.`,
+              125
+            )
+          : baseTpl.summary;
+
+      layerNodes.push({
+        id,
+        layer: layerNum,
+        lane: lanePositions[j] ?? 1,
+        nextNodeIds: [],
+        kind,
+        title,
+        summary,
+        objectiveLabel: baseTpl.objective,
+        threatLabel: baseTpl.threat,
+        entities: makeEntities(id, baseTpl.objective, baseTpl.threat, title),
+        progressMax: defaultProgressMaxForKind(kind),
+        rewardHint: baseTpl.reward,
+        visited: false,
+        cleared: false,
+      });
+      placeIdx += 1;
+    }
+    layers.push(layerNodes);
+  }
+
+  if (mapMode === 'expedition') {
+    const bossLayer = layers.length;
+    const bossTitle =
+      allowedPlaces.length > 0
+        ? trimAtWordBoundary(
+            `${allowedPlaces[placeIdx % allowedPlaces.length]} — Final Objective`,
+            40
+          )
+        : regionAnchor
+          ? trimAtWordBoundary(`${regionAnchor.split('—')[0].trim()} Core`, 40)
+          : tpl.boss.title;
+    layers.push([
+      {
+        id: 'node-boss',
+        layer: bossLayer,
+        lane: 1,
+        nextNodeIds: [],
+        kind: 'boss',
+        title: bossTitle,
+        summary: regionAnchor
+          ? trimAtWordBoundary(`Final stronghold in ${regionAnchor}: ${goalSummary}`, 125)
+          : tpl.boss.summary,
+        objectiveLabel: goalSummary,
+        threatLabel: tpl.boss.threat,
+        entities: makeEntities('boss', goalSummary, tpl.boss.threat, bossTitle),
+        progressMax: defaultProgressMaxForKind('boss'),
+        rewardHint: tpl.boss.reward,
+        visited: false,
+        cleared: false,
+      },
+    ]);
+  }
+
+  // Wire forward connections cleanly so every node has >=1 path in & >=1 path out (zero dead ends)
+  for (let l = 0; l < layers.length - 1; l += 1) {
+    const cur = layers[l];
+    const nxt = layers[l + 1];
+    for (let i = 0; i < cur.length; i += 1) {
+      const from = cur[i];
+      if (cur.length === 1) {
+        from.nextNodeIds = nxt.map((n) => n.id);
+      } else if (nxt.length === 1) {
+        from.nextNodeIds = [nxt[0].id];
+      } else {
+        const primaryIdx = Math.min(nxt.length - 1, Math.round((i / Math.max(1, cur.length - 1)) * (nxt.length - 1)));
+        const links = new Set<string>([nxt[primaryIdx].id]);
+        if (primaryIdx + 1 < nxt.length) links.add(nxt[primaryIdx + 1].id);
+        else if (primaryIdx - 1 >= 0) links.add(nxt[primaryIdx - 1].id);
+        from.nextNodeIds = Array.from(links);
+      }
+    }
+    // Guarantee every node in nxt has at least one incoming link
+    for (let j = 0; j < nxt.length; j += 1) {
+      const targetId = nxt[j].id;
+      if (!cur.some((c) => c.nextNodeIds.includes(targetId))) {
+        const fallbackFrom = cur[Math.min(cur.length - 1, j)];
+        fallbackFrom.nextNodeIds.push(targetId);
+      }
+    }
+  }
+
+  // In Open Living Sandbox mode, add cross-lane neighborhood loops on the outer layer
+  if (mapMode === 'sandbox' && layers.length >= 3) {
+    const outer = layers[layers.length - 1];
+    for (let j = 0; j < outer.length - 1; j += 1) {
+      if (!outer[j].nextNodeIds.includes(outer[j + 1].id)) {
+        outer[j].nextNodeIds.push(outer[j + 1].id);
+      }
+    }
+  }
+
+  const flatNodes = layers.flat();
 
   return {
     source: 'procedural',
+    mapMode,
     goalSummary,
     activeNodeId: 'node-start',
-    nodes,
+    nodes: flatNodes,
     completed: false,
   };
 }
 
 /**
- * Parses compact AI-generated room blueprint lines into the campaign DAG while preserving
- * topology, Layer 0 start node, and any already-visited nodes/artwork.
- * Format per line:
- *   `NODE_1A: monster | Flooded Subway | Objective | Active threat | Summary | Reward`
+ * Returns up to `limit` unvisited, un-charted frontier nodes ahead of `currentLayer`
+ * (layers `currentLayer + 1 .. currentLayer + 2`) for Just-in-Time AI Frontier Charting.
+ */
+export function getFrontierNodesToChart(
+  map: CampaignMap | undefined,
+  currentLayer: number,
+  limit = 4
+): CampaignMapNode[] {
+  if (!map || !Array.isArray(map.nodes)) return [];
+  return map.nodes
+    .filter(
+      (n) =>
+        n.layer > currentLayer &&
+        n.layer <= currentLayer + 2 &&
+        !n.visited &&
+        !n.aiCharted
+    )
+    .sort((a, b) => a.layer - b.layer || a.lane - b.lane)
+    .slice(0, limit);
+}
+
+/**
+ * Parses compact AI-generated room blueprint lines into any N-room campaign graph while
+ * preserving topology, Layer 0 start node, and any already-visited nodes/artwork.
+ * Accepts both legacy `NODE_1A` / `NODE_BOSS` keys and general `NODE_<ID>` / `<node.id>` keys.
  */
 export function parseAiCampaignMapOutput(
   rawText: string,
   baseMap: CampaignMap,
   model: string
 ): CampaignMap {
-  const slotMap: Record<string, string> = {
-    NODE_1A: 'node-1a',
-    NODE_1B: 'node-1b',
-    NODE_2A: 'node-2a',
-    NODE_2B: 'node-2b',
-    NODE_2C: 'node-2c',
-    NODE_BOSS: 'node-boss',
-  };
+  const slotToNodeId = new Map<string, string>();
+  for (const n of baseMap.nodes) {
+    const canonicalKey = n.id.replace(/^node-/i, 'NODE_').replace(/[^a-z0-9_]/gi, '_').toUpperCase();
+    slotToNodeId.set(canonicalKey, n.id);
+    slotToNodeId.set(n.id.toUpperCase(), n.id);
+  }
 
   const cleaned = rawText
     .replace(/^```[a-z]*\s*/i, '')
@@ -488,22 +715,25 @@ export function parseAiCampaignMapOutput(
 
   for (const rawLine of cleaned.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
-    const m = /^(?:\*{0,2})(NODE_(?:1A|1B|2A|2B|2C|BOSS))(?:\*{0,2})\s*:\s*(.+)$/i.exec(line);
+    const m = /^(?:\*{0,2})((?:NODE_[A-Z0-9_-]+)|(?:node-[a-z0-9_-]+))(?:\*{0,2})\s*:\s*(.+)$/i.exec(
+      line
+    );
     if (!m) continue;
     const slotKey = m[1].toUpperCase();
-    const targetId = slotMap[slotKey];
+    const targetId = slotToNodeId.get(slotKey);
     if (!targetId) continue;
 
     const parts = m[2].split('|').map((p) => p.trim());
     if (parts.length < 4) continue;
 
     const rawKind = parts[0].toLowerCase().replace(/[^a-z]/g, '') as MapNodeKind;
+    const existingNode = baseMap.nodes.find((n) => n.id === targetId);
     const kind: MapNodeKind =
       targetId === 'node-boss'
         ? 'boss'
         : VALID_KINDS.has(rawKind) && rawKind !== 'start' && rawKind !== 'boss'
           ? rawKind
-          : baseMap.nodes.find((n) => n.id === targetId)?.kind ?? 'incident';
+          : existingNode?.kind ?? 'incident';
 
     const title = trimAtWordBoundary(parts[1], 40);
     const objectiveLabel = trimAtWordBoundary(parts[2], 64);
@@ -519,6 +749,7 @@ export function parseAiCampaignMapOutput(
       objectiveLabel: objectiveLabel || title,
       threatLabel: threatLabel || 'Rising danger',
       summary,
+      aiCharted: true,
       progressMax: defaultProgressMaxForKind(kind),
       entities: makeEntities(targetId, objectiveLabel || title, threatLabel || 'Hazard', title),
       ...(rewardHint ? { rewardHint } : {}),
@@ -537,53 +768,108 @@ export function parseAiCampaignMapOutput(
     return { ...node, ...patch };
   });
 
+  // Keep discovered/undiscovered exit labels aligned with newly AI-charted room titles
+  const titleById = new Map(nodes.map((n) => [n.id, n.title]));
+  const syncedNodes = nodes.map((node) => {
+    if (!node.exits || node.exits.length === 0) return node;
+    return {
+      ...node,
+      exits: node.exits.map((ex) => {
+        const t = titleById.get(ex.toNodeId);
+        if (!t) return ex;
+        const isBack = ex.label.toLowerCase().startsWith('back to ');
+        return { ...ex, label: isBack ? `Back to ${t}` : `Route to ${t}` };
+      }),
+    };
+  });
+
   return {
     ...baseMap,
     source: 'ai',
     model,
     generating: false,
-    nodes,
+    nodes: syncedNodes,
   };
 }
 
 /**
- * Generates bespoke, lore-accurate FTL/Isaac room blueprints for Layers 1..3 in one compact LLM call.
+ * Generates bespoke, geography-anchored room blueprints for a target batch of unvisited nodes
+ * (supports both initial Layer 1..2 charting and Just-in-Time Layer L+2 frontier expansion).
  */
 export async function generateCampaignMapWithAi(params: {
   world: WorldConfig;
   baseMap: CampaignMap;
   settings: LlmSettings;
+  targetNodeIds?: string[];
   signal?: AbortSignal;
 }): Promise<CampaignMap> {
   const ruleset = resolveWorldRuleset(params.world);
+  const geo = params.world.schema?.geography;
 
-  const system = `You are a tabletop RPG dungeon/sector map architect designing a branching FTL-style route from the opening location to the final goal.
-Output ONLY these 6 plain-text lines (no intro, no markdown code fences, no angle-bracket placeholders). Use pipe "|" separators:
-NODE_1A: monster | Room Name | Room Objective | Active Threat | 1-sentence room description | Reward item
-NODE_1B: loot | Room Name | Room Objective | Active Threat | 1-sentence room description | Reward item
-NODE_2A: incident | Room Name | Room Objective | Active Threat | 1-sentence room description | Reward item
-NODE_2B: camp | Safe Refuge Name | Regroup & tend wounds | Distant threat | 1-sentence safe refuge description | Recovery bonus
-NODE_2C: mystery | Room Name | Room Objective | Active Threat | 1-sentence room description | Clue or tool
-NODE_BOSS: boss | Final Location Name | Final Objective | Climactic Boss/Hazard | 1-sentence climactic room description | Campaign Victory`;
+  // Choose which unvisited nodes to chart in this compact call (max 6 per call to avoid truncation/drift)
+  const targetNodes =
+    params.targetNodeIds && params.targetNodeIds.length > 0
+      ? params.baseMap.nodes.filter(
+          (n) => params.targetNodeIds!.includes(n.id) && !n.visited && n.layer > 0
+        )
+      : params.baseMap.nodes
+          .filter((n) => !n.visited && !n.aiCharted && n.layer > 0)
+          .sort((a, b) => a.layer - b.layer || a.lane - b.lane)
+          .slice(0, 6);
+
+  if (targetNodes.length === 0) {
+    return { ...params.baseMap, generating: false };
+  }
+
+  const slotLines = targetNodes.map((n) => {
+    const slotKey = n.id.replace(/^node-/i, 'NODE_').replace(/[^a-z0-9_]/gi, '_').toUpperCase();
+    return `${slotKey}: ${n.kind} | Room Name | Room Objective | Active Threat | 1-sentence description | Reward or clue`;
+  });
+  const firstSlot = targetNodes[0].id
+    .replace(/^node-/i, 'NODE_')
+    .replace(/[^a-z0-9_]/gi, '_')
+    .toUpperCase();
+
+  const geoConstraints = [
+    geo?.regionAnchor ? `REGION ANCHOR (STRICT): ${geo.regionAnchor}` : '',
+    geo?.allowedPlaceTypes && geo.allowedPlaceTypes.length > 0
+      ? `ALLOWED PLACE TYPES: ${geo.allowedPlaceTypes.join(', ')}`
+      : '',
+    geo?.forbiddenMotifs && geo.forbiddenMotifs.length > 0
+      ? `FORBIDDEN MOTIFS (NEVER GENERATE): ${geo.forbiddenMotifs.join(', ')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const visitedNeighbors = params.baseMap.nodes
+    .filter((n) => n.visited || n.aiCharted)
+    .slice(-6)
+    .map((n) => `${n.title} (${n.kind})`)
+    .join(', ');
+
+  const system = `You are a grounded tabletop RPG location architect designing connected rooms strictly within the campaign's real geography.
+${geoConstraints ? `${geoConstraints}\n` : ''}Output ONLY these ${targetNodes.length} plain-text lines (no intro, no markdown fences, no angle-bracket placeholders). Use pipe "|" separators:
+${slotLines.join('\n')}`;
 
   const user = `Campaign: ${params.world.title} (${ruleset.genre}, magic ${
     ruleset.magicAllowed ? 'ON' : 'OFF'
-  })
+  }, mode: ${params.baseMap.mapMode || 'expedition'})
 Setting: ${params.world.setting}
 Starting Location: ${params.world.location}
-Final Goal: ${params.baseMap.goalSummary}
+${visitedNeighbors ? `Already Explored Nearby Places (connect organically to these): ${visitedNeighbors}\n` : ''}Goal: ${params.baseMap.goalSummary}
 Story Memory: ${params.world.memoryNotes}`;
 
   const messages: ChatMessage[] = [
     { role: 'system', content: system },
     { role: 'user', content: user },
   ];
-  const prompt = `${system}\n\n${user}\n\nNODE_1A:`;
+  const prompt = `${system}\n\n${user}\n\n${firstSlot}:`;
 
   const adjustedSettings: LlmSettings = {
     ...params.settings,
-    maxLength: params.settings.provider === 'onnx' ? 240 : 380,
-    temperature: 0.72,
+    maxLength: params.settings.provider === 'onnx' ? 260 : 420,
+    temperature: 0.7,
   };
 
   const res = await generateGmResponse({
@@ -595,7 +881,8 @@ Story Memory: ${params.world.memoryNotes}`;
     onStatus: () => {},
   });
 
-  const normalized = /^\s*NODE_1A\s*:/i.test(res.text) ? res.text : `NODE_1A: ${res.text}`;
+  const startRx = new RegExp(`^\\s*${firstSlot}\\s*:`, 'i');
+  const normalized = startRx.test(res.text) ? res.text : `${firstSlot}: ${res.text}`;
   return parseAiCampaignMapOutput(normalized, params.baseMap, res.model);
 }
 

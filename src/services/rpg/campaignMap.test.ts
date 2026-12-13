@@ -8,10 +8,13 @@ import {
   buildProceduralCampaignMap,
   getActiveMapNode,
   getAvailableNextNodes,
+  getFrontierNodesToChart,
   markActiveNodeCleared,
   parseAiCampaignMapOutput,
   travelToCampaignNode,
 } from './campaignMap';
+import { createDefaultWorldSchema } from '../sim/worldSchema';
+import { ensureWorldGraph } from '../sim/worldGraph';
 import { createInitialSceneState } from './director';
 import { buildWorldRuleset } from './ruleset';
 
@@ -137,5 +140,76 @@ NODE_BOSS: boss | St. Jude Hospital Roof | Activate the shortwave repeater | Ape
     expect(summary.critsLanded).toBe(1);
     expect(summary.exactCalls).toBe(1);
     expect(summary.mvpName).toBe('Patrick');
+  });
+
+  it('builds configurable 5..24 room maps in Expedition & Open Living Sandbox modes anchored to WorldGeography with Just-in-Time frontier charting', () => {
+    const sfSchema = createDefaultWorldSchema({
+      geography: {
+        regionAnchor: 'San Francisco — Foggy Coastal Metropolis',
+        allowedPlaceTypes: [
+          'BART Subway Concourse',
+          'Chinatown Alleyway',
+          'Victorian Walk-Up',
+          'Fishermans Wharf Pier',
+          'Cable Car Barn',
+          'Corner Bodega',
+        ],
+        forbiddenMotifs: ['No Mt. Everest', 'No alpine snow peaks'],
+        mapRoomCount: 16,
+        mapMode: 'sandbox',
+      },
+    });
+
+    const sfMap = ensureWorldGraph(
+      buildProceduralCampaignMap({
+        title: 'Fog City Survival',
+        setting: 'Blackout across San Francisco.',
+        location: 'Embarcadero Ferry Terminal',
+        sceneThreat: 'Looters and fog',
+        memoryNotes: '',
+        schema: sfSchema,
+      })
+    );
+
+    expect(sfMap.mapMode).toBe('sandbox');
+    expect(sfMap.nodes.length).toBe(16);
+    expect(sfMap.nodes.some((n) => n.kind === 'boss')).toBe(false);
+    // Procedural fallback titles stay strictly anchored to San Francisco allowedPlaceTypes
+    expect(sfMap.nodes[1].title).toBe('BART Subway Concourse');
+    expect(sfMap.nodes.every((n) => !/everest|abbey|dungeon/i.test(n.title))).toBe(true);
+
+    // Every non-start node is reachable from at least one predecessor (zero orphans)
+    const reachable = new Set<string>(['node-start']);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const n of sfMap.nodes) {
+        if (!reachable.has(n.id)) continue;
+        for (const nxt of n.nextNodeIds) {
+          if (!reachable.has(nxt)) {
+            reachable.add(nxt);
+            changed = true;
+          }
+        }
+      }
+    }
+    expect(reachable.size).toBe(sfMap.nodes.length);
+
+    // Just-in-Time frontier selects unvisited, uncharted nodes in Layers L+1..L+2
+    const frontier = getFrontierNodesToChart(sfMap, 1, 4);
+    expect(frontier.length).toBeGreaterThan(0);
+    expect(frontier.every((n) => n.layer >= 2 && n.layer <= 3)).toBe(true);
+
+    // Parsing arbitrary frontier slot IDs updates title, sets aiCharted, and syncs exit labels
+    const target = frontier[0];
+    const slotKey = target.id.replace(/^node-/i, 'NODE_').toUpperCase();
+    const charted = parseAiCampaignMapOutput(
+      `${slotKey}: loot | Mission St. Corner Bodega | Salvage canned food | Flickering neon & glass | A shuttered San Francisco bodega with stocked shelves. | Canned Beans`,
+      sfMap,
+      'test-model'
+    );
+    const updatedTarget = charted.nodes.find((n) => n.id === target.id)!;
+    expect(updatedTarget.title).toBe('Mission St. Corner Bodega');
+    expect(updatedTarget.aiCharted).toBe(true);
   });
 });

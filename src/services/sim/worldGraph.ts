@@ -113,8 +113,15 @@ export function ensureWorldGraph(
           ? `Brass Lantern Key`
           : `Master Access Key`;
 
-  const keyCarrierNode = byId.get('node-1b') ?? byId.get('node-start') ?? map.nodes[0];
-  const bossNode = map.nodes.find((n) => n.kind === 'boss') ?? map.nodes[map.nodes.length - 1];
+  const keyCarrierNode =
+    byId.get('node-1b') ??
+    map.nodes.find((n) => n.layer === 1 && n.kind === 'loot') ??
+    map.nodes.find((n) => n.layer === 1) ??
+    map.nodes[0];
+  const isSandbox = map.mapMode === 'sandbox';
+  const lockedTargetNode = isSandbox
+    ? map.nodes.find((n) => n.layer >= 2 && n.kind === 'loot') ?? null
+    : map.nodes.find((n) => n.kind === 'boss') ?? map.nodes[map.nodes.length - 1];
 
   const enrichedNodes: CampaignMapNode[] = map.nodes.map((node) => {
     const indoor = inferNodeIndoor(node);
@@ -135,7 +142,7 @@ export function ensureWorldGraph(
     // Build forward exits (start undiscovered except camp/backtrack — forces Inspect loop!)
     const forwardExits: RoomExit[] = node.nextNodeIds.map((toId, idx) => {
       const target = byId.get(toId);
-      const isBossDoor = toId === bossNode?.id;
+      const isLockedDoor = Boolean(lockedTargetNode && toId === lockedTargetNode.id);
       const existingExit = node.exits?.find((e) => e.toNodeId === toId);
       if (existingExit) return existingExit;
 
@@ -144,8 +151,8 @@ export function ensureWorldGraph(
         label: target ? `Route to ${target.title}` : `Passage ${idx + 1}`,
         // First exit from a Camp is obvious; all other forward routes must be discovered by inspecting!
         discovered: node.kind === 'camp' || Boolean(target?.visited),
-        locked: isBossDoor,
-        ...(isBossDoor
+        locked: isLockedDoor,
+        ...(isLockedDoor
           ? {
               lockType: 'key' as const,
               requiredKeyId: masterKeyId,
@@ -205,7 +212,7 @@ export function ensureWorldGraph(
               });
             }
 
-            const isKeyHolder = node.id === keyCarrierNode.id;
+            const isKeyHolder = Boolean(lockedTargetNode && node.id === keyCarrierNode.id);
             list.push({
               id: `feat-${node.id}-cache`,
               name: isKeyHolder
@@ -219,7 +226,7 @@ export function ensureWorldGraph(
                 ? {
                     containsKeyId: masterKeyId,
                     containsKeyName: masterKeyName,
-                    clueText: `Inside the compartment sits the ${masterKeyName} tagged for ${bossNode?.title || 'the final sealed door'}.`,
+                    clueText: `Inside the compartment sits the ${masterKeyName} tagged for ${lockedTargetNode?.title || 'the sealed entrance'}.`,
                   }
                 : {
                     clueText: `Examining ${node.title} clarifies local hazards: ${node.threatLabel}.`,

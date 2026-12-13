@@ -846,6 +846,8 @@ export interface CampaignMapNode {
   rewardHint?: string;
   visited: boolean;
   cleared: boolean;
+  /** True once AI frontier charting has authored this room's bespoke title/summary. */
+  aiCharted?: boolean;
   /** Room-specific generated scene illustration bound strictly to this map node. */
   imageDataUrl?: string;
   /** Grounded simulation properties for Phase R2 World Graph. */
@@ -887,6 +889,8 @@ export interface CampaignMap {
   model?: string;
   /** Escalating multi-sector counter (1, 2, 3...). */
   sectorNumber?: number;
+  /** 'expedition' converges on a final boss/goal room; 'sandbox' creates interconnected living loops. */
+  mapMode?: 'expedition' | 'sandbox';
   goalSummary: string;
   activeNodeId: string;
   nodes: CampaignMapNode[];

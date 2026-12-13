@@ -27,7 +27,8 @@ interface SectorMapViewProps {
   disabled?: boolean;
 }
 
-const LAYER_X = [36, 118, 200, 282] as const;
+const COL_START_X = 36;
+const COL_STEP_X = 82;
 const LANE_Y = [34, 86, 138] as const;
 
 export function getNodeKindStyle(kind: MapNodeKind): {
@@ -117,7 +118,7 @@ export function NodeKindIcon({
 }
 
 function getNodePos(node: CampaignMapNode): { x: number; y: number } {
-  const x = LAYER_X[Math.max(0, Math.min(3, node.layer))] ?? 36;
+  const x = COL_START_X + Math.max(0, node.layer) * COL_STEP_X;
   const y = LANE_Y[Math.max(0, Math.min(2, node.lane))] ?? 86;
   return { x, y };
 }
@@ -193,7 +194,11 @@ export function SectorMapView({
 
   const visibleNodes = map.nodes.filter((n) => visibleIds.has(n.id));
   const hiddenCount = map.nodes.length - visibleNodes.length;
+  const maxLayer = map.nodes.reduce((m, n) => Math.max(m, n.layer), 0);
+  const totalStages = maxLayer + 1;
+  const svgWidth = Math.max(318, COL_START_X * 2 + maxLayer * COL_STEP_X);
   const sectorNum = map.sectorNumber ?? 1;
+  const isSandbox = map.mapMode === 'sandbox';
   const isMultiplayerVote = onlineCount > 1 && Boolean(onVote);
   const votesByNode = new Map<string, number>();
   for (const targetId of Object.values(map.pathVotes ?? {})) {
@@ -213,7 +218,9 @@ export function SectorMapView({
       <div className="flex items-center justify-between gap-2 text-[10px]">
         <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-amber-300">
           <Sparkles className="h-3 w-3" />
-          Sector {sectorNum} ({active ? `Stage ${active.layer + 1}/4` : 'Map'})
+          {isSandbox
+            ? `Living District (${map.nodes.length} Rooms)`
+            : `Sector ${sectorNum} (${active ? `Stage ${active.layer + 1}/${totalStages}` : 'Map'} · ${map.nodes.length}R)`}
         </span>
         {map.generating ? (
           <span className="inline-flex items-center gap-1 text-sky-300">
@@ -239,9 +246,13 @@ export function SectorMapView({
         )}
       </div>
 
-      {/* Fog-of-War SVG Node Graph */}
-      <div className="relative overflow-hidden rounded-lg border border-zinc-800/70 bg-zinc-950/90">
-        <svg viewBox="0 0 318 172" className="block h-[142px] w-full select-none">
+      {/* Fog-of-War Scrollable SVG Node Graph (scales smoothly from 5 to 24 rooms) */}
+      <div className="relative overflow-x-auto overflow-y-hidden rounded-lg border border-zinc-800/70 bg-zinc-950/90">
+        <svg
+          viewBox={`0 0 ${svgWidth} 172`}
+          style={{ minWidth: `${svgWidth}px` }}
+          className="block h-[146px] w-full select-none"
+        >
           {/* Subtle fog gradient over unexplored right-hand stages */}
           {hiddenCount > 0 && (
             <defs>
@@ -400,9 +411,9 @@ export function SectorMapView({
 
           {hiddenCount > 0 && (
             <>
-              <rect x="0" y="0" width="318" height="172" fill="url(#cb-fog-grad)" pointerEvents="none" />
+              <rect x="0" y="0" width={svgWidth} height="172" fill="url(#cb-fog-grad)" pointerEvents="none" />
               <text
-                x="298"
+                x={svgWidth - 20}
                 y="90"
                 textAnchor="end"
                 fill="rgba(161, 161, 170, 0.45)"

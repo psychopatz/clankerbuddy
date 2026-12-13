@@ -57,6 +57,7 @@ import {
   buildNextSectorMap,
   generateCampaignMapWithAi,
   getActiveMapNode,
+  getFrontierNodesToChart,
   markActiveNodeCleared,
   travelToCampaignNode,
 } from '../services/rpg/campaignMap';
@@ -2133,6 +2134,46 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
 
     void get().triggerGm('continue');
+
+    // Just-in-Time Frontier Charting: on large 10..24 room maps, chart Layer L+1..L+2
+    // silently in the background anchored strictly to visited neighbors & geography rules!
+    const curRoomId = state.roomId;
+    const frontierNodes = getFrontierNodesToChart(finalMap, moved.enteredNode.layer, 4);
+    if (frontierNodes.length > 0 && !finalMap.generating) {
+      const targetNodeIds = frontierNodes.map((n) => n.id);
+      void generateCampaignMapWithAi({
+        world: nextWorld,
+        baseMap: finalMap,
+        settings: get().llmSettings,
+        targetNodeIds,
+      })
+        .then((chartedMap) => {
+          const cur = get();
+          if (cur.roomId !== curRoomId || !cur.world?.campaignMap) return;
+          const liveById = new Map(cur.world.campaignMap.nodes.map((n) => [n.id, n]));
+          const mergedNodes = chartedMap.nodes.map((n) => {
+            const live = liveById.get(n.id);
+            if (!live) return n;
+            return live.visited || live.cleared || live.imageDataUrl ? live : n;
+          });
+          const patchedWorld: WorldConfig = {
+            ...cur.world,
+            campaignMap: {
+              ...cur.world.campaignMap,
+              source: chartedMap.source,
+              model: chartedMap.model ?? cur.world.campaignMap.model,
+              generating: false,
+              nodes: mergedNodes,
+            },
+          };
+          set({ world: patchedWorld });
+          persistCurrentRoom();
+          broadcast({ type: 'WORLD_UPDATE', world: patchedWorld });
+        })
+        .catch(() => {
+          // Non-fatal: procedural geography-anchored names remain valid
+        });
+    }
 
     const afterTravel = get();
     if (
