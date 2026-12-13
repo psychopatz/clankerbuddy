@@ -4,11 +4,36 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 RUN_DIR="$SCRIPT_DIR/.run"
 PID_FILE="$RUN_DIR/clankerbuddy.pid"
+LOG_FILE="$RUN_DIR/launcher.log"
 PORT="${CLANKERBUDDY_PORT:-5173}"
 HOST="${CLANKERBUDDY_HOST:-127.0.0.1}"
 
 mkdir -p "$RUN_DIR"
 cd "$SCRIPT_DIR"
+
+# GUI file managers (Nemo/Cinnamon, .desktop launchers) run non-interactive shells
+# that do not source ~/.bashrc. Ensure user-local Node/pnpm bin dirs are on PATH.
+for candidate_dir in \
+  "$HOME/.npm-global/bin" \
+  "$HOME/.local/share/pnpm" \
+  "$HOME/.local/bin" \
+  "$HOME/.volta/bin" \
+  "$HOME/.fnm" \
+  "/usr/local/bin"; do
+  if [[ -d "$candidate_dir" && ":$PATH:" != *":$candidate_dir:"* ]]; then
+    PATH="$candidate_dir:$PATH"
+  fi
+done
+export PATH
+
+notify_error() {
+  local msg="$1"
+  printf 'Error: %s\n' "$msg" >&2
+  printf '[%s] ERROR: %s\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$msg" >> "$LOG_FILE"
+  if [[ ! -t 1 ]] && command -v notify-send >/dev/null 2>&1; then
+    notify-send -u critical "ClankerBuddy" "$msg" >/dev/null 2>&1 || true
+  fi
+}
 
 usage() {
   cat <<EOF
@@ -37,7 +62,7 @@ EOF
 }
 
 if ! command -v pnpm >/dev/null 2>&1; then
-  echo "Error: pnpm is not installed or not on PATH." >&2
+  notify_error "pnpm was not found on PATH ($PATH). Install pnpm or add its bin directory to PATH."
   exit 1
 fi
 
@@ -100,9 +125,9 @@ open_browser_when_ready() {
     return
   fi
   (
-    for _ in $(seq 1 30); do
-      if curl -fsS "$url" >/dev/null 2>&1; then
-        xdg-open "$url" >/dev/null 2>&1 &
+    for _ in $(seq 1 40); do
+      if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
+        nohup xdg-open "$url" >/dev/null 2>&1 </dev/null &
         exit 0
       fi
       sleep 0.25
@@ -134,6 +159,12 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+# When launched from a GUI file manager without a terminal, capture dev/preview output to launcher.log
+if [[ ! -t 1 && ( "$CMD" == "dev" || "$CMD" == "preview" ) ]]; then
+  exec >>"$LOG_FILE" 2>&1
+  printf '\n[%s] Launching ClankerBuddy (%s) from GUI/non-TTY\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$CMD"
+fi
 
 case "$CMD" in
   install)
