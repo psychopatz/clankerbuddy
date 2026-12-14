@@ -16,7 +16,7 @@ import { useRpgStore } from '../store/useRpgStore';
 import type { ParsedInvite } from '../utils/invite';
 import { AvatarBadge } from './AvatarBadge';
 import { AvatarGeneratorControl } from './AvatarGeneratorControl';
-import { ClankersRealmLogo } from './ClankersRealmLogo';
+import { ClankersRealmLogo, ClankersRealmWordmark } from './ClankersRealmLogo';
 
 interface AccountGateProps {
   pendingInvite: ParsedInvite | null;
@@ -73,17 +73,20 @@ export function AccountGate({
       <div className="w-full max-w-lg space-y-5">
         <div className="text-center">
           <div className="mb-3 flex justify-center">
-            <ClankersRealmLogo size={52} />
+            <ClankersRealmLogo size={88} />
           </div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
-            <Sparkles className="h-3.5 w-3.5" />
-            ClankersRealm · Local Player Account
+          <div className="mb-2.5 flex justify-center">
+            <ClankersRealmWordmark size="hero" />
           </div>
-          <h1 className="mt-3 text-2xl font-bold tracking-tight text-zinc-50 sm:text-3xl">
+          <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-300">
+            <Sparkles className="h-3 w-3" />
+            Local Player Account · Serverless P2P RPG
+          </div>
+          <h2 className="mt-3 text-xl font-bold tracking-tight text-zinc-100 sm:text-2xl">
             {accounts.length > 0 && !showCreateForm
               ? 'Choose Your Player Account'
               : 'Create Your Player Account'}
-          </h1>
+          </h2>
           <p className="mt-1.5 text-sm text-zinc-400">
             Account identity only — your character, stats, skills/spells, and gear are created per
             campaign session in <code className="text-zinc-300">localStorage</code>.

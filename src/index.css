@@ -281,9 +281,131 @@
   animation: cb-dash-glide 1.2s linear 3;
 }
 
+@keyframes cr-logo-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes cr-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cr-eye-blink {
+  0%, 44%, 48%, 92%, 96%, 100% {
+    transform: scaleY(1);
+  }
+  46%, 94% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes cr-visor-scan {
+  0% {
+    transform: translateX(-14px);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(30px);
+    opacity: 0;
+  }
+}
+
+@keyframes cr-gem-pulse {
+  0%, 100% {
+    opacity: 0.75;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes cr-sheen-sweep {
+  0%, 72% {
+    transform: translateX(-85px) skewX(-24deg);
+    opacity: 0;
+  }
+  80% {
+    opacity: 0.35;
+  }
+  92% {
+    transform: translateX(95px) skewX(-24deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(95px) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cr-wordmark-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.cr-logo-float {
+  animation: cr-logo-float 3.8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.cr-ring-spin {
+  animation: cr-ring-spin 22s linear infinite;
+  transform-origin: 32px 32px;
+}
+
+.cr-eye-blink {
+  animation: cr-eye-blink 5.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.cr-visor-scan {
+  animation: cr-visor-scan 3.4s ease-in-out infinite;
+}
+
+.cr-gem-pulse {
+  animation: cr-gem-pulse 2.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.cr-sheen-sweep {
+  animation: cr-sheen-sweep 6.5s ease-in-out infinite;
+}
+
+.cr-wordmark-shimmer {
+  background-size: 200% auto;
+  animation: cr-wordmark-shimmer 7s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cb-fp-1, .cb-fp-2, .cb-fp-3, .cb-fp-4, .cb-track-glide {
+  .cb-fp-1, .cb-fp-2, .cb-fp-3, .cb-fp-4, .cb-track-glide,
+  .cr-logo-float, .cr-ring-spin, .cr-eye-blink, .cr-visor-scan,
+  .cr-gem-pulse, .cr-sheen-sweep, .cr-wordmark-shimmer {
     animation: none !important;
-    opacity: 0.85 !important;
+    opacity: 0.9 !important;
   }
 }

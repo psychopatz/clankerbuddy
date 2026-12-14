@@ -36,7 +36,7 @@ import { generateRoomId } from '../utils/invite';
 import { APP_VERSION_LABEL } from '../version';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
-import { ClankersRealmLogo } from './ClankersRealmLogo';
+import { ClankersRealmLogo, ClankersRealmWordmark } from './ClankersRealmLogo';
 import { HostSetupPanel } from './lobby/HostSetupPanel';
 import { JoinRoomPanel } from './lobby/JoinRoomPanel';
 import { SavedCampaignsPanel } from './lobby/SavedCampaignsPanel';
@@ -417,13 +417,11 @@ export function LobbyView({
     <div className="min-h-full px-4 py-6 text-zinc-100">
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
-          <div className="flex items-center gap-3">
-            <ClankersRealmLogo size={42} />
+          <div className="flex items-center gap-3.5">
+            <ClankersRealmLogo size={58} />
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-zinc-50 sm:text-2xl">
-                ClankersRealm
-              </h1>
-              <p className="text-xs text-zinc-400">
+              <ClankersRealmWordmark size="header" />
+              <p className="mt-1 text-xs text-zinc-400">
                 Serverless P2P Multiplayer AI RPG · Local Saves · Browser ONNX &amp; AI Horde
               </p>
             </div>
