@@ -37,6 +37,7 @@ import {
   mergeWorldSchemaPatch,
   parseWorldRuleDsl,
 } from '../../services/sim/rules';
+import { sanitizeGoalDef } from '../../services/sim/goals';
 import { sanitizeInlineSvg } from '../../services/sim/svgSanitize';
 import {
   DEFAULT_FATE_TOKEN,
@@ -136,6 +137,15 @@ export function WorldMoldStudio({
   const [newInhRole, setNewInhRole] = useState('');
   const [newInhEmoji, setNewInhEmoji] = useState('👹');
   const [spriteBusyId, setSpriteBusyId] = useState<string | null>(null);
+
+  // Manual Goals & Contracts composer state
+  const [newGoalTitle, setNewGoalTitle] = useState('');
+  const [newGoalCondKind, setNewGoalCondKind] = useState<
+    'survive_days' | 'reach_location' | 'collect_items' | 'defeat_target' | 'npc_survive_days' | 'npc_relation' | 'has_flag' | 'reach_currency'
+  >('survive_days');
+  const [newGoalTarget, setNewGoalTarget] = useState('');
+  const [newGoalCount, setNewGoalCount] = useState('7');
+  const [newGoalScope, setNewGoalScope] = useState<'party' | 'personal'>('party');
   const imageSettings = useRpgStore((s) => s.imageSettings);
   const hordeApiKey = useRpgStore((s) => s.llmSettings.hordeApiKey);
   const pushToast = useRpgStore((s) => s.pushToast);
@@ -782,6 +792,161 @@ export function WorldMoldStudio({
               </div>
 
               {storyTabContent}
+
+              {/* Goals & Contracts Editor (Add / Remove Main, Side & Personal Goals) */}
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/65 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                    World Goals &amp; Contracts ({schema.goals?.length ?? 0}/12)
+                  </span>
+                  <span className="text-[10px] text-zinc-500">
+                    Evaluated deterministically every turn
+                  </span>
+                </div>
+
+                {(schema.goals?.length ?? 0) > 0 && (
+                  <div className="space-y-1">
+                    {(schema.goals ?? []).map((g) => (
+                      <div
+                        key={g.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
+                            <span>{g.icon?.kind === 'emoji' ? g.icon.value : '🎯'}</span>
+                            <span className="truncate">{g.title}</span>
+                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] uppercase text-zinc-300">
+                              {g.scope === 'personal' ? 'Personal' : g.kind}
+                            </span>
+                          </div>
+                          <div className="truncate text-[10px] text-zinc-400">{g.description}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...schema,
+                              goals: (schema.goals ?? []).filter((x) => x.id !== g.id),
+                            })
+                          }
+                          className="shrink-0 rounded p-1 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
+                          title="Remove goal"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-12">
+                  <input
+                    type="text"
+                    value={newGoalTitle}
+                    onChange={(e) => setNewGoalTitle(e.target.value)}
+                    placeholder="Goal title (e.g., Marry Veronica, Survive 10 Days)..."
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none sm:col-span-4"
+                  />
+                  <select
+                    value={newGoalCondKind}
+                    onChange={(e) => setNewGoalCondKind(e.target.value as typeof newGoalCondKind)}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-200 sm:col-span-3"
+                  >
+                    <option value="survive_days">Survive X Days</option>
+                    <option value="reach_location">Reach Location</option>
+                    <option value="collect_items">Collect Items</option>
+                    <option value="defeat_target">Defeat Target</option>
+                    <option value="npc_survive_days">Keep NPC Alive</option>
+                    <option value="npc_relation">NPC Romance / Bond</option>
+                    <option value="reach_currency">Earn Currency</option>
+                    <option value="has_flag">Custom Milestone Flag</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newGoalTarget}
+                    onChange={(e) => setNewGoalTarget(e.target.value)}
+                    placeholder={
+                      newGoalCondKind === 'survive_days' || newGoalCondKind === 'reach_currency'
+                        ? '(optional note)'
+                        : newGoalCondKind === 'npc_relation'
+                          ? 'NPC name (e.g. Veronica)'
+                          : 'Target / Location / Item'
+                    }
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none sm:col-span-2"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={9999}
+                    value={newGoalCount}
+                    onChange={(e) => setNewGoalCount(e.target.value)}
+                    title="Days / Count / Amount"
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 font-mono text-[11px] text-zinc-100 sm:col-span-1"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newGoalTitle.trim() || (schema.goals?.length ?? 0) >= 12}
+                    onClick={() => {
+                      const num = Math.max(1, Math.round(Number(newGoalCount) || 1));
+                      const tgt = newGoalTarget.trim() || newGoalTitle.trim();
+                      const created = sanitizeGoalDef({
+                        title: newGoalTitle.trim(),
+                        description: newGoalTitle.trim(),
+                        kind: newGoalScope === 'personal' ? 'personal' : 'side',
+                        scope: newGoalScope,
+                        status: 'active',
+                        conditions: [
+                          {
+                            kind: newGoalCondKind,
+                            location: tgt,
+                            npcName: tgt,
+                            itemNameOrTag: tgt,
+                            targetName: tgt,
+                            flag: tgt,
+                            days: num,
+                            count: num,
+                            amount: num,
+                            ...(newGoalCondKind === 'npc_relation' ? { stage: 'married' } : {}),
+                          },
+                        ],
+                      });
+                      if (!created) return;
+                      onChange({ ...schema, goals: [...(schema.goals ?? []), created] });
+                      setNewGoalTitle('');
+                      setNewGoalTarget('');
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40 sm:col-span-2"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add Goal
+                  </button>
+                </div>
+                <div className="flex items-center gap-2 text-[10px] text-zinc-400">
+                  <span>Scope:</span>
+                  <button
+                    type="button"
+                    onClick={() => setNewGoalScope('party')}
+                    className={`rounded px-2 py-0.5 font-semibold ${
+                      newGoalScope === 'party'
+                        ? 'bg-amber-500/20 text-amber-200'
+                        : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Party-Shared
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewGoalScope('personal')}
+                    className={`rounded px-2 py-0.5 font-semibold ${
+                      newGoalScope === 'personal'
+                        ? 'bg-violet-500/20 text-violet-200'
+                        : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Personal (Private in Co-Op)
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
