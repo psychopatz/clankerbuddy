@@ -3,8 +3,6 @@ import {
   ArrowRight,
   Plus,
   Settings,
-  ShieldCheck,
-  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -85,22 +83,14 @@ export function AccountGate({
           <div className="mb-3 flex justify-center">
             <ClankersRealmLogo size={88} />
           </div>
-          <div className="mb-2.5 flex justify-center">
+          <div className="mb-3 flex justify-center">
             <ClankersRealmWordmark size="hero" />
           </div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-medium text-amber-300">
-            <Sparkles className="h-3 w-3" />
-            Local Player Account · Serverless P2P RPG
-          </div>
-          <h2 className="mt-3 text-xl font-bold tracking-tight text-zinc-100 sm:text-2xl">
+          <h2 className="mt-2 text-lg font-bold tracking-tight text-zinc-200 sm:text-xl">
             {accounts.length > 0 && !showCreateForm
               ? 'Choose Your Player Account'
               : 'Create Your Player Account'}
           </h2>
-          <p className="mt-1.5 text-sm text-zinc-400">
-            Account identity only — your character, stats, skills/spells, and gear are created per
-            campaign session in <code className="text-zinc-300">localStorage</code>.
-          </p>
         </div>
 
         {pendingInvite && (
@@ -281,11 +271,6 @@ export function AccountGate({
             </div>
           </form>
         )}
-
-        <p className="flex items-center justify-center gap-1.5 text-center text-xs text-zinc-500">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500/80" />
-          Zero servers, zero sign-ups — saved locally in this browser.
-        </p>
       </div>
     </div>
   );

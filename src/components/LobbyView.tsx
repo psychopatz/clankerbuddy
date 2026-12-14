@@ -34,7 +34,6 @@ import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { DicePresetId, GameMode, GmTriggerMode, WorldSchema } from '../types/rpg';
 import { generateRoomId } from '../utils/invite';
-import { APP_VERSION_LABEL } from '../version';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
 import { ClankersRealmLogo, ClankersRealmWordmark } from './ClankersRealmLogo';
@@ -500,12 +499,7 @@ export function LobbyView({
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
           <div className="flex items-center gap-3.5">
             <ClankersRealmLogo size={58} />
-            <div>
-              <ClankersRealmWordmark size="header" />
-              <p className="mt-1 text-xs text-zinc-400">
-                Serverless P2P Multiplayer AI RPG · Local Saves · Browser ONNX &amp; AI Horde
-              </p>
-            </div>
+            <ClankersRealmWordmark size="header" />
           </div>
 
           {activeAccount && (
@@ -1134,11 +1128,6 @@ export function LobbyView({
         )}
 
         {tab === 'saved' && <SavedCampaignsPanel />}
-
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-3 text-[11px] text-zinc-500">
-          <span>ClankersRealm {APP_VERSION_LABEL} · Serverless P2P AI Tabletop</span>
-          <span>Local-first saves · WebRTC E2EE</span>
-        </footer>
       </div>
     </div>
   );

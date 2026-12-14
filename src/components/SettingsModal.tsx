@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Brain, Cpu, Gauge, Image as ImageIcon, Palette, Settings, ShieldCheck, X } from 'lucide-react';
+import { Brain, Cpu, Gauge, Image as ImageIcon, Info, Palette, Settings, ShieldCheck, X } from 'lucide-react';
 import {
   deleteCachedOnnxModel,
   listCachedOnnxModels,
@@ -8,13 +8,14 @@ import {
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import { APP_VERSION_LABEL } from '../version';
+import { ClankersRealmLogo, ClankersRealmWordmark } from './ClankersRealmLogo';
 import { AppearanceTab } from './settings/AppearanceTab';
 import { DecisionTab } from './settings/DecisionTab';
 import { ImageGenTab } from './studio/ImageGenTab';
 import { RagSharingTab } from './studio/RagSharingTab';
 import { TextLlmTab } from './studio/TextLlmTab';
 
-export type SettingsTabId = 'appearance' | 'text' | 'image' | 'decision' | 'rag';
+export type SettingsTabId = 'appearance' | 'text' | 'image' | 'decision' | 'rag' | 'about';
 
 interface SettingsModalProps {
   open: boolean;
@@ -219,6 +220,18 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
             <Brain className="h-3.5 w-3.5" />
             RAG &amp; Sharing
           </button>
+          <button
+            type="button"
+            onClick={() => setSection('about')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              section === 'about'
+                ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40'
+                : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100'
+            }`}
+          >
+            <Info className="h-3.5 w-3.5" />
+            About
+          </button>
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-sm">
@@ -236,11 +249,56 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
               cachedModels={cachedModels}
               onDeleteCachedModel={handleDeleteCachedModel}
             />
-          ) : (
+          ) : section === 'rag' ? (
             <RagSharingTab
               cachedModels={cachedModels}
               onDeleteCachedModel={handleDeleteCachedModel}
             />
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-col items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center">
+                <ClankersRealmLogo size={72} />
+                <ClankersRealmWordmark size="hero" />
+                <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-3 py-0.5 font-mono text-[11px] font-semibold text-amber-200">
+                  Version {APP_VERSION_LABEL}
+                </span>
+                <p className="max-w-md text-xs leading-relaxed text-zinc-400">
+                  A zero-backend, peer-to-peer multiplayer AI tabletop RPG engine built for
+                  grounded survival, sandbox worlds, and emergent storytelling.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/45 p-3">
+                  <div className="font-semibold text-zinc-100">Zero Servers · Local-First</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                    No sign-ups or central database. Player accounts, campaigns, presets, and media
+                    stay locally in your browser&apos;s <code className="text-zinc-300">localStorage</code>{' '}
+                    &amp; IndexedDB.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/45 p-3">
+                  <div className="font-semibold text-zinc-100">WebRTC P2P &amp; AES-GCM E2EE</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                    Direct peer-to-peer multiplayer rooms over Nostr signaling with optional
+                    end-to-end passphrase encryption.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/45 p-3">
+                  <div className="font-semibold text-zinc-100">Bring Your Own AI</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                    Supports free AI Horde, local in-browser ONNX models, semantic RAG memory, and
+                    custom OpenAI-compatible endpoints.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/45 p-3">
+                  <div className="font-semibold text-zinc-100">Scenario-Agnostic World Mold</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                    Custom meters, declarative rules, living NPC schedules, safehouses, weather
+                    forecasts, and deterministic simulation ticks.
+                  </p>
+                </div>
+              </div>
+            </div>
           )}
 
           <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90">

@@ -21,6 +21,7 @@ import { getPlayerNode } from './services/sim/worldGraph';
 import { collectAdventureGallery } from './services/storage/gallery';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
 import { buildDynamicDocumentTitle } from './utils/pageTitle';
+import { APP_VERSION_LABEL } from './version';
 
 // Code-split heavy views & modals so initial app load and auto-resume stay snappy
 const LobbyView = lazy(() =>
@@ -329,6 +330,15 @@ export function App() {
           )}
           <DebugPanel />
         </Suspense>
+        <button
+          type="button"
+          onClick={() => openSettings('about')}
+          className="fixed bottom-3 left-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 font-mono text-[10px] text-zinc-400 backdrop-blur-md transition hover:border-amber-500/45 hover:text-amber-200"
+          title="About ClankersRealm"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400/80" />
+          ClankersRealm {APP_VERSION_LABEL}
+        </button>
         <ToastContainer />
         <ConfirmDialog />
       </div>
@@ -339,7 +349,7 @@ export function App() {
     return (
       <div className="rpg-stage-bg relative min-h-full text-zinc-100">
         <AdventureBackdrop slides={menuGallerySlides} showcaseActive showCaption />
-        <div className="relative z-10 min-h-full">
+        <div className="relative z-10 min-h-full pb-10">
           <Suspense
             fallback={
               <div className="flex min-h-dvh flex-col items-center justify-center gap-3.5 px-4 text-center">
@@ -360,6 +370,15 @@ export function App() {
             />
           </Suspense>
         </div>
+        <button
+          type="button"
+          onClick={() => openSettings('about')}
+          className="fixed bottom-3 left-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 font-mono text-[10px] text-zinc-400 backdrop-blur-md transition hover:border-amber-500/45 hover:text-amber-200"
+          title="About ClankersRealm"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400/80" />
+          ClankersRealm {APP_VERSION_LABEL}
+        </button>
         <Suspense fallback={null}>
           {settingsOpen && (
             <SettingsModal
