@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Dices,
+  ExternalLink,
   FolderOpen,
   Loader2,
   RefreshCw,
   Settings,
   Sparkles,
+  Upload,
   UserCog,
   Users,
   Wand2,
@@ -15,6 +19,11 @@ import {
 } from 'lucide-react';
 import { DEFAULT_GM_INSTRUCTIONS, WORLD_PRESETS, type WorldPreset } from '../data/presets';
 import { generateScenarioFromIdea, pickRandomScenarioIdea } from '../services/llm/autoFill';
+import {
+  buildExternalAiPromptKit,
+  mergeWorldSchemaPatch,
+  parseAndLintSchemaPaste,
+} from '../services/sim/rules';
 import { ensureWorldSchema } from '../services/sim/worldSchema';
 import {
   deleteCustomPreset,
@@ -73,6 +82,17 @@ export function LobbyView({
   const [showAdvancedStory, setShowAdvancedStory] = useState(false);
 
   // AI Scenario Architect & Custom Presets
+  const [builderTab, setBuilderTab] = useState<'builtin' | 'external'>('builtin');
+  const [kitStartFresh, setKitStartFresh] = useState(true);
+  const [externalPasteInput, setExternalPasteInput] = useState('');
+  const [externalPasteFeedback, setExternalPasteFeedback] = useState<{
+    ok: boolean;
+    message: string;
+    repairs: string[];
+    warnings: string[];
+  } | null>(null);
+  const [copiedKitBadge, setCopiedKitBadge] = useState(false);
+
   const [customPresets, setCustomPresets] = useState<WorldPreset[]>(() => loadCustomPresets());
   const [scenarioIdea, setScenarioIdea] = useState('');
   const [scenarioGenStatus, setScenarioGenStatus] = useState<AiJobStatus>({ state: 'idle' });
@@ -181,6 +201,104 @@ export function LobbyView({
       if (scenarioBusy) handleCancelScenarioGen();
     }
     signOutLocalAccount();
+  };
+
+  const handleLaunchExternalAi = async (provider: 'chatgpt' | 'claude' | 'gemini' | 'copy') => {
+    const fullPrompt = buildExternalAiPromptKit({
+      scope: 'full',
+      mode: 'guided',
+      startFresh: kitStartFresh,
+      seedIdea: scenarioIdea.trim() || undefined,
+      worldTitle: title,
+      worldSetting: setting,
+      existingSchema: worldSchema,
+    });
+    try {
+      await navigator.clipboard.writeText(fullPrompt);
+    } catch {
+      // ignore clipboard errors in restricted contexts
+    }
+
+    if (provider === 'copy') {
+      setCopiedKitBadge(true);
+      setTimeout(() => setCopiedKitBadge(false), 1800);
+      pushToast({
+        variant: 'success',
+        title: 'Co-Designer prompt copied',
+        description: 'Paste it into your preferred AI chat, then paste the final JSON back below.',
+      });
+      return;
+    }
+
+    const compactPrompt = buildExternalAiPromptKit({
+      scope: 'full',
+      mode: 'guided',
+      startFresh: kitStartFresh,
+      seedIdea: scenarioIdea.trim() || undefined,
+      urlCompact: true,
+      worldTitle: title,
+      worldSetting: setting,
+      existingSchema: worldSchema,
+    });
+
+    if (provider === 'chatgpt') {
+      const url = `https://chatgpt.com/?q=${encodeURIComponent(compactPrompt)}`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+      pushToast({
+        variant: 'info',
+        title: 'Opened ChatGPT with pre-filled prompt',
+        description: 'Full prompt was also copied to clipboard (Ctrl+V if needed).',
+      });
+    } else if (provider === 'claude') {
+      const url = `https://claude.ai/new?q=${encodeURIComponent(compactPrompt)}`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+      pushToast({
+        variant: 'info',
+        title: 'Opened Claude with pre-filled prompt',
+        description: 'Full prompt was also copied to clipboard (Ctrl+V if needed).',
+      });
+    } else {
+      window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
+      pushToast({
+        variant: 'success',
+        title: 'Prompt copied for Gemini!',
+        description: 'Press Ctrl+V (or Paste) into Gemini — it will interview you first.',
+      });
+    }
+  };
+
+  const handleImportExternalRecipe = (mode: 'merge' | 'replace') => {
+    const res = parseAndLintSchemaPaste(externalPasteInput, worldSchema);
+    if (!res.ok) {
+      setExternalPasteFeedback({
+        ok: false,
+        message: res.error || 'Import failed.',
+        repairs: res.repairs,
+        warnings: res.warnings,
+      });
+      return;
+    }
+    const nextSchema = mergeWorldSchemaPatch(worldSchema, res.schemaPatch, mode);
+    setWorldSchema(ensureWorldSchema(nextSchema));
+    if (res.worldTextPatch) {
+      if (res.worldTextPatch.title) setTitle(res.worldTextPatch.title);
+      if (res.worldTextPatch.location) setLocation(res.worldTextPatch.location);
+      if (res.worldTextPatch.sceneThreat) setSceneThreat(res.worldTextPatch.sceneThreat);
+      if (res.worldTextPatch.setting) setSetting(res.worldTextPatch.setting);
+      if (res.worldTextPatch.openingScene) setOpeningScene(res.worldTextPatch.openingScene);
+      if (res.worldTextPatch.memoryNotes) setMemoryNotes(res.worldTextPatch.memoryNotes);
+    }
+    setIsCampaignDirty(true);
+    setExternalPasteFeedback({
+      ok: true,
+      message:
+        mode === 'replace'
+          ? 'Replaced entire World Mold from pasted AI recipe!'
+          : 'Merged pasted AI recipe into current World Mold!',
+      repairs: res.repairs,
+      warnings: res.warnings,
+    });
+    setExternalPasteInput('');
   };
 
   const handleSurpriseIdea = () => {
@@ -487,84 +605,234 @@ export function LobbyView({
                       AI Scenario Builder
                     </h2>
                     <p className="mt-0.5 text-xs text-zinc-400">
-                      Describe any premise in one line and let AI write the world, stakes, opening
-                      scene, and first 3 choices.
+                      {builderTab === 'builtin'
+                        ? 'Describe any premise in one line and let your built-in AI generate the full world, modules, cast & opening.'
+                        : 'Co-design a full world interactively in ChatGPT, Claude, or Gemini — then paste the final JSON back here.'}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={scenarioBusy}
-                    onClick={handleSurpriseIdea}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-40"
-                    title="Fill the box with a random scenario idea so you can tweak it before clicking Auto-Fill"
-                  >
-                    <Dices className="h-3.5 w-3.5 text-amber-400" />
-                    Surprise Me
-                  </button>
-                </div>
-
-                <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-start">
-                  <AutoTextarea
-                    ref={ideaInputRef}
-                    minRows={1}
-                    maxHeightPx={180}
-                    value={scenarioIdea}
-                    disabled={scenarioBusy}
-                    onChange={(e) => {
-                      setScenarioIdea(e.target.value);
-                      if (scenarioGenCount > 0) setScenarioGenCount(0);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        void handleAutoFillScenario();
-                      }
-                    }}
-                    placeholder="e.g., Sky pirates robbing a floating brass casino during a storm... (Enter to generate, Shift+Enter for newline)"
-                    className="min-h-[42px] flex-1 rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-3.5 py-2.5 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
-                  />
-                  {scenarioBusy ? (
+                  <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950/90 p-0.5 text-[11px]">
                     <button
                       type="button"
-                      onClick={handleCancelScenarioGen}
-                      className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                      onClick={() => setBuilderTab('builtin')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                        builderTab === 'builtin'
+                          ? 'bg-amber-500 text-zinc-950'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
                     >
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      {typeof scenarioGenStatus.progress === 'number'
-                        ? `Loading ${scenarioGenStatus.progress}%`
-                        : scenarioGenStatus.queuePosition !== undefined
-                          ? `Queue #${scenarioGenStatus.queuePosition}`
-                          : 'Working...'}
-                      <X className="h-3.5 w-3.5" />
+                      <Wand2 className="h-3 w-3" />
+                      Built-in AI
                     </button>
-                  ) : (
                     <button
                       type="button"
-                      onClick={() => void handleAutoFillScenario()}
-                      className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+                      onClick={() => setBuilderTab('external')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                        builderTab === 'external'
+                          ? 'bg-violet-500 text-zinc-950'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
                     >
-                      {scenarioGenCount > 0 ? (
-                        <>
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          Regenerate
-                        </>
-                      ) : (
-                        <>
-                          <Wand2 className="h-3.5 w-3.5" />
-                          Auto-Fill
-                        </>
-                      )}
+                      <Sparkles className="h-3 w-3" />
+                      3rd-Party AI
                     </button>
-                  )}
+                  </div>
                 </div>
 
-                <JobProgressCard
-                  status={scenarioGenStatus}
-                  titlePrefix="AI Scenario Builder"
-                  onCancel={handleCancelScenarioGen}
-                  onRetry={() => void handleAutoFillScenario()}
-                  compact
-                />
+                {builderTab === 'builtin' ? (
+                  <>
+                    <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-start">
+                      <AutoTextarea
+                        ref={ideaInputRef}
+                        minRows={1}
+                        maxHeightPx={180}
+                        value={scenarioIdea}
+                        disabled={scenarioBusy}
+                        onChange={(e) => {
+                          setScenarioIdea(e.target.value);
+                          if (scenarioGenCount > 0) setScenarioGenCount(0);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleAutoFillScenario();
+                          }
+                        }}
+                        placeholder="e.g., Sky pirates robbing a floating brass casino during a storm... (Enter to generate, Shift+Enter for newline)"
+                        className="min-h-[42px] flex-1 rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-3.5 py-2.5 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                      />
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={scenarioBusy}
+                          onClick={handleSurpriseIdea}
+                          className="inline-flex h-[42px] items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-40"
+                          title="Fill the box with a random scenario idea so you can tweak it before clicking Auto-Fill"
+                        >
+                          <Dices className="h-3.5 w-3.5 text-amber-400" />
+                          Surprise Me
+                        </button>
+                        {scenarioBusy ? (
+                          <button
+                            type="button"
+                            onClick={handleCancelScenarioGen}
+                            className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            {typeof scenarioGenStatus.progress === 'number'
+                              ? `Loading ${scenarioGenStatus.progress}%`
+                              : scenarioGenStatus.queuePosition !== undefined
+                                ? `Queue #${scenarioGenStatus.queuePosition}`
+                                : 'Working...'}
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleAutoFillScenario()}
+                            className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
+                          >
+                            {scenarioGenCount > 0 ? (
+                              <>
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                Regenerate
+                              </>
+                            ) : (
+                              <>
+                                <Wand2 className="h-3.5 w-3.5" />
+                                Auto-Fill
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <JobProgressCard
+                      status={scenarioGenStatus}
+                      titlePrefix="AI Scenario Builder"
+                      onCancel={handleCancelScenarioGen}
+                      onRetry={() => void handleAutoFillScenario()}
+                      compact
+                    />
+                  </>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setKitStartFresh(true)}
+                          className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                            kitStartFresh
+                              ? 'bg-amber-500/20 text-amber-200'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          New World From Scratch
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setKitStartFresh(false)}
+                          className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                            !kitStartFresh
+                              ? 'bg-violet-500/20 text-violet-200'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Refine Current World
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleLaunchExternalAi('chatgpt')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                        title="Auto-fills ChatGPT's input box via ?q= and copies the full prompt as backup"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        ChatGPT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleLaunchExternalAi('claude')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                        title="Auto-fills Claude's input box via ?q= and copies the full prompt as backup"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Claude
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleLaunchExternalAi('gemini')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25"
+                        title="Copies the full Co-Designer prompt and opens Gemini — just press Ctrl+V"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Gemini (Copy + Open)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleLaunchExternalAi('copy')}
+                        className="ml-auto inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-400 hover:text-zinc-100"
+                      >
+                        {copiedKitBadge ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                        {copiedKitBadge ? 'Copied!' : 'Copy Full Prompt'}
+                      </button>
+                    </div>
+
+                    <textarea
+                      rows={4}
+                      value={externalPasteInput}
+                      onChange={(e) => setExternalPasteInput(e.target.value)}
+                      placeholder="Paste the final JSON block (or RULE: lines) from ChatGPT, Claude, or Gemini here..."
+                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!externalPasteInput.trim()}
+                        onClick={() => handleImportExternalRecipe('replace')}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        Apply New World
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!externalPasteInput.trim()}
+                        onClick={() => handleImportExternalRecipe('merge')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                      >
+                        Merge Into Current Mold
+                      </button>
+                    </div>
+
+                    {externalPasteFeedback && (
+                      <div
+                        className={`space-y-1 rounded-lg border p-2.5 text-[11px] ${
+                          externalPasteFeedback.ok
+                            ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                            : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+                        }`}
+                      >
+                        <div className="font-semibold">{externalPasteFeedback.message}</div>
+                        {externalPasteFeedback.repairs.map((r, i) => (
+                          <div key={`ext-rep-${i}`} className="text-[10px] text-amber-200">
+                            Auto-repair: {r}
+                          </div>
+                        ))}
+                        {externalPasteFeedback.warnings.map((w, i) => (
+                          <div key={`ext-warn-${i}`} className="text-[10px] text-zinc-300">
+                            Note: {w}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </section>
 
               <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-zinc-800/80 bg-zinc-900/60 px-3.5 py-2.5">

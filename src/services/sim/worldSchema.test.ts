@@ -304,6 +304,17 @@ RULE: Fallout Storm | ON: on_tick | IF: weather.id == nuclear_winter AND NOT roo
     expect(freshPrompt).not.toContain('Current World:');
     expect(freshPrompt).toContain('Do NOT output JSON yet.');
 
+    // urlCompact mode stays safely under URL query length limits and injects seedIdea
+    const compactPrompt = buildExternalAiPromptKit({
+      scope: 'full',
+      mode: 'guided',
+      startFresh: true,
+      urlCompact: true,
+      seedIdea: 'Sky pirates robbing a floating brass casino',
+    });
+    expect(compactPrompt.length).toBeLessThan(2000);
+    expect(compactPrompt).toContain('Sky pirates robbing a floating brass casino');
+
     // Hardened parser strips <think>, comments, trailing commas, and imports inhabitants/occupations/statProfiles
     const messyPaste = `<think>Let me craft this world.</think>
 Here is your JSON:

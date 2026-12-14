@@ -907,6 +907,10 @@ export function buildExternalAiPromptKit(params: {
   mode?: 'guided' | 'instant';
   /** When true, omits current world context so the AI helps design a brand-new world from scratch! */
   startFresh?: boolean;
+  /** Optional short premise typed by the user in the AI Scenario Builder box. */
+  seedIdea?: string;
+  /** When true, returns a concise (~1500 char) URL-safe version for ?q= query pre-fill (ChatGPT/Claude). */
+  urlCompact?: boolean;
   worldTitle?: string;
   worldSetting?: string;
   existingSchema?: WorldSchema;
@@ -915,10 +919,27 @@ export function buildExternalAiPromptKit(params: {
     !params.startFresh && params.worldTitle
       ? `Current World: "${params.worldTitle}"\nSetting: ${params.worldSetting || '(custom)'}\n`
       : '';
+  const seedHeader = params.seedIdea?.trim()
+    ? `Player's Starting Idea: "${params.seedIdea.trim().slice(0, 180)}"\n`
+    : '';
   const existingMeters =
     !params.startFresh && params.existingSchema?.meters?.length
       ? `Existing stat modules: ${params.existingSchema.meters.map((m) => `${m.id} (${m.label})`).join(', ')}\n`
       : '';
+
+  if (params.urlCompact && params.scope === 'full') {
+    return `You are an interactive World Co-Designer for ClankerBuddy RPG.
+${ctxHeader}${seedHeader}${existingMeters}
+WORKFLOW:
+1. Do NOT output JSON yet. First greet me and ask 4-5 short numbered questions (genre/vibe, stat modules, difficulty/magic, map size 5-24 & expedition vs sandbox, inhabitants/weather/occupations).
+2. After I answer, summarize in 4 bullets and ask if I'm ready for the JSON.
+3. Once confirmed, output ONLY one fenced \`\`\`json\`\`\` block with:
+{title, location, sceneThreat, setting, openingScene, schema: {schemaVersion:1, coreNeeds:{hunger,thirst,fatigue,boredom,temperature,lethalMode}, uiTheme:{accentHex,heartIcon:{kind:"emoji",value:"❤️"}}, geography:{regionAnchor,allowedPlaceTypes[],forbiddenMotifs[],mapRoomCount,mapMode:"expedition"|"sandbox"}, currency:{name:"Gold",symbol:"G",startingBalance:40,icon:{kind:"emoji",value:"🪙"}}, occupations:[{id,label,tagline,icon,startingSkills,starterGearNames}], statProfiles:[{id,label,stats:{body,mind,craft}}], inhabitants:[{id,name,faction:"friendly"|"neutral"|"enemy"|"boss",role,description,icon,vitality,threatLevel:1|2|3,signatureMoves[]}], meters:[{id,label,description,colorHex,icon,min:0,max:100,initial,polarity,driftPerHour,onZero:"drain_hp",hpDrainPerHour:15}], weathers:[{id,label,description,accentHex,icon,tempOffsetC,wind,wetnessPerHour,ambienceStyle}], customItems:[], rules:[]}}
+
+ENGINE LAWS: Overall Health (HP 0-100) is fixed (never override); critical modules use onZero:"drain_hp"; occupations max 2/skill & 4 total pts (valid skills: firstAid,combat,stealth,scavenging,mechanics,endurance,perception,persuasion,scouting) & max 3 items; statProfiles stats in [-1..3] with sum<=3.
+
+Greet me and ask your 4-5 design questions now! (No JSON yet.)`;
+  }
 
   if (params.scope === 'rules') {
     return `You are designing declarative World Logic Blocks for ClankerBuddy RPG.
@@ -945,7 +966,7 @@ IDEA: `;
   const isGuided = params.mode !== 'instant';
   const headerInstructions = isGuided
     ? `You are a friendly, interactive World Co-Designer for ClankerBuddy RPG.
-${ctxHeader}${existingMeters}
+${ctxHeader}${seedHeader}${existingMeters}
 IMPORTANT INTERACTION WORKFLOW (DO NOT SKIP):
 1. **DO NOT output JSON on your first reply** (unless the user explicitly says "skip questions" or already pasted a complete spec).
 2. First, greet the user warmly and ask **4–5 short, easy, numbered questions** with quick example choices to guide them:

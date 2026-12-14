@@ -22,20 +22,17 @@ import {
   Sliders,
   Sparkles,
   Trash2,
-  Upload,
   Users,
 } from 'lucide-react';
 import { generateImage } from '../../services/image/client';
 import { createHealthyBody } from '../../services/sim/body';
 import { createInitialNeeds } from '../../services/sim/physiology';
 import {
-  buildExternalAiPromptKit,
   evaluateWorldRules,
   formatRuleActionDsl,
   formatRuleConditionDsl,
   formatWorldRuleDsl,
   mergeWorldSchemaPatch,
-  parseAndLintSchemaPaste,
   parseWorldRuleDsl,
 } from '../../services/sim/rules';
 import { sanitizeInlineSvg } from '../../services/sim/svgSanitize';
@@ -57,7 +54,7 @@ import type {
 } from '../../types/rpg';
 import { SchemaIcon } from '../SchemaIcon';
 
-type MoldSubTab = 'story' | 'meters' | 'rules' | 'map' | 'weather' | 'kit';
+type MoldSubTab = 'story' | 'meters' | 'rules' | 'map' | 'weather';
 
 interface WorldMoldStudioProps {
   schema: WorldSchema;
@@ -89,21 +86,12 @@ export function WorldMoldStudio({
   worldSetting,
   storyTabContent,
   onChange,
-  onApplyWorldTextPatch,
   onSaveAsCustomPreset,
 }: WorldMoldStudioProps) {
   const isUnified = Boolean(storyTabContent);
   const [open, setOpen] = useState(isUnified);
   const [subTab, setSubTab] = useState<MoldSubTab>(isUnified ? 'story' : 'meters');
 
-  // External AI Copy/Paste state
-  const [pasteInput, setPasteInput] = useState('');
-  const [pasteFeedback, setPasteFeedback] = useState<{
-    ok: boolean;
-    message: string;
-    repairs: string[];
-    warnings: string[];
-  } | null>(null);
   const [copiedBadge, setCopiedBadge] = useState<string | null>(null);
 
   // Quick-add inputs
@@ -121,9 +109,6 @@ export function WorldMoldStudio({
   const [newItemName, setNewItemName] = useState('');
   const [newItemMeterId, setNewItemMeterId] = useState('');
   const [newItemMeterDelta, setNewItemMeterDelta] = useState('25');
-
-  // Simplified AI Kit mode (default: New World From Scratch so Frostfall never hijacks the chat!)
-  const [kitStartFresh, setKitStartFresh] = useState(true);
 
   // Inhabitants / Bestiary state
   const [newInhName, setNewInhName] = useState('');
@@ -143,34 +128,6 @@ export function WorldMoldStudio({
     } catch {
       // ignore clipboard errors
     }
-  };
-
-  const handleSmartPaste = (mode: 'merge' | 'replace') => {
-    const res = parseAndLintSchemaPaste(pasteInput, schema);
-    if (!res.ok) {
-      setPasteFeedback({
-        ok: false,
-        message: res.error || 'Import failed.',
-        repairs: res.repairs,
-        warnings: res.warnings,
-      });
-      return;
-    }
-    const nextSchema = mergeWorldSchemaPatch(schema, res.schemaPatch, mode);
-    onChange(nextSchema);
-    if (res.worldTextPatch && onApplyWorldTextPatch) {
-      onApplyWorldTextPatch(res.worldTextPatch);
-    }
-    setPasteFeedback({
-      ok: true,
-      message:
-        mode === 'replace'
-          ? 'Replaced World Mold from pasted recipe!'
-          : 'Merged pasted recipe into current World Mold!',
-      repairs: res.repairs,
-      warnings: res.warnings,
-    });
-    setPasteInput('');
   };
 
   const handleAddMeter = () => {
@@ -410,9 +367,6 @@ export function WorldMoldStudio({
     schema.weathers.length > 0 ? `${schema.weathers.length} weather` : '',
   ].filter(Boolean);
 
-  const previewWeather = schema.weathers[0];
-  const previewMeter = schema.meters[0];
-
   return (
     <section className="rounded-2xl border border-zinc-800/90 bg-zinc-900/55 p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -452,6 +406,20 @@ export function WorldMoldStudio({
         )}
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              void copyText(
+                JSON.stringify({ title: worldTitle, setting: worldSetting, schema }, null, 2),
+                'json'
+              )
+            }
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-amber-400 hover:text-zinc-100"
+            title="Copy this World Mold as JSON to share or back up"
+          >
+            {copiedBadge === 'json' ? <Check className="h-3 w-3 text-emerald-400" /> : <Download className="h-3 w-3" />}
+            {copiedBadge === 'json' ? 'Copied' : 'Export JSON'}
+          </button>
           {onSaveAsCustomPreset && (
             <button
               type="button"
@@ -466,58 +434,100 @@ export function WorldMoldStudio({
         </div>
       </div>
 
-      {/* Compact Live UI Preview Strip (always visible in unified mode or when open) */}
+      {/* Interactive Live World Summary Bar (click any pill to jump straight to its editor tab) */}
       {(isUnified || open) && (
         <div className="mt-3 space-y-3 border-t border-zinc-800/80 pt-3">
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-3 py-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-              Live Preview:
-            </span>
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/45 bg-rose-950/50 px-2 py-0.5 text-[11px] font-semibold text-rose-100"
-              title="Base HP Primitive (non-overridable life buffer for all vital modules)"
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/85 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setSubTab('meters')}
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/45 bg-rose-950/50 px-2 py-0.5 text-[10px] font-semibold text-rose-100 transition hover:border-rose-400"
+              title="Base HP Primitive (0–100) — click to edit Stat Modules"
             >
-              <Heart className="h-3 w-3 text-rose-400" />
-              HP Base (0–100)
-            </span>
-            {previewMeter && (
-              <span
-                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold text-zinc-100"
+              {schema.uiTheme.heartIcon ? (
+                <SchemaIcon icon={schema.uiTheme.heartIcon} sizePx={12} />
+              ) : (
+                <Heart className="h-3 w-3 text-rose-400" />
+              )}
+              HP 100
+            </button>
+
+            {schema.meters.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setSubTab('meters')}
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold text-zinc-100 transition hover:brightness-125"
                 style={{
-                  borderColor: `${previewMeter.colorHex}80`,
-                  backgroundColor: `${previewMeter.colorHex}20`,
+                  borderColor: `${m.colorHex}80`,
+                  backgroundColor: `${m.colorHex}20`,
                 }}
+                title={`${m.label} (${m.initial}/${m.max}) — click to edit Stat Modules`}
               >
-                {previewMeter.icon && <SchemaIcon icon={previewMeter.icon} sizePx={13} />}
-                {previewMeter.label} {previewMeter.initial}/{previewMeter.max}
-              </span>
-            )}
-            {previewWeather && (
-              <span
-                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
-                style={{
-                  borderColor: `${previewWeather.accentHex}70`,
-                  color: previewWeather.accentHex,
-                }}
+                {m.icon && <SchemaIcon icon={m.icon} sizePx={12} />}
+                {m.label} {m.initial}/{m.max}
+              </button>
+            ))}
+
+            {schema.weathers.length > 0 ? (
+              schema.weathers.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => setSubTab('weather')}
+                  className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition hover:brightness-125"
+                  style={{
+                    borderColor: `${w.accentHex}70`,
+                    color: w.accentHex,
+                  }}
+                  title={`${w.label} (${w.tempOffsetC >= 0 ? `+${w.tempOffsetC}` : w.tempOffsetC}°C) — click to edit Weather`}
+                >
+                  {w.icon && <SchemaIcon icon={w.icon} sizePx={12} />}
+                  {w.label}
+                </button>
+              ))
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSubTab('weather')}
+                className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400 hover:border-sky-500/40 hover:text-sky-200"
+                title="Click to add custom weather"
               >
-                {previewWeather.icon && <SchemaIcon icon={previewWeather.icon} sizePx={13} />}
-                {previewWeather.label}
-              </span>
+                🌤️ Standard Weather
+              </button>
             )}
-            <span className="ml-auto inline-flex items-center gap-1 font-mono text-[10px] text-amber-300">
+
+            {(schema.inhabitants?.length ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => setSubTab('map')}
+                className="inline-flex items-center gap-1 rounded-full border border-violet-500/40 bg-violet-950/40 px-2 py-0.5 text-[10px] font-semibold text-violet-200 transition hover:border-violet-400"
+                title="Click to edit Regional Inhabitants & Bestiary"
+              >
+                <Users className="h-3 w-3" />
+                {schema.inhabitants?.length} Cast
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSubTab('map')}
+              className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-950/35 px-2 py-0.5 font-mono text-[10px] text-amber-300 transition hover:border-amber-400"
+              title="Click to edit Currency & Wallet"
+            >
               {schema.currency.barterOnly ? (
-                'Barter Only'
+                '🤝 Barter Only'
               ) : (
                 <>
-                  {schema.currency.icon && <SchemaIcon icon={schema.currency.icon} sizePx={13} />}
+                  {schema.currency.icon && <SchemaIcon icon={schema.currency.icon} sizePx={12} />}
                   {`${schema.currency.startingBalance} ${schema.currency.name}`}
                 </>
               )}
-            </span>
+            </button>
           </div>
 
-          {/* Unified Sub-Tab Bar */}
-          <div className={`grid gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px] ${isUnified ? 'grid-cols-3 sm:grid-cols-6' : 'grid-cols-5'}`}>
+          {/* Unified 5-Tab Editor Bar */}
+          <div className={`grid gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px] ${isUnified ? 'grid-cols-3 sm:grid-cols-5' : 'grid-cols-4'}`}>
             {(
               [
                 ...(isUnified ? ([['story', 'Story & Lore', BookOpen]] as const) : []),
@@ -525,7 +535,6 @@ export function WorldMoldStudio({
                 ['rules', `Rules (${schema.rules.length})`, Code2],
                 ['map', 'Map & Cast', MapIcon],
                 ['weather', 'Weather & Loot', CloudRain],
-                ['kit', 'AI Kit', Upload],
               ] as const
             ).map(([id, label, Icon]) => (
               <button
@@ -547,130 +556,6 @@ export function WorldMoldStudio({
           {/* TAB 0: UNIFIED STORY & LORE */}
           {isUnified && subTab === 'story' && (
             <div className="space-y-3">{storyTabContent}</div>
-          )}
-
-          {/* TAB 1: SIMPLIFIED EXTERNAL AI CO-DESIGNER KIT */}
-          {subTab === 'kit' && (
-            <div className="space-y-2.5">
-              <p className="text-[11px] leading-relaxed text-zinc-400">
-                Paste the prompt below into <strong>ChatGPT, Gemini, or Claude</strong> — it will
-                interview you step-by-step and output one clean JSON block (world, cast, occupations,
-                stat profiles &amp; rules) to import right back here.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setKitStartFresh(true)}
-                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                      kitStartFresh
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    New World From Scratch
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setKitStartFresh(false)}
-                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                      !kitStartFresh
-                        ? 'bg-violet-500/20 text-violet-200'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    Refine Current World
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyText(
-                      buildExternalAiPromptKit({
-                        scope: 'full',
-                        mode: 'guided',
-                        startFresh: kitStartFresh,
-                        worldTitle,
-                        worldSetting,
-                        existingSchema: schema,
-                      }),
-                      'guided'
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/55 bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30"
-                >
-                  {copiedBadge === 'guided' ? <Check className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {copiedBadge === 'guided' ? 'Copied Prompt!' : 'Copy AI Co-Designer Prompt'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyText(
-                      JSON.stringify({ title: worldTitle, setting: worldSetting, schema }, null, 2),
-                      'json'
-                    )
-                  }
-                  className="ml-auto inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 hover:border-violet-400 hover:text-zinc-100"
-                  title="Export current world + mold as JSON"
-                >
-                  {copiedBadge === 'json' ? <Check className="h-3 w-3" /> : <Download className="h-3 w-3" />}
-                  {copiedBadge === 'json' ? 'Exported!' : 'Export JSON'}
-                </button>
-              </div>
-
-              <textarea
-                rows={5}
-                value={pasteInput}
-                onChange={(e) => setPasteInput(e.target.value)}
-                placeholder='Paste JSON recipe (full or partial) OR plain RULE: lines from Gemini / ChatGPT / Claude here...'
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none"
-              />
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={!pasteInput.trim()}
-                  onClick={() => handleSmartPaste('merge')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  Merge Into Current Mold
-                </button>
-                <button
-                  type="button"
-                  disabled={!pasteInput.trim()}
-                  onClick={() => handleSmartPaste('replace')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
-                >
-                  Replace Entire Mold
-                </button>
-              </div>
-
-              {pasteFeedback && (
-                <div
-                  className={`space-y-1 rounded-lg border p-2.5 text-[11px] ${
-                    pasteFeedback.ok
-                      ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
-                      : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
-                  }`}
-                >
-                  <div className="font-semibold">{pasteFeedback.message}</div>
-                  {pasteFeedback.repairs.map((r, i) => (
-                    <div key={`rep-${i}`} className="text-[10px] text-amber-200">
-                      Auto-repair: {r}
-                    </div>
-                  ))}
-                  {pasteFeedback.warnings.map((w, i) => (
-                    <div key={`warn-${i}`} className="text-[10px] text-zinc-300">
-                      Note: {w}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           )}
 
           {/* TAB 2: CUSTOM METERS, CORE NEEDS & UI THEME */}
