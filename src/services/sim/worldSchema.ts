@@ -1149,6 +1149,7 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     ? raw.attackEffects
         .filter((ef): ef is EnemyAttackEffect => Boolean(ef && typeof ef === 'object'))
         .map((ef): EnemyAttackEffect => {
+          const rawEf = ef as unknown as Record<string, unknown>;
           const cleanDeltas: Record<string, number> = {};
           if (ef.meterDeltas && typeof ef.meterDeltas === 'object') {
             for (const [mk, mv] of Object.entries(ef.meterDeltas)) {
@@ -1158,6 +1159,31 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
               }
             }
           }
+          // Support rule-action-style attackEffects: { kind: "adjust_meter", meterId: "infection", delta: 15, chance: 40 }
+          const rawMeterId =
+            typeof rawEf.meterId === 'string'
+              ? rawEf.meterId
+              : typeof rawEf.meter === 'string'
+                ? rawEf.meter
+                : '';
+          const rawDelta = rawEf.delta ?? rawEf.amount;
+          if (rawMeterId && Number.isFinite(Number(rawDelta)) && Number(rawDelta) !== 0) {
+            const sid = slugifyMeterId(rawMeterId);
+            if (sid) {
+              cleanDeltas[sid] = clamp(Math.round(Number(rawDelta)), -100, 100);
+            }
+          }
+          const rawFlag =
+            typeof ef.setFlag === 'string' && ef.setFlag.trim()
+              ? ef.setFlag
+              : typeof rawEf.flag === 'string' && rawEf.flag.trim()
+                ? rawEf.flag
+                : '';
+          const rawChance = Number.isFinite(Number(ef.chancePercent))
+            ? Number(ef.chancePercent)
+            : Number.isFinite(Number(rawEf.chance))
+              ? Number(rawEf.chance)
+              : undefined;
           const normWound =
             typeof ef.woundType === 'string'
               ? validWounds.has(ef.woundType as WoundArchetype)
@@ -1182,16 +1208,14 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
               : {}),
             ...(normWound ? { woundType: normWound } : {}),
             ...(Object.keys(cleanDeltas).length > 0 ? { meterDeltas: cleanDeltas } : {}),
-            ...(typeof ef.setFlag === 'string' && ef.setFlag.trim()
-              ? { setFlag: slugifyMeterId(ef.setFlag) }
-              : {}),
-            ...(Number.isFinite(ef.chancePercent)
-              ? { chancePercent: clamp(Math.round(Number(ef.chancePercent)), 1, 100) }
+            ...(rawFlag ? { setFlag: slugifyMeterId(rawFlag) } : {}),
+            ...(rawChance !== undefined
+              ? { chancePercent: clamp(Math.round(rawChance), 1, 100) }
               : {}),
           };
         })
         .filter((ef) => Boolean(ef.woundType || ef.meterDeltas || ef.setFlag))
-        .slice(0, 4)
+        .slice(0, 6)
     : undefined;
 
   const schedule = Array.isArray(raw.schedule)

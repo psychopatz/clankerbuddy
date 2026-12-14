@@ -806,4 +806,85 @@ Here is your JSON:
     expect(merged.rules[1].trigger).toBe('on_turn_end');
     expect(merged.rules[1].actions[0].kind).toBe('spawn_enemy');
   });
+
+  it('merges inhabitants additively by id without wiping friendlies and normalizes rule-style attackEffects', () => {
+    const first = parseAndLintSchemaPaste(
+      JSON.stringify({
+        schema: {
+          inhabitants: [
+            {
+              id: 'trader_gus',
+              name: "Gus 'Pawn' Dalton",
+              faction: 'friendly',
+              role: 'Trader',
+              description: 'Pawn shop owner.',
+              icon: { kind: 'emoji', value: '🧔' },
+            },
+            {
+              id: 'shambler_horde',
+              name: 'Shambler Horde',
+              faction: 'enemy',
+              role: 'Slow Swarm',
+              description: 'Rotting dead.',
+              icon: { kind: 'emoji', value: '🧟' },
+              vitality: 2,
+              attackEffects: [
+                { kind: 'adjust_meter', meterId: 'infection', delta: 15 },
+                { kind: 'set_flag', flag: 'bitten_by_dead' },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(first.ok).toBe(true);
+    const baseSchema = mergeWorldSchemaPatch(createDefaultWorldSchema(), first.schemaPatch!, 'merge');
+    expect(baseSchema.inhabitants?.length).toBe(2);
+    const shamblerV1 = baseSchema.inhabitants?.find((i) => i.id === 'shambler_horde');
+    expect(shamblerV1?.attackEffects?.length).toBe(2);
+    expect(shamblerV1?.attackEffects?.[0].meterDeltas?.infection).toBe(15);
+    expect(shamblerV1?.attackEffects?.[1].setFlag).toBe('bitten_by_dead');
+
+    // Second patch updates ONLY shambler_horde with chance: 40 and adds sprinter_dead — MUST keep trader_gus!
+    const second = parseAndLintSchemaPaste(
+      JSON.stringify({
+        schema: {
+          inhabitants: [
+            {
+              id: 'shambler_horde',
+              name: 'Shambler Horde',
+              faction: 'enemy',
+              role: 'Slow Swarm',
+              description: 'Rotting dead.',
+              vitality: 2,
+              attackEffects: [
+                { kind: 'adjust_meter', meterId: 'infection', delta: 15, chance: 40 },
+              ],
+            },
+            {
+              id: 'sprinter_dead',
+              name: 'Fresh Sprinter',
+              faction: 'enemy',
+              role: 'Fast Predator',
+              description: 'Fast corpse.',
+              vitality: 2,
+              attackEffects: [
+                { kind: 'adjust_meter', meterId: 'infection', delta: 20, chance: 55 },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(second.ok).toBe(true);
+    const merged = mergeWorldSchemaPatch(baseSchema, second.schemaPatch!, 'merge');
+    expect(merged.inhabitants?.map((i) => i.id)).toEqual([
+      'trader_gus',
+      'shambler_horde',
+      'sprinter_dead',
+    ]);
+    expect(
+      merged.inhabitants?.find((i) => i.id === 'shambler_horde')?.attackEffects?.[0].chancePercent
+    ).toBe(40);
+  });
 });

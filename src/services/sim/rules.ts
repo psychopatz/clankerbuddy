@@ -2011,6 +2011,45 @@ function autoHealMissingRuleMeters(
 /**
  * Merges a validated `schemaPatch` onto an existing `WorldSchema` cleanly without losing unrelated fields.
  */
+function upsertByKey<T extends object>(
+  baseArr: T[] | undefined,
+  patchArr: T[] | undefined,
+  getKey: (item: T) => string,
+  maxLen: number
+): T[] {
+  const out = [...(baseArr ?? [])];
+  for (const incoming of patchArr ?? []) {
+    const key = getKey(incoming).trim().toLowerCase();
+    if (!key) continue;
+    const idx = out.findIndex((x) => getKey(x).trim().toLowerCase() === key);
+    if (idx >= 0) {
+      out[idx] = { ...out[idx], ...incoming };
+    } else if (out.length < maxLen) {
+      out.push(incoming);
+    }
+  }
+  return out;
+}
+
+function mergeUniqueStrings(
+  baseArr: string[] | undefined,
+  patchArr: string[] | undefined,
+  maxLen: number
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const s of [...(baseArr ?? []), ...(patchArr ?? [])]) {
+    const clean = s.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= maxLen) break;
+  }
+  return out;
+}
+
 export function mergeWorldSchemaPatch(
   base: WorldSchema,
   patch: Partial<WorldSchema>,
@@ -2019,33 +2058,55 @@ export function mergeWorldSchemaPatch(
   if (mode === 'replace') {
     return ensureWorldSchema(patch);
   }
-  const mergedMeters = [...base.meters];
-  for (const m of patch.meters ?? []) {
-    const idx = mergedMeters.findIndex((x) => x.id === m.id);
-    if (idx >= 0) mergedMeters[idx] = m;
-    else if (mergedMeters.length < 6) mergedMeters.push(m);
-  }
 
-  const mergedWeathers = [...base.weathers];
-  for (const w of patch.weathers ?? []) {
-    const idx = mergedWeathers.findIndex((x) => x.id === w.id);
-    if (idx >= 0) mergedWeathers[idx] = w;
-    else if (mergedWeathers.length < 8) mergedWeathers.push(w);
-  }
+  const mergedMeters = upsertByKey(base.meters, patch.meters, (x) => x.id || x.label, 6);
+  const mergedWeathers = upsertByKey(base.weathers, patch.weathers, (x) => x.id || x.label, 8);
+  const mergedItems = upsertByKey(base.customItems, patch.customItems, (x) => x.name, 32);
+  const mergedRules = upsertByKey(base.rules, patch.rules, (x) => x.name || x.id, 16);
+  const mergedRecipes = upsertByKey(base.customRecipes, patch.customRecipes, (x) => x.id || x.name, 16);
+  const mergedInhabitants = upsertByKey(base.inhabitants, patch.inhabitants, (x) => x.id || x.name, 16);
+  const mergedOccupations = upsertByKey(base.occupations, patch.occupations, (x) => x.id || x.label, 12);
+  const mergedStatProfiles = upsertByKey(base.statProfiles, patch.statProfiles, (x) => x.id || x.label, 8);
+  const mergedStarterPool = upsertByKey(base.starterItemPool, patch.starterItemPool, (x) => x.id || x.name, 24);
+  const mergedActions = upsertByKey(base.customActions, patch.customActions, (x) => x.id || x.label, 12);
+  const mergedGoals = upsertByKey(base.goals, patch.goals, (x) => x.id || x.title, 12);
+  const mergedJobs = upsertByKey(base.jobs, patch.jobs, (x) => x.id || x.title, 10);
+  const mergedBills = upsertByKey(base.recurringBills, patch.recurringBills, (x) => x.id || x.label, 10);
 
-  const mergedItems = [...base.customItems];
-  for (const item of patch.customItems ?? []) {
-    const idx = mergedItems.findIndex((x) => x.name.toLowerCase() === item.name.toLowerCase());
-    if (idx >= 0) mergedItems[idx] = item;
-    else if (mergedItems.length < 32) mergedItems.push(item);
-  }
+  const mergedTraitPool =
+    base.traitPool || patch.traitPool
+      ? {
+          strengths: upsertByKey(
+            base.traitPool?.strengths,
+            patch.traitPool?.strengths,
+            (x) => x.id || x.name,
+            16
+          ),
+          flaws: upsertByKey(
+            base.traitPool?.flaws,
+            patch.traitPool?.flaws,
+            (x) => x.id || x.name,
+            16
+          ),
+        }
+      : undefined;
 
-  const mergedRules = [...base.rules];
-  for (const r of patch.rules ?? []) {
-    const idx = mergedRules.findIndex((x) => x.name.toLowerCase() === r.name.toLowerCase());
-    if (idx >= 0) mergedRules[idx] = r;
-    else if (mergedRules.length < 16) mergedRules.push(r);
-  }
+  const mergedGeography = patch.geography
+    ? {
+        ...base.geography,
+        ...patch.geography,
+        allowedPlaceTypes: mergeUniqueStrings(
+          base.geography?.allowedPlaceTypes,
+          patch.geography.allowedPlaceTypes,
+          24
+        ),
+        forbiddenMotifs: mergeUniqueStrings(
+          base.geography?.forbiddenMotifs,
+          patch.geography.forbiddenMotifs,
+          16
+        ),
+      }
+    : base.geography;
 
   return ensureWorldSchema({
     ...base,
@@ -2079,27 +2140,25 @@ export function mergeWorldSchemaPatch(
           },
         }
       : {}),
-    ...(patch.geography ? { geography: { ...base.geography, ...patch.geography } } : {}),
+    ...(mergedGeography ? { geography: mergedGeography } : {}),
     ...(patch.currency ? { currency: { ...base.currency, ...patch.currency } } : {}),
-    ...(patch.gmPersona ? { gmPersona: patch.gmPersona } : {}),
+    ...(patch.gmPersona ? { gmPersona: { ...base.gmPersona, ...patch.gmPersona } } : {}),
     ...(patch.contentTone ? { contentTone: patch.contentTone } : {}),
     ...(patch.lootLore ? { lootLore: patch.lootLore } : {}),
-    ...(patch.fateToken ? { fateToken: patch.fateToken } : {}),
-    ...(patch.traitPool ? { traitPool: patch.traitPool } : {}),
-    ...(patch.starterItemPool ? { starterItemPool: patch.starterItemPool } : {}),
-    ...(patch.customActions ? { customActions: patch.customActions } : {}),
-    ...(patch.inhabitants ? { inhabitants: patch.inhabitants } : {}),
-    ...(patch.occupations ? { occupations: patch.occupations } : {}),
-    ...(patch.statProfiles ? { statProfiles: patch.statProfiles } : {}),
-    ...(patch.goals ? { goals: patch.goals } : {}),
-    ...(patch.jobs ? { jobs: patch.jobs } : {}),
-    ...(patch.recurringBills ? { recurringBills: patch.recurringBills } : {}),
+    ...(patch.fateToken ? { fateToken: { ...base.fateToken, ...patch.fateToken } } : {}),
+    ...(mergedTraitPool ? { traitPool: mergedTraitPool } : {}),
+    ...(mergedStarterPool.length > 0 ? { starterItemPool: mergedStarterPool } : {}),
+    ...(mergedActions.length > 0 ? { customActions: mergedActions } : {}),
+    ...(mergedInhabitants.length > 0 ? { inhabitants: mergedInhabitants } : {}),
+    ...(mergedOccupations.length > 0 ? { occupations: mergedOccupations } : {}),
+    ...(mergedStatProfiles.length > 0 ? { statProfiles: mergedStatProfiles } : {}),
+    ...(mergedGoals.length > 0 ? { goals: mergedGoals } : {}),
+    ...(mergedJobs.length > 0 ? { jobs: mergedJobs } : {}),
+    ...(mergedBills.length > 0 ? { recurringBills: mergedBills } : {}),
     meters: mergedMeters,
     weathers: mergedWeathers,
     customItems: mergedItems,
-    customRecipes: patch.customRecipes
-      ? [...base.customRecipes, ...patch.customRecipes].slice(0, 16)
-      : base.customRecipes,
+    customRecipes: mergedRecipes,
     rules: mergedRules,
   });
 }
