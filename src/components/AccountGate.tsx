@@ -58,7 +58,17 @@ export function AccountGate({
   };
 
   return (
-    <div className="relative flex min-h-full items-center justify-center px-4 py-10 text-zinc-100">
+    <div className="relative flex min-h-full items-center justify-center overflow-hidden px-4 py-10 text-zinc-100">
+      {/* Zero-lag GPU-cached static blurred realm crest watermark (rasterized once, 0 per-frame blur cost) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center overflow-hidden select-none"
+      >
+        <div className="transform-gpu opacity-[0.11] blur-[12px]">
+          <ClankersRealmLogo size={460} animated={false} />
+        </div>
+      </div>
+
       {onOpenSettings && (
         <button
           type="button"
@@ -70,7 +80,7 @@ export function AccountGate({
           Settings
         </button>
       )}
-      <div className="w-full max-w-lg space-y-5">
+      <div className="relative z-10 w-full max-w-lg space-y-5">
         <div className="text-center">
           <div className="mb-3 flex justify-center">
             <ClankersRealmLogo size={88} />
