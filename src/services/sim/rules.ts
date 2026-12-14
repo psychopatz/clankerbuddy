@@ -1273,7 +1273,13 @@ Schema structure (include any or all keys):
         "faction": "friendly",
         "role": "Supply Trader",
         "description": "Weathered local quartermaster trading fuel and remedies.",
-        "icon": { "kind": "emoji", "value": "🧑‍🔧" }
+        "icon": { "kind": "emoji", "value": "🧑‍🔧" },
+        "schedule": [
+          { "startHour": 8, "endHour": 18, "locationHint": "Supply Post", "activity": "Trading rations behind the counter" },
+          { "startHour": 18, "endHour": 24, "locationHint": "Back Quarters", "activity": "Inventorying crates by lantern" }
+        ],
+        "likes": ["coffee", "fuel", "medical"],
+        "dislikes": ["junk"]
       },
       {
         "id": "apex_stalker",
@@ -1284,7 +1290,16 @@ Schema structure (include any or all keys):
         "icon": { "kind": "emoji", "value": "🐺" },
         "vitality": 3,
         "threatLevel": 2,
-        "signatureMoves": ["Lunging Bite · Heavy", "Circling Flank · Quick"]
+        "respawnable": true,
+        "pursuitSpeedMinutes": 14,
+        "signatureMoves": ["Lunging Bite · Heavy", "Circling Flank · Quick"],
+        "attackEffects": [
+          { "kind": "adjust_meter", "meterId": "mana", "delta": -10, "chance": 60 },
+          { "kind": "set_flag", "flag": "frostbitten", "chance": 40 }
+        ],
+        "drops": [
+          { "itemName": "Wolf Pelt", "kind": "material", "chancePercent": 65, "moneyMin": 0, "moneyMax": 12 }
+        ]
       }
     ],
     "meters": [
@@ -2391,7 +2406,7 @@ export function evaluateScenarioDepth(
     const enemies = cast.filter((i) => i.faction === 'enemy');
     const nonEnemies = cast.filter((i) => i.faction !== 'enemy');
 
-    if (enemies.length >= 2) s += 5;
+    if (enemies.length >= 2) s += 4;
     else if (enemies.length === 1) {
       s += 2;
       gaps.push('Add at least 2 distinct enemy archetypes in inhabitants[]');
@@ -2399,13 +2414,19 @@ export function evaluateScenarioDepth(
       gaps.push('Add enemies to inhabitants[] so combat encounters feel bespoke');
     }
 
-    if (nonEnemies.length >= 1) s += 4;
+    if (nonEnemies.length >= 1) s += 3;
     else gaps.push('Add at least 1 friendly/merchant/neutral NPC in inhabitants[]');
 
     const withAttackEffects = enemies.filter((e) => (e.attackEffects?.length ?? 0) > 0).length;
-    if (withAttackEffects >= 1) s += 4;
+    if (withAttackEffects >= 1) s += 3;
     else if (enemies.length > 0) {
       gaps.push('Add attackEffects (e.g. bite/bleed/meter drain/flag) to enemies');
+    }
+
+    const withDrops = enemies.filter((e) => (e.drops?.length ?? 0) > 0).length;
+    if (withDrops >= 1) s += 3;
+    else if (enemies.length > 0) {
+      gaps.push('Add defeat loot drops[] (itemName, chancePercent, moneyMin/Max) to enemies');
     }
 
     const withMovesOrDesc = cast.filter(
