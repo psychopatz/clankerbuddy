@@ -684,7 +684,10 @@ export type RuleTriggerKind =
   | 'on_weather_change'
   | 'on_wound_inflicted'
   | 'on_custom_action'
-  | 'on_craft';
+  | 'on_craft'
+  | 'on_sleep'
+  | 'on_barricade_hit'
+  | 'on_facility_built';
 
 export type RuleComparator = '<' | '<=' | '==' | '!=' | '>=' | '>';
 
@@ -712,6 +715,11 @@ export type RuleCondition =
   | { kind: 'room_shelter'; shelter: RoomShelterKind; negate?: boolean }
   | { kind: 'room_windows_broken'; value: boolean }
   | { kind: 'room_roof_intact'; value: boolean }
+  | { kind: 'hour'; op: RuleComparator; value: number }
+  | { kind: 'room_is_safehouse'; value: boolean }
+  | { kind: 'room_has_facility'; facilityId: string; minLevel?: number; negate?: boolean }
+  | { kind: 'room_barricade'; op: RuleComparator; value: number }
+  | { kind: 'room_condition'; op: RuleComparator; value: number }
   | { kind: 'group'; logic: 'ALL' | 'ANY'; negate?: boolean; conditions: RuleCondition[] };
 
 export type RuleAction =
@@ -731,7 +739,12 @@ export type RuleAction =
   | { kind: 'clear_flag'; flag: string }
   | { kind: 'toast'; text: string; tone?: 'info' | 'warning' | 'error' | 'success' }
   | { kind: 'adjust_hp'; delta: number }
-  | { kind: 'grant_item'; itemName: string };
+  | { kind: 'grant_item'; itemName: string }
+  | { kind: 'consume_item'; itemNameOrTag: string }
+  | { kind: 'damage_pursuer'; amount: number }
+  | { kind: 'adjust_barricade'; delta: number }
+  | { kind: 'adjust_room_condition'; delta: number }
+  | { kind: 'adjust_room_noise'; delta: number };
 
 export interface WorldRuleBlock {
   id: string;
@@ -1031,6 +1044,107 @@ export interface WorldSchema {
   jobs?: WorldJobDef[];
   /** Recurring bills/rent/upkeep obligations checked automatically on day rollover. */
   recurringBills?: WorldRecurringBillDef[];
+  /** Scenario-agnostic buildable & upgradeable safehouse/building facilities with declarative modifiers & MacGuffin parts. */
+  facilities?: WorldFacilityDef[];
+}
+
+export type FacilityCategory =
+  | 'rest'
+  | 'heat'
+  | 'craft'
+  | 'storage'
+  | 'water'
+  | 'power'
+  | 'medical'
+  | 'defense'
+  | 'comms'
+  | 'food'
+  | 'custom';
+
+export interface FacilityModifiers {
+  /** Reduces ambush/encounter chance in this room (per level, e.g. -25 for Turret/Alarm). */
+  encounterChanceMod?: number;
+  /** Reduces barricade breach damage AND deals auto counter-damage to attacking pursuers (per level). */
+  barricadeDefenseBonus?: number;
+  /** Multiplier bonus to sleep fatigue recovery & overnight healing (per level, e.g. 0.25). */
+  restRecoveryBonus?: number;
+  /** Skill check correctiveness bonus inside this room (e.g. { firstAid: 1, mechanics: 1 }). */
+  skillRollBonus?: Partial<Record<SkillId, number>>;
+  /** Extra safehouse stash item slots (per level). */
+  stashCapacityBonus?: number;
+  /** Passive hourly meter deltas while resting/staying inside this room. */
+  hourlyMeterDeltas?: Record<string, number>;
+  /** Passive item deposited into safehouse stash every N hours (optionally gated by weatherId). */
+  producesItemName?: string;
+  producesEveryHours?: number;
+  producesRequiresWeather?: string;
+  /** Automatically provides room heat / bright lighting while intact. */
+  providesHeat?: boolean;
+  providesLight?: boolean;
+  /** Acoustic noise added per hour while active (e.g. Gas Generator +6, Solar 0). */
+  noisePerHour?: number;
+  /** World flag asserted while this facility is built & intact so rules[] & goals[] can react. */
+  grantsFlag?: string;
+}
+
+export interface FacilityUpgradePart {
+  level: 2 | 3;
+  /** Setting-flavored MacGuffin item name (e.g. "Deep-Cycle Marine Battery", "Runed Bellows"). */
+  itemName: string;
+  icon?: UiIconSpec;
+  /** Grounded exploration hint (e.g. "Likely found in garages or warehouses"). */
+  searchHint: string;
+  /** Optional place keyword used to plant this part in a matching distant room. */
+  placeTag?: string;
+}
+
+export interface WorldFacilityDef {
+  id: string;
+  name: string;
+  description: string;
+  icon: UiIconSpec;
+  category: FacilityCategory;
+  maxLevel: 1 | 2 | 3;
+  /** Cash/Gold cost to build Lv1 (supports modern/life-sim purchasing). */
+  buildCostMoney: number;
+  /** Optional material/item tags to build Lv1 via scavenging instead of Cash. */
+  buildIngredientTags?: string[];
+  /** Optional MacGuffin Key Parts required for Lv2 / Lv3 upgrades (planted on the map to promote exploration!). */
+  upgradeParts?: FacilityUpgradePart[];
+  /** Declarative, scenario-agnostic mechanical modifiers scaled by facility level. */
+  modifiers?: FacilityModifiers;
+}
+
+export interface RoomFacilityInstance {
+  facilityId: string;
+  name: string;
+  level: 1 | 2 | 3;
+  /** 0..100 wear & tear condition; degrades slowly over days/storms. */
+  condition: number;
+  /** Accumulated simulated minutes toward next passive production cycle. */
+  productionAccumMinutes?: number;
+}
+
+export interface RoomBaseState {
+  ownership: 'claimed' | 'rented' | 'owned';
+  claimedByAccountId?: string;
+  claimedByName?: string;
+  /** Optional custom name for the safehouse/outpost. */
+  label?: string;
+  /** 0..100 structural integrity (decays in storms; <40 re-opens leaks/drafts). */
+  condition: number;
+  /** 0..100 entry fortification (absorbs pursuer breaches before enemies enter!). */
+  barricade: number;
+  /** Persistent safehouse storage locker (shared by party). */
+  stash: GearItem[];
+  /** Built/upgraded functional facilities inside this building. */
+  facilities: RoomFacilityInstance[];
+  /** Tracked MacGuffin part keys already planted on the map for this base so they are never double-planted. */
+  plantedPartKeys?: string[];
+  /** Linked recurringBill id if this home is rented (unpaid rent warns/locks). */
+  linkedBillId?: string;
+  /** Last simulated day wear-and-tear was applied. */
+  lastUpkeepDay?: number;
 }
 
 export type AbilityKind = 'skill' | 'spell' | 'perk';
@@ -1225,6 +1339,8 @@ export interface CampaignMapNode {
   features?: RoomFeature[];
   /** Persisted deceased characters & their recoverable gear/keys. */
   corpses?: RoomCorpse[];
+  /** Optional claimed/rented safehouse & upgradeable building state (0 overhead on normal rooms). */
+  base?: RoomBaseState;
   /** Active hostiles inside this room (co-op allies in same room gain flanking advantage). */
   enemies?: RoomEnemy[];
   /** Dropped/leftover items sitting in this room. */

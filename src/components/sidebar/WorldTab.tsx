@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react';
 import { buildCampaignStatsSummary } from '../../services/rpg/campaignMap';
+import { SafehousePanel } from './SafehousePanel';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../../services/rpg/ruleset';
 import { getDaylightPhase } from '../../services/sim/clock';
@@ -197,6 +198,14 @@ export function WorldTab() {
       )}
 
       {/* Grounded Room Explorer: Inspect Features, Scavenge Pool, Exits/Locks & Corpses */}
+      {myNode && (
+        <SafehousePanel
+          world={world}
+          node={myNode}
+          actor={myProfile}
+          disabled={aiBusy || isDead}
+        />
+      )}
       {myNode && (
         <div className="space-y-2.5 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-1.5">

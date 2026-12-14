@@ -36,6 +36,7 @@ import type {
 import { SKILL_ORDER } from './skills';
 import { sanitizeGoalDef } from './goals';
 import { sanitizeJobDef, sanitizeRecurringBillDef, sanitizeScheduleSlot } from './ecosystem';
+import { sanitizeFacilityDef } from './safehouse';
 import { sanitizeHexColor, sanitizeUiIconSpec } from './svgSanitize';
 
 /**
@@ -57,6 +58,7 @@ export const SCHEMA_CAPS = {
   goals: 12,
   jobs: 10,
   recurringBills: 10,
+  facilities: 12,
   traitsPerSide: 16,
   lootLoreChars: 420,
 } as const;
@@ -611,6 +613,12 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         .filter((b): b is NonNullable<typeof b> => Boolean(b))
         .slice(0, SCHEMA_CAPS.recurringBills)
     : undefined;
+  const cleanFacilities = Array.isArray(raw.facilities)
+    ? raw.facilities
+        .map((f) => sanitizeFacilityDef(f))
+        .filter((f): f is NonNullable<typeof f> => Boolean(f))
+        .slice(0, SCHEMA_CAPS.facilities)
+    : undefined;
 
   return {
     schemaVersion: 1,
@@ -664,6 +672,7 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ...(cleanGoals && cleanGoals.length > 0 ? { goals: cleanGoals } : {}),
     ...(cleanJobs && cleanJobs.length > 0 ? { jobs: cleanJobs } : {}),
     ...(cleanBills && cleanBills.length > 0 ? { recurringBills: cleanBills } : {}),
+    ...(cleanFacilities && cleanFacilities.length > 0 ? { facilities: cleanFacilities } : {}),
   };
 }
 

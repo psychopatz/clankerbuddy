@@ -230,6 +230,17 @@ import {
 } from '../services/sim/npcs';
 import { advanceSimulationTime } from '../services/sim/simTick';
 import {
+  buildOrUpgradeFacility,
+  claimSafehouse,
+  computeRoomFacilityModifiers,
+  getActiveFacilityCatalog,
+  repairSafehouse,
+  stashDepositAllMaterials,
+  stashDepositItem,
+  stashWithdrawItem,
+  trackUpgradeMacGuffin,
+} from '../services/sim/safehouse';
+import {
   consumeNutritionItem,
   createInitialNeeds,
   ensurePhysiologyNeeds,
@@ -549,6 +560,14 @@ interface RpgState {
   healNpcAction: (npcId: string) => void;
   giveGiftToNpcAction: (npcId: string, itemId: string) => void;
   workJobShiftAction: (jobId: string) => void;
+  claimSafehouseAction: (nodeId: string) => void;
+  repairSafehouseAction: (nodeId: string, target: 'condition' | 'barricade', paymentMode: 'materials' | 'money') => void;
+  buildFacilityAction: (nodeId: string, facilityId: string, paymentMode: 'materials' | 'money') => void;
+  trackFacilityPartAction: (nodeId: string, facilityId: string, targetLevel: 2 | 3) => void;
+  stashDepositAction: (nodeId: string, itemId: string) => void;
+  stashWithdrawAction: (nodeId: string, itemId: string) => void;
+  stashAllMaterialsAction: (nodeId: string) => void;
+  sleepInSafehouseAction: (hours: 2 | 4 | 8) => void;
   advanceToNextSector: () => void;
   retreatToCamp: () => void;
   triggerGm: (mode?: 'respond' | 'continue') => Promise<void>;
@@ -8318,6 +8337,333 @@ export const useRpgStore = create<RpgState>((set, get) => {
             actionCategory: 'work',
             emoji: job.icon?.kind === 'emoji' ? job.icon.value : '💼',
             targetName: job.title,
+          },
+        });
+      }
+    },
+
+    claimSafehouseAction: (nodeId) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world?.campaignMap || !actor) return;
+      const res = claimSafehouse({ map: state.world.campaignMap, nodeId, actor });
+      if (!res.ok) {
+        get().pushToast({ variant: 'warning', title: 'Cannot Claim Safehouse', description: res.error || '', durationMs: 3600 });
+        return;
+      }
+      const nextWorld: WorldConfig = { ...state.world, campaignMap: res.map };
+      set({ world: nextWorld });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      persistCurrentRoom();
+      get().pushToast({ variant: 'success', title: 'Safehouse Claimed 🏠', description: res.summary, durationMs: 4200 });
+      if (state.role === 'host') {
+        commitEntryAsHost({
+          id: createId(),
+          seq: get().lastSeq + 1,
+          kind: 'system',
+          authorPeerId: actor.peerId || 'host',
+          authorAccountId: actor.accountId,
+          authorName: actor.name,
+          content: res.summary,
+          timestamp: Date.now(),
+          cardMeta: { cardType: 'event', eventKind: 'discovery', emoji: '🏠', headline: 'Safehouse Claimed' },
+        });
+      }
+    },
+
+    repairSafehouseAction: (nodeId, target, paymentMode) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world?.campaignMap || !actor) return;
+      const res = repairSafehouse({ map: state.world.campaignMap, nodeId, actor, target, paymentMode });
+      if (!res.ok) {
+        get().pushToast({ variant: 'warning', title: 'Repair Unavailable', description: res.error || '', durationMs: 3600 });
+        return;
+      }
+      const sim = advanceSimulationTime({
+        world: { ...state.world, campaignMap: res.map },
+        participants: { ...state.participants, [actor.accountId]: res.actor },
+        minutes: res.minutesSpent,
+      });
+      for (const t of sim.toasts) get().pushToast(t);
+      set({ world: sim.world, participants: sim.participants });
+      broadcast({ type: 'WORLD_UPDATE', world: sim.world });
+      broadcast({ type: 'PROFILE_UPDATE', profile: sim.participants[actor.accountId] ?? res.actor });
+      persistCurrentRoom();
+      get().pushToast({ variant: 'success', title: target === 'barricade' ? 'Barricade Reinforced' : 'Structure Repaired', description: res.summary, durationMs: 3800 });
+    },
+
+    buildFacilityAction: (nodeId, facilityId, paymentMode) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world?.campaignMap || !actor) return;
+      const catalog = getActiveFacilityCatalog(state.world.schema);
+      const facilityDef = catalog.find((f) => f.id === facilityId);
+      if (!facilityDef) return;
+      const res = buildOrUpgradeFacility({
+        map: state.world.campaignMap,
+        nodeId,
+        actor,
+        facilityDef,
+        paymentMode,
+        catalog,
+      });
+      if (!res.ok) {
+        get().pushToast({ variant: 'warning', title: 'Cannot Build / Upgrade', description: res.error || '', durationMs: 4200 });
+        return;
+      }
+      let nextParticipants = { ...state.participants, [actor.accountId]: res.actor };
+      let nextWorld: WorldConfig = { ...state.world, campaignMap: res.map };
+      // Fire on_facility_built Mod-Script rules if schema has any
+      const builtNode = res.map.nodes.find((n) => n.id === nodeId);
+      if (state.world.schema && builtNode) {
+        const modRes = evaluateWorldRules({
+          trigger: 'on_facility_built',
+          schema: state.world.schema,
+          actor: res.actor,
+          room: builtNode,
+          clock: state.world.clock,
+          weather: state.world.weather,
+          minutesElapsed: res.minutesSpent,
+          isDarkRoom: builtNode.lightLevel === 'dark',
+          aloneInRoom: Object.keys(state.participants).length <= 1,
+          worldFlags: state.world.worldFlags,
+        });
+        nextParticipants = { ...nextParticipants, [actor.accountId]: modRes.actor };
+        for (const mt of modRes.toasts ?? []) {
+          get().pushToast({ variant: mt.tone, title: facilityDef.name, description: mt.text, durationMs: 4200 });
+        }
+      }
+      const sim = advanceSimulationTime({
+        world: nextWorld,
+        participants: nextParticipants,
+        minutes: res.minutesSpent,
+      });
+      for (const t of sim.toasts) get().pushToast(t);
+      nextWorld = sim.world;
+      set({ world: nextWorld, participants: sim.participants });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      broadcast({ type: 'PROFILE_UPDATE', profile: sim.participants[actor.accountId] ?? res.actor });
+      persistCurrentRoom();
+      get().pushToast({ variant: 'success', title: `${facilityDef.name} Lv${res.builtLevel ?? 1}`, description: res.summary, durationMs: 4200 });
+      if (state.role === 'host') {
+        commitEntryAsHost({
+          id: createId(),
+          seq: get().lastSeq + 1,
+          kind: 'system',
+          authorPeerId: actor.peerId || 'host',
+          authorAccountId: actor.accountId,
+          authorName: actor.name,
+          content: res.summary,
+          timestamp: Date.now(),
+          cardMeta: { cardType: 'action_beat', actionCategory: 'craft', emoji: facilityDef.icon.kind === 'emoji' ? facilityDef.icon.value : '🏗️', targetName: facilityDef.name },
+        });
+      }
+    },
+
+    trackFacilityPartAction: (nodeId, facilityId, targetLevel) => {
+      const state = get();
+      if (!state.world?.campaignMap) return;
+      const catalog = getActiveFacilityCatalog(state.world.schema);
+      const facilityDef = catalog.find((f) => f.id === facilityId);
+      if (!facilityDef) return;
+      const res = trackUpgradeMacGuffin({
+        map: state.world.campaignMap,
+        world: state.world,
+        nodeId,
+        facilityDef,
+        targetLevel,
+      });
+      if (!res.ok) {
+        get().pushToast({ variant: 'warning', title: 'Part Unavailable', description: res.error || '', durationMs: 3600 });
+        return;
+      }
+      const existingGoals = [...(state.world.goals ?? state.world.schema?.goals ?? [])];
+      if (res.newGoal && !existingGoals.some((g) => g.id === res.newGoal!.id)) {
+        existingGoals.push(res.newGoal);
+      }
+      const nextWorld: WorldConfig = {
+        ...state.world,
+        campaignMap: res.map,
+        goals: existingGoals,
+      };
+      set({ world: nextWorld });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      persistCurrentRoom();
+      get().pushToast({
+        variant: 'info',
+        title: `Tracking: ${res.partName}`,
+        description: res.hint || 'Planted on the map — check Goals for the lead!',
+        durationMs: 5200,
+      });
+    },
+
+    stashDepositAction: (nodeId, itemId) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world?.campaignMap || !actor) return;
+      const catalog = getActiveFacilityCatalog(state.world.schema);
+      const res = stashDepositItem({ map: state.world.campaignMap, nodeId, actor, itemId, catalog });
+      if (!res.ok) {
+        get().pushToast({ variant: 'warning', title: 'Cannot Stash', description: res.error || '', durationMs: 3200 });
+        return;
+      }
+      const nextWorld: WorldConfig = { ...state.world, campaignMap: res.map };
+      set({ world: nextWorld, participants: { ...state.participants, [actor.accountId]: res.actor } });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      broadcast({ type: 'PROFILE_UPDATE', profile: res.actor });
+      persistCurrentRoom();
+    },
+
+    stashWithdrawAction: (nodeId, itemId) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world?.campaignMap || !actor) return;
+      const res = stashWithdrawItem({ map: state.world.campaignMap, nodeId, actor, itemId });
+      if (!res.ok) {
+        get().pushToast({ variant: 'warning', title: 'Cannot Withdraw', description: res.error || '', durationMs: 3200 });
+        return;
+      }
+      const nextWorld: WorldConfig = { ...state.world, campaignMap: res.map };
+      set({ world: nextWorld, participants: { ...state.participants, [actor.accountId]: res.actor } });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      broadcast({ type: 'PROFILE_UPDATE', profile: res.actor });
+      persistCurrentRoom();
+    },
+
+    stashAllMaterialsAction: (nodeId) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world?.campaignMap || !actor) return;
+      const catalog = getActiveFacilityCatalog(state.world.schema);
+      const res = stashDepositAllMaterials({ map: state.world.campaignMap, nodeId, actor, catalog });
+      if (!res.ok || res.movedCount === 0) {
+        get().pushToast({ variant: 'info', title: 'Stash Materials', description: res.summary || 'No materials to stash.', durationMs: 2800 });
+        return;
+      }
+      const nextWorld: WorldConfig = { ...state.world, campaignMap: res.map };
+      set({ world: nextWorld, participants: { ...state.participants, [actor.accountId]: res.actor } });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      broadcast({ type: 'PROFILE_UPDATE', profile: res.actor });
+      persistCurrentRoom();
+      get().pushToast({ variant: 'success', title: 'Materials Stashed 📦', description: res.summary, durationMs: 3200 });
+    },
+
+    sleepInSafehouseAction: (hours) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world?.campaignMap || !actor) return;
+      const nodeId = actor.currentNodeId || state.world.campaignMap.activeNodeId;
+      const node = state.world.campaignMap.nodes.find((n) => n.id === nodeId);
+      if (!node) return;
+
+      const catalog = getActiveFacilityCatalog(state.world.schema);
+      let curWorld = state.world;
+      let curParticipants = { ...state.participants };
+      let sleptHours = 0;
+      let wokeReason = '';
+      const sleepNotes: string[] = [];
+
+      // Advance in safe 1-hour slices so pursuers hitting barricade or lethal rules wake you up immediately!
+      for (let h = 0; h < hours; h += 1) {
+        const curActor = curParticipants[actor.accountId] ?? actor;
+        const curNode = curWorld.campaignMap?.nodes.find((n) => n.id === nodeId);
+        const mods = computeRoomFacilityModifiers(curNode, catalog);
+        const recoveryMult = 1 + mods.restRecoveryBonus;
+
+        // Recover fatigue + light HP while resting
+        const prevNeeds = ensurePhysiologyNeeds(curActor.needs);
+        const nextFatigue = Math.max(0, Math.round(prevNeeds.fatigue - 12 * recoveryMult));
+        const nextHp = Math.min(curActor.maxHp, Math.round(curActor.hp + 3 * recoveryMult));
+        let updatedActor: CharacterProfile = {
+          ...curActor,
+          hp: nextHp,
+          needs: { ...prevNeeds, fatigue: nextFatigue },
+        };
+
+        // Run custom on_sleep Mod-Script rules
+        if (curWorld.schema && curNode) {
+          const sleepMod = evaluateWorldRules({
+            trigger: 'on_sleep',
+            schema: curWorld.schema,
+            actor: updatedActor,
+            room: curNode,
+            clock: curWorld.clock,
+            weather: curWorld.weather,
+            minutesElapsed: 60,
+            isDarkRoom: curNode.lightLevel === 'dark',
+            aloneInRoom: Object.keys(curParticipants).length <= 1,
+            worldFlags: curWorld.worldFlags,
+          });
+          updatedActor = sleepMod.actor;
+          for (const mt of sleepMod.toasts ?? []) {
+            sleepNotes.push(mt.text);
+          }
+          if (sleepMod.interruptSleep) {
+            curParticipants = { ...curParticipants, [actor.accountId]: updatedActor };
+            wokeReason = sleepMod.events[0] || 'Disturbed during sleep!';
+            sleptHours += 1;
+            break;
+          }
+        }
+
+        const sim = advanceSimulationTime({
+          world: curWorld,
+          participants: { ...curParticipants, [actor.accountId]: updatedActor },
+          minutes: 60,
+        });
+        curWorld = sim.world;
+        curParticipants = sim.participants;
+        sleptHours += 1;
+        for (const c of sim.worldCues) sleepNotes.push(c);
+
+        if (sim.interruptedByAmbush) {
+          wokeReason = sim.worldCues[sim.worldCues.length - 1] || 'Woken by commotion at the barricade!';
+          break;
+        }
+      }
+
+      set({ world: curWorld, participants: curParticipants });
+      broadcast({ type: 'WORLD_UPDATE', world: curWorld });
+      broadcast({ type: 'PROFILE_UPDATE', profile: curParticipants[actor.accountId] ?? actor });
+      persistCurrentRoom();
+
+      const finalNode = curWorld.campaignMap?.nodes.find((n) => n.id === nodeId);
+      const baseSummary = finalNode?.base
+        ? ` · Cond ${finalNode.base.condition}% · Barricade ${finalNode.base.barricade}%`
+        : '';
+      const wakeHeadline = wokeReason
+        ? `Woken after ${sleptHours}h: ${wokeReason}`
+        : `Slept ${sleptHours}h in ${node.title}${baseSummary}`;
+      get().pushToast({
+        variant: wokeReason ? 'warning' : 'success',
+        title: wokeReason ? 'Sleep Interrupted!' : `Rested ${sleptHours}h 🌅`,
+        description: sleepNotes.slice(0, 2).join(' · ') || wakeHeadline,
+        durationMs: 4800,
+      });
+
+      if (state.role === 'host') {
+        commitEntryAsHost({
+          id: createId(),
+          seq: get().lastSeq + 1,
+          kind: 'system',
+          authorPeerId: actor.peerId || 'host',
+          authorAccountId: actor.accountId,
+          authorName: actor.name,
+          content: `${wakeHeadline}${sleepNotes.length > 0 ? ` — ${sleepNotes.slice(0, 2).join('; ')}` : ''}`,
+          timestamp: Date.now(),
+          cardMeta: {
+            cardType: 'event',
+            eventKind: wokeReason ? 'ambush' : 'day',
+            emoji: wokeReason ? '🚨' : '🌅',
+            headline: wokeReason ? 'Woken by Threat' : `Rested ${sleptHours}h`,
           },
         });
       }

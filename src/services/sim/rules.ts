@@ -26,6 +26,7 @@ import { ensurePhysiologyNeeds } from './physiology';
 import { sanitizeHexColor, sanitizeInlineSvg, sanitizeUiIconSpec } from './svgSanitize';
 import { sanitizeGoalDef } from './goals';
 import { sanitizeJobDef, sanitizeRecurringBillDef } from './ecosystem';
+import { sanitizeFacilityDef } from './safehouse';
 import {
   SCHEMA_CAPS,
   adjustCharacterMeter,
@@ -187,6 +188,27 @@ export function evaluateRuleCondition(cond: RuleCondition, ctx: RuleEvalContext,
       return Boolean(ctx.room?.windowsBroken) === cond.value;
     case 'room_roof_intact':
       return (ctx.room?.roofIntact ?? ctx.room?.indoor ?? true) === cond.value;
+    case 'hour':
+      return compareNumbers(ctx.clock?.hour ?? 10, cond.op, cond.value);
+    case 'room_is_safehouse':
+      return Boolean(ctx.room?.base) === cond.value;
+    case 'room_has_facility': {
+      const targetId = cond.facilityId.trim().toLowerCase();
+      const minLv = cond.minLevel ?? 1;
+      const has = Boolean(
+        ctx.room?.base?.facilities.some(
+          (f) =>
+            (f.facilityId.toLowerCase() === targetId || f.name.toLowerCase().includes(targetId)) &&
+            f.level >= minLv &&
+            f.condition > 10
+        )
+      );
+      return cond.negate ? !has : has;
+    }
+    case 'room_barricade':
+      return compareNumbers(ctx.room?.base?.barricade ?? 0, cond.op, cond.value);
+    case 'room_condition':
+      return compareNumbers(ctx.room?.base?.condition ?? 100, cond.op, cond.value);
     case 'group': {
       if (depth >= 4 || !Array.isArray(cond.conditions) || cond.conditions.length === 0) return true;
       const matched =
@@ -226,6 +248,11 @@ export interface RuleEvaluationResult {
   hpDelta?: number;
   grantedItems?: string[];
   narrativeHints?: string[];
+  /** Mod-script mutations returned cleanly to the caller (barricade, condition, noise, pursuer damage). */
+  barricadeDelta?: number;
+  roomConditionDelta?: number;
+  roomNoiseDelta?: number;
+  pursuerDamage?: number;
 }
 
 /**
@@ -259,6 +286,10 @@ export function evaluateWorldRules(ctx: RuleEvalContext): RuleEvaluationResult {
   const grantedItems: string[] = [];
   const narrativeHints: string[] = [];
   let hpDelta = 0;
+  let barricadeDelta = 0;
+  let roomConditionDelta = 0;
+  let roomNoiseDelta = 0;
+  let pursuerDamage = 0;
   let interruptSleep = false;
 
   const nowMin = ctx.clock?.totalMinutes ?? 0;
@@ -481,6 +512,65 @@ export function evaluateWorldRules(ctx: RuleEvalContext): RuleEvaluationResult {
           }
           break;
         }
+        case 'consume_item': {
+          const needle = act.itemNameOrTag.trim().toLowerCase();
+          if (needle) {
+            const idx = actor.gear.findIndex(
+              (g) =>
+                (g.uses === undefined || g.uses > 0) &&
+                (g.name.toLowerCase().includes(needle) ||
+                  g.tags.some((t) => t.toLowerCase().includes(needle)))
+            );
+            if (idx >= 0) {
+              const targetItem = actor.gear[idx];
+              const nextGear = actor.gear
+                .map((g, i) => {
+                  if (i !== idx) return g;
+                  if (g.uses !== undefined && g.uses > 1) return { ...g, uses: g.uses - 1 };
+                  return null;
+                })
+                .filter((g): g is GearItem => Boolean(g));
+              actor = { ...actor, gear: nextGear, inventory: nextGear.map((g) => g.name) };
+              ruleMutatedSomething = true;
+              actionNotes.push(`-${targetItem.name}`);
+            }
+          }
+          break;
+        }
+        case 'damage_pursuer': {
+          const dmg = Math.max(1, Math.min(8, Math.round(act.amount)));
+          pursuerDamage += dmg;
+          ruleMutatedSomething = true;
+          actionNotes.push(`pursuer -${dmg} vit`);
+          break;
+        }
+        case 'adjust_barricade': {
+          const d = Math.max(-50, Math.min(50, Math.round(act.delta)));
+          if (d !== 0) {
+            barricadeDelta += d;
+            ruleMutatedSomething = true;
+            actionNotes.push(`barricade ${d >= 0 ? '+' : ''}${d}`);
+          }
+          break;
+        }
+        case 'adjust_room_condition': {
+          const d = Math.max(-50, Math.min(50, Math.round(act.delta)));
+          if (d !== 0) {
+            roomConditionDelta += d;
+            ruleMutatedSomething = true;
+            actionNotes.push(`cond ${d >= 0 ? '+' : ''}${d}`);
+          }
+          break;
+        }
+        case 'adjust_room_noise': {
+          const d = Math.max(-40, Math.min(50, Math.round(act.delta)));
+          if (d !== 0) {
+            roomNoiseDelta += d;
+            ruleMutatedSomething = true;
+            actionNotes.push(`noise ${d >= 0 ? '+' : ''}${d}`);
+          }
+          break;
+        }
         case 'set_ui_icon':
         case 'set_accent':
         case 'roll_difficulty_mod':
@@ -524,6 +614,10 @@ export function evaluateWorldRules(ctx: RuleEvalContext): RuleEvaluationResult {
     ...(hpDelta !== 0 ? { hpDelta } : {}),
     ...(grantedItems.length > 0 ? { grantedItems } : {}),
     ...(narrativeHints.length > 0 ? { narrativeHints } : {}),
+    ...(barricadeDelta !== 0 ? { barricadeDelta } : {}),
+    ...(roomConditionDelta !== 0 ? { roomConditionDelta } : {}),
+    ...(roomNoiseDelta !== 0 ? { roomNoiseDelta } : {}),
+    ...(pursuerDamage > 0 ? { pursuerDamage } : {}),
   };
 }
 
@@ -661,6 +755,9 @@ const VALID_TRIGGERS = new Set<RuleTriggerKind>([
   'on_wound_inflicted',
   'on_custom_action',
   'on_craft',
+  'on_sleep',
+  'on_barricade_hit',
+  'on_facility_built',
 ]);
 
 const VALID_NEEDS = new Set<keyof PhysiologyNeeds>([
@@ -1061,6 +1158,16 @@ export function formatRuleConditionDsl(c: RuleCondition): string {
       return c.value ? 'room.windows_broken' : 'NOT room.windows_broken';
     case 'room_roof_intact':
       return c.value ? 'room.roof_intact' : 'NOT room.roof_intact';
+    case 'hour':
+      return `hour ${c.op} ${c.value}`;
+    case 'room_is_safehouse':
+      return c.value ? 'room.is_safehouse' : 'NOT room.is_safehouse';
+    case 'room_has_facility':
+      return `${c.negate ? 'NOT ' : ''}room.has_facility(${c.facilityId}${c.minLevel && c.minLevel > 1 ? `, lv>=${c.minLevel}` : ''})`;
+    case 'room_barricade':
+      return `room.barricade ${c.op} ${c.value}`;
+    case 'room_condition':
+      return `room.condition ${c.op} ${c.value}`;
     case 'group': {
       const inner = c.conditions.map(formatRuleConditionDsl).join(c.logic === 'ANY' ? ' OR ' : ' AND ');
       return `${c.negate ? 'NOT ' : ''}(${inner})`;
@@ -1108,6 +1215,16 @@ export function formatRuleActionDsl(a: RuleAction): string {
       return `adjust_hp(${a.delta > 0 ? `+${a.delta}` : a.delta})`;
     case 'grant_item':
       return `grant_item("${a.itemName}")`;
+    case 'consume_item':
+      return `consume_item("${a.itemNameOrTag}")`;
+    case 'damage_pursuer':
+      return `damage_pursuer(${a.amount})`;
+    case 'adjust_barricade':
+      return `barricade ${a.delta >= 0 ? '+' : ''}${a.delta}`;
+    case 'adjust_room_condition':
+      return `room_condition ${a.delta >= 0 ? '+' : ''}${a.delta}`;
+    case 'adjust_room_noise':
+      return `room_noise ${a.delta >= 0 ? '+' : ''}${a.delta}`;
   }
 }
 
@@ -1460,10 +1577,12 @@ Supported \`conditions[].kind\` values (all evaluated deterministically by the e
 - \`{ "kind": "reach_currency", "amount": 250 }\`
 Set \`"requiresFlag": "prev_flag"\` + \`"status": "locked"\` for multi-stage quest chains, \`"scope": "personal"\` for individual co-op goals, and \`"endsCampaign": false\` for open sandboxes!
 
-LIVING ECOSYSTEM API (optional — ideal for life-sim, town, or deep sandbox worlds):
+LIVING ECOSYSTEM & SAFEHOUSE MOD API (optional — ideal for survival bases, town sims, or deep sandboxes):
 - On any \`inhabitants[]\` NPC, add \`"schedule": [{ "startHour": 8, "endHour": 17, "locationHint": "Bakery", "activity": "Working the counter" }]\`, \`"likes": ["coffee", "flowers", "ring"]\`, and \`"dislikes": ["junk"]\` so NPCs move across locations by time-of-day and react to gifts/proposals!
 - Add \`"jobs": [{ "id": "barista", "title": "Café Shift", "icon": "☕", "locationHint": "Café", "payPerShift": 45, "hoursSpent": 4, "skill": "persuasion", "fatigueCost": 18 }]\` for repeatable day-to-day work shifts.
 - Add \`"recurringBills": [{ "id": "rent", "label": "Apartment Rent", "icon": "🏠", "amount": 200, "everyNDays": 7, "onUnpaidFlag": "rent_overdue" }]\` for recurring rent, guild dues, or generator upkeep.
+- Add \`"facilities": [{ "id": "auto_turret", "name": "Perimeter Turret", "icon": {"kind":"emoji","value":"🎯"}, "category": "defense", "maxLevel": 3, "buildCostMoney": 90, "buildIngredientTags": ["metal","wire"], "upgradeParts": [{ "level": 2, "itemName": "Targeting Sensor", "searchHint": "Police stations or armories", "placeTag": "police" }], "modifiers": { "encounterChanceMod": -25, "barricadeDefenseBonus": 1, "grantsFlag": "perimeter_armed" } }]\` to create custom buildable/upgradeable safehouse stations with planted exploration MacGuffins!
+- **Mod-Script Rules:** You can code custom base & world behaviors in \`rules[]\` using triggers \`"on_sleep" | "on_barricade_hit" | "on_facility_built" | "on_tick"\`, conditions \`room_is_safehouse\`, \`room_has_facility(facilityId, minLevel)\`, \`room_barricade\`, \`room_condition\`, \`hour\`, \`chance\`, and actions \`consume_item\`, \`damage_pursuer\`, \`adjust_barricade\`, \`adjust_room_condition\`, \`adjust_room_noise\`, \`adjust_money\`, \`grant_item\`!
 
 ${closingCta}`;
 }
@@ -1727,7 +1846,12 @@ export function parseAndLintSchemaPaste(
         kind === 'in_combat' ||
         kind === 'action_id' ||
         kind === 'room_windows_broken' ||
-        kind === 'room_roof_intact'
+        kind === 'room_roof_intact' ||
+        kind === 'hour' ||
+        kind === 'room_is_safehouse' ||
+        kind === 'room_has_facility' ||
+        kind === 'room_barricade' ||
+        kind === 'room_condition'
       ) {
         return { ...(c as unknown as RuleCondition), kind } as RuleCondition;
       }
@@ -1791,6 +1915,18 @@ export function parseAndLintSchemaPaste(
       if (kind === 'grant_item') {
         const itemName = String(a.itemName ?? a.item ?? a.name ?? '').trim().slice(0, 40);
         return itemName ? { kind: 'grant_item', itemName } : null;
+      }
+      if (kind === 'consume_item') {
+        const itemNameOrTag = String(a.itemNameOrTag ?? a.item ?? a.tag ?? '').trim().slice(0, 40);
+        return itemNameOrTag ? { kind: 'consume_item', itemNameOrTag } : null;
+      }
+      if (kind === 'damage_pursuer') {
+        const amount = Number(a.amount ?? a.damage ?? 1);
+        return Number.isFinite(amount) && amount > 0 ? { kind: 'damage_pursuer', amount: Math.round(amount) } : null;
+      }
+      if (kind === 'adjust_barricade' || kind === 'adjust_room_condition' || kind === 'adjust_room_noise') {
+        const delta = Number(a.delta ?? a.amount ?? 0);
+        return Number.isFinite(delta) && delta !== 0 ? { kind, delta: Math.round(delta) } : null;
       }
       if (
         kind === 'trigger_terminal' ||
@@ -1996,6 +2132,13 @@ export function parseAndLintSchemaPaste(
       .slice(0, SCHEMA_CAPS.recurringBills);
     if (cleanBills.length > 0) schemaPatch.recurringBills = cleanBills;
   }
+  if (Array.isArray(rawSchemaObj.facilities)) {
+    const cleanFacs = rawSchemaObj.facilities
+      .map((f) => sanitizeFacilityDef(f))
+      .filter((f): f is NonNullable<typeof f> => Boolean(f))
+      .slice(0, SCHEMA_CAPS.facilities);
+    if (cleanFacs.length > 0) schemaPatch.facilities = cleanFacs;
+  }
   if (normalizedRules) {
     schemaPatch.rules = normalizedRules;
     const knownMeters = [...(existingSchema?.meters ?? []), ...(sanitizedMeters ?? [])];
@@ -2109,6 +2252,7 @@ export function mergeWorldSchemaPatch(
   const mergedGoals = upsertByKey(base.goals, patch.goals, (x) => x.id || x.title, SCHEMA_CAPS.goals);
   const mergedJobs = upsertByKey(base.jobs, patch.jobs, (x) => x.id || x.title, SCHEMA_CAPS.jobs);
   const mergedBills = upsertByKey(base.recurringBills, patch.recurringBills, (x) => x.id || x.label, SCHEMA_CAPS.recurringBills);
+  const mergedFacilities = upsertByKey(base.facilities, patch.facilities, (x) => x.id || x.name, SCHEMA_CAPS.facilities);
 
   const mergedTraitPool =
     base.traitPool || patch.traitPool
@@ -2192,6 +2336,7 @@ export function mergeWorldSchemaPatch(
     ...(mergedGoals.length > 0 ? { goals: mergedGoals } : {}),
     ...(mergedJobs.length > 0 ? { jobs: mergedJobs } : {}),
     ...(mergedBills.length > 0 ? { recurringBills: mergedBills } : {}),
+    ...(mergedFacilities.length > 0 ? { facilities: mergedFacilities } : {}),
     meters: mergedMeters,
     weathers: mergedWeathers,
     customItems: mergedItems,

@@ -16,6 +16,12 @@ import {
   collectWorldTransitionToasts,
   type WorldTransitionToast,
 } from './eventDirector';
+import { evaluateWorldRules } from './rules';
+import {
+  getActiveFacilityCatalog,
+  resolveBarricadeSiege,
+  tickSafehousesOverMinutes,
+} from './safehouse';
 import {
   regenWorldGraphOverMinutes,
   tickEnemyPursuitOverMinutes,
@@ -166,7 +172,24 @@ export function advanceSimulationTime(
     }
   }
 
-  // 5. Time-driven Enemy BFS Pursuit
+  // 2b. Safehouse & Building Facilities Tick (storm wear, passive production into stash, granted flags)
+  const facilityCatalog = getActiveFacilityCatalog(prevWorld.schema);
+  if (nextMap) {
+    const baseTick = tickSafehousesOverMinutes({
+      map: nextMap,
+      minutes: safeMinutes,
+      weather: nextWeather,
+      day: nextClock.day,
+      catalog: facilityCatalog,
+    });
+    nextMap = baseTick.map;
+    for (const c of baseTick.cues) worldCues.push(c);
+    for (const fl of baseTick.grantedFlags) {
+      if (!nextFlags.includes(fl)) nextFlags.push(fl);
+    }
+  }
+
+  // 5. Time-driven Enemy BFS Pursuit (barricaded safehouses absorb breaches & trigger on_barricade_hit mod rules!)
   let pursuitEvents: EnemyPursuitEvent[] = [];
   let interruptedByAmbush = false;
   if (!skipPursuit && nextMap) {
@@ -178,6 +201,88 @@ export function advanceSimulationTime(
     nextMap = pTick.map;
     pursuitEvents = pTick.events;
     for (const ev of pursuitEvents) {
+      const targetNode = nextMap?.nodes.find((n) => n.id === ev.toNodeId);
+      if (ev.caughtUp && targetNode?.base && targetNode.base.barricade > 0 && nextMap) {
+        // Move attacker back to fromNodeId so barricade blocks entry while taking siege damage
+        const movedEnemy = (targetNode.enemies ?? []).find((e) => e.id === ev.enemyId);
+        if (movedEnemy) {
+          const mapBlocked: typeof nextMap = {
+            ...nextMap,
+            nodes: nextMap.nodes.map((n) => {
+              if (n.id === ev.toNodeId) {
+                return { ...n, enemies: (n.enemies ?? []).filter((e) => e.id !== ev.enemyId) };
+              }
+              if (n.id === ev.fromNodeId) {
+                return { ...n, enemies: [...(n.enemies ?? []), movedEnemy] };
+              }
+              return n;
+            }),
+          };
+          const siege = resolveBarricadeSiege({
+            map: mapBlocked,
+            targetNodeId: ev.toNodeId,
+            attackerFromNodeId: ev.fromNodeId,
+            enemy: movedEnemy,
+            catalog: facilityCatalog,
+          });
+          nextMap = siege.map;
+          interruptedByAmbush = true;
+          worldCues.push(siege.summary);
+          toasts.push({
+            variant: siege.enemyDefeated ? 'success' : 'warning',
+            title: siege.enemyDefeated ? `Defense Repelled ${ev.enemyName}!` : `Barricade Under Attack!`,
+            description: siege.summary,
+            durationMs: 4800,
+          });
+
+          // Evaluate custom on_barricade_hit Mod-Script rules (e.g. ammo-fed Auto-Turrets!)
+          const defender = nextParticipants[ev.targetAccountId];
+          const updatedTargetNode = nextMap.nodes.find((n) => n.id === ev.toNodeId);
+          if (defender && prevWorld.schema && updatedTargetNode) {
+            const modRes = evaluateWorldRules({
+              trigger: 'on_barricade_hit',
+              schema: prevWorld.schema,
+              actor: defender,
+              room: updatedTargetNode,
+              clock: nextClock,
+              weather: nextWeather,
+              minutesElapsed: 1,
+              isDarkRoom: updatedTargetNode.lightLevel === 'dark',
+              aloneInRoom: Object.keys(nextParticipants).length <= 1,
+              worldFlags: nextFlags,
+            });
+            nextParticipants = { ...nextParticipants, [defender.accountId]: modRes.actor };
+            for (const mt of modRes.toasts ?? []) {
+              toasts.push({ variant: mt.tone, title: 'Base Defense', description: mt.text, durationMs: 4500 });
+            }
+            if ((modRes.pursuerDamage ?? 0) > 0 && nextMap) {
+              const extraDmg = modRes.pursuerDamage!;
+              nextMap = {
+                ...nextMap,
+                nodes: nextMap.nodes.map((n) =>
+                  n.id === ev.fromNodeId
+                    ? {
+                        ...n,
+                        enemies: (n.enemies ?? []).map((e) =>
+                          e.id === ev.enemyId
+                            ? {
+                                ...e,
+                                vitality: Math.max(0, e.vitality - extraDmg),
+                                defeated: e.vitality - extraDmg <= 0 ? true : e.defeated,
+                                ...(e.vitality - extraDmg <= 0 ? { chasingAccountId: null } : {}),
+                              }
+                            : e
+                        ),
+                      }
+                    : n
+                ),
+              };
+            }
+          }
+          continue;
+        }
+      }
+
       if (ev.caughtUp) {
         interruptedByAmbush = true;
         worldCues.push(`${ev.enemyName} caught up to ${ev.targetName} at ${ev.toNodeTitle}!`);

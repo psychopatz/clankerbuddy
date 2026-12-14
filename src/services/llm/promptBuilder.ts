@@ -13,6 +13,7 @@ import { formatRoomPopulationHint } from '../sim/ecosystem';
 import { formatActiveGoalsForPrompt } from '../sim/goals';
 import { formatRoomNpcsForPrompt } from '../sim/npcs';
 import { formatExceptionOnlyStatus } from '../sim/physiology';
+import { formatSafehouseForPrompt, getActiveFacilityCatalog } from '../sim/safehouse';
 import { SKILL_CATALOG, SKILL_ORDER } from '../sim/skills';
 import {
   getFogSafeNodeDisplay,
@@ -591,6 +592,11 @@ export function buildLiveWorldTruthBlock(params: {
       lines.push(
         `- ROOM [${node.title} · ${envTags.join(' | ')}]: ${node.summary}`
       );
+
+      const baseLine = formatSafehouseForPrompt(node, getActiveFacilityCatalog(world.schema));
+      if (baseLine) {
+        lines.push(baseLine);
+      }
 
       if (node.roomFacts && node.roomFacts.length > 0) {
         lines.push(`  Settled room facts: ${node.roomFacts.join('; ')}`);

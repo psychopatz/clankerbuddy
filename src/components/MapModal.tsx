@@ -297,15 +297,17 @@ export function MapModal({ open, onClose }: MapModalProps) {
                         ? '?'
                         : activeHostiles > 0
                           ? '⚔'
-                          : node.cleared
-                            ? '✓'
-                            : node.kind === 'camp'
-                              ? '⛺'
-                              : node.kind === 'loot'
-                                ? '📦'
-                                : node.kind === 'boss'
-                                  ? '★'
-                                  : '•'}
+                          : node.base
+                            ? '🏠'
+                            : node.cleared
+                              ? '✓'
+                              : node.kind === 'camp'
+                                ? '⛺'
+                                : node.kind === 'loot'
+                                  ? '📦'
+                                  : node.kind === 'boss'
+                                    ? '★'
+                                    : '•'}
                     </text>
 
                     {/* Room Title */}
