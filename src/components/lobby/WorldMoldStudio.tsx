@@ -76,6 +76,8 @@ interface WorldMoldStudioProps {
     >
   ) => void;
   onSaveAsCustomPreset?: () => void;
+  onSaveAsNewPreset?: () => void;
+  isUpdatingExistingPreset?: boolean;
 }
 
 const BOUNDARY_OPTIONS: { value: MeterBoundaryBehavior; label: string }[] = [
@@ -95,6 +97,8 @@ export function WorldMoldStudio({
   storyTabContent,
   onChange,
   onSaveAsCustomPreset,
+  onSaveAsNewPreset,
+  isUpdatingExistingPreset = false,
 }: WorldMoldStudioProps) {
   const isUnified = Boolean(storyTabContent);
   const [open, setOpen] = useState(isUnified);
@@ -471,10 +475,25 @@ export function WorldMoldStudio({
               type="button"
               onClick={onSaveAsCustomPreset}
               className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
-              title="Save this full campaign + Stat Modules as a reusable Quick Preset"
+              title={
+                isUpdatingExistingPreset
+                  ? 'Update this existing saved scenario preset'
+                  : 'Save this full campaign + Stat Modules as a reusable Quick Preset'
+              }
             >
               <Save className="h-3 w-3" />
-              Save Mold Preset
+              {isUpdatingExistingPreset ? 'Update Preset' : 'Save Mold Preset'}
+            </button>
+          )}
+          {onSaveAsNewPreset && (
+            <button
+              type="button"
+              onClick={onSaveAsNewPreset}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+              title="Save a separate copy as a brand-new Quick Preset without overwriting the current one"
+            >
+              <Plus className="h-3 w-3" />
+              Save as New
             </button>
           )}
         </div>
@@ -697,9 +716,30 @@ export function WorldMoldStudio({
                     <option value="mature_18">Tone: Mature 18+ Sandbox</option>
                   </select>
                 </div>
+                {schema.gmPersona &&
+                  !GM_PERSONA_PRESETS.some(
+                    (p) => p.name.toLowerCase() === schema.gmPersona!.name.toLowerCase()
+                  ) && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-400/60 bg-amber-500/15 px-2.5 py-1.5 text-[11px] text-amber-100">
+                      <div className="flex min-w-0 items-center gap-1.5 font-semibold">
+                        {schema.gmPersona.icon && <SchemaIcon icon={schema.gmPersona.icon} sizePx={14} />}
+                        <span className="truncate">{schema.gmPersona.name}</span>
+                        <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[9px] uppercase text-amber-200">
+                          Custom · {schema.gmPersona.style}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[10px] text-amber-300/80">Active</span>
+                    </div>
+                  )}
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                   {GM_PERSONA_PRESETS.map((p) => {
-                    const active = (schema.gmPersona?.style || 'balanced') === p.style;
+                    const isCustomActive = Boolean(
+                      schema.gmPersona &&
+                        !GM_PERSONA_PRESETS.some(
+                          (x) => x.name.toLowerCase() === schema.gmPersona!.name.toLowerCase()
+                        )
+                    );
+                    const active = !isCustomActive && (schema.gmPersona?.style || 'balanced') === p.style;
                     return (
                       <button
                         key={p.id}

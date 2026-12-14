@@ -656,4 +656,145 @@ Here is your JSON:
     expect(richReport.total).toBeGreaterThanOrEqual(90);
     expect(richReport.grade).toBe('S');
   });
+
+  it('cleanly imports real-world ChatGPT dialect JSON (THE LAST LIGHT) with plain emoji strings, custom factions, array skills, and aliased rule keys', () => {
+    const chatGptLastLight = JSON.stringify({
+      title: 'THE LAST LIGHT',
+      location: 'Blackridge County',
+      sceneThreat: 'Something is moving through the abandoned settlement.',
+      setting: 'A grounded, mature survival horror world inspired by Project Zomboid in a remote rural county.',
+      openingScene: 'You regain consciousness inside a small, unfamiliar house. A television displays emergency static.',
+      schema: {
+        schemaVersion: 1,
+        contentTone: 'mature_18',
+        gmPersona: {
+          id: 'the_observer',
+          name: 'The Observer',
+          icon: { kind: 'emoji', value: '👁️' },
+          style: 'brutal',
+          demeanor: 'Realistic, restrained, atmospheric and impartial.',
+        },
+        lootLore: 'Items follow realistic survival logic. Food spoils, ammunition is finite.',
+        fateToken: { name: 'Fate Tokens', icon: '🍀', startingCount: 3 },
+        uiTheme: { accentHex: '#A33B32', heartIcon: '🫀' },
+        geography: {
+          regionAnchor: 'Blackridge County, a fictional rural county.',
+          allowedPlaceTypes: ['Residential houses', 'Pharmacies', 'Police stations'],
+          forbiddenMotifs: ['Magical resurrection'],
+          mapRoomCount: 24,
+          mapMode: 'hybrid',
+        },
+        occupations: [
+          {
+            id: 'paramedic',
+            label: 'Paramedic',
+            tagline: 'Keeps people alive.',
+            icon: '🚑',
+            startingSkills: ['First Aid', 'Medical Knowledge', 'Emergency Response'],
+            starterGearNames: ['Medical Bag', 'Bandages'],
+          },
+        ],
+        inhabitants: [
+          {
+            id: 'infected_wanderer',
+            name: 'The Infected',
+            faction: 'infected',
+            role: 'Hostile',
+            description: 'Violently aggressive former residents.',
+            icon: '🧟',
+            vitality: 100,
+            threatLevel: 4,
+            signatureMoves: ['Grab', 'Bite'],
+            attackEffects: [{ woundType: 'bite', meterDeltas: { stress: 25 }, setFlag: 'infection_exposure', chancePercent: 100 }],
+          },
+          {
+            id: 'blackridge_medic',
+            name: 'Dr. Evelyn Carter',
+            faction: 'independent',
+            role: 'Survivor Medic',
+            description: 'Former rural physician establishing a shelter.',
+            icon: '👩‍⚕️',
+          },
+        ],
+        meters: [
+          { id: 'health', label: 'Health', icon: '🫀', min: 0, max: 100, initial: 100, polarity: 'positive' },
+          { id: 'hunger', label: 'Hunger', icon: '🍖', min: 0, max: 100, initial: 10, polarity: 'negative', driftPerHour: 2, onZero: 'drain_hp' },
+          { id: 'infection', label: 'Infection Progress', icon: '🦠', min: 0, max: 100, initial: 0, polarity: 'negative', hiddenUntilTriggered: true },
+        ],
+        weathers: [
+          { id: 'rain', label: 'Rain', icon: '🌧️', tempOffsetC: -4, wind: 'moderate', wetnessPerHour: 12, ambienceStyle: 'heavy_rain' },
+          { id: 'storm', label: 'Thunderstorm', icon: '⛈️', tempOffsetC: -5, wind: 'strong', wetnessPerHour: 25, ambienceStyle: 'thunder_and_wind' },
+        ],
+        rules: [
+          {
+            id: 'shelter_rest',
+            name: 'Safe Shelter Rest',
+            enabled: true,
+            trigger: 'hourly',
+            logic: 'ALL',
+            conditions: [
+              {
+                group: 'ALL',
+                conditions: [
+                  { type: 'room_shelter', value: true },
+                  { type: 'has_flag', flag: 'not_in_combat' },
+                ],
+              },
+            ],
+            actions: [
+              { type: 'adjust_meter', meter: 'hunger', amount: -2, perHour: true },
+              { type: 'toast', message: 'You get some much-needed rest.' },
+            ],
+          },
+          {
+            id: 'noise_attraction',
+            name: 'Sound Attracts the Infected',
+            enabled: true,
+            trigger: 'action_completed',
+            logic: 'ALL',
+            conditions: [{ type: 'has_flag', flag: 'loud_noise' }],
+            actions: [{ type: 'spawn_enemy', enemyId: 'infected_wanderer', count: 1 }],
+          },
+        ],
+      },
+    });
+
+    const parsed = parseAndLintSchemaPaste(chatGptLastLight, createDefaultWorldSchema());
+    expect(parsed.ok).toBe(true);
+    const merged = mergeWorldSchemaPatch(createDefaultWorldSchema(), parsed.schemaPatch, 'replace');
+
+    // ensureWorldSchema preserves ALL fields (never wipes gmPersona, lootLore, inhabitants, occupations!)
+    expect(merged.gmPersona?.name).toBe('The Observer');
+    expect(merged.contentTone).toBe('mature_18');
+    expect(merged.lootLore).toContain('realistic survival logic');
+    expect(merged.uiTheme.heartIcon).toEqual({ kind: 'emoji', value: '🫀' });
+    expect(merged.geography.mapMode).toBe('sandbox');
+
+    // Redundant Health meter stripped, Hunger keeps 🍖 emoji and lower_good polarity
+    expect(merged.meters.some((m) => m.id === 'health')).toBe(false);
+    expect(merged.meters.find((m) => m.id === 'hunger')?.icon).toEqual({ kind: 'emoji', value: '🍖' });
+    expect(merged.meters.find((m) => m.id === 'hunger')?.polarity).toBe('lower_good');
+
+    // Inhabitants preserved with mapped factions & scaled vitality
+    expect(merged.inhabitants?.length).toBe(2);
+    expect(merged.inhabitants?.[0].faction).toBe('enemy');
+    expect(merged.inhabitants?.[0].vitality).toBe(5);
+    expect(merged.inhabitants?.[1].faction).toBe('friendly');
+
+    // Occupation string skills mapped cleanly
+    expect(merged.occupations?.[0].startingSkills.firstAid).toBe(2);
+
+    // Weather string wind & ambienceStyle normalized
+    expect(merged.weathers[0].wind).toBe(40);
+    expect(merged.weathers[0].ambienceStyle).toBe('rain');
+    expect(merged.weathers[1].ambienceStyle).toBe('storm');
+
+    // Rules normalized with real conditions & actions (no empty IF / broken DO)
+    expect(merged.rules.length).toBe(2);
+    expect(merged.rules[0].trigger).toBe('on_tick');
+    expect(merged.rules[0].conditions.length).toBe(1);
+    expect(merged.rules[0].actions.length).toBe(2);
+    expect(merged.rules[1].trigger).toBe('on_turn_end');
+    expect(merged.rules[1].actions[0].kind).toBe('spawn_enemy');
+  });
 });

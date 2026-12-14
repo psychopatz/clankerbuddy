@@ -176,6 +176,15 @@ export function sanitizeInlineSvg(raw: unknown): string | null {
 }
 
 export function sanitizeUiIconSpec(raw: unknown): UiIconSpec | undefined {
+  if (typeof raw === 'string') {
+    const clean = raw.trim();
+    if (!clean) return undefined;
+    if (clean.startsWith('<svg')) {
+      const cleanSvg = sanitizeInlineSvg(clean);
+      return cleanSvg ? { kind: 'svg', svg: cleanSvg } : undefined;
+    }
+    return { kind: 'emoji', value: clean.slice(0, 8) };
+  }
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
   if (obj.kind === 'emoji' && typeof obj.value === 'string') {

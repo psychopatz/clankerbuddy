@@ -101,18 +101,19 @@ export function LobbyView({
   } | null>(null);
 
   const allPresets = [...customPresets, ...WORLD_PRESETS];
+  const initialPreset = allPresets[0];
 
-  const [selectedPresetId, setSelectedPresetId] = useState(WORLD_PRESETS[0].id);
+  const [selectedPresetId, setSelectedPresetId] = useState(initialPreset.id);
   const [isCampaignDirty, setIsCampaignDirty] = useState(false);
-  const [title, setTitle] = useState(WORLD_PRESETS[0].world.title);
-  const [location, setLocation] = useState(WORLD_PRESETS[0].world.location);
-  const [sceneThreat, setSceneThreat] = useState(WORLD_PRESETS[0].world.sceneThreat);
-  const [setting, setSetting] = useState(WORLD_PRESETS[0].world.setting);
-  const [openingScene, setOpeningScene] = useState(WORLD_PRESETS[0].world.openingScene);
-  const [memoryNotes, setMemoryNotes] = useState(WORLD_PRESETS[0].world.memoryNotes);
-  const [gmInstructions, setGmInstructions] = useState(WORLD_PRESETS[0].world.gmInstructions);
+  const [title, setTitle] = useState(initialPreset.world.title);
+  const [location, setLocation] = useState(initialPreset.world.location);
+  const [sceneThreat, setSceneThreat] = useState(initialPreset.world.sceneThreat);
+  const [setting, setSetting] = useState(initialPreset.world.setting);
+  const [openingScene, setOpeningScene] = useState(initialPreset.world.openingScene);
+  const [memoryNotes, setMemoryNotes] = useState(initialPreset.world.memoryNotes);
+  const [gmInstructions, setGmInstructions] = useState(initialPreset.world.gmInstructions);
   const [worldSchema, setWorldSchema] = useState<WorldSchema>(() =>
-    ensureWorldSchema(WORLD_PRESETS[0].world.schema)
+    ensureWorldSchema(initialPreset.world.schema)
   );
   const [hostRoomId, setHostRoomId] = useState(() => generateRoomId());
   const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
@@ -258,11 +259,35 @@ export function LobbyView({
         : null;
     const nextSchema = ensureWorldSchema(mergeWorldSchemaPatch(worldSchema, res.schemaPatch, mode));
     setWorldSchema(nextSchema);
-    const nextTitle = res.worldTextPatch?.title || title;
-    const nextLocation = res.worldTextPatch?.location || location;
-    const nextSetting = res.worldTextPatch?.setting || setting;
-    const nextOpening = res.worldTextPatch?.openingScene || openingScene;
-    if (res.worldTextPatch) {
+    const nextTitle = res.worldTextPatch?.title || (mode === 'replace' ? 'Untitled World' : title);
+    const nextLocation = res.worldTextPatch?.location || (mode === 'replace' ? 'Starting Area' : location);
+    const nextThreat = res.worldTextPatch?.sceneThreat || (mode === 'replace' ? '' : sceneThreat);
+    const nextSetting = res.worldTextPatch?.setting || (mode === 'replace' ? '' : setting);
+    const nextOpening = res.worldTextPatch?.openingScene || (mode === 'replace' ? '' : openingScene);
+    const nextMemory =
+      res.worldTextPatch?.memoryNotes !== undefined
+        ? res.worldTextPatch.memoryNotes
+        : mode === 'replace'
+          ? [
+              nextThreat ? `- Immediate Stakes: ${nextThreat.slice(0, 160)}` : '',
+              nextSchema.geography.regionAnchor
+                ? `- Region: ${nextSchema.geography.regionAnchor.slice(0, 140)}`
+                : '',
+            ]
+              .filter(Boolean)
+              .join('\n')
+          : memoryNotes;
+
+    if (mode === 'replace') {
+      // Treat a newly applied world as an unsaved draft so saving never overwrites a prior custom preset
+      setSelectedPresetId('');
+      setTitle(nextTitle);
+      setLocation(nextLocation);
+      setSceneThreat(nextThreat);
+      setSetting(nextSetting);
+      setOpeningScene(nextOpening);
+      setMemoryNotes(nextMemory);
+    } else if (res.worldTextPatch) {
       if (res.worldTextPatch.title) setTitle(res.worldTextPatch.title);
       if (res.worldTextPatch.location) setLocation(res.worldTextPatch.location);
       if (res.worldTextPatch.sceneThreat) setSceneThreat(res.worldTextPatch.sceneThreat);
@@ -313,7 +338,9 @@ export function LobbyView({
     }
   };
 
-  const handleSaveMoldAsPreset = () => {
+  const selectedCustomPreset = customPresets.find((p) => p.id === selectedPresetId) ?? null;
+
+  const handleSaveMoldAsPreset = (forceNew = false) => {
     const cleanTitle = title.trim() || 'Custom World Mold';
     const slug =
       cleanTitle
@@ -321,14 +348,19 @@ export function LobbyView({
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 32) || 'mold';
-    const existingCustom = customPresets.find((p) => p.id === selectedPresetId);
+    const shouldUpdateExisting =
+      !forceNew &&
+      Boolean(selectedCustomPreset) &&
+      selectedCustomPreset!.label.trim().toLowerCase() === cleanTitle.toLowerCase();
     const preset: WorldPreset = {
-      id: existingCustom ? existingCustom.id : `custom-${slug}-${Date.now().toString(36)}`,
+      id: shouldUpdateExisting
+        ? selectedCustomPreset!.id
+        : `custom-${slug}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       label: cleanTitle,
       tagline: sceneThreat.trim() || setting.trim().slice(0, 80) || 'Custom World Mold',
       isCustom: true,
       idea: scenarioIdea.trim() || undefined,
-      createdAt: existingCustom?.createdAt ?? Date.now(),
+      createdAt: shouldUpdateExisting ? selectedCustomPreset!.createdAt : Date.now(),
       world: {
         title: cleanTitle,
         location: location.trim() || 'Starting Area',
@@ -354,8 +386,10 @@ export function LobbyView({
     playSoundEffect('ui_confirm', soundEnabled);
     pushToast({
       variant: 'success',
-      title: `Saved "${cleanTitle}" Mold Preset`,
-      description: 'Saved with all custom meters, rules, UI icons, weather & geography.',
+      title: shouldUpdateExisting
+        ? `Updated "${cleanTitle}" Preset`
+        : `Saved New "${cleanTitle}" Preset`,
+      description: 'Saved with all custom meters, rules, cast, icons, weather & geography.',
     });
   };
 
@@ -935,7 +969,17 @@ export function LobbyView({
                   if (patch.memoryNotes) setMemoryNotes(patch.memoryNotes);
                   setIsCampaignDirty(true);
                 }}
-                onSaveAsCustomPreset={handleSaveMoldAsPreset}
+                onSaveAsCustomPreset={() => handleSaveMoldAsPreset(false)}
+                onSaveAsNewPreset={
+                  selectedCustomPreset &&
+                  selectedCustomPreset.label.trim().toLowerCase() === title.trim().toLowerCase()
+                    ? () => handleSaveMoldAsPreset(true)
+                    : undefined
+                }
+                isUpdatingExistingPreset={Boolean(
+                  selectedCustomPreset &&
+                    selectedCustomPreset.label.trim().toLowerCase() === title.trim().toLowerCase()
+                )}
               />
             </div>
 

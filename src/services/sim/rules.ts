@@ -1153,17 +1153,17 @@ export function buildExternalAiPromptKit(params: {
       : '';
 
   if (params.urlCompact && params.scope === 'full') {
-    return `You are a World Co-Designer for ClankerBuddy RPG.
+    return `World Co-Designer for ClankerBuddy RPG.
 ${ctxHeader}${seedHeader}${existingMeters}
 STEPS:
-1. Do NOT output JSON yet. Greet me with emojis and guide me through 5 short questions (genre/tone, GM Storyteller style, stat modules/dormant countdowns, map 5-24 & expedition/sandbox, cast/traits/items/rules). Use interactive clickable choice buttons/quick-reply widgets if your UI supports them (else crisp emoji A/B/C/D options, 1-2 questions at a time).
-2. Summarize in 4 bullets; ask if ready for JSON.
-3. Output ONLY one \`\`\`json\`\`\` block:
-{title,location,sceneThreat,setting,openingScene,schema:{schemaVersion:1,contentTone:"grounded"|"gritty"|"cozy"|"mature_18",gmPersona:{id,name,icon:{kind:"emoji",value:"⚖️"},style:"balanced"|"chaotic"|"merciful"|"brutal",demeanor},lootLore,fateToken:{name:"Fate Tokens",icon:{kind:"emoji",value:"🍀"},startingCount:3},coreNeeds:{hunger,thirst,fatigue,boredom,temperature,lethalMode},uiTheme:{accentHex,heartIcon},geography:{regionAnchor,allowedPlaceTypes[],forbiddenMotifs[],mapRoomCount,mapMode},currency:{name:"Gold",symbol:"G",startingBalance:40,icon:{kind:"emoji",value:"🪙"}},occupations:[{id,label,tagline,icon,startingSkills,starterGearNames}],statProfiles:[{id,label,stats:{body,mind,craft}}],traitPool:{strengths:[{id,name,description,icon}],flaws:[{id,name,description,icon}]},starterItemPool:[{id,name,icon,tier:"common"|"uncommon"|"rare"}],inhabitants:[{id,name,faction,role,description,icon,vitality,threatLevel,signatureMoves[],attackEffects:[{woundType,meterDeltas,setFlag,chancePercent}]}],customActions:[{id,label,icon,keywords[],skill,difficultyDice,onSuccessMeters,onFailMeters,narrativeHint}],meters:[{id,label,description,colorHex,icon,min:0,max:100,initial,polarity,driftPerHour,onZero:"drain_hp",hpDrainPerHour:15,hiddenUntilTriggered}],weathers:[{id,label,description,accentHex,icon,tempOffsetC,wind,wetnessPerHour,ambienceStyle}],customRecipes:[{id,name,description,minutesSpent,ingredientTags[],outputItem}],rules:[{id,name,enabled:true,trigger,logic:"ALL",conditions[],actions[],narrativeHint}]}}
+1. NO JSON yet. Greet w/ emojis & ask 5 quick Qs (genre/tone, GM pacing, stat modules, map 5-24, cast/traits/items/rules). Use clickable choice buttons if supported (else emoji A/B/C/D, 1-2 at a time).
+2. Summarize in 4 bullets; confirm before JSON.
+3. Output ONLY one \`\`\`json\`\`\` block filling ALL keys:
+{title,location,sceneThreat,setting,openingScene,memoryNotes,schema:{schemaVersion:1,contentTone:"grounded"|"gritty"|"cozy"|"mature_18",gmPersona:{id,name,icon:"⚖️",style:"balanced"|"chaotic"|"merciful"|"brutal",demeanor},lootLore,fateToken:{name:"Fate Tokens",icon:"🍀",startingCount:3},coreNeeds:{hunger,thirst,fatigue,boredom,temperature,lethalMode},uiTheme:{accentHex,heartIcon:"❤️"},geography:{regionAnchor,allowedPlaceTypes[],forbiddenMotifs[],mapRoomCount,mapMode:"expedition"|"sandbox"},currency:{name:"Gold",symbol:"G",startingBalance:40,icon:"🪙"},occupations:[{id,label,tagline,icon,startingSkills:{firstAid:2},starterGearNames[]}],statProfiles:[{id,label,stats:{body,mind,craft}}],traitPool:{strengths:[{id,name,description,icon}],flaws:[{id,name,description,icon}]},starterItemPool:[{id,name,icon,tier:"common"|"uncommon"|"rare"}],inhabitants:[{id,name,faction:"enemy"|"friendly"|"neutral"|"boss",role,description,icon,vitality:3,threatLevel:2,signatureMoves[],attackEffects:[{woundType,meterDeltas,setFlag,chancePercent}]}],customActions:[{id,label,icon,keywords[],skill,difficultyDice:2,onSuccessMeters,onFailMeters}],meters:[{id,label,description,colorHex,icon,min:0,max:100,initial,polarity:"higher_good"|"lower_good",driftPerHour,thresholds:[{at,label,rollMod}],onZero:"drain_hp",hpDrainPerHour:15,hiddenUntilTriggered}],weathers:[{id,label,accentHex,icon,tempOffsetC,wind:30,wetnessPerHour,ambienceStyle}],customItems:[{id,name,kind:"consumable",effect:"heal"|"utility",tags[],meterDeltas}],customRecipes:[{id,name,minutesSpent,ingredientTags[],outputItem:{id,name,kind,effect,tags[]}}],rules:[{id,name,enabled:true,trigger:"on_tick"|"on_wound_inflicted"|"on_enter_room",logic:"ALL",conditions:[{kind,meterId,op,value}],actions:[{kind,meterId,delta,perHour,text,flag,name,vitality}],narrativeHint}]}}
 
-LAWS: Emoji icons on EVERY meter/weather/currency/inhabitant/occupation/trait/item; 2-4 real rules (nested group ALL/ANY, room_shelter, weather, wearing_tag, day, has_flag, wound_archetype; actions adjust_meter perHour/set_flag/toast/adjust_hp/spawn_enemy). HP 0-100 fixed; occupations<=4 pts & <=3 items; statProfiles sum<=3.
+LAWS: HP 0-100 built-in (NO Health/HP meter). Fill 2+ meters w/ thresholds, 3+ weathers, 3+ customItems, 2+ customRecipes, 3+ inhabitants (2+ enemy w/ attackEffects + 1+ friendly), 3+ occupations, 4+ strengths/flaws, 8+ starterItems, 3+ rules (2+ triggers).
 
-Greet me and start question 1! (No JSON yet.)`;
+Greet me & ask Q1! (No JSON yet.)`;
   }
 
   if (params.scope === 'rules') {
@@ -1203,11 +1203,11 @@ IMPORTANT INTERACTION WORKFLOW (DO NOT SKIP):
 3. After the user answers, summarize the world in 4–5 plain-English bullets and ask: *"Want to tweak anything, or should I generate your ClankerBuddy JSON now?"*
 4. Once confirmed, output **ONLY** a single fenced \`\`\`json\`\`\` block matching the exact contract below so the user can 1-click paste it into ClankerBuddy!
 
-SCHEMA RULES TO FOLLOW WHEN GENERATING JSON:
-- **Emojis Everywhere:** ALWAYS include an emoji \`"icon": {"kind":"emoji","value":"..."}\` on EVERY meter, weather, currency, inhabitant, occupation, trait, customAction, and starterItem!
-- **Real Living Rules:** ALWAYS include **2–4 concrete \`rules\`** (e.g., darkness/weather effects, Day milestones with \`set_flag\`, combat/wound triggers like \`on_wound_inflicted\` + \`hiddenUntilTriggered\` countdown bars). NEVER leave \`"rules": []\` empty!
-- **GM Storyteller & Loot Palette:** Include \`"gmPersona"\` (RimWorld-style Storyteller: \`balanced | chaotic | merciful | brutal\`), \`"contentTone"\`, \`"lootLore"\` (era/material item guide), \`"fateToken"\` (reroll token, default 3 🍀), \`"traitPool"\` (4+ strengths & 4+ flaws), and \`"starterItemPool"\` (8–12 common/uncommon/rare items for Greed-to-Dice startup).
-- **Overall Health (HP, 0-100)** is a non-overridable base primitive (never rename or replace it).
+SCHEMA RULES TO FOLLOW WHEN GENERATING JSON (AIM FOR 95+/100 DEPTH SCORE):
+- **Populate EVERY Section:** Include \`memoryNotes\` (2–3 concise lorebook bullets), \`gmPersona\`, \`contentTone\`, \`lootLore\`, \`fateToken\`, \`geography\` (with 5+ \`allowedPlaceTypes\`), \`meters\` (2–4 setting-specific meters with \`thresholds\` & \`onZero\`/\`onMax\` — NEVER create a redundant \`Health\` or \`HP\` meter!), \`weathers\` (3–5), \`inhabitants\` (3–6: at least 2 \`"faction": "enemy"\` with \`attackEffects\` + 1+ \`"friendly"\`/\`"neutral"\`), \`occupations\` (3–6 with skill map \`{ firstAid: 2 }\`), \`statProfiles\` (3–4), \`traitPool\` (4+ strengths & 4+ flaws), \`starterItemPool\` (8–12 common/uncommon/rare), \`customItems\` (3–6 with \`meterDeltas\`), \`customRecipes\` (2–4), \`customActions\` (2–5), and \`rules\` (3–6 across 2+ triggers!).
+- **Exact Rule Keys:** Use \`trigger\`: \`"on_tick" | "on_turn_end" | "on_enter_room" | "on_wound_inflicted" | "on_combat_round"\`; condition objects use \`"kind"\` (NOT \`"type"\`), action objects use \`"kind"\`, \`"meterId"\`, \`"delta"\`, \`"text"\` (NOT \`"type"\`/\`"meter"\`/\`"amount"\`/\`"message"\`).
+- **Emojis Everywhere:** Include an emoji icon on EVERY meter, weather, currency, inhabitant, occupation, trait, customAction, and starterItem.
+- **Overall Health (HP, 0-100)** is a non-overridable base primitive — never add a custom \`Health\` or \`HP\` meter.
 - For lethal/critical stat modules (Oxygen, Radiation, Infection, Lantern Fuel, etc.), use \`"onZero": "drain_hp"\` (or \`"onMax": "drain_hp"\`) with \`"hpDrainPerHour": 15..25\` (or \`"hiddenUntilTriggered": true\` for dormant countdown bars like infection/curses).`
     : `You are a World Mold Architect for ClankerBuddy RPG.
 ${ctxHeader}${existingMeters}
@@ -1456,6 +1456,218 @@ export function parseAndLintSchemaPaste(
     normalizedRules = dsl.rules;
     warnings.push(...dsl.warnings);
   } else if (Array.isArray(rawSchemaObj.rules)) {
+    const normalizeTrigger = (rawTrig: unknown): RuleTriggerKind => {
+      if (typeof rawTrig === 'string' && VALID_TRIGGERS.has(rawTrig as RuleTriggerKind)) {
+        return rawTrig as RuleTriggerKind;
+      }
+      const t = String(rawTrig ?? '').toLowerCase().trim();
+      if (/wound|bite|injur|hit/.test(t)) return 'on_wound_inflicted';
+      if (/combat/.test(t)) return 'on_combat_round';
+      if (/enter|room|travel|move/.test(t)) return 'on_enter_room';
+      if (/miss|fail/.test(t)) return 'on_roll_miss';
+      if (/crit/.test(t)) return 'on_roll_crit';
+      if (/action|turn|complet/.test(t)) return 'on_turn_end';
+      return 'on_tick';
+    };
+
+    const normalizeCond = (raw: unknown): RuleCondition | null => {
+      if (!raw || typeof raw !== 'object') return null;
+      const c = raw as Record<string, unknown>;
+      // Handle `{ group: "ALL"|"ANY", conditions: [...] }` LLM dialect
+      if ((c.group === 'ALL' || c.group === 'ANY' || c.kind === 'group' || c.type === 'group') && Array.isArray(c.conditions)) {
+        const inner = c.conditions.map(normalizeCond).filter((x): x is RuleCondition => Boolean(x));
+        if (inner.length === 0) return null;
+        if (inner.length === 1 && !c.negate) return inner[0];
+        const logic: 'ALL' | 'ANY' = c.logic === 'ANY' || c.group === 'ANY' ? 'ANY' : 'ALL';
+        return { kind: 'group', logic, conditions: inner, ...(c.negate ? { negate: true } : {}) };
+      }
+      const kind = String(c.kind ?? c.type ?? '').toLowerCase().trim();
+      if (!kind) return null;
+
+      if (kind === 'meter') {
+        const meterId = slugifyMeterId(String(c.meterId ?? c.meter ?? ''));
+        const val = Number(c.value ?? c.threshold ?? 0);
+        const op = (['<=', '>=', '<', '>', '==', '!='].includes(String(c.op)) ? c.op : '>=') as RuleComparator;
+        return meterId ? { kind: 'meter', meterId, op, value: Number.isFinite(val) ? val : 0 } : null;
+      }
+      if (kind === 'room_shelter') {
+        if (typeof c.shelter === 'string') {
+          const rawSh = c.shelter.toLowerCase();
+          const sh =
+            rawSh === 'outdoor'
+              ? 'outdoor'
+              : rawSh.includes('cover')
+                ? 'covered_open'
+                : 'indoor_sealed';
+          return { kind: 'room_shelter', shelter: sh, ...(c.negate ? { negate: true } : {}) };
+        }
+        if (typeof c.value === 'boolean') {
+          return {
+            kind: 'room_shelter',
+            shelter: c.value ? 'indoor_sealed' : 'outdoor',
+            ...(c.negate ? { negate: true } : {}),
+          };
+        }
+        return { kind: 'room_shelter', shelter: 'indoor_sealed' };
+      }
+      if (kind === 'weather') {
+        const vals = Array.isArray(c.value)
+          ? c.value.map((v) => slugifyMeterId(String(v))).filter(Boolean)
+          : [slugifyMeterId(String(c.weatherId ?? c.value ?? ''))].filter(Boolean);
+        if (vals.length === 0) return null;
+        if (vals.length === 1) {
+          return { kind: 'weather', weatherId: vals[0], ...(c.negate ? { negate: true } : {}) };
+        }
+        return {
+          kind: 'group',
+          logic: 'ANY',
+          conditions: vals.map((w) => ({ kind: 'weather' as const, weatherId: w })),
+          ...(c.negate ? { negate: true } : {}),
+        };
+      }
+      if (kind === 'wound_archetype') {
+        const vals = Array.isArray(c.value)
+          ? c.value.map((v) => String(v).toLowerCase().trim()).filter(Boolean)
+          : [String(c.archetype ?? c.value ?? '').toLowerCase().trim()].filter(Boolean);
+        const mapWound = (w: string): WoundArchetype =>
+          (['scratch', 'laceration', 'deep_wound', 'bite', 'fracture', 'burn', 'embedded', 'projectile', 'blunt'].includes(w)
+            ? w
+            : /bite/.test(w)
+              ? 'bite'
+              : /burn/.test(w)
+                ? 'burn'
+                : /fracture/.test(w)
+                  ? 'fracture'
+                  : /blunt/.test(w)
+                    ? 'blunt'
+                    : /scratch/.test(w)
+                      ? 'scratch'
+                      : 'laceration') as WoundArchetype;
+        if (vals.length === 0) return null;
+        if (vals.length === 1) {
+          return { kind: 'wound_archetype', archetype: mapWound(vals[0]), ...(c.negate ? { negate: true } : {}) };
+        }
+        return {
+          kind: 'group',
+          logic: 'ANY',
+          conditions: vals.map((w) => ({ kind: 'wound_archetype' as const, archetype: mapWound(w) })),
+        };
+      }
+      if (kind === 'has_flag') {
+        const flag = slugifyMeterId(String(c.flag ?? c.value ?? ''));
+        if (!flag) return null;
+        if (flag === 'not_in_combat') return { kind: 'in_combat', value: false };
+        if (flag === 'in_combat') return { kind: 'in_combat', value: true };
+        if (flag === 'outdoors' || flag === 'outdoor') return { kind: 'room_shelter', shelter: 'outdoor' };
+        if (flag === 'indoors' || flag === 'indoor') return { kind: 'room_indoor', value: true };
+        return { kind: 'has_flag', flag, ...(c.negate ? { negate: true } : {}) };
+      }
+      if (kind === 'wearing_tag') {
+        const tag = slugifyMeterId(String(c.tag ?? c.value ?? ''));
+        return tag ? { kind: 'wearing_tag', tag, ...(c.negate ? { negate: true } : {}) } : null;
+      }
+      if (kind === 'has_item_tag') {
+        const tag = slugifyMeterId(String(c.tag ?? c.value ?? ''));
+        return tag ? { kind: 'has_item_tag', tag, ...(c.negate ? { negate: true } : {}) } : null;
+      }
+      if (kind === 'day') {
+        const val = Number(c.value ?? 1);
+        const op = (['<=', '>=', '<', '>', '==', '!='].includes(String(c.op)) ? c.op : '>=') as RuleComparator;
+        return { kind: 'day', op, value: Number.isFinite(val) ? val : 1 };
+      }
+      if (
+        kind === 'body_health' ||
+        kind === 'body_bleeding' ||
+        kind === 'body_temp' ||
+        kind === 'need' ||
+        kind === 'room_dark' ||
+        kind === 'room_indoor' ||
+        kind === 'room_heated' ||
+        kind === 'room_noise' ||
+        kind === 'is_night' ||
+        kind === 'party_alone' ||
+        kind === 'chance' ||
+        kind === 'in_combat' ||
+        kind === 'action_id' ||
+        kind === 'room_windows_broken' ||
+        kind === 'room_roof_intact'
+      ) {
+        return { ...(c as unknown as RuleCondition), kind } as RuleCondition;
+      }
+      return null;
+    };
+
+    const normalizeAction = (raw: unknown, ruleName: string): RuleAction | null => {
+      if (!raw || typeof raw !== 'object') return null;
+      const a = raw as Record<string, unknown>;
+      const kind = String(a.kind ?? a.type ?? '').toLowerCase().trim();
+      if (!kind) return null;
+
+      if (kind === 'set_ui_icon') {
+        const cleanIcon = sanitizeUiIconSpec(a.icon);
+        if (cleanIcon) return { kind: 'set_ui_icon', target: 'heart', icon: cleanIcon };
+        warnings.push(`Removed unsafe SVG/icon inside rule "${ruleName}".`);
+        return null;
+      }
+      if (kind === 'set_accent') {
+        return { kind: 'set_accent', colorHex: sanitizeHexColor(a.colorHex) };
+      }
+      if (kind === 'adjust_meter') {
+        const meterId = slugifyMeterId(String(a.meterId ?? a.meter ?? ''));
+        const delta = Number(a.delta ?? a.amount ?? 0);
+        if (!meterId || !Number.isFinite(delta) || delta === 0) return null;
+        return { kind: 'adjust_meter', meterId, delta, ...(a.perHour ? { perHour: true } : {}) };
+      }
+      if (kind === 'set_meter') {
+        const meterId = slugifyMeterId(String(a.meterId ?? a.meter ?? ''));
+        const value = Number(a.value ?? 0);
+        return meterId && Number.isFinite(value) ? { kind: 'set_meter', meterId, value } : null;
+      }
+      if (kind === 'toast') {
+        const text = String(a.text ?? a.message ?? '').trim().slice(0, 120);
+        const tone =
+          a.tone === 'info' || a.tone === 'warning' || a.tone === 'error' || a.tone === 'success'
+            ? a.tone
+            : 'warning';
+        return text ? { kind: 'toast', text, tone } : null;
+      }
+      if (kind === 'log_event') {
+        const text = String(a.text ?? a.message ?? '').trim().slice(0, 140);
+        return text ? { kind: 'log_event', text } : null;
+      }
+      if (kind === 'set_flag' || kind === 'clear_flag') {
+        const flag = slugifyMeterId(String(a.flag ?? a.name ?? ''));
+        return flag ? { kind, flag } : null;
+      }
+      if (kind === 'spawn_enemy') {
+        const name = String(a.name ?? a.enemyId ?? 'Hostile Threat')
+          .replace(/_/g, ' ')
+          .trim()
+          .slice(0, 40);
+        const vitality = Number.isFinite(Number(a.vitality)) ? Math.max(2, Math.min(8, Math.round(Number(a.vitality)))) : 3;
+        return { kind: 'spawn_enemy', name, vitality };
+      }
+      if (kind === 'adjust_hp') {
+        const delta = Number(a.delta ?? a.amount ?? 0);
+        return Number.isFinite(delta) && delta !== 0 ? { kind: 'adjust_hp', delta } : null;
+      }
+      if (kind === 'grant_item') {
+        const itemName = String(a.itemName ?? a.item ?? a.name ?? '').trim().slice(0, 40);
+        return itemName ? { kind: 'grant_item', itemName } : null;
+      }
+      if (
+        kind === 'trigger_terminal' ||
+        kind === 'incapacitate' ||
+        kind === 'inflict_wound' ||
+        kind === 'roll_difficulty_mod' ||
+        kind === 'shift_weather' ||
+        kind === 'adjust_money'
+      ) {
+        return { ...(a as unknown as RuleAction), kind } as RuleAction;
+      }
+      return null;
+    };
+
     const collected: WorldRuleBlock[] = [];
     for (const item of rawSchemaObj.rules) {
       if (typeof item === 'string') {
@@ -1465,33 +1677,20 @@ export function parseAndLintSchemaPaste(
       } else if (item && typeof item === 'object') {
         const obj = item as Partial<WorldRuleBlock>;
         if (typeof obj.name === 'string' && Array.isArray(obj.actions)) {
-          // Sanitize any SVG inside set_ui_icon actions
-          const safeActions: RuleAction[] = [];
-          for (const a of obj.actions) {
-            if (!a || typeof a !== 'object') continue;
-            if (a.kind === 'set_ui_icon') {
-              const cleanIcon = sanitizeUiIconSpec(a.icon);
-              if (cleanIcon) {
-                safeActions.push({ kind: 'set_ui_icon', target: 'heart', icon: cleanIcon });
-              } else {
-                warnings.push(`Removed unsafe SVG/icon inside rule "${obj.name}".`);
-              }
-            } else if (a.kind === 'set_accent') {
-              safeActions.push({ kind: 'set_accent', colorHex: sanitizeHexColor(a.colorHex) });
-            } else {
-              safeActions.push(a);
-            }
-          }
+          const safeActions = obj.actions
+            .map((a) => normalizeAction(a, obj.name!))
+            .filter((a): a is RuleAction => Boolean(a));
+          const safeConditions = Array.isArray(obj.conditions)
+            ? obj.conditions.map(normalizeCond).filter((c): c is RuleCondition => Boolean(c))
+            : [];
           if (safeActions.length > 0) {
             collected.push({
               id: obj.id || `rule-${slugifyMeterId(obj.name)}-${collected.length}`,
               name: obj.name.trim().slice(0, 48),
               enabled: obj.enabled !== false,
-              trigger: VALID_TRIGGERS.has(obj.trigger as RuleTriggerKind)
-                ? (obj.trigger as RuleTriggerKind)
-                : 'on_tick',
+              trigger: normalizeTrigger(obj.trigger),
               logic: obj.logic === 'ANY' ? 'ANY' : 'ALL',
-              conditions: Array.isArray(obj.conditions) ? obj.conditions : [],
+              conditions: safeConditions,
               actions: safeActions,
               ...(typeof obj.cooldownMinutes === 'number' ? { cooldownMinutes: obj.cooldownMinutes } : {}),
               ...(typeof obj.narrativeHint === 'string' ? { narrativeHint: obj.narrativeHint.slice(0, 120) } : {}),

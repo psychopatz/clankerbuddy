@@ -38,32 +38,32 @@ import { sanitizeHexColor, sanitizeUiIconSpec } from './svgSanitize';
 
 export const GM_PERSONA_PRESETS: WorldGmPersona[] = [
   {
-    id: 'chronicler',
-    name: 'The Chronicler',
+    id: 'classic',
+    name: 'Classic',
     icon: { kind: 'emoji', value: '⚖️' },
     style: 'balanced',
     demeanor: 'Grounded, fair, and atmospheric — escalates tension steadily with breathing room between crises.',
   },
   {
-    id: 'chaos-gremlin',
-    name: 'Chaos Gremlin',
+    id: 'wildcard',
+    name: 'Wildcard',
     icon: { kind: 'emoji', value: '🎲' },
     style: 'chaotic',
-    demeanor: 'Dry, mischievous, and wildly unpredictable — swings between bizarre windfalls and sudden ambushes.',
+    demeanor: 'Unpredictable and volatile — swings between sudden windfalls, abrupt ambushes, and unexpected curveballs.',
   },
   {
-    id: 'hearthkeeper',
-    name: 'The Hearthkeeper',
+    id: 'story-first',
+    name: 'Story-First',
     icon: { kind: 'emoji', value: '🕯️' },
     style: 'merciful',
-    demeanor: 'Warm, vivid, and character-focused — gives longer breathers, generous finds, and heartfelt NPC moments.',
+    demeanor: 'Character-driven and atmospheric — gives longer breathers, generous finds, and deeper NPC moments.',
   },
   {
-    id: 'iron-warden',
-    name: 'The Iron Warden',
+    id: 'unforgiving',
+    name: 'Unforgiving',
     icon: { kind: 'emoji', value: '💀' },
     style: 'brutal',
-    demeanor: 'Terse, stark, and unforgiving — relentless survival pressure, scarce loot, and sharp consequences.',
+    demeanor: 'Stark, impartial, and relentless — scarce supplies, harsh consequences, and zero plot armor.',
   },
 ];
 
@@ -251,16 +251,19 @@ export function sanitizeMeterDef(raw: Partial<ScenarioMeterDef>): ScenarioMeterD
 
   const min = Number.isFinite(raw.min) ? Math.round(Number(raw.min)) : 0;
   const max = Number.isFinite(raw.max) ? Math.max(min + 1, Math.round(Number(raw.max))) : 100;
+  const rawPol = String(raw.polarity ?? '').toLowerCase();
+  const polarity: ScenarioMeterDef['polarity'] =
+    rawPol === 'lower_good' || rawPol === 'negative'
+      ? 'lower_good'
+      : rawPol === 'fill_peak'
+        ? 'fill_peak'
+        : 'higher_good';
+
   const initial = Number.isFinite(raw.initial)
     ? clamp(Math.round(Number(raw.initial)), min, max)
-    : raw.polarity === 'lower_good' || raw.polarity === 'fill_peak'
+    : polarity === 'lower_good' || polarity === 'fill_peak'
       ? min
       : max;
-
-  const polarity: ScenarioMeterDef['polarity'] =
-    raw.polarity === 'lower_good' || raw.polarity === 'fill_peak' || raw.polarity === 'higher_good'
-      ? raw.polarity
-      : 'higher_good';
 
   const thresholds: ScenarioMeterThreshold[] = Array.isArray(raw.thresholds)
     ? raw.thresholds
@@ -319,11 +322,37 @@ export function sanitizeWeatherDef(raw: Partial<ScenarioWeatherDef>): ScenarioWe
   const id = slugifyMeterId(typeof raw.id === 'string' && raw.id.trim() ? raw.id : label);
   if (!id || !label) return null;
 
+  const rawAmb = typeof raw.ambienceStyle === 'string' ? raw.ambienceStyle.toLowerCase() : '';
   const validAmb = new Set(['wind', 'rain', 'storm', 'eerie', 'scifi', 'calm']);
-  const ambienceStyle =
-    typeof raw.ambienceStyle === 'string' && validAmb.has(raw.ambienceStyle)
-      ? (raw.ambienceStyle as ScenarioWeatherDef['ambienceStyle'])
-      : 'wind';
+  const ambienceStyle: ScenarioWeatherDef['ambienceStyle'] = validAmb.has(rawAmb)
+    ? (rawAmb as ScenarioWeatherDef['ambienceStyle'])
+    : /thunder|storm|lightning|blizzard/.test(rawAmb)
+      ? 'storm'
+      : /rain|drizzle|shower/.test(rawAmb)
+        ? 'rain'
+        : /fog|muffled|eerie|dark|ash|rad/.test(rawAmb)
+          ? 'eerie'
+          : /scifi|hum|cyber|neon|space/.test(rawAmb)
+            ? 'scifi'
+            : /bird|calm|quiet|clear|gentle/.test(rawAmb)
+              ? 'calm'
+              : 'wind';
+
+  const rawWind = raw.wind as unknown;
+  const parsedWind =
+    typeof rawWind === 'number' && Number.isFinite(rawWind)
+      ? clamp(Math.round(rawWind), 0, 100)
+      : typeof rawWind === 'string'
+        ? /severe|gale|extreme|hurricane/i.test(rawWind)
+          ? 90
+          : /strong|heavy|high/i.test(rawWind)
+            ? 70
+            : /moderate|medium|steady/i.test(rawWind)
+              ? 40
+              : /light|gentle|low|calm|none/i.test(rawWind)
+                ? 15
+                : 25
+        : 25;
 
   const icon = sanitizeUiIconSpec(raw.icon) ?? inferWeatherEmoji(label);
   const meterEffects = Array.isArray(raw.meterEffects)
@@ -347,7 +376,7 @@ export function sanitizeWeatherDef(raw: Partial<ScenarioWeatherDef>): ScenarioWe
     accentHex: sanitizeHexColor(raw.accentHex, '#38bdf8'),
     ...(icon ? { icon } : {}),
     tempOffsetC: Number.isFinite(raw.tempOffsetC) ? clamp(Number(raw.tempOffsetC), -40, 35) : 0,
-    wind: Number.isFinite(raw.wind) ? clamp(Math.round(Number(raw.wind)), 0, 100) : 25,
+    wind: parsedWind,
     wetnessPerHour: Number.isFinite(raw.wetnessPerHour)
       ? clamp(Math.round(Number(raw.wetnessPerHour)), 0, 60)
       : 0,
@@ -492,10 +521,44 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     mapRoomCount: Number.isFinite(raw.geography?.mapRoomCount)
       ? clamp(Math.round(Number(raw.geography!.mapRoomCount)), 5, 24)
       : 7,
-    mapMode: raw.geography?.mapMode === 'sandbox' ? 'sandbox' : 'expedition',
+    mapMode:
+      raw.geography?.mapMode === 'sandbox' || String(raw.geography?.mapMode ?? '').toLowerCase() === 'hybrid'
+        ? 'sandbox'
+        : 'expedition',
   };
 
   const currencyIcon = sanitizeUiIconSpec(raw.currency?.icon);
+  const cleanGmPersona = sanitizeGmPersona(raw.gmPersona);
+  const cleanTone = sanitizeContentTone(raw.contentTone);
+  const cleanLootLore =
+    typeof raw.lootLore === 'string' && raw.lootLore.trim() ? raw.lootLore.trim().slice(0, 420) : undefined;
+  const cleanFateToken = sanitizeFateToken(raw.fateToken);
+  const cleanTraitPool = sanitizeTraitPool(raw.traitPool);
+  const cleanStarterItems = sanitizeStarterItemPool(raw.starterItemPool);
+  const cleanCustomActions = Array.isArray(raw.customActions)
+    ? raw.customActions
+        .map((a) => sanitizeCustomAction(a))
+        .filter((a): a is NonNullable<typeof a> => Boolean(a))
+        .slice(0, 6)
+    : undefined;
+  const cleanInhabitants = Array.isArray(raw.inhabitants)
+    ? raw.inhabitants
+        .map((h) => sanitizeInhabitantDef(h))
+        .filter((h): h is NonNullable<typeof h> => Boolean(h))
+        .slice(0, 12)
+    : undefined;
+  const cleanOccupations = Array.isArray(raw.occupations)
+    ? raw.occupations
+        .map((o) => sanitizeOccupationDef(o))
+        .filter((o): o is NonNullable<typeof o> => Boolean(o))
+        .slice(0, 6)
+    : undefined;
+  const cleanStatProfiles = Array.isArray(raw.statProfiles)
+    ? raw.statProfiles
+        .map((sp) => sanitizeStatProfileDef(sp))
+        .filter((sp): sp is NonNullable<typeof sp> => Boolean(sp))
+        .slice(0, 4)
+    : undefined;
 
   return {
     schemaVersion: 1,
@@ -536,6 +599,16 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
           .filter((r) => r && typeof r.name === 'string' && Array.isArray(r.actions))
           .slice(0, 16)
       : [],
+    ...(cleanGmPersona ? { gmPersona: cleanGmPersona } : {}),
+    ...(cleanTone ? { contentTone: cleanTone } : {}),
+    ...(cleanLootLore ? { lootLore: cleanLootLore } : {}),
+    ...(cleanFateToken ? { fateToken: cleanFateToken } : {}),
+    ...(cleanTraitPool ? { traitPool: cleanTraitPool } : {}),
+    ...(cleanStarterItems && cleanStarterItems.length > 0 ? { starterItemPool: cleanStarterItems } : {}),
+    ...(cleanCustomActions && cleanCustomActions.length > 0 ? { customActions: cleanCustomActions } : {}),
+    ...(cleanInhabitants && cleanInhabitants.length > 0 ? { inhabitants: cleanInhabitants } : {}),
+    ...(cleanOccupations && cleanOccupations.length > 0 ? { occupations: cleanOccupations } : {}),
+    ...(cleanStatProfiles && cleanStatProfiles.length > 0 ? { statProfiles: cleanStatProfiles } : {}),
   };
 }
 
@@ -964,10 +1037,25 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
   const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 44) : '';
   if (!name || name.length < 2) return null;
   const id = slugifyMeterId(typeof raw.id === 'string' && raw.id.trim() ? raw.id : name) || `inh-${Date.now().toString(36).slice(-4)}`;
-  const faction: InhabitantFaction =
-    typeof raw.faction === 'string' && VALID_FACTIONS.has(raw.faction as InhabitantFaction)
-      ? (raw.faction as InhabitantFaction)
-      : 'enemy';
+  const rawFactionStr = typeof raw.faction === 'string' ? raw.faction.trim().toLowerCase() : '';
+  const rawRoleStr = typeof raw.role === 'string' ? raw.role.trim().toLowerCase() : '';
+  const faction: InhabitantFaction = VALID_FACTIONS.has(rawFactionStr as InhabitantFaction)
+    ? (rawFactionStr as InhabitantFaction)
+    : /boss|apex|alpha|tyrant|overlord/.test(`${rawFactionStr} ${rawRoleStr}`)
+      ? 'boss'
+      : /enemy|hostile|infect|zombie|raider|bandit|mutant|monster|predator|stalker|cultist/.test(
+            `${rawFactionStr} ${rawRoleStr}`
+          )
+        ? 'enemy'
+        : /friend|ally|medic|doctor|healer|trader|merchant|companion|helper/.test(
+              `${rawFactionStr} ${rawRoleStr}`
+            )
+          ? 'friendly'
+          : /neutral|independ|survivor|civilian|deputy|guard|law|local|wanderer|npc/.test(
+                `${rawFactionStr} ${rawRoleStr}`
+              )
+            ? 'neutral'
+            : 'enemy';
   const role =
     typeof raw.role === 'string' && raw.role.trim()
       ? raw.role.trim().slice(0, 36)
@@ -994,16 +1082,17 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
       : undefined;
   const threatLevel: 1 | 2 | 3 | undefined =
     faction === 'enemy' || faction === 'boss'
-      ? raw.threatLevel === 3 || faction === 'boss'
+      ? Number(raw.threatLevel) >= 3 || faction === 'boss'
         ? 3
-        : raw.threatLevel === 1
+        : Number(raw.threatLevel) === 1
           ? 1
           : 2
       : undefined;
+  const rawVit = Number(raw.vitality);
   const vitality =
     faction === 'enemy' || faction === 'boss'
-      ? Number.isFinite(raw.vitality)
-        ? clamp(Math.round(Number(raw.vitality)), 2, 8)
+      ? Number.isFinite(rawVit) && rawVit > 0
+        ? clamp(Math.round(rawVit > 10 ? rawVit / 20 : rawVit), 2, 8)
         : faction === 'boss'
           ? 5
           : 3
@@ -1039,13 +1128,29 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
               }
             }
           }
+          const normWound =
+            typeof ef.woundType === 'string'
+              ? validWounds.has(ef.woundType as WoundArchetype)
+                ? (ef.woundType as WoundArchetype)
+                : /blunt|bruise|concuss/.test(ef.woundType.toLowerCase())
+                  ? ('blunt' as WoundArchetype)
+                  : /bite|fang/.test(ef.woundType.toLowerCase())
+                    ? ('bite' as WoundArchetype)
+                    : /cut|slash|lacerat/.test(ef.woundType.toLowerCase())
+                      ? ('laceration' as WoundArchetype)
+                      : /scratch|claw/.test(ef.woundType.toLowerCase())
+                        ? ('scratch' as WoundArchetype)
+                        : /burn|scald|acid/.test(ef.woundType.toLowerCase())
+                          ? ('burn' as WoundArchetype)
+                          : /break|fracture/.test(ef.woundType.toLowerCase())
+                            ? ('fracture' as WoundArchetype)
+                            : undefined
+              : undefined;
           return {
             ...(typeof ef.moveLabel === 'string' && ef.moveLabel.trim()
               ? { moveLabel: ef.moveLabel.trim().slice(0, 40) }
               : {}),
-            ...(typeof ef.woundType === 'string' && validWounds.has(ef.woundType as WoundArchetype)
-              ? { woundType: ef.woundType as WoundArchetype }
-              : {}),
+            ...(normWound ? { woundType: normWound } : {}),
             ...(Object.keys(cleanDeltas).length > 0 ? { meterDeltas: cleanDeltas } : {}),
             ...(typeof ef.setFlag === 'string' && ef.setFlag.trim()
               ? { setFlag: slugifyMeterId(ef.setFlag) }
@@ -1089,15 +1194,42 @@ export function sanitizeOccupationDef(raw: Partial<WorldOccupationDef>): WorldOc
       : `Trained ${label} adapted to this world.`;
   const icon = sanitizeUiIconSpec(raw.icon) ?? ({ kind: 'emoji', value: '🎒' } as UiIconSpec);
 
+  const fuzzySkillId = (rawKey: string): SkillId | undefined => {
+    const clean = rawKey.trim();
+    if (VALID_SKILLS.has(clean as SkillId)) return clean as SkillId;
+    const low = clean.toLowerCase();
+    if (/first\s*aid|medic|heal|triage|doctor|nurse/.test(low)) return 'firstAid';
+    if (/mechan|repair|mainten|craft|vehicle|driv|improv|tool|cook/.test(low)) return 'mechanics';
+    if (/combat|fight|weapon|gun|melee|brawl/.test(low)) return 'combat';
+    if (/stealth|sneak|quiet|hide/.test(low)) return 'stealth';
+    if (/scaveng|loot|forag|search/.test(low)) return 'scavenging';
+    if (/scout|patrol|track|navig|wilderness/.test(low)) return 'scouting';
+    if (/percep|observ|aware|investigat|spot|mind/.test(low)) return 'perception';
+    if (/social|persuad|negotiat|empath|charism|barter/.test(low)) return 'persuasion';
+    if (/endur|athlet|stamina|body|adapt|surviv/.test(low)) return 'endurance';
+    return undefined;
+  };
+
   const startingSkills: Partial<Record<SkillId, number>> = {};
   let budgetLeft = 4;
-  if (raw.startingSkills && typeof raw.startingSkills === 'object') {
+  if (Array.isArray(raw.startingSkills)) {
+    for (let i = 0; i < raw.startingSkills.length && budgetLeft > 0; i += 1) {
+      const s = raw.startingSkills[i];
+      if (typeof s !== 'string') continue;
+      const mapped = fuzzySkillId(s);
+      if (!mapped || startingSkills[mapped]) continue;
+      const pts = i === 0 ? Math.min(2, budgetLeft) : 1;
+      startingSkills[mapped] = pts;
+      budgetLeft -= pts;
+    }
+  } else if (raw.startingSkills && typeof raw.startingSkills === 'object') {
     for (const [k, v] of Object.entries(raw.startingSkills)) {
       if (budgetLeft <= 0) break;
-      if (!VALID_SKILLS.has(k as SkillId)) continue;
+      const mapped = fuzzySkillId(k);
+      if (!mapped) continue;
       const lvl = clamp(Math.round(Number(v) || 0), 0, Math.min(2, budgetLeft));
       if (lvl > 0) {
-        startingSkills[k as SkillId] = lvl;
+        startingSkills[mapped] = lvl;
         budgetLeft -= lvl;
       }
     }
@@ -1258,13 +1390,24 @@ export function sanitizeCustomAction(raw: Partial<WorldActionVerbDef>): WorldAct
   const onSuccessMeters = cleanMeters(raw.onSuccessMeters);
   const onFailMeters = cleanMeters(raw.onFailMeters);
   const diff = Number(raw.difficultyDice);
-  const difficultyDice: 1 | 2 | 3 | 4 = diff === 1 || diff === 3 || diff === 4 ? diff : 2;
+  const difficultyDice: 1 | 2 | 3 | 4 =
+    diff === 1 ? 1 : diff === 3 || diff === 5 || diff === 6 ? 3 : diff >= 4 ? 4 : 2;
+  const rawSkill = typeof raw.skill === 'string' ? raw.skill.trim().toLowerCase() : '';
+  const mappedSkill: SkillId | undefined = VALID_SKILLS.has(raw.skill as SkillId)
+    ? (raw.skill as SkillId)
+    : rawSkill === 'craft'
+      ? 'mechanics'
+      : rawSkill === 'body'
+        ? 'endurance'
+        : rawSkill === 'mind'
+          ? 'perception'
+          : undefined;
   return {
     id,
     label,
     icon: sanitizeUiIconSpec(raw.icon) ?? { kind: 'emoji', value: '⚡' },
     keywords: keywords.length > 0 ? keywords : [label.toLowerCase()],
-    ...(raw.skill && VALID_SKILLS.has(raw.skill) ? { skill: raw.skill } : {}),
+    ...(mappedSkill ? { skill: mappedSkill } : {}),
     difficultyDice,
     ...(onSuccessMeters ? { onSuccessMeters } : {}),
     ...(onFailMeters ? { onFailMeters } : {}),
