@@ -61,7 +61,6 @@ import {
   getFrontierNodesToChart,
   mapNodeKindToPhase,
   markActiveNodeCleared,
-  travelToCampaignNode,
 } from '../services/rpg/campaignMap';
 import {
   buildContextualChoices,
@@ -1368,7 +1367,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
       state.world.clock,
       state.world.weather,
-      res.minutesSpent
+      res.minutesSpent,
+      Math.random,
+      state.world.schema,
+      deriveWeatherSeed(state.world)
     );
 
     const samePerson = actor.accountId === target.accountId;
@@ -1535,7 +1537,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       state.world.weather,
       6,
       Math.random,
-      state.world.schema
+      state.world.schema,
+      deriveWeatherSeed(state.world)
     );
     const updated: CharacterProfile = {
       ...actor,
@@ -1629,7 +1632,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
       state.world.clock,
       state.world.weather,
-      res.minutesSpent
+      res.minutesSpent,
+      Math.random,
+      state.world.schema,
+      deriveWeatherSeed(state.world)
     );
     const xpRes = awardSkillXp(
       ensureCharacterSkills(actor.skills, actor.occupation),
@@ -1745,7 +1751,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
       state.world.clock,
       state.world.weather,
-      res.minutesSpent
+      res.minutesSpent,
+      Math.random,
+      state.world.schema,
+      deriveWeatherSeed(state.world)
     );
 
     const activeNode = getPlayerNode(res.map, res.actor);
@@ -1844,7 +1853,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       state.world.weather,
       res.minutesSpent,
       Math.random,
-      state.world.schema
+      state.world.schema,
+      deriveWeatherSeed(state.world)
     );
     const activeNode = getPlayerNode(res.map, res.actor);
     const lightInfo = hasActiveLightInRoom(state.participants, activeNode, getDaylightPhase(nextClock));
@@ -1980,7 +1990,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
       state.world.clock,
       state.world.weather,
-      res.minutesSpent
+      res.minutesSpent,
+      Math.random,
+      state.world.schema,
+      deriveWeatherSeed(state.world)
     );
     const nextWorld: WorldConfig = {
       ...state.world,
@@ -2125,27 +2138,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const moved = movePlayerToRoom({ map: baseMap, actor, toNodeId: nodeId });
 
     if (!moved.ok || !moved.enteredNode) {
-      // Fallback to legacy cleared-node travel if needed
-      const legacy = travelToCampaignNode(state.world, nodeId);
-      if (!legacy) {
-        get().pushToast({
-          variant: 'warning',
-          title: 'Cannot travel yet',
-          description:
-            moved.error || 'Inspect the current room to uncover exits or unlock the barrier first.',
-          durationMs: 4200,
-        });
-        return;
-      }
-      const nextWorld = legacy.world;
-      const updatedActor: CharacterProfile = { ...actor, currentNodeId: legacy.enteredNode.id };
-      set((s) => ({
-        world: nextWorld,
-        participants: { ...s.participants, [actor.accountId]: updatedActor },
-      }));
-      persistCurrentRoom();
-      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
-      broadcast({ type: 'PROFILE_UPDATE', profile: updatedActor });
+      get().pushToast({
+        variant: 'warning',
+        title: 'Cannot travel yet',
+        description:
+          moved.error || 'Inspect the current room to uncover exits or unlock the barrier first.',
+        durationMs: 4200,
+      });
       return;
     }
 
@@ -2447,7 +2446,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       state.world.weather,
       5,
       Math.random,
-      state.world.schema
+      state.world.schema,
+      deriveWeatherSeed(state.world)
     );
     const nextWorld: WorldConfig = {
       ...state.world,
@@ -2717,11 +2717,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const risk = assessActionRisk(params.kind, clean, { forceRoll: params.forceRoll });
     const diceId = params.diceId || state.world.dicePreset || '2d6';
     const spec = getDiceSpec(diceId, params.diceCount);
-    const defaultCall = Math.round((spec.min + spec.max) / 2);
     const effectiveCall =
       typeof params.calledNumber === 'number' && Number.isFinite(params.calledNumber)
         ? Math.max(spec.min, Math.min(spec.max, Math.round(params.calledNumber)))
-        : defaultCall;
+        : undefined;
     const needsRoll =
       !isOoc &&
       !isPass &&
@@ -2865,7 +2864,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
           curWorld.weather,
           totalMinutesSpent,
           Math.random,
-          curWorld.schema
+          curWorld.schema,
+          deriveWeatherSeed(curWorld)
         );
 
         // Apply grounded 17-part wound when a risky roll deals physical damage
@@ -3499,7 +3499,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
           nextWeather,
           sceneEvo.timeMinutes,
           Math.random,
-          activeWorld.schema
+          activeWorld.schema,
+          deriveWeatherSeed(activeWorld)
         );
         nextClock = adv.clock;
         nextWeather = adv.weather;

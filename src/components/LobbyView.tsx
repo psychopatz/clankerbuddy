@@ -575,7 +575,11 @@ export function LobbyView({
                   type="text"
                   value={scenarioIdea}
                   onChange={(e) => setScenarioIdea(e.target.value)}
-                  placeholder="Optional premise seed (e.g., 1993 Muldraugh zombie outbreak, sky pirates heist)..."
+                  placeholder={
+                    kitStartFresh
+                      ? 'Optional premise seed (e.g., 1993 Muldraugh zombie outbreak, cozy coastal life-sim)...'
+                      : 'Optional refinement focus (e.g., add a romanceable medic NPC, harsher winter bills)...'
+                  }
                   className="w-full rounded-xl border border-zinc-800 bg-zinc-950/90 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
                 />
 

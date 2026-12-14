@@ -107,7 +107,7 @@ export interface DiceBroadcastEvent {
   category: string;
   diceId: DicePresetId;
   diceCount?: number;
-  calledNumber: number;
+  calledNumber?: number;
   seed: number;
   sweetSpot?: DiceSweetSpot;
   throwVector: DiceThrowVector;
@@ -186,7 +186,7 @@ export interface SessionCharacterDraft {
   wishText: string;
   wishMode: WishRollMode;
   diceId: DicePresetId;
-  calledNumber: number;
+  calledNumber?: number;
   selectedAbilityIds: string[];
 }
 

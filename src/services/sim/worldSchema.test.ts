@@ -310,22 +310,31 @@ RULE: Fallout Storm | ON: on_tick | IF: weather.id == nuclear_winter AND NOT roo
     expect(freshPrompt).not.toContain('Current World:');
     expect(freshPrompt).toContain('Do NOT output JSON yet.');
 
-    // urlCompact mode stays safely under URL query length limits and injects seedIdea
-    const compactPrompt = buildExternalAiPromptKit({
+    // Unified prompt pipeline injects seedIdea cleanly in both New World and Refine Current World modes
+    const seededFreshPrompt = buildExternalAiPromptKit({
       scope: 'full',
       mode: 'guided',
       startFresh: true,
-      urlCompact: true,
       seedIdea: 'Sky pirates robbing a floating brass casino',
     });
-    expect(compactPrompt.length).toBeLessThan(2550);
-    expect(compactPrompt).toContain('Sky pirates robbing a floating brass casino');
-    expect(compactPrompt).toContain('ONE AT A TIME');
-    expect(compactPrompt).toContain('gmPersona');
-    expect(compactPrompt).toContain('lootLore');
-    expect(compactPrompt).toContain('fateToken');
-    expect(compactPrompt).toContain('traitPool');
-    expect(compactPrompt).toContain('starterItemPool');
+    expect(seededFreshPrompt).toContain('Sky pirates robbing a floating brass casino');
+    expect(seededFreshPrompt).toContain('ONE question per turn');
+    expect(seededFreshPrompt).toContain('gmPersona');
+    expect(seededFreshPrompt).toContain('lootLore');
+    expect(seededFreshPrompt).toContain('fateToken');
+    expect(seededFreshPrompt).toContain('traitPool');
+    expect(seededFreshPrompt).toContain('starterItemPool');
+    expect(seededFreshPrompt).toContain('goals');
+
+    const seededRefinePrompt = buildExternalAiPromptKit({
+      scope: 'full',
+      mode: 'guided',
+      startFresh: false,
+      worldTitle: 'Frostfall Outpost',
+      seedIdea: 'Add a romanceable medic NPC and stricter blizzard bills',
+    });
+    expect(seededRefinePrompt).toContain('Current World to Refine: "Frostfall Outpost"');
+    expect(seededRefinePrompt).toContain('Add a romanceable medic NPC and stricter blizzard bills');
 
     // Hardened parser strips <think>, comments, trailing commas, and imports inhabitants/occupations/statProfiles
     const messyPaste = `<think>Let me craft this world.</think>

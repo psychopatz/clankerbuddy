@@ -1130,47 +1130,37 @@ export type PromptKitScope = 'full' | 'rules' | 'meters' | 'weather' | 'items';
 
 export function buildExternalAiPromptKit(params: {
   scope: PromptKitScope;
-  /** 'guided' (default) instructs ChatGPT/Claude to interview & guide the user first before outputting JSON. */
+  /** 'guided' (default) instructs ChatGPT/Claude/Gemini to interview & guide the user first before outputting JSON. */
   mode?: 'guided' | 'instant';
   /** When true, omits current world context so the AI helps design a brand-new world from scratch! */
   startFresh?: boolean;
-  /** Optional short premise typed by the user in the AI Scenario Builder box. */
+  /** Optional premise (for New World) or revision directive (for Refine Current World). */
   seedIdea?: string;
-  /** When true, returns a concise (~1500 char) URL-safe version for ?q= query pre-fill (ChatGPT/Claude). */
+  /** Kept for backward compatibility; always routes through the single unified prompt pipeline. */
   urlCompact?: boolean;
   worldTitle?: string;
   worldSetting?: string;
   existingSchema?: WorldSchema;
 }): string {
+  const isFresh = Boolean(params.startFresh);
+  const cleanSeed = params.seedIdea?.trim().slice(0, 260) || '';
   const ctxHeader =
-    !params.startFresh && params.worldTitle
-      ? `Current World: "${params.worldTitle}"\nSetting: ${params.worldSetting || '(custom)'}\n`
+    !isFresh && params.worldTitle
+      ? `Current World to Refine: "${params.worldTitle}"\nCurrent Setting: ${params.worldSetting || '(custom)'}\n`
       : '';
-  const seedHeader = params.seedIdea?.trim()
-    ? `Player's Starting Idea: "${params.seedIdea.trim().slice(0, 180)}"\n`
+  const seedHeader = cleanSeed
+    ? isFresh
+      ? `Player's Chosen Premise (Q1 already answered — build directly on this): "${cleanSeed}"\n`
+      : `Player's Requested Changes / Premise Focus for Refinement: "${cleanSeed}"\n`
     : '';
   const existingMeters =
-    !params.startFresh && params.existingSchema?.meters?.length
+    !isFresh && params.existingSchema?.meters?.length
       ? `Existing stat modules: ${params.existingSchema.meters.map((m) => `${m.id} (${m.label})`).join(', ')}\n`
       : '';
 
-  if (params.urlCompact && params.scope === 'full') {
-    return `World Co-Designer for ClankerBuddy RPG.
-${ctxHeader}${seedHeader}${existingMeters}
-STEPS:
-1. NO JSON yet. Greet w/ emojis & ask 6 Qs ONE AT A TIME (genre, modules, pacing, map, goals/ecosystem, rules). Use single-Q clickable buttons (NO multi-Q forms/textboxes; add "✏️ Custom"), else Markdown A/B/C/D.
-2. Summarize in 4 bullets; confirm before JSON.
-3. Output ONLY one \`\`\`json\`\`\` block filling ALL keys:
-{title,location,sceneThreat,setting,openingScene,memoryNotes,schema:{schemaVersion:1,contentTone:"grounded"|"gritty"|"cozy"|"mature_18",gmPersona:{id,name,icon:"⚖️",style:"balanced"|"chaotic"|"merciful"|"brutal",demeanor},lootLore,fateToken:{name:"Fate Tokens",icon:"🍀",startingCount:3},coreNeeds:{hunger,thirst,fatigue,boredom,temperature,lethalMode},uiTheme:{accentHex,heartIcon:"❤️"},geography:{regionAnchor,allowedPlaceTypes[],forbiddenMotifs[],mapRoomCount,mapMode:"expedition"|"sandbox"},currency:{name:"Gold",symbol:"G",startingBalance:40,icon:"🪙"},occupations:[{id,label,tagline,icon,startingSkills:{firstAid:2},starterGearNames[]}],statProfiles:[{id,label,stats:{body,mind,craft}}],traitPool:{strengths:[{id,name,description,icon}],flaws:[{id,name,description,icon}]},starterItemPool:[{id,name,icon,tier:"common"|"uncommon"|"rare"}],inhabitants:[{id,name,faction:"enemy"|"friendly"|"neutral"|"boss",role,description,icon,vitality:3,threatLevel:2,signatureMoves[],attackEffects:[{woundType,meterDeltas,setFlag,chancePercent}]}],customActions:[{id,label,icon,keywords[],skill,difficultyDice:2,onSuccessMeters,onFailMeters}],meters:[{id,label,description,colorHex,icon,min:0,max:100,initial,polarity:"higher_good"|"lower_good",driftPerHour,thresholds:[{at,label,rollMod}],onZero:"drain_hp",hpDrainPerHour:15,hiddenUntilTriggered}],weathers:[{id,label,accentHex,icon,tempOffsetC,wind:30,wetnessPerHour,ambienceStyle}],customItems:[{id,name,kind:"consumable",effect:"heal"|"utility",tags[],meterDeltas}],customRecipes:[{id,name,minutesSpent,ingredientTags[],outputItem:{id,name,kind,effect,tags[]}}],rules:[{id,name,enabled:true,trigger:"on_tick"|"on_wound_inflicted"|"on_enter_room",logic:"ALL",conditions:[{kind,meterId,op,value}],actions:[{kind,meterId,delta,perHour,text,flag,name,vitality}],narrativeHint}]}}
-
-LAWS: HP 0-100 built-in (NO Health/HP meter). Fill 2+ meters w/ thresholds, 3+ weathers, 3+ customItems, 2+ customRecipes, 3+ inhabitants (2+ enemy w/ attackEffects + 1+ friendly), 3+ occupations, 4+ strengths/flaws, 8+ starterItems, 3+ rules (2+ triggers).
-
-Greet me & ask Q1! (No JSON yet.)`;
-  }
-
   if (params.scope === 'rules') {
     return `You are designing declarative World Logic Blocks for ClankerBuddy RPG.
-${ctxHeader}${existingMeters}
+${ctxHeader}${seedHeader}${existingMeters}
 First, ask me 2 quick questions about the house rules I want (or generate immediately if I already pasted my idea below).
 When ready, output ONLY valid \`RULE:\` lines (or a fenced \`\`\`json\`\`\` block with {"rules":[...]}).
 Valid ON triggers: on_tick, on_turn_end, on_roll_miss, on_roll_crit, on_enter_room, on_scavenge, on_item_used
@@ -1191,6 +1181,12 @@ IDEA: `;
   }
 
   const isGuided = params.mode !== 'instant';
+  const q1Step = cleanSeed
+    ? isFresh
+      ? `- Q1: Acknowledge the player's premise ("${cleanSeed}") in 1 sentence and confirm the starting room & tone — then ask Q2 right away!`
+      : `- Q1: Acknowledge the current world ("${params.worldTitle || 'Current World'}") and the requested refinement ("${cleanSeed}"), confirm what to keep vs. change, and ask Q2!`
+    : `- Q1: World genre, vibe & starting room (e.g. Arctic survival, dark fantasy dungeon, cyberpunk heist, cozy town life-sim, zombie outbreak)`;
+
   const headerInstructions = isGuided
     ? `You are a friendly, interactive World Co-Designer for ClankerBuddy RPG.
 ${ctxHeader}${seedHeader}${existingMeters}
@@ -1198,8 +1194,8 @@ IMPORTANT INTERACTION WORKFLOW (DO NOT SKIP):
 1. **DO NOT output JSON on your first reply** (unless the user explicitly says "skip questions" or already pasted a complete spec).
 2. First, greet the user warmly with emojis and guide them through **6 short, easy questions — strictly ONE question per turn** so the flow stays effortless and reliable:
    - **If your chat UI supports native clickable choice buttons / quick-reply widgets, use them for that ONE question ONLY** with 4–6 concise options plus an **\`✏️ Custom / Add More (I'll type in chat)\`** option. **NEVER bundle multiple questions into one widget and NEVER render embedded textboxes/forms without a submit button** — if the user picks Custom or wants to add extra items/goals/modules, they will just type it in normal chat!
-   - If your UI does not support native clickable buttons, present crisp emoji-labeled **A / B / C / D + Custom** Markdown options (still 1–2 short questions at a time).
-   - Q1: World genre, vibe & starting room (e.g. Arctic survival, dark fantasy dungeon, cyberpunk heist, cozy town life-sim, zombie outbreak)
+   - If your UI does not support native clickable buttons, present crisp emoji-labeled **A / B / C / D + Custom** Markdown options (still 1 short question at a time).
+   ${q1Step}
    - Q2: Which Stat Modules to enable? (Explain that **Overall Health / HP is always the fixed base life buffer**, and empty critical modules like Hunger, Thirst, Freezing, Oxygen, Radiation, or Lantern Fuel drain HP over time instead of instant-kill — AND let them add any custom modules they want!)
    - Q3: Difficulty, GM pacing style & content tone (relaxed story vs. gritty survival vs. mature 18+ sandbox, magic enabled or grounded?)
    - Q4: Map style & region anchor (5–24 rooms, linear Expedition to a Final Goal vs. Open Living Sandbox)
@@ -1215,15 +1211,17 @@ SCHEMA RULES TO FOLLOW WHEN GENERATING JSON (AIM FOR 95+/100 DEPTH SCORE):
 - **Overall Health (HP, 0-100)** is a non-overridable base primitive — never add a custom \`Health\` or \`HP\` meter.
 - For lethal/critical stat modules (Oxygen, Radiation, Infection, Lantern Fuel, etc.), use \`"onZero": "drain_hp"\` (or \`"onMax": "drain_hp"\`) with \`"hpDrainPerHour": 15..25\` (or \`"hiddenUntilTriggered": true\` for dormant countdown bars like infection/curses).`
     : `You are a World Mold Architect for ClankerBuddy RPG.
-${ctxHeader}${existingMeters}
+${ctxHeader}${seedHeader}${existingMeters}
 Generate a single fenced \`\`\`json\`\`\` block matching this exact WorldSchema contract (respond with ONLY the JSON block, no extra prose).
 - **Overall Health (HP, 0-100)** is a non-overridable base primitive (never rename or replace it).
 - For lethal/critical stat modules, use \`"onZero": "drain_hp"\` (or \`"onMax": "drain_hp"\`) with \`"hpDrainPerHour": 15..25\` so empty modules drain HP as a real life buffer.
 - You may include emoji (\`{"kind":"emoji","value":"☢️"}\`) or compact safe 24x24 inline SVGs for icons.`;
 
   const closingCta = isGuided
-    ? `Now greet me warmly and ask your 4–5 quick design questions to guide me! (Do NOT output JSON yet.)`
-    : `Now build a complete, cohesive World Mold for my idea below:\nIDEA: `;
+    ? cleanSeed
+      ? `Now greet me warmly, build directly on my premise above, and ask your next single question! (Do NOT output JSON yet.)`
+      : `Now greet me warmly and ask Question 1! (Do NOT output JSON yet.)`
+    : `Now build a complete, cohesive World Mold for my idea below:\nIDEA: ${cleanSeed}`;
 
   return `${headerInstructions}
 
