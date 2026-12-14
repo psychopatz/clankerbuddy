@@ -61,7 +61,7 @@ import type {
 } from '../../types/rpg';
 import { SchemaIcon } from '../SchemaIcon';
 
-type MoldSubTab = 'story' | 'meters' | 'rules' | 'map' | 'weather';
+type MoldSubTab = 'story' | 'meters' | 'rules' | 'cast' | 'kits' | 'map' | 'weather';
 
 interface WorldMoldStudioProps {
   schema: WorldSchema;
@@ -131,12 +131,21 @@ export function WorldMoldStudio({
   const [visAction, setVisAction] = useState('toast("Something stirs in the dark!", warning)');
   const [visHint, setVisHint] = useState('');
 
-  // Inhabitants / Bestiary state
+  // Inhabitants / Bestiary & Drops state
   const [newInhName, setNewInhName] = useState('');
   const [newInhFaction, setNewInhFaction] = useState<InhabitantFaction>('enemy');
   const [newInhRole, setNewInhRole] = useState('');
   const [newInhEmoji, setNewInhEmoji] = useState('👹');
   const [spriteBusyId, setSpriteBusyId] = useState<string | null>(null);
+  const [dropDraftById, setDropDraftById] = useState<
+    Record<string, { itemName: string; chance: string; moneyMax: string }>
+  >({});
+
+  // Kits & Traits quick-add state
+  const [newTraitKind, setNewTraitKind] = useState<'strength' | 'flaw'>('strength');
+  const [newTraitName, setNewTraitName] = useState('');
+  const [newStarterName, setNewStarterName] = useState('');
+  const [newStarterTier, setNewStarterTier] = useState<'common' | 'uncommon' | 'rare'>('common');
 
   // Manual Goals & Contracts composer state
   const [newGoalTitle, setNewGoalTitle] = useState('');
@@ -650,9 +659,9 @@ export function WorldMoldStudio({
             {(schema.inhabitants?.length ?? 0) > 0 && (
               <button
                 type="button"
-                onClick={() => setSubTab('map')}
+                onClick={() => setSubTab('cast')}
                 className="inline-flex items-center gap-1 rounded-full border border-violet-500/40 bg-violet-950/40 px-2 py-0.5 text-[10px] font-semibold text-violet-200 transition hover:border-violet-400"
-                title="Click to edit Regional Inhabitants & Bestiary"
+                title="Click to edit Cast, Enemy Drops, Pursuit & Respawn"
               >
                 <Users className="h-3 w-3" />
                 {schema.inhabitants?.length} Cast
@@ -676,14 +685,16 @@ export function WorldMoldStudio({
             </button>
           </div>
 
-          {/* Unified 5-Tab Editor Bar */}
-          <div className={`grid gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px] ${isUnified ? 'grid-cols-3 sm:grid-cols-5' : 'grid-cols-4'}`}>
+          {/* Complete 7-Tab World Builder Bar (every schema setting exposed in its own dedicated tab) */}
+          <div className="flex flex-wrap gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
             {(
               [
-                ...(isUnified ? ([['story', 'Story & Lore', BookOpen]] as const) : []),
-                ['meters', 'Stat Modules', Palette],
+                ...(isUnified ? ([['story', 'Story', BookOpen]] as const) : []),
+                ['meters', 'Modules', Palette],
                 ['rules', `Rules (${schema.rules.length})`, Code2],
-                ['map', 'Map & Cast', MapIcon],
+                ['cast', `Cast & Drops (${schema.inhabitants?.length ?? 0})`, Users],
+                ['kits', 'Kits & Traits', Sparkles],
+                ['map', 'Map & Goals', MapIcon],
                 ['weather', 'Weather & Loot', CloudRain],
               ] as const
             ).map(([id, label, Icon]) => (
@@ -691,7 +702,7 @@ export function WorldMoldStudio({
                 key={id}
                 type="button"
                 onClick={() => setSubTab(id)}
-                className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
+                className={`inline-flex flex-1 min-w-[92px] items-center justify-center gap-1 rounded-lg px-2 py-1.5 font-semibold transition ${
                   subTab === id
                     ? 'bg-amber-500/20 text-amber-100'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -1450,6 +1461,569 @@ export function WorldMoldStudio({
             </div>
           )}
 
+          {/* TAB: CAST, ENEMY DROPS, PURSUIT & RESPAWN */}
+          {subTab === 'cast' && (
+            <div className="space-y-3">
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                    <Users className="h-3.5 w-3.5 text-amber-400" />
+                    Cast, Bestiary, Loot Drops &amp; Pursuit ({schema.inhabitants?.length ?? 0})
+                  </div>
+                  <span className="text-[10px] text-zinc-500">
+                    Configure drops, chase speed, respawn &amp; flags
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newInhEmoji}
+                    onChange={(e) => setNewInhEmoji(e.target.value)}
+                    placeholder="👹"
+                    className="w-10 rounded-lg border border-zinc-800 bg-zinc-900 px-1 py-1 text-center text-xs"
+                    title="Inhabitant Emoji"
+                  />
+                  <input
+                    type="text"
+                    value={newInhName}
+                    onChange={(e) => setNewInhName(e.target.value)}
+                    placeholder="Name (e.g. Shambler Horde, Nurse Dana)..."
+                    className="min-w-[140px] flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                  <select
+                    value={newInhFaction}
+                    onChange={(e) => {
+                      const v = e.target.value as InhabitantFaction;
+                      setNewInhFaction(v);
+                      if (v === 'friendly') setNewInhEmoji('🧭');
+                      else if (v === 'neutral') setNewInhEmoji('👤');
+                      else if (v === 'boss') setNewInhEmoji('💀');
+                      else setNewInhEmoji('👹');
+                    }}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+                  >
+                    <option value="friendly">Friendly</option>
+                    <option value="neutral">Neutral</option>
+                    <option value="enemy">Enemy</option>
+                    <option value="boss">Boss</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newInhRole}
+                    onChange={(e) => setNewInhRole(e.target.value)}
+                    placeholder="Role (optional)"
+                    className="w-28 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newInhName.trim()}
+                    onClick={handleAddInhabitant}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add
+                  </button>
+                </div>
+
+                {(schema.inhabitants?.length ?? 0) === 0 ? (
+                  <p className="py-3 text-center text-[11px] text-zinc-500">
+                    No inhabitants yet — add friendlies, traders, or hostile enemies above.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 pt-1">
+                    {(schema.inhabitants ?? []).map((inh) => {
+                      const isHostile = inh.faction === 'enemy' || inh.faction === 'boss';
+                      const draft = dropDraftById[inh.id] ?? { itemName: '', chance: '50', moneyMax: '0' };
+                      const updateInh = (patch: Partial<typeof inh>) =>
+                        onChange({
+                          ...schema,
+                          inhabitants: (schema.inhabitants ?? []).map((x) =>
+                            x.id === inh.id ? { ...x, ...patch } : x
+                          ),
+                        });
+                      return (
+                        <div
+                          key={inh.id}
+                          className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-900/75 p-2.5"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            {inh.spriteDataUrl ? (
+                              <img
+                                src={inh.spriteDataUrl}
+                                alt={inh.name}
+                                className="h-8 w-8 rounded-lg border border-zinc-700 object-cover"
+                              />
+                            ) : (
+                              <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-base">
+                                {inh.icon ? <SchemaIcon icon={inh.icon} sizePx={18} /> : '👤'}
+                              </span>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-semibold text-zinc-100">{inh.name}</span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                    inh.faction === 'boss'
+                                      ? 'bg-rose-500/20 text-rose-200'
+                                      : inh.faction === 'enemy'
+                                        ? 'bg-amber-500/20 text-amber-200'
+                                        : inh.faction === 'friendly'
+                                          ? 'bg-emerald-500/20 text-emerald-200'
+                                          : 'bg-zinc-800 text-zinc-300'
+                                  }`}
+                                >
+                                  {inh.faction}
+                                </span>
+                                <span className="font-mono text-[9px] text-zinc-500">id: {inh.id}</span>
+                              </div>
+                              {inh.role && (
+                                <div className="truncate text-[10px] text-zinc-400">{inh.role}</div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={spriteBusyId !== null}
+                              onClick={() => void handleGenerateInhabitantSprite(inh.id)}
+                              className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-40"
+                            >
+                              {spriteBusyId === inh.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <ImageIcon className="h-3 w-3" />
+                              )}
+                              {inh.spriteDataUrl ? 'Redo Sprite' : 'Sprite'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChange({
+                                  ...schema,
+                                  inhabitants: (schema.inhabitants ?? []).filter((x) => x.id !== inh.id),
+                                })
+                              }
+                              className="text-zinc-500 hover:text-rose-300"
+                              title="Remove inhabitant"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          {isHostile ? (
+                            <div className="space-y-2 border-t border-zinc-800/80 pt-2 text-[10px]">
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                <label className="space-y-0.5">
+                                  <span className="text-zinc-400">Vitality (1–8)</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={8}
+                                    value={inh.vitality ?? 3}
+                                    onChange={(e) =>
+                                      updateInh({ vitality: Math.max(1, Math.min(8, Number(e.target.value) || 2)) })
+                                    }
+                                    className="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-zinc-100"
+                                  />
+                                </label>
+                                <label className="space-y-0.5">
+                                  <span className="text-zinc-400">Chase Speed (min/hop)</span>
+                                  <input
+                                    type="number"
+                                    min={5}
+                                    max={120}
+                                    value={inh.pursuitSpeedMinutes ?? 20}
+                                    onChange={(e) =>
+                                      updateInh({
+                                        pursuitSpeedMinutes: Math.max(5, Math.min(120, Number(e.target.value) || 20)),
+                                      })
+                                    }
+                                    className="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-zinc-100"
+                                  />
+                                </label>
+                                <label className="space-y-0.5">
+                                  <span className="text-zinc-400">Requires Flag</span>
+                                  <input
+                                    type="text"
+                                    value={inh.requiresFlag ?? ''}
+                                    onChange={(e) =>
+                                      updateInh({ requiresFlag: e.target.value.trim() || undefined })
+                                    }
+                                    placeholder="optional flag"
+                                    className="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-zinc-100"
+                                  />
+                                </label>
+                                <label className="flex items-center gap-1.5 self-end pb-1 text-zinc-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={inh.respawnable !== false}
+                                    onChange={(e) => updateInh({ respawnable: e.target.checked })}
+                                    className="accent-amber-500"
+                                  />
+                                  Respawnable
+                                </label>
+                              </div>
+
+                              <div className="space-y-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-2">
+                                <div className="font-semibold text-amber-200">
+                                  🎁 Defeat Loot Drops ({inh.drops?.length ?? 0})
+                                </div>
+                                {(inh.drops ?? []).length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {(inh.drops ?? []).map((d, di) => (
+                                      <span
+                                        key={`${inh.id}-drop-${di}`}
+                                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-950/35 px-2 py-0.5 font-mono text-[10px] text-emerald-200"
+                                      >
+                                        {d.itemName || 'Currency'} ({d.chancePercent}%
+                                        {d.moneyMax ? ` · +${d.moneyMin ?? 0}-${d.moneyMax}` : ''})
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateInh({
+                                              drops: (inh.drops ?? []).filter((_, idx) => idx !== di),
+                                            })
+                                          }
+                                          className="text-zinc-400 hover:text-rose-300"
+                                        >
+                                          ×
+                                        </button>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={draft.itemName}
+                                    onChange={(e) =>
+                                      setDropDraftById((prev) => ({
+                                        ...prev,
+                                        [inh.id]: { ...draft, itemName: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Drop item (e.g. Bandage, Scrap)..."
+                                    className="min-w-[130px] flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-zinc-100"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={100}
+                                    value={draft.chance}
+                                    onChange={(e) =>
+                                      setDropDraftById((prev) => ({
+                                        ...prev,
+                                        [inh.id]: { ...draft, chance: e.target.value },
+                                      }))
+                                    }
+                                    className="w-16 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 font-mono text-zinc-100"
+                                    title="Drop chance %"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={500}
+                                    value={draft.moneyMax}
+                                    onChange={(e) =>
+                                      setDropDraftById((prev) => ({
+                                        ...prev,
+                                        [inh.id]: { ...draft, moneyMax: e.target.value },
+                                      }))
+                                    }
+                                    className="w-16 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-1 font-mono text-zinc-100"
+                                    title="Max currency drop"
+                                    placeholder="$"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={!draft.itemName.trim() && (Number(draft.moneyMax) || 0) <= 0}
+                                    onClick={() => {
+                                      const chancePercent = Math.max(1, Math.min(100, Number(draft.chance) || 50));
+                                      const moneyMax = Math.max(0, Number(draft.moneyMax) || 0);
+                                      updateInh({
+                                        drops: [
+                                          ...(inh.drops ?? []),
+                                          {
+                                            itemName: draft.itemName.trim(),
+                                            chancePercent,
+                                            ...(moneyMax > 0 ? { moneyMin: Math.floor(moneyMax / 2), moneyMax } : {}),
+                                          },
+                                        ],
+                                      });
+                                      setDropDraftById((prev) => ({
+                                        ...prev,
+                                        [inh.id]: { itemName: '', chance: '50', moneyMax: '0' },
+                                      }));
+                                    }}
+                                    className="rounded border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                                  >
+                                    + Drop
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800/80 pt-1.5 text-[10px] text-zinc-400">
+                              <span>
+                                📅 Schedule: {inh.schedule?.length ?? 0} slot{(inh.schedule?.length ?? 0) === 1 ? '' : 's'}
+                              </span>
+                              {inh.likes && inh.likes.length > 0 && (
+                                <span className="text-pink-200/80">
+                                  🎁 Likes: {inh.likes.join(', ')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB: KITS, TRAITS, STARTERS, CUSTOM ACTIONS & RECIPES */}
+          {subTab === 'kits' && (
+            <div className="space-y-3 text-xs">
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                  Trait Pool ({schema.traitPool?.strengths?.length ?? 0} Strengths · {schema.traitPool?.flaws?.length ?? 0} Flaws)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <select
+                    value={newTraitKind}
+                    onChange={(e) => setNewTraitKind(e.target.value as 'strength' | 'flaw')}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+                  >
+                    <option value="strength">Strength</option>
+                    <option value="flaw">Flaw</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newTraitName}
+                    onChange={(e) => setNewTraitName(e.target.value)}
+                    placeholder="Add trait (e.g. Steady Nerves, Insomniac)..."
+                    className="min-w-[140px] flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newTraitName.trim()}
+                    onClick={() => {
+                      const clean = newTraitName.trim();
+                      const opt = {
+                        id: slugifyMeterId(clean) || `trait-${Date.now()}`,
+                        name: clean,
+                        description: clean,
+                        icon: { kind: 'emoji' as const, value: newTraitKind === 'strength' ? '✨' : '⚠️' },
+                      };
+                      onChange({
+                        ...schema,
+                        traitPool: {
+                          strengths:
+                            newTraitKind === 'strength'
+                              ? [...(schema.traitPool?.strengths ?? []), opt]
+                              : schema.traitPool?.strengths ?? [],
+                          flaws:
+                            newTraitKind === 'flaw'
+                              ? [...(schema.traitPool?.flaws ?? []), opt]
+                              : schema.traitPool?.flaws ?? [],
+                        },
+                      });
+                      setNewTraitName('');
+                    }}
+                    className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 disabled:opacity-40"
+                  >
+                    + Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(schema.traitPool?.strengths ?? []).map((t) => (
+                    <span
+                      key={`str-${t.id}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2 py-0.5 text-[10px] text-emerald-200"
+                    >
+                      {t.icon && <SchemaIcon icon={t.icon} sizePx={11} />}
+                      {t.name}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...schema,
+                            traitPool: {
+                              strengths: (schema.traitPool?.strengths ?? []).filter((x) => x.id !== t.id),
+                              flaws: schema.traitPool?.flaws ?? [],
+                            },
+                          })
+                        }
+                        className="text-zinc-400 hover:text-rose-300"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {(schema.traitPool?.flaws ?? []).map((t) => (
+                    <span
+                      key={`flw-${t.id}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-950/35 px-2 py-0.5 text-[10px] text-rose-200"
+                    >
+                      {t.icon && <SchemaIcon icon={t.icon} sizePx={11} />}
+                      {t.name}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...schema,
+                            traitPool: {
+                              strengths: schema.traitPool?.strengths ?? [],
+                              flaws: (schema.traitPool?.flaws ?? []).filter((x) => x.id !== t.id),
+                            },
+                          })
+                        }
+                        className="text-zinc-400 hover:text-rose-300"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-200">
+                  Starter Item Pool ({schema.starterItemPool?.length ?? 0})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <input
+                    type="text"
+                    value={newStarterName}
+                    onChange={(e) => setNewStarterName(e.target.value)}
+                    placeholder="Add starter item (e.g. Crowbar, Medkit)..."
+                    className="min-w-[140px] flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                  <select
+                    value={newStarterTier}
+                    onChange={(e) => setNewStarterTier(e.target.value as 'common' | 'uncommon' | 'rare')}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+                  >
+                    <option value="common">Common</option>
+                    <option value="uncommon">Uncommon</option>
+                    <option value="rare">Rare</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!newStarterName.trim()}
+                    onClick={() => {
+                      const clean = newStarterName.trim();
+                      onChange({
+                        ...schema,
+                        starterItemPool: [
+                          ...(schema.starterItemPool ?? []),
+                          {
+                            id: slugifyMeterId(clean) || `starter-${Date.now()}`,
+                            name: clean,
+                            tier: newStarterTier,
+                            icon: { kind: 'emoji', value: '🎒' },
+                          },
+                        ],
+                      });
+                      setNewStarterName('');
+                    }}
+                    className="rounded-lg bg-sky-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 disabled:opacity-40"
+                  >
+                    + Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(schema.starterItemPool ?? []).map((it) => (
+                    <span
+                      key={it.id}
+                      className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-200"
+                    >
+                      {it.icon && <SchemaIcon icon={it.icon} sizePx={11} />}
+                      {it.name} <span className="font-mono text-[9px] text-zinc-400">({it.tier})</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...schema,
+                            starterItemPool: (schema.starterItemPool ?? []).filter((x) => x.id !== it.id),
+                          })
+                        }
+                        className="text-zinc-400 hover:text-rose-300"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="space-y-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-300">
+                    Occupations ({schema.occupations?.length ?? 0})
+                  </div>
+                  {(schema.occupations ?? []).map((o) => (
+                    <div key={o.id} className="flex items-center justify-between rounded bg-zinc-900/80 px-2 py-1 text-[10px]">
+                      <span className="truncate font-semibold text-zinc-100">{o.label}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...schema,
+                            occupations: (schema.occupations ?? []).filter((x) => x.id !== o.id),
+                          })
+                        }
+                        className="text-zinc-500 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-300">
+                    Custom Verbs ({schema.customActions?.length ?? 0}) &amp; Recipes ({schema.customRecipes.length})
+                  </div>
+                  {(schema.customActions ?? []).map((a) => (
+                    <div key={a.id} className="flex items-center justify-between rounded bg-zinc-900/80 px-2 py-1 text-[10px]">
+                      <span className="truncate text-amber-200">⚡ {a.label} ({a.difficultyDice}d6)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...schema,
+                            customActions: (schema.customActions ?? []).filter((x) => x.id !== a.id),
+                          })
+                        }
+                        className="text-zinc-500 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                  {schema.customRecipes.map((r) => (
+                    <div key={r.id} className="flex items-center justify-between rounded bg-zinc-900/80 px-2 py-1 text-[10px]">
+                      <span className="truncate text-emerald-200">🔨 {r.name} ({r.minutesSpent}m)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...schema,
+                            customRecipes: schema.customRecipes.filter((x) => x.id !== r.id),
+                          })
+                        }
+                        className="text-zinc-500 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* TAB 4: GEOGRAPHY, MAP SIZE (5-24), CURRENCY & EDITABLE ODDS */}
           {subTab === 'map' && (
             <div className="space-y-3">
@@ -1659,141 +2233,6 @@ export function WorldMoldStudio({
                     {schema.currency.barterOnly ? 'Barter Only ON' : 'Use Money'}
                   </button>
                 </div>
-              </div>
-
-              {/* Regional Inhabitants & Bestiary (Friendlies, Enemies, Bosses + Sprites) */}
-              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                    <Users className="h-3 w-3 text-amber-400" />
-                    Inhabitants &amp; Bestiary ({schema.inhabitants?.length ?? 0})
-                  </div>
-                  <span className="text-[10px] text-zinc-500">
-                    Guides LLM cast &amp; combat spawns
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={newInhEmoji}
-                    onChange={(e) => setNewInhEmoji(e.target.value)}
-                    placeholder="👹"
-                    className="w-10 rounded-lg border border-zinc-800 bg-zinc-900 px-1 py-1 text-center text-xs"
-                    title="Inhabitant Emoji"
-                  />
-                  <input
-                    type="text"
-                    value={newInhName}
-                    onChange={(e) => setNewInhName(e.target.value)}
-                    placeholder="Name (e.g. Frostbite Wolf, Innkeeper Bram)..."
-                    className="min-w-[130px] flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
-                  />
-                  <select
-                    value={newInhFaction}
-                    onChange={(e) => {
-                      const v = e.target.value as InhabitantFaction;
-                      setNewInhFaction(v);
-                      if (v === 'friendly') setNewInhEmoji('🧭');
-                      else if (v === 'neutral') setNewInhEmoji('👤');
-                      else if (v === 'boss') setNewInhEmoji('💀');
-                      else setNewInhEmoji('👹');
-                    }}
-                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
-                  >
-                    <option value="friendly">Friendly</option>
-                    <option value="neutral">Neutral</option>
-                    <option value="enemy">Enemy</option>
-                    <option value="boss">Boss</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={newInhRole}
-                    onChange={(e) => setNewInhRole(e.target.value)}
-                    placeholder="Role (optional)"
-                    className="w-28 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
-                  />
-                  <button
-                    type="button"
-                    disabled={!newInhName.trim()}
-                    onClick={handleAddInhabitant}
-                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
-                  >
-                    <Plus className="h-3 w-3" />
-                    Add
-                  </button>
-                </div>
-
-                {(schema.inhabitants?.length ?? 0) > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    {(schema.inhabitants ?? []).map((inh) => (
-                      <div
-                        key={inh.id}
-                        className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/75 px-2.5 py-1.5"
-                      >
-                        {inh.spriteDataUrl ? (
-                          <img
-                            src={inh.spriteDataUrl}
-                            alt={inh.name}
-                            className="h-8 w-8 rounded-lg border border-zinc-700 object-cover"
-                          />
-                        ) : (
-                          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-base">
-                            {inh.icon ? <SchemaIcon icon={inh.icon} sizePx={18} /> : '👤'}
-                          </span>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate font-semibold text-zinc-100">{inh.name}</span>
-                            <span
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                                inh.faction === 'boss'
-                                  ? 'bg-rose-500/20 text-rose-200'
-                                  : inh.faction === 'enemy'
-                                    ? 'bg-amber-500/20 text-amber-200'
-                                    : inh.faction === 'friendly'
-                                      ? 'bg-emerald-500/20 text-emerald-200'
-                                      : 'bg-zinc-800 text-zinc-300'
-                              }`}
-                            >
-                              {inh.faction}
-                            </span>
-                          </div>
-                          {inh.role && (
-                            <div className="truncate text-[10px] text-zinc-400">{inh.role}</div>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          disabled={spriteBusyId !== null}
-                          onClick={() => void handleGenerateInhabitantSprite(inh.id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-40"
-                          title="Generate JRPG portrait sprite using your active Image Gen engine"
-                        >
-                          {spriteBusyId === inh.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <ImageIcon className="h-3 w-3" />
-                          )}
-                          {inh.spriteDataUrl ? 'Redo Sprite' : 'Sprite'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onChange({
-                              ...schema,
-                              inhabitants: (schema.inhabitants ?? []).filter((x) => x.id !== inh.id),
-                            })
-                          }
-                          className="text-zinc-500 hover:text-rose-300"
-                          title="Remove inhabitant"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
 
               {/* Editable Simulation Odds Sliders */}
