@@ -605,12 +605,15 @@ interface RpgState {
 
 const initialAccounts = loadAccounts();
 const storedActiveId = loadActiveAccountId();
-const initialActiveAccountId =
-  storedActiveId && initialAccounts.some((a) => a.id === storedActiveId) ? storedActiveId : null;
 const initialSavedRooms = loadRoomsMap();
 const rawUrlInvite =
   typeof window !== 'undefined' ? parseInviteFromHash(window.location.hash) : null;
 const initialAutoResumeRoomId = findAutoResumeRoomId(rawUrlInvite, initialSavedRooms);
+// Start on the AccountGate login/landing screen on fresh visits; only auto-sign-in when resuming an active #room URL!
+const initialActiveAccountId =
+  initialAutoResumeRoomId && storedActiveId && initialAccounts.some((a) => a.id === storedActiveId)
+    ? storedActiveId
+    : null;
 const initialPendingInvite = initialAutoResumeRoomId
   ? null
   : sanitizeInitialInvite(rawUrlInvite, initialSavedRooms);

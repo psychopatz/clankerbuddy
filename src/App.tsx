@@ -3,6 +3,7 @@ import { AlertCircle, Crown, Loader2, X } from 'lucide-react';
 import { debugLog } from './services/debug/debugMode';
 import { AccountGate } from './components/AccountGate';
 import { AdventureBackdrop } from './components/AdventureBackdrop';
+import { ClankersRealmLogo, ClankersRealmWordmark } from './components/ClankersRealmLogo';
 import { Composer } from './components/Composer';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { RoomHeader } from './components/RoomHeader';
@@ -300,6 +301,13 @@ export function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [shouldWarnBeforeUnload]);
 
+  // Warm-prefetch LobbyView chunk while the user is on the landing/login screen so entry is instant
+  useEffect(() => {
+    if (!activeAccount) {
+      void import('./components/LobbyView');
+    }
+  }, [activeAccount]);
+
   if (!activeAccount) {
     return (
       <div className="rpg-stage-bg relative min-h-full text-zinc-100">
@@ -334,8 +342,12 @@ export function App() {
         <div className="relative z-10 min-h-full">
           <Suspense
             fallback={
-              <div className="flex min-h-dvh items-center justify-center text-xs text-zinc-400">
-                Loading ClankersRealm Lobby...
+              <div className="flex min-h-dvh flex-col items-center justify-center gap-3.5 px-4 text-center">
+                <ClankersRealmLogo size={76} />
+                <ClankersRealmWordmark size="compact" />
+                <div className="text-[11px] font-medium tracking-wide text-zinc-400 animate-pulse">
+                  Entering the Realm...
+                </div>
               </div>
             }
           >
