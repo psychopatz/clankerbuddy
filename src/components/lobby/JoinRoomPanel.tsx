@@ -101,11 +101,11 @@ export function JoinRoomPanel({
   });
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto w-full max-w-7xl">
       {/* Classic 2-Column Game Server Browser: Left = Public Room List, Right = Direct Join */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* LEFT (8 cols): Serverless Public Server Browser */}
-        <section className="flex flex-col rounded-2xl border border-sky-500/30 bg-zinc-900/55 p-4 lg:col-span-7 xl:col-span-8">
+        <section className="flex min-h-[460px] flex-col rounded-2xl border border-sky-500/30 bg-zinc-900/55 p-5 lg:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 pb-3">
             <div className="flex items-center gap-2">
               <Globe className="h-4 w-4 text-sky-400" />
@@ -153,7 +153,7 @@ export function JoinRoomPanel({
           </div>
 
           {/* Server Rows */}
-          <div className="min-h-[240px] flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+          <div className="min-h-[340px] flex-1 space-y-2 overflow-y-auto pr-0.5">
             {filteredRooms.length === 0 ? (
               <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-zinc-950/40 px-4 text-center text-xs text-zinc-400">
                 <Globe className="mb-2 h-6 w-6 text-zinc-600" />
@@ -224,7 +224,7 @@ export function JoinRoomPanel({
         </section>
 
         {/* RIGHT (4 cols): Direct Join by Invite Link / Room Code */}
-        <section className="space-y-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-5 lg:col-span-5 xl:col-span-4">
+        <section className="space-y-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-5 lg:col-span-4">
           <div>
             <h2 className="text-sm font-bold text-zinc-100">Direct Join</h2>
             <p className="mt-1 text-xs leading-relaxed text-zinc-400">

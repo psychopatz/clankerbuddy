@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Crown, X } from 'lucide-react';
+import { AlertCircle, Crown, Loader2, X } from 'lucide-react';
+import { debugLog } from './services/debug/debugMode';
 import { AccountGate } from './components/AccountGate';
 import { AdventureBackdrop } from './components/AdventureBackdrop';
 import { Composer } from './components/Composer';
@@ -69,6 +70,19 @@ export function App() {
   const transportError = useRpgStore((s) => s.transportError);
   const storageWarning = useRpgStore((s) => s.storageWarning);
   const clearTransportError = useRpgStore((s) => s.clearTransportError);
+  const leaveRoom = useRpgStore((s) => s.leaveRoom);
+  const relayHealth = useRpgStore((s) => s.relayHealth);
+
+  useEffect(() => {
+    debugLog('App', 'Room lifecycle state', {
+      hasAccount: Boolean(activeAccount),
+      roomId,
+      role,
+      hasWorld: Boolean(world),
+      participantCount: Object.keys(participants).length,
+      entryCount: entries.length,
+    });
+  }, [activeAccount, roomId, role, world, participants, entries.length]);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('party');
@@ -337,6 +351,33 @@ export function App() {
       />
 
       <div className="relative z-10 flex h-full flex-col overflow-hidden">
+        {!world ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+            <Loader2 className="h-9 w-9 animate-spin text-amber-400" />
+            <div className="space-y-1">
+              <h2 className="text-base font-bold text-zinc-100">
+                {role === 'guest' ? 'Connecting to Host Table...' : 'Initializing World...'}
+              </h2>
+              <p className="font-mono text-xs text-zinc-400">
+                Room <span className="text-amber-300">{roomId}</span> · Relays{' '}
+                {relayHealth.connected}/{relayHealth.total || 4}
+              </p>
+              {transportError && (
+                <p className="mt-2 max-w-md rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
+                  {transportError}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void leaveRoom()}
+              className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800"
+            >
+              Cancel &amp; Return to Lobby
+            </button>
+          </div>
+        ) : (
+        <>
         <RoomHeader
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
@@ -412,6 +453,8 @@ export function App() {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
 
       <Suspense fallback={null}>

@@ -32,7 +32,7 @@ import {
 import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { DicePresetId, GameMode, GmTriggerMode, WorldSchema } from '../types/rpg';
-import { generatePassphrase, generateRoomId } from '../utils/invite';
+import { generateRoomId } from '../utils/invite';
 import { APP_VERSION_LABEL } from '../version';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
@@ -116,7 +116,7 @@ export function LobbyView({
     ensureWorldSchema(initialPreset.world.schema)
   );
   const [hostRoomId, setHostRoomId] = useState(() => generateRoomId(initialPreset.world.title));
-  const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
+  const [hostPassphrase, setHostPassphrase] = useState('');
   const [publicListing, setPublicListing] = useState(true);
 
   useEffect(() => {

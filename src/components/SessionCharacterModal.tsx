@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { PLAYER_COLORS } from '../data/presets';
 import { playSoundEffect } from '../services/audio/sfx';
+import { debugLog } from '../services/debug/debugMode';
 import { generateCharacterBioFromIdea } from '../services/llm/characterBio';
 import {
   auditCharacterSetupLocal,
@@ -96,12 +97,24 @@ export function SessionCharacterModal() {
   const alreadyCompleted = Boolean(
     existingProfile &&
       (existingProfile.setupComplete ||
-        existingProfile.gear.length > 0 ||
-        existingProfile.abilities.length > 0 ||
+        (existingProfile.gear?.length ?? 0) > 0 ||
+        (existingProfile.abilities?.length ?? 0) > 0 ||
         Boolean(existingProfile.stats) ||
-        (existingProfile.name.trim().length > 0 && existingProfile.name.trim() !== 'Adventurer'))
+        ((existingProfile.name || '').trim().length > 0 &&
+          (existingProfile.name || '').trim() !== 'Adventurer'))
   );
   const needsSessionCharacter = Boolean(isSeatedInRoom && existingProfile && !alreadyCompleted);
+
+  useEffect(() => {
+    debugLog('SessionCharacterModal', 'State evaluated', {
+      roomId,
+      role,
+      hasWorld: Boolean(world),
+      hasExistingProfile: Boolean(existingProfile),
+      alreadyCompleted,
+      needsSessionCharacter,
+    });
+  }, [roomId, role, world, existingProfile, alreadyCompleted, needsSessionCharacter]);
 
   const ruleset = useMemo(
     () => (world ? resolveWorldRuleset(world) : null),
@@ -676,7 +689,7 @@ export function SessionCharacterModal() {
                 {hasCustomOccupations
                   ? customOccupations.map((occ) => {
                       const selected = activeCustomOcc?.id === occ.id;
-                      const skillTags = Object.entries(occ.startingSkills)
+                      const skillTags = Object.entries(occ.startingSkills ?? {})
                         .map(
                           ([k, v]) =>
                             `${SKILL_CATALOG[k as keyof typeof SKILL_CATALOG]?.shortLabel || k} +${v}`

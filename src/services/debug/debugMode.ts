@@ -49,6 +49,24 @@ export function setDebugModeEnabled(enabled: boolean): void {
   }
 }
 
+/**
+ * Debug-gated structured console logger (zero overhead when debug mode is disabled).
+ * Enable via Settings -> Debug or `localStorage.setItem('debug', 'true')`.
+ */
+export function debugLog(scope: string, message: string, data?: unknown): void {
+  if (!isDebugModeEnabled()) return;
+  try {
+    const ts = new Date().toISOString().slice(11, 23);
+    if (data !== undefined) {
+      console.log(`[ClankerBuddy:${scope} ${ts}] ${message}`, data);
+    } else {
+      console.log(`[ClankerBuddy:${scope} ${ts}] ${message}`);
+    }
+  } catch {
+    // Ignore console restrictions
+  }
+}
+
 export function recordWireEvent(params: {
   direction: 'in' | 'out';
   type: string;

@@ -420,7 +420,7 @@ export function WorldMoldStudio({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-200">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-              Unified Scenario Studio
+              World Builder
             </div>
             <div
               className="mt-0.5 truncate font-mono text-[10px] text-zinc-400"
