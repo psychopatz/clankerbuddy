@@ -320,7 +320,7 @@ RULE: Fallout Storm | ON: on_tick | IF: weather.id == nuclear_winter AND NOT roo
     });
     expect(compactPrompt.length).toBeLessThan(2550);
     expect(compactPrompt).toContain('Sky pirates robbing a floating brass casino');
-    expect(compactPrompt).toContain('clickable choice buttons');
+    expect(compactPrompt).toContain('plain Markdown');
     expect(compactPrompt).toContain('gmPersona');
     expect(compactPrompt).toContain('lootLore');
     expect(compactPrompt).toContain('fateToken');
