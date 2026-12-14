@@ -17,8 +17,11 @@ import { DEFAULT_GM_INSTRUCTIONS, WORLD_PRESETS, type WorldPreset } from '../dat
 import { playSoundEffect } from '../services/audio/sfx';
 import {
   buildExternalAiPromptKit,
+  buildScoreUpgradePrompt,
+  evaluateScenarioDepth,
   mergeWorldSchemaPatch,
   parseAndLintSchemaPaste,
+  type ScenarioDepthReport,
 } from '../services/sim/rules';
 import { ensureWorldSchema } from '../services/sim/worldSchema';
 import {
@@ -84,7 +87,10 @@ export function LobbyView({
     message: string;
     repairs: string[];
     warnings: string[];
+    report?: ScenarioDepthReport;
+    scoreDelta?: number;
   } | null>(null);
+  const [copiedUpgradeBadge, setCopiedUpgradeBadge] = useState(false);
   const [copiedKitBadge, setCopiedKitBadge] = useState(false);
 
   const [customPresets, setCustomPresets] = useState<WorldPreset[]>(() => loadCustomPresets());
@@ -246,8 +252,16 @@ export function LobbyView({
       });
       return;
     }
-    const nextSchema = mergeWorldSchemaPatch(worldSchema, res.schemaPatch, mode);
-    setWorldSchema(ensureWorldSchema(nextSchema));
+    const beforeReport =
+      mode === 'merge'
+        ? evaluateScenarioDepth(worldSchema, { title, setting, openingScene, location })
+        : null;
+    const nextSchema = ensureWorldSchema(mergeWorldSchemaPatch(worldSchema, res.schemaPatch, mode));
+    setWorldSchema(nextSchema);
+    const nextTitle = res.worldTextPatch?.title || title;
+    const nextLocation = res.worldTextPatch?.location || location;
+    const nextSetting = res.worldTextPatch?.setting || setting;
+    const nextOpening = res.worldTextPatch?.openingScene || openingScene;
     if (res.worldTextPatch) {
       if (res.worldTextPatch.title) setTitle(res.worldTextPatch.title);
       if (res.worldTextPatch.location) setLocation(res.worldTextPatch.location);
@@ -256,6 +270,16 @@ export function LobbyView({
       if (res.worldTextPatch.openingScene) setOpeningScene(res.worldTextPatch.openingScene);
       if (res.worldTextPatch.memoryNotes) setMemoryNotes(res.worldTextPatch.memoryNotes);
     }
+    const afterReport = evaluateScenarioDepth(
+      nextSchema,
+      {
+        title: nextTitle,
+        location: nextLocation,
+        setting: nextSetting,
+        openingScene: nextOpening,
+      },
+      { warnings: res.warnings, repairs: res.repairs }
+    );
     setIsCampaignDirty(true);
     setExternalPasteFeedback({
       ok: true,
@@ -265,6 +289,8 @@ export function LobbyView({
           : 'Merged pasted AI recipe into current World Mold!',
       repairs: res.repairs,
       warnings: res.warnings,
+      report: afterReport,
+      scoreDelta: beforeReport ? afterReport.total - beforeReport.total : undefined,
     });
     setExternalPasteInput('');
     playSoundEffect('ui_confirm', soundEnabled);
@@ -594,13 +620,112 @@ export function LobbyView({
 
                 {externalPasteFeedback && (
                   <div
-                    className={`space-y-1 rounded-lg border p-2.5 text-[11px] ${
+                    className={`space-y-2 rounded-lg border p-2.5 text-[11px] ${
                       externalPasteFeedback.ok
                         ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
                         : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
                     }`}
                   >
-                    <div className="font-semibold">{externalPasteFeedback.message}</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold">{externalPasteFeedback.message}</span>
+                      {externalPasteFeedback.report && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-100">
+                          Depth Score: {externalPasteFeedback.report.total}/100 · Rank{' '}
+                          {externalPasteFeedback.report.grade}
+                          {typeof externalPasteFeedback.scoreDelta === 'number' &&
+                            externalPasteFeedback.scoreDelta !== 0 && (
+                              <span
+                                className={
+                                  externalPasteFeedback.scoreDelta > 0
+                                    ? 'text-emerald-300'
+                                    : 'text-rose-300'
+                                }
+                              >
+                                ({externalPasteFeedback.scoreDelta > 0 ? '+' : ''}
+                                {externalPasteFeedback.scoreDelta})
+                              </span>
+                            )}
+                        </span>
+                      )}
+                    </div>
+
+                    {externalPasteFeedback.report && (
+                      <div className="space-y-1.5 rounded-lg border border-zinc-800/80 bg-zinc-950/75 p-2">
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                          {externalPasteFeedback.report.pillars.map((p) => {
+                            const pct = Math.round((p.score / Math.max(1, p.max)) * 100);
+                            const barColor =
+                              p.status === 'rich'
+                                ? 'bg-emerald-400'
+                                : p.status === 'partial'
+                                  ? 'bg-amber-400'
+                                  : 'bg-rose-400';
+                            return (
+                              <div key={`paste-p-${p.id}`} className="space-y-0.5">
+                                <div className="flex items-center justify-between text-[10px]">
+                                  <span className="truncate text-zinc-300">{p.label}</span>
+                                  <span className="font-mono text-zinc-400">
+                                    {p.score}/{p.max}
+                                  </span>
+                                </div>
+                                <div className="h-1 overflow-hidden rounded-full bg-zinc-800">
+                                  <div
+                                    className={`h-full rounded-full ${barColor}`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {externalPasteFeedback.report.topGaps.length > 0 && (
+                          <div className="flex flex-wrap items-start justify-between gap-2 border-t border-zinc-800/80 pt-1.5">
+                            <div className="space-y-0.5 text-[10px] text-amber-200/90">
+                              <div className="font-semibold text-zinc-300">
+                                Areas lacking depth:
+                              </div>
+                              {externalPasteFeedback.report.topGaps.slice(0, 4).map((g, i) => (
+                                <div key={`paste-gap-${i}`}>• {g}</div>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!externalPasteFeedback.report) return;
+                                playSoundEffect('ui_click', soundEnabled);
+                                const prompt = buildScoreUpgradePrompt(
+                                  externalPasteFeedback.report,
+                                  title
+                                );
+                                try {
+                                  await navigator.clipboard.writeText(prompt);
+                                } catch {
+                                  // ignore clipboard errors
+                                }
+                                setCopiedUpgradeBadge(true);
+                                setTimeout(() => setCopiedUpgradeBadge(false), 1800);
+                                pushToast({
+                                  variant: 'success',
+                                  title: 'Upgrade follow-up prompt copied',
+                                  description:
+                                    'Paste it into your AI chat, then Merge the returned JSON patch right back here.',
+                                });
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                            >
+                              {copiedUpgradeBadge ? (
+                                <Check className="h-3 w-3 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              {copiedUpgradeBadge ? 'Copied!' : 'Copy Upgrade Prompt'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {externalPasteFeedback.repairs.map((r, i) => (
                       <div key={`ext-rep-${i}`} className="text-[10px] text-amber-200">
                         Auto-repair: {r}
@@ -674,6 +799,7 @@ export function LobbyView({
                 schema={worldSchema}
                 worldTitle={title}
                 worldSetting={setting}
+                worldOpeningScene={openingScene}
                 storyTabContent={
                   <>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

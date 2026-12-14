@@ -1503,10 +1503,35 @@ export function parseAndLintSchemaPaste(
     normalizedRules = collected.slice(0, 16);
   }
 
+  const REDUNDANT_HP_METER_IDS = new Set([
+    'hp',
+    'health',
+    'overall_health',
+    'base_hp',
+    'hit_points',
+    'life',
+  ]);
   const sanitizedMeters = Array.isArray(rawSchemaObj.meters)
     ? rawSchemaObj.meters
         .map((m) => sanitizeMeterDef(m as Record<string, unknown>))
-        .filter((m): m is NonNullable<typeof m> => Boolean(m))
+        .filter((m): m is NonNullable<typeof m> => {
+          if (!m) return false;
+          const normId = m.id.toLowerCase().trim();
+          const normLabel = m.label.toLowerCase().trim();
+          if (
+            REDUNDANT_HP_METER_IDS.has(normId) ||
+            normLabel === 'health' ||
+            normLabel === 'overall health' ||
+            normLabel === 'hp' ||
+            normLabel === 'hit points'
+          ) {
+            repairs.push(
+              `Removed redundant "${m.label}" meter (Overall Health / Base HP 0–100 is always built-in).`
+            );
+            return false;
+          }
+          return true;
+        })
         .slice(0, 6)
     : undefined;
 
@@ -1768,4 +1793,426 @@ export function applyRuleSpawnedEnemies(
       n.id === nodeId ? { ...n, enemies: [...(n.enemies ?? []), ...spawned] } : n
     ),
   };
+}
+
+// ============================================================================
+// Scenario Capability & Depth Scorer (100-point rubric + 1-click upgrade kit)
+// ============================================================================
+
+export type ScenarioScoreGrade = 'S' | 'A' | 'B' | 'C' | 'D';
+
+export interface ScenarioScorePillar {
+  id: 'story' | 'meters' | 'rules' | 'cast' | 'character' | 'economy' | 'flavor' | 'cleanliness';
+  label: string;
+  score: number;
+  max: number;
+  status: 'rich' | 'partial' | 'missing';
+  gaps: string[];
+}
+
+export interface ScenarioDepthReport {
+  total: number;
+  max: number;
+  grade: ScenarioScoreGrade;
+  pillars: ScenarioScorePillar[];
+  topGaps: string[];
+}
+
+function hasNestedOrShelterCondition(conds: RuleCondition[]): boolean {
+  for (const c of conds) {
+    if (
+      c.kind === 'group' ||
+      c.kind === 'room_shelter' ||
+      c.kind === 'room_roof_intact' ||
+      c.kind === 'room_windows_broken' ||
+      c.kind === 'weather' ||
+      c.kind === 'has_flag' ||
+      c.kind === 'day'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Deterministic 100-point capability utilization scorer for a ClankerBuddy scenario.
+ * Shows players exactly how deeply an external LLM (or manual build) leveraged the engine
+ * so they can spot thin areas and request targeted JSON patches.
+ */
+export function evaluateScenarioDepth(
+  schema: WorldSchema,
+  worldText?: {
+    title?: string;
+    setting?: string;
+    openingScene?: string;
+    location?: string;
+  },
+  lintMeta?: { warnings?: string[]; repairs?: string[] }
+): ScenarioDepthReport {
+  const pillars: ScenarioScorePillar[] = [];
+
+  // 1. Story & World Identity (15 pts)
+  {
+    let s = 0;
+    const gaps: string[] = [];
+    const hasSetting = Boolean(worldText?.setting && worldText.setting.trim().length >= 35);
+    const hasOpening = Boolean(worldText?.openingScene && worldText.openingScene.trim().length >= 40);
+    if (hasSetting && hasOpening) s += 4;
+    else if (hasSetting || hasOpening) {
+      s += 2;
+      gaps.push('Flesh out both world setting and opening scene prose');
+    } else {
+      gaps.push('Add a rich world setting and opening scene');
+    }
+
+    const hasGeo =
+      Boolean(schema.geography?.regionAnchor?.trim()) &&
+      (schema.geography?.allowedPlaceTypes?.length ?? 0) >= 3;
+    if (hasGeo) s += 4;
+    else if (schema.geography?.regionAnchor?.trim()) {
+      s += 2;
+      gaps.push('Add 3+ allowedPlaceTypes in geography to prevent biome drift');
+    } else {
+      gaps.push('Set geography.regionAnchor and allowedPlaceTypes');
+    }
+
+    if (schema.lootLore && schema.lootLore.trim().length >= 20) s += 3;
+    else gaps.push('Add lootLore (era/material palette guide for grounded scavenging)');
+
+    if (schema.gmPersona && schema.gmPersona.name && schema.gmPersona.demeanor) s += 4;
+    else gaps.push('Pick a RimWorld-style gmPersona (Storyteller name, style & demeanor)');
+
+    pillars.push({
+      id: 'story',
+      label: 'Story & Identity',
+      score: Math.min(15, s),
+      max: 15,
+      status: s >= 12 ? 'rich' : s >= 6 ? 'partial' : 'missing',
+      gaps,
+    });
+  }
+
+  // 2. Stat Modules & Core Needs (15 pts)
+  {
+    let s = 0;
+    const gaps: string[] = [];
+    const meters = schema.meters ?? [];
+    const redundantHp = meters.some((m) =>
+      ['hp', 'health', 'overall_health', 'base_hp', 'hit_points'].includes(m.id.toLowerCase())
+    );
+
+    if (meters.length >= 2) s += 5;
+    else if (meters.length === 1) {
+      s += 3;
+      gaps.push('Consider adding a second setting-specific stat module (e.g. Infection, Radiation, Sanity, Fuel)');
+    } else {
+      gaps.push('Add 1–3 setting-specific stat meters (meters[])');
+    }
+
+    const withThresholds = meters.filter((m) => (m.thresholds?.length ?? 0) > 0).length;
+    if (withThresholds >= 1) s += 4;
+    else if (meters.length > 0) gaps.push('Add thresholds (rollMod/warnings) on custom meters');
+
+    const withConsequence = meters.filter(
+      (m) =>
+        (m.onZero && m.onZero !== 'none') ||
+        (m.onMax && m.onMax !== 'none') ||
+        Boolean(m.hiddenUntilTriggered)
+    ).length;
+    if (withConsequence >= 1) s += 3;
+    else if (meters.length > 0) {
+      gaps.push('Wire onZero/onMax (e.g. drain_hp) or hiddenUntilTriggered on critical meters');
+    }
+
+    const withEmoji = meters.filter(
+      (m) => m.icon && (m.icon.kind !== 'emoji' || m.icon.value !== '📊')
+    ).length;
+    if (meters.length === 0 || withEmoji === meters.length) s += 3;
+    else {
+      s += 1;
+      gaps.push('Give every meter a distinct emoji icon');
+    }
+
+    if (redundantHp) {
+      s = Math.max(0, s - 4);
+      gaps.unshift('Remove redundant Health/HP meter (Overall Health 0–100 is always built-in)');
+    }
+
+    pillars.push({
+      id: 'meters',
+      label: 'Stat Modules',
+      score: Math.min(15, s),
+      max: 15,
+      status: s >= 12 ? 'rich' : s >= 6 ? 'partial' : 'missing',
+      gaps,
+    });
+  }
+
+  // 3. Living Rules & Automation (20 pts)
+  {
+    let s = 0;
+    const gaps: string[] = [];
+    const rules = (schema.rules ?? []).filter((r) => r.enabled !== false);
+    if (rules.length >= 3) s += 7;
+    else if (rules.length >= 1) {
+      s += 3;
+      gaps.push(`Add more living rules (${rules.length} found; 3–6 creates rich emergent events)`);
+    } else {
+      gaps.push('Add 3+ living rules (rules[]) so the world reacts automatically');
+    }
+
+    const triggers = new Set(rules.map((r) => r.trigger));
+    if (triggers.size >= 2) s += 5;
+    else if (rules.length > 0) {
+      s += 2;
+      gaps.push('Use multiple rule triggers (e.g. on_tick + on_wound_inflicted / on_combat_round / on_enter_room)');
+    }
+
+    const hasAdvancedConds = rules.some((r) => hasNestedOrShelterCondition(r.conditions));
+    if (hasAdvancedConds) s += 4;
+    else if (rules.length > 0) {
+      gaps.push('Use shelter/weather/day/flag or nested group conditions in rules');
+    }
+
+    const hasHintsOrToasts = rules.some(
+      (r) => Boolean(r.narrativeHint) || r.actions.some((a) => a.kind === 'toast' || a.kind === 'set_flag')
+    );
+    if (hasHintsOrToasts) s += 4;
+    else if (rules.length > 0) {
+      gaps.push('Add toast() alerts, set_flag() milestones, or narrativeHint to rules');
+    }
+
+    pillars.push({
+      id: 'rules',
+      label: 'Living Rules',
+      score: Math.min(20, s),
+      max: 20,
+      status: s >= 15 ? 'rich' : s >= 8 ? 'partial' : 'missing',
+      gaps,
+    });
+  }
+
+  // 4. Cast & Bestiary (15 pts)
+  {
+    let s = 0;
+    const gaps: string[] = [];
+    const cast = schema.inhabitants ?? [];
+    const enemies = cast.filter((i) => i.faction === 'enemy');
+    const nonEnemies = cast.filter((i) => i.faction !== 'enemy');
+
+    if (enemies.length >= 2) s += 5;
+    else if (enemies.length === 1) {
+      s += 2;
+      gaps.push('Add at least 2 distinct enemy archetypes in inhabitants[]');
+    } else {
+      gaps.push('Add enemies to inhabitants[] so combat encounters feel bespoke');
+    }
+
+    if (nonEnemies.length >= 1) s += 4;
+    else gaps.push('Add at least 1 friendly/merchant/neutral NPC in inhabitants[]');
+
+    const withAttackEffects = enemies.filter((e) => (e.attackEffects?.length ?? 0) > 0).length;
+    if (withAttackEffects >= 1) s += 4;
+    else if (enemies.length > 0) {
+      gaps.push('Add attackEffects (e.g. bite/bleed/meter drain/flag) to enemies');
+    }
+
+    const withMovesOrDesc = cast.filter(
+      (c) => Boolean(c.description && c.description.length >= 15) && (c.faction !== 'enemy' || (c.signatureMoves?.length ?? 0) > 0)
+    ).length;
+    if (cast.length > 0 && withMovesOrDesc >= Math.ceil(cast.length / 2)) s += 2;
+    else if (cast.length > 0) gaps.push('Add signatureMoves and vivid descriptions on cast members');
+
+    pillars.push({
+      id: 'cast',
+      label: 'Cast & Bestiary',
+      score: Math.min(15, s),
+      max: 15,
+      status: s >= 12 ? 'rich' : s >= 6 ? 'partial' : 'missing',
+      gaps,
+    });
+  }
+
+  // 5. Character Creation Depth (15 pts)
+  {
+    let s = 0;
+    const gaps: string[] = [];
+    const occs = schema.occupations ?? [];
+    if (occs.length >= 3) s += 4;
+    else if (occs.length >= 1) {
+      s += 2;
+      gaps.push(`Add more custom occupations (${occs.length} found; 3–6 gives great variety)`);
+    } else {
+      gaps.push('Add 3–6 setting-specific occupations[]');
+    }
+
+    const profiles = schema.statProfiles ?? [];
+    if (profiles.length >= 2) s += 3;
+    else if (profiles.length === 1) {
+      s += 1;
+      gaps.push('Add at least 2 statProfiles[] presets');
+    } else {
+      gaps.push('Add 2–4 statProfiles[] (e.g. Bruiser, Scout, Specialist)');
+    }
+
+    const strengths = schema.traitPool?.strengths?.length ?? 0;
+    const flaws = schema.traitPool?.flaws?.length ?? 0;
+    if (strengths >= 3 && flaws >= 3) s += 4;
+    else if (strengths > 0 || flaws > 0) {
+      s += 2;
+      gaps.push('Expand traitPool to 3+ strengths and 3+ flaws for character creation');
+    } else {
+      gaps.push('Add curated traitPool (strengths & flaws) to prevent off-theme traits');
+    }
+
+    const starters = schema.starterItemPool?.length ?? 0;
+    if (starters >= 6) s += 4;
+    else if (starters >= 1) {
+      s += 2;
+      gaps.push(`Expand starterItemPool (${starters} found; 6–12 powers Greed-to-Dice startup)`);
+    } else {
+      gaps.push('Add starterItemPool (6–12 common/uncommon/rare items for Greed-to-Dice startup)');
+    }
+
+    pillars.push({
+      id: 'character',
+      label: 'Character Setup',
+      score: Math.min(15, s),
+      max: 15,
+      status: s >= 12 ? 'rich' : s >= 6 ? 'partial' : 'missing',
+      gaps,
+    });
+  }
+
+  // 6. Weather, Economy & Loot (10 pts)
+  {
+    let s = 0;
+    const gaps: string[] = [];
+    const weathers = schema.weathers ?? [];
+    if (weathers.length >= 3) s += 3;
+    else if (weathers.length >= 1) {
+      s += 1;
+      gaps.push('Add 3+ custom weathers[] with distinct temperatures/wetness');
+    } else {
+      gaps.push('Add custom weathers[] tailored to this world');
+    }
+
+    const items = schema.customItems ?? [];
+    if (items.length >= 3) s += 3;
+    else if (items.length >= 1) {
+      s += 1;
+      gaps.push('Add 3+ customItems[] (ideally with meterDeltas to counter custom meters)');
+    } else {
+      gaps.push('Add customItems[] for scavenging and traders');
+    }
+
+    const recipes = schema.customRecipes ?? [];
+    if (recipes.length >= 2) s += 3;
+    else if (recipes.length === 1) {
+      s += 1;
+      gaps.push('Add 2+ customRecipes[] for setting-flavored crafting');
+    } else {
+      gaps.push('Add customRecipes[] so players can craft bespoke gear/remedies');
+    }
+
+    if (schema.currency?.name && schema.currency?.icon) s += 1;
+    else gaps.push('Set currency name and emoji icon');
+
+    pillars.push({
+      id: 'economy',
+      label: 'Weather & Loot',
+      score: Math.min(10, s),
+      max: 10,
+      status: s >= 8 ? 'rich' : s >= 4 ? 'partial' : 'missing',
+      gaps,
+    });
+  }
+
+  // 7. Action Verbs & Tone (5 pts)
+  {
+    let s = 0;
+    const gaps: string[] = [];
+    if ((schema.customActions?.length ?? 0) >= 2) s += 3;
+    else if ((schema.customActions?.length ?? 0) === 1) {
+      s += 1;
+      gaps.push('Add 2+ customActions[] verbs unique to this world');
+    } else {
+      gaps.push('Add customActions[] (setting-specific action verbs)');
+    }
+
+    if (schema.contentTone) s += 1;
+    if (schema.fateToken?.name && schema.fateToken?.icon) s += 1;
+
+    pillars.push({
+      id: 'flavor',
+      label: 'Verbs & Tone',
+      score: Math.min(5, s),
+      max: 5,
+      status: s >= 4 ? 'rich' : s >= 2 ? 'partial' : 'missing',
+      gaps,
+    });
+  }
+
+  // 8. Cleanliness & Validity (5 pts)
+  {
+    const warnCount = lintMeta?.warnings?.length ?? 0;
+    const repairCount = lintMeta?.repairs?.length ?? 0;
+    const penalty = Math.min(5, warnCount * 2 + Math.floor(repairCount / 2));
+    const s = Math.max(0, 5 - penalty);
+    const gaps: string[] = [];
+    if (warnCount > 0) gaps.push(`Resolve ${warnCount} schema lint warning${warnCount === 1 ? '' : 's'}`);
+    if (repairCount > 0) gaps.push(`${repairCount} auto-repair${repairCount === 1 ? '' : 's'} applied on paste`);
+
+    pillars.push({
+      id: 'cleanliness',
+      label: 'Schema Hygiene',
+      score: s,
+      max: 5,
+      status: s >= 4 ? 'rich' : s >= 2 ? 'partial' : 'missing',
+      gaps,
+    });
+  }
+
+  const total = pillars.reduce((sum, p) => sum + p.score, 0);
+  const grade: ScenarioScoreGrade =
+    total >= 90 ? 'S' : total >= 80 ? 'A' : total >= 65 ? 'B' : total >= 50 ? 'C' : 'D';
+
+  const topGaps = pillars
+    .filter((p) => p.status !== 'rich' && p.gaps.length > 0)
+    .flatMap((p) => p.gaps.map((g) => `[${p.label}] ${g}`))
+    .slice(0, 6);
+
+  return {
+    total,
+    max: 100,
+    grade,
+    pillars,
+    topGaps,
+  };
+}
+
+/**
+ * Generates a concise follow-up prompt that the player can paste straight back into
+ * ChatGPT / Claude / Gemini to fill ONLY the weak/missing capabilities of their scenario.
+ */
+export function buildScoreUpgradePrompt(report: ScenarioDepthReport, worldTitle?: string): string {
+  const weakPillars = report.pillars.filter((p) => p.status !== 'rich' && p.gaps.length > 0);
+  const titleLabel = worldTitle?.trim() ? `"${worldTitle.trim()}"` : 'our ClankerBuddy scenario';
+  if (weakPillars.length === 0) {
+    return `Our ClankerBuddy scenario ${titleLabel} already scored ${report.total}/100 (Rank ${report.grade})! Feel free to suggest 1–2 extra flavor twists or bonus custom rules as a small JSON patch to merge.`;
+  }
+
+  const bullets = weakPillars
+    .flatMap((p) => p.gaps.slice(0, 2).map((g) => `- (${p.label}) ${g}`))
+    .slice(0, 8)
+    .join('\n');
+
+  return `Great foundation for ${titleLabel}! ClankerBuddy scored it ${report.total}/100 (Rank ${report.grade}).
+Please keep everything we already built, and output ONLY a single fenced \`\`\`json\`\`\` patch (using the same \`{ "schema": { ... } }\` ClankerBuddy format so I can Merge it) that upgrades these specific gaps:
+${bullets}
+
+Reminders:
+- Overall Health / Base HP (0–100) is already built-in — NEVER add a custom "Health" or "HP" meter.
+- Include an emoji \`"icon": {"kind":"emoji","value":"..."}\` on every meter, weather, inhabitant, occupation, trait, customAction, and starterItem.`;
 }

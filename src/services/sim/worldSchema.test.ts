@@ -7,7 +7,9 @@ import { advanceWorldClock, createInitialClock, shiftWeatherToCustomId, tickChar
 import { createInitialNeeds } from './physiology';
 import {
   buildExternalAiPromptKit,
+  buildScoreUpgradePrompt,
   computeReactiveUiOverrides,
+  evaluateScenarioDepth,
   evaluateWorldRules,
   mergeWorldSchemaPatch,
   parseAndLintSchemaPaste,
@@ -20,6 +22,7 @@ import {
   createDefaultWorldSchema,
   ensureCharacterMeters,
   guessMeterStyleLocal,
+  inferMeterEmoji,
   isMeterVisibleToPlayer,
   sanitizeMeterDef,
   sanitizeOccupationDef,
@@ -438,5 +441,219 @@ Here is your JSON:
       minutesElapsed: 15,
     });
     expect(safeRes.actor.customMeters?.radiation).toBe(0);
+  });
+
+  it('infers accurate survival emojis, strips redundant Health meters on paste, and scores scenario depth with targeted upgrade prompts', () => {
+    expect(inferMeterEmoji('Hunger')).toEqual({ kind: 'emoji', value: '🍖' });
+    expect(inferMeterEmoji('Thirst')).toEqual({ kind: 'emoji', value: '💧' });
+    expect(inferMeterEmoji('Fatigue')).toEqual({ kind: 'emoji', value: '😴' });
+    expect(inferMeterEmoji('Boredom')).toEqual({ kind: 'emoji', value: '🎭' });
+    expect(inferMeterEmoji('Blood Lust')).toEqual({ kind: 'emoji', value: '🩸' });
+
+    const pasteWithHealth = JSON.stringify({
+      title: 'Greywood County',
+      schema: {
+        meters: [
+          { id: 'health', label: 'Health', min: 0, max: 100, initial: 100 },
+          { id: 'thirst', label: 'Thirst', min: 0, max: 100, initial: 10 },
+        ],
+      },
+    });
+    const parsed = parseAndLintSchemaPaste(pasteWithHealth, createDefaultWorldSchema());
+    expect(parsed.ok).toBe(true);
+    expect(parsed.schemaPatch.meters?.map((m) => m.id)).toEqual(['thirst']);
+    expect(parsed.repairs.some((r) => /redundant "Health"/i.test(r))).toBe(true);
+
+    // Sparse default schema scores low and produces actionable upgrade gaps
+    const sparseReport = evaluateScenarioDepth(createDefaultWorldSchema());
+    expect(sparseReport.total).toBeLessThan(35);
+    expect(sparseReport.grade).toBe('D');
+    expect(sparseReport.topGaps.length).toBeGreaterThan(0);
+
+    const upgradePrompt = buildScoreUpgradePrompt(sparseReport, 'Greywood County');
+    expect(upgradePrompt).toContain('Greywood County');
+    expect(upgradePrompt).toContain('NEVER add a custom "Health" or "HP" meter');
+    expect(upgradePrompt).toContain('Living Rules');
+
+    // Richly populated schema scores high (A/S)
+    const richSchema = createDefaultWorldSchema({
+      geography: {
+        regionAnchor: 'Greywood County, Oregon — Flooded Timber Basin',
+        allowedPlaceTypes: ['Ranger Station', 'Mill Yard', 'General Store'],
+        forbiddenMotifs: ['Desert'],
+        mapRoomCount: 16,
+        mapMode: 'expedition',
+      },
+      gmPersona: {
+        id: 'iron-warden',
+        name: 'The Iron Warden',
+        icon: { kind: 'emoji', value: '💀' },
+        style: 'brutal',
+        demeanor: 'Unforgiving survival tension.',
+      },
+      lootLore: 'Rural Pacific Northwest logging gear, canned provisions, hunting rifles.',
+      contentTone: 'gritty',
+      meters: [
+        {
+          id: 'infection',
+          label: 'Infection',
+          description: 'Viral progression',
+          colorHex: '#22c55e',
+          icon: { kind: 'emoji', value: '🦠' },
+          min: 0,
+          max: 100,
+          initial: 0,
+          polarity: 'lower_good',
+          driftPerHour: 0,
+          thresholds: [{ at: 50, label: 'Feverish', rollMod: -1 }],
+          onMax: 'drain_hp',
+          hpDrainPerHour: 20,
+          hiddenUntilTriggered: true,
+        },
+        {
+          id: 'lantern_fuel',
+          label: 'Lantern Fuel',
+          description: 'Kerosene supply',
+          colorHex: '#f59e0b',
+          icon: { kind: 'emoji', value: '🏮' },
+          min: 0,
+          max: 100,
+          initial: 80,
+          polarity: 'higher_good',
+          driftPerHour: -6,
+          thresholds: [{ at: 20, label: 'Flickering', rollMod: -1 }],
+          onZero: 'none',
+        },
+      ],
+      rules: [
+        {
+          id: 'r1',
+          name: 'Bite Infects',
+          enabled: true,
+          trigger: 'on_wound_inflicted',
+          logic: 'ALL',
+          conditions: [{ kind: 'wound_archetype', archetype: 'bite' }],
+          actions: [
+            { kind: 'adjust_meter', meterId: 'infection', delta: 15 },
+            { kind: 'toast', text: 'Fever spreads!', tone: 'error' },
+          ],
+          narrativeHint: 'The bite burns cold.',
+        },
+        {
+          id: 'r2',
+          name: 'Storm Chill',
+          enabled: true,
+          trigger: 'on_tick',
+          logic: 'ALL',
+          conditions: [{ kind: 'room_shelter', shelter: 'outdoor' }],
+          actions: [{ kind: 'adjust_meter', meterId: 'lantern_fuel', delta: -10, perHour: true }],
+        },
+        {
+          id: 'r3',
+          name: 'Day 3 Milestone',
+          enabled: true,
+          trigger: 'on_enter_room',
+          logic: 'ALL',
+          conditions: [{ kind: 'day', op: '>=', value: 3 }],
+          actions: [{ kind: 'set_flag', flag: 'grid_collapsed' }],
+        },
+      ],
+      inhabitants: [
+        {
+          id: 'e1',
+          name: 'Feral Walker',
+          faction: 'enemy',
+          role: 'Infected Stalker',
+          description: 'Gaunt, rain-soaked infected lunging from alleys.',
+          vitality: 3,
+          signatureMoves: ['Lunging Bite'],
+          attackEffects: [{ moveLabel: 'Bite', woundType: 'bite', meterDeltas: { infection: 12 } }],
+        },
+        {
+          id: 'e2',
+          name: 'Timber Wolf',
+          faction: 'enemy',
+          role: 'Forest Predator',
+          description: 'Starving forest predator stalking dark roads.',
+          vitality: 3,
+          signatureMoves: ['Hamstring Snap'],
+        },
+        {
+          id: 'f1',
+          name: 'Doc Harlan',
+          faction: 'friendly',
+          role: 'Town Physician',
+          description: 'Retired town physician trading bandages for fuel.',
+        },
+      ],
+      occupations: [
+        { id: 'o1', label: 'Logger', tagline: 'Strong', startingSkills: { combat: 2 } },
+        { id: 'o2', label: 'Nurse', tagline: 'Healer', startingSkills: { firstAid: 2 } },
+        { id: 'o3', label: 'Ranger', tagline: 'Scout', startingSkills: { scouting: 2 } },
+      ],
+      statProfiles: [
+        { id: 'p1', label: 'Balanced', stats: { body: 1, mind: 1, craft: 1 } },
+        { id: 'p2', label: 'Bruiser', stats: { body: 2, mind: 0, craft: 1 } },
+      ],
+      traitPool: {
+        strengths: [
+          { id: 's1', name: 'Steady Hands', description: 'Calm under pressure' },
+          { id: 's2', name: 'Night Owl', description: 'Keen eyes in dark' },
+          { id: 's3', name: 'Iron Stomach', description: 'Resists spoiled rations' },
+        ],
+        flaws: [
+          { id: 'f1', name: 'Bad Knee', description: 'Slower retreats' },
+          { id: 'f2', name: 'Jumpy', description: 'Startles easily' },
+          { id: 'f3', name: 'Asthma', description: 'Tires quickly' },
+        ],
+      },
+      starterItemPool: [
+        { id: 'i1', name: 'Hatchet', tier: 'common' },
+        { id: 'i2', name: 'Bandage', tier: 'common' },
+        { id: 'i3', name: 'Lantern', tier: 'common' },
+        { id: 'i4', name: 'Canned Beans', tier: 'common' },
+        { id: 'i5', name: 'Flare Gun', tier: 'uncommon' },
+        { id: 'i6', name: 'Antibiotics', tier: 'rare' },
+      ],
+      weathers: [
+        { id: 'w1', label: 'Downpour', description: 'Heavy rain', accentHex: '#38bdf8', icon: { kind: 'emoji', value: '🌧️' }, tempOffsetC: -2, wind: 25, wetnessPerHour: 20, ambienceStyle: 'rain' },
+        { id: 'w2', label: 'Fog', description: 'Dense mist', accentHex: '#94a3b8', icon: { kind: 'emoji', value: '🌫️' }, tempOffsetC: -1, wind: 5, wetnessPerHour: 5, ambienceStyle: 'eerie' },
+        { id: 'w3', label: 'Clear', description: 'Crisp sky', accentHex: '#f59e0b', icon: { kind: 'emoji', value: '☀️' }, tempOffsetC: 2, wind: 5, wetnessPerHour: 0, ambienceStyle: 'calm' },
+      ],
+      customItems: [
+        { id: 'ci1', name: 'Kerosene Flask', kind: 'consumable', effect: 'utility', tags: ['fuel'] },
+        { id: 'ci2', name: 'Herbal Poultice', kind: 'consumable', effect: 'heal', tags: ['med'] },
+        { id: 'ci3', name: 'Antiviral Ampoule', kind: 'consumable', effect: 'heal', tags: ['med'] },
+      ],
+      customRecipes: [
+        {
+          id: 'cr1',
+          name: 'Improvised Torch',
+          description: 'Soaked rag torch',
+          minutesSpent: 10,
+          ingredientTags: ['cloth', 'fuel'],
+          outputItem: { id: 'torch-1', name: 'Torch', kind: 'light', effect: 'utility', tags: ['light'] },
+        },
+        {
+          id: 'cr2',
+          name: 'Field Splint',
+          description: 'Stabilizes fractures',
+          minutesSpent: 15,
+          ingredientTags: ['wood', 'cloth'],
+          outputItem: { id: 'splint-1', name: 'Splint', kind: 'consumable', effect: 'heal', tags: ['splint'] },
+        },
+      ],
+      customActions: [
+        { id: 'a1', label: 'Barricade Window', keywords: ['barricade', 'board'], skill: 'mechanics' },
+        { id: 'a2', label: 'Listen at Door', keywords: ['listen', 'eavesdrop'], skill: 'perception' },
+      ],
+    });
+    const richReport = evaluateScenarioDepth(richSchema, {
+      title: 'Greywood County',
+      setting: 'A rain-drenched Pacific Northwest timber county cut off by quarantine and failing power.',
+      openingScene: 'Rain hammers the corrugated roof of the Ranger Depot while the emergency radio crackles.',
+    });
+    expect(richReport.total).toBeGreaterThanOrEqual(90);
+    expect(richReport.grade).toBe('S');
   });
 });

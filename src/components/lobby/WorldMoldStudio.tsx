@@ -28,6 +28,8 @@ import { generateImage } from '../../services/image/client';
 import { createHealthyBody } from '../../services/sim/body';
 import { createInitialNeeds } from '../../services/sim/physiology';
 import {
+  buildScoreUpgradePrompt,
+  evaluateScenarioDepth,
   evaluateWorldRules,
   formatRuleActionDsl,
   formatRuleConditionDsl,
@@ -64,6 +66,7 @@ interface WorldMoldStudioProps {
   schema: WorldSchema;
   worldTitle: string;
   worldSetting: string;
+  worldOpeningScene?: string;
   /** When provided, unifies Campaign Story & World Mold into one seamless non-fragmented Scenario Studio. */
   storyTabContent?: ReactNode;
   onChange: (next: WorldSchema) => void;
@@ -88,6 +91,7 @@ export function WorldMoldStudio({
   schema,
   worldTitle,
   worldSetting,
+  worldOpeningScene,
   storyTabContent,
   onChange,
   onSaveAsCustomPreset,
@@ -95,6 +99,7 @@ export function WorldMoldStudio({
   const isUnified = Boolean(storyTabContent);
   const [open, setOpen] = useState(isUnified);
   const [subTab, setSubTab] = useState<MoldSubTab>(isUnified ? 'story' : 'meters');
+  const [showScoreDetails, setShowScoreDetails] = useState(false);
 
   const [copiedBadge, setCopiedBadge] = useState<string | null>(null);
 
@@ -378,45 +383,75 @@ export function WorldMoldStudio({
     schema.weathers.length > 0 ? `${schema.weathers.length} weather` : '',
   ].filter(Boolean);
 
+  const depthReport = evaluateScenarioDepth(schema, {
+    title: worldTitle,
+    setting: worldSetting,
+    openingScene: worldOpeningScene,
+  });
+
+  const gradeTone =
+    depthReport.grade === 'S' || depthReport.grade === 'A'
+      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+      : depthReport.grade === 'B'
+        ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+        : 'border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25';
+
   return (
     <section className="rounded-2xl border border-zinc-800/90 bg-zinc-900/55 p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {isUnified ? (
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-200">
-              <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               Unified Scenario Studio
             </div>
-            <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
+            <div
+              className="mt-0.5 truncate font-mono text-[10px] text-zinc-400"
+              title={schema.geography.regionAnchor || undefined}
+            >
               {summaryBits.join(' · ')}
-              {schema.geography.regionAnchor ? ` · ${schema.geography.regionAnchor.slice(0, 32)}` : ''}
+              {schema.geography.regionAnchor ? ` · ${schema.geography.regionAnchor}` : ''}
             </div>
           </div>
         ) : (
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            className="inline-flex items-center gap-2 text-left"
+            className="inline-flex min-w-0 flex-1 items-center gap-2 text-left"
           >
             {open ? (
-              <ChevronDown className="h-4 w-4 text-violet-300" />
+              <ChevronDown className="h-4 w-4 shrink-0 text-violet-300" />
             ) : (
-              <ChevronRight className="h-4 w-4 text-violet-300" />
+              <ChevronRight className="h-4 w-4 shrink-0 text-violet-300" />
             )}
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-200">
-                <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-400" />
                 World Mold Studio
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
+              <div
+                className="mt-0.5 truncate font-mono text-[10px] text-zinc-400"
+                title={schema.geography.regionAnchor || undefined}
+              >
                 {summaryBits.join(' · ')}
-                {schema.geography.regionAnchor ? ` · ${schema.geography.regionAnchor.slice(0, 32)}` : ''}
+                {schema.geography.regionAnchor ? ` · ${schema.geography.regionAnchor}` : ''}
               </div>
             </div>
           </button>
         )}
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowScoreDetails((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11px] font-bold transition ${gradeTone}`}
+            title="Click to inspect Scenario Capability Score & copy a targeted AI upgrade prompt"
+          >
+            <Gauge className="h-3 w-3" />
+            <span>
+              {depthReport.total}/100 · {depthReport.grade}
+            </span>
+          </button>
           <button
             type="button"
             onClick={() =>
@@ -444,6 +479,78 @@ export function WorldMoldStudio({
           )}
         </div>
       </div>
+
+      {/* Expandable 8-Pillar Scenario Depth Score Breakdown */}
+      {showScoreDetails && (
+        <div className="mt-3 space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-950/90 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-bold text-zinc-100">
+                Scenario Capability Utilization — {depthReport.total}/100 (Rank {depthReport.grade})
+              </div>
+              <div className="text-[10px] text-zinc-400">
+                Measures how deeply this scenario leverages meters, living rules, cast, character creation, weather, and loot.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void copyText(buildScoreUpgradePrompt(depthReport, worldTitle), 'upgrade-prompt')
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+              title="Copy a focused follow-up prompt for ChatGPT, Claude, or Gemini targeting only the missing depth"
+            >
+              {copiedBadge === 'upgrade-prompt' ? (
+                <Check className="h-3 w-3 text-emerald-400" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              {copiedBadge === 'upgrade-prompt' ? 'Upgrade Prompt Copied!' : 'Copy Upgrade Prompt'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {depthReport.pillars.map((p) => {
+              const pct = Math.round((p.score / Math.max(1, p.max)) * 100);
+              const barColor =
+                p.status === 'rich'
+                  ? 'bg-emerald-400'
+                  : p.status === 'partial'
+                    ? 'bg-amber-400'
+                    : 'bg-rose-400';
+              return (
+                <div
+                  key={p.id}
+                  className="rounded-lg border border-zinc-800/80 bg-zinc-900/70 px-2.5 py-1.5"
+                >
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-semibold text-zinc-200">{p.label}</span>
+                    <span className="font-mono text-zinc-400">
+                      {p.score}/{p.max}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                    <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {depthReport.topGaps.length > 0 && (
+            <div className="space-y-0.5 border-t border-zinc-800/80 pt-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                Suggested Depth Upgrades
+              </div>
+              {depthReport.topGaps.map((gap, idx) => (
+                <div key={`studio-gap-${idx}`} className="text-[10px] text-amber-200/90">
+                  • {gap}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Interactive Live World Summary Bar (click any pill to jump straight to its editor tab) */}
       {(isUnified || open) && (

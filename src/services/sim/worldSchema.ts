@@ -78,17 +78,24 @@ export function inferMeterEmoji(label: string): UiIconSpec {
   const l = label.toLowerCase();
   if (/infect|virus|plague|blight|toxic|poison|venom/.test(l)) return { kind: 'emoji', value: '🦠' };
   if (/rad|fallout|nuke|gamma/.test(l)) return { kind: 'emoji', value: '☢️' };
+  if (/hunger|food|starv|appetite|ration/.test(l)) return { kind: 'emoji', value: '🍖' };
+  if (/thirst|hydrat|water|dehydrat/.test(l)) return { kind: 'emoji', value: '💧' };
+  if (/fatigue|tired|sleep|exhaust|drows/.test(l)) return { kind: 'emoji', value: '😴' };
+  if (/bored|tedium|ennui/.test(l)) return { kind: 'emoji', value: '🎭' };
+  if (/stamina|energy|vigor|endur/.test(l)) return { kind: 'emoji', value: '⚡' };
   if (/stress|panic|fear|dread|terror|sanity/.test(l)) return { kind: 'emoji', value: '😰' };
   if (/pain|ache|agony|trauma|bleed/.test(l)) return { kind: 'emoji', value: '🩹' };
   if (/morale|hope|spirit|resolve|courage/.test(l)) return { kind: 'emoji', value: '🔥' };
   if (/mana|arcana|magic|ether|psi/.test(l)) return { kind: 'emoji', value: '🔮' };
   if (/light|lantern|torch|fuel|battery|power/.test(l)) return { kind: 'emoji', value: '🏮' };
   if (/oxy|air|breath|o2/.test(l)) return { kind: 'emoji', value: '🫧' };
-  if (/heat|wanted|alert|alarm|trace|suspicion/.test(l)) return { kind: 'emoji', value: '🚨' };
+  if (/blood|vamp|crimson/.test(l)) return { kind: 'emoji', value: '🩸' };
+  if (/wanted|alert|alarm|trace|suspicion/.test(l)) return { kind: 'emoji', value: '🚨' };
   if (/cred|fame|rep|rizz|charm|lust|arousal/.test(l)) return { kind: 'emoji', value: '✨' };
-  if (/cold|frost|freeze|warmth|temp/.test(l)) return { kind: 'emoji', value: '❄️' };
-  if (/blood|vamp|hunger/.test(l)) return { kind: 'emoji', value: '🩸' };
+  if (/cold|frost|freeze|chill|hypotherm/.test(l)) return { kind: 'emoji', value: '❄️' };
+  if (/temp|warmth|heat|fever/.test(l)) return { kind: 'emoji', value: '🌡️' };
   if (/steam|pressure/.test(l)) return { kind: 'emoji', value: '⚙️' };
+  if (/health|hp|vitality/.test(l)) return { kind: 'emoji', value: '❤️' };
   return { kind: 'emoji', value: '📊' };
 }
 
