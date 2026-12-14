@@ -22,6 +22,7 @@ import {
   sanitizeContentTone,
   sanitizeCustomAction,
   sanitizeCustomRecipe,
+  sanitizeCustomSkillDef,
   sanitizeFateToken,
   sanitizeGmPersona,
   sanitizeInhabitantDef,
@@ -614,6 +615,13 @@ export function parseAndLintSchemaPaste(
       .slice(0, SCHEMA_CAPS.facilities);
     if (cleanFacs.length > 0) schemaPatch.facilities = cleanFacs;
   }
+  if (Array.isArray(rawSchemaObj.skills)) {
+    const cleanSkills = rawSchemaObj.skills
+      .map((sk) => sanitizeCustomSkillDef(sk))
+      .filter((sk): sk is NonNullable<typeof sk> => Boolean(sk))
+      .slice(0, SCHEMA_CAPS.skills);
+    if (cleanSkills.length > 0) schemaPatch.skills = cleanSkills;
+  }
   if (normalizedRules) {
     schemaPatch.rules = normalizedRules;
     const knownMeters = [...(existingSchema?.meters ?? []), ...(sanitizedMeters ?? [])];
@@ -728,6 +736,7 @@ export function mergeWorldSchemaPatch(
   const mergedJobs = upsertByKey(base.jobs, patch.jobs, (x) => x.id || x.title, SCHEMA_CAPS.jobs);
   const mergedBills = upsertByKey(base.recurringBills, patch.recurringBills, (x) => x.id || x.label, SCHEMA_CAPS.recurringBills);
   const mergedFacilities = upsertByKey(base.facilities, patch.facilities, (x) => x.id || x.name, SCHEMA_CAPS.facilities);
+  const mergedSkills = upsertByKey(base.skills, patch.skills, (x) => x.id || x.label, SCHEMA_CAPS.skills);
 
   const mergedTraitPool =
     base.traitPool || patch.traitPool
@@ -813,6 +822,7 @@ export function mergeWorldSchemaPatch(
     ...(mergedJobs.length > 0 ? { jobs: mergedJobs } : {}),
     ...(mergedBills.length > 0 ? { recurringBills: mergedBills } : {}),
     ...(mergedFacilities.length > 0 ? { facilities: mergedFacilities } : {}),
+    ...(mergedSkills.length > 0 ? { skills: mergedSkills } : {}),
     meters: mergedMeters,
     weathers: mergedWeathers,
     customItems: mergedItems,

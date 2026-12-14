@@ -31,6 +31,11 @@ import {
 import { ensurePhysiologyNeeds } from '../../services/sim/physiology';
 import { StomachMetabolismWidget } from '../SurvivalPerceptionHud';
 import { computeReactiveUiOverrides } from '../../services/sim/rules';
+import {
+  computeEffectivePrimitives,
+  PRIMITIVE_CATALOG,
+  PRIMITIVE_ORDER,
+} from '../../services/sim/primitives';
 import { ensureCharacterSkills, SKILL_CATALOG, SKILL_ORDER } from '../../services/sim/skills';
 import { cleanRoomTitleForDisplay } from '../../services/rpg/storybook';
 import { deriveRelationshipStage, RELATIONSHIP_STAGE_META } from '../../services/sim/ecosystem';
@@ -931,7 +936,103 @@ export function BodyInspectorPanel() {
             </div>
           </div>
 
-          {/* 8 Practical Skills (Learn-by-Doing Lv 0..5 + XP Bar) */}
+          {/* 4 Universal Primitives (Live Effective Values + Affliction/Trait Modifiers) */}
+          {(() => {
+            const primState = computeEffectivePrimitives(myProfile);
+            return (
+              <div className="space-y-1.5 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-200">
+                  <span>Core Primitives</span>
+                  <span className="font-mono text-[10px] text-amber-300">
+                    Init ⚡{Math.max(1, 4 + primState.effective.speed * 2)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PRIMITIVE_ORDER.map((pid) => {
+                    const meta = PRIMITIVE_CATALOG[pid];
+                    const baseVal = primState.base[pid];
+                    const effVal = primState.effective[pid];
+                    const delta = effVal - baseVal;
+                    const pidNotes = primState.notes
+                      .filter((n) => n.primitive === pid)
+                      .map((n) => `${n.delta > 0 ? '+' : ''}${n.delta} ${n.reason}`);
+                    return (
+                      <div
+                        key={pid}
+                        title={`${meta.description}${pidNotes.length > 0 ? `\nActive: ${pidNotes.join(', ')}` : ''}`}
+                        className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2 py-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={`font-medium ${meta.accentClass}`}>
+                            {meta.emoji} {meta.label}
+                          </span>
+                          <span className="font-mono font-bold text-zinc-100">
+                            {effVal}
+                            {delta !== 0 && (
+                              <span className={delta < 0 ? 'ml-1 text-rose-400' : 'ml-1 text-emerald-300'}>
+                                ({delta > 0 ? `+${delta}` : delta})
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        {pidNotes.length > 0 && (
+                          <div className="mt-0.5 truncate text-[9px] text-zinc-400">
+                            {pidNotes.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Scenario-Authored Custom Skills (if defined in WorldSchema) */}
+          {world?.schema?.skills && world.schema.skills.length > 0 && (
+            <div className="space-y-1.5 rounded-xl border border-indigo-500/25 bg-indigo-950/15 p-3">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-200">
+                <span>Scenario Skills</span>
+                <span className="text-[9px] text-indigo-300/70">World-Tailored</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {world.schema.skills.map((sk) => {
+                  const prog = myProfile?.customSkills?.[sk.id] ?? { level: 0, xp: 0 };
+                  const primMeta = PRIMITIVE_CATALOG[sk.linkedPrimitive];
+                  return (
+                    <div
+                      key={sk.id}
+                      title={`${sk.description}\nLinked Primitive: ${primMeta.label}`}
+                      className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2 py-1.5"
+                    >
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="truncate font-medium text-zinc-200">
+                          {sk.icon?.kind === 'emoji' ? `${sk.icon.value} ` : ''}
+                          {sk.shortLabel || sk.label}
+                        </span>
+                        <span className="font-mono font-bold text-indigo-300">Lv {prog.level}</span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1">
+                        <div className="flex flex-1 gap-0.5">
+                          {[1, 2, 3, 4, 5].map((pip) => (
+                            <span
+                              key={pip}
+                              className={`h-1 flex-1 rounded-xs ${
+                                pip <= prog.level ? 'bg-indigo-400' : 'bg-zinc-800'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="text-[8px] text-zinc-500">{primMeta.shortLabel}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 9 Practical Skills (Learn-by-Doing Lv 0..5 + XP Bar) */}
           <div className="space-y-1.5 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
               <Award className="h-3.5 w-3.5 text-amber-400" />

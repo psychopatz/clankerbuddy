@@ -25,6 +25,7 @@ import {
   getDaylightPhase,
 } from '../services/sim/clock';
 import { cleanRoomTitleForDisplay } from '../services/rpg/storybook';
+import { buildTurnOrderRibbonSlots } from '../services/sim/primitives';
 import { getPlayerNode } from '../services/sim/worldGraph';
 import { checkForecastAccess, resolveActiveWeatherDef } from '../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
@@ -414,43 +415,73 @@ export function RoundHud() {
         {/* Live PZ Moodles & Custom Meter Thresholds Row */}
         <MoodleStrip profile={myProfile} schema={world.schema} compact />
 
-        {/* Compact Row 2 (Round-Robin only): Turn Queue + Host Pacing Controls */}
-        {isRoundRobin && (
+        {/* Compact Row 2 (Round-Robin): Darkest Dungeon Speed Turn-Order Ribbon + Host Pacing Controls */}
+        {isRoundRobin && (() => {
+          const ribbonSlots = buildTurnOrderRibbonSlots({
+            participants,
+            onlineAccountIds: roundState.turnOrder,
+            myAccountId: activeAccount?.id,
+            world,
+            roundState,
+          });
+          return (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-1.5">
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              {roundState.turnOrder.map((acctId) => {
-                const p = participants[acctId];
-                const name = p?.name || 'Player';
-                const color = p?.color || '#38bdf8';
-                const acted = roundState.actedAccountIds.includes(acctId);
-                const isActive =
-                  roundState.phase === 'collecting' &&
-                  roundState.activeTurnAccountId === acctId;
-                const isWriting = Boolean(typingPeers[acctId]);
+              <span
+                className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500"
+                title="Darkest Dungeon Initiative Ribbon — ordered highest Effective Speed first (wounds & fatigue shift placement)"
+              >
+                ⚡ Order
+              </span>
+              {ribbonSlots.map((slot, idx) => {
+                const isWriting = slot.kind === 'player' && Boolean(typingPeers[slot.id]);
+                const speedTitle =
+                  slot.speedNotes.length > 0
+                    ? `Effective Speed ${slot.initiative} (${slot.speedNotes.join(', ')})`
+                    : `Effective Speed ${slot.initiative}`;
 
                 return (
                   <span
-                    key={acctId}
+                    key={slot.id}
+                    title={`${slot.name} · ${speedTitle}${slot.hpLabel ? ` · ${slot.hpLabel}` : ''}`}
                     className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition ${
-                      isActive
-                        ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100'
-                        : acted
-                          ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300'
-                          : 'border-zinc-800 bg-zinc-950/80 text-zinc-400'
+                      slot.kind === 'enemy'
+                        ? 'border-rose-500/45 bg-rose-950/45 text-rose-200'
+                        : slot.isActive
+                          ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100'
+                          : slot.hasActed
+                            ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300 opacity-75'
+                            : 'border-zinc-800 bg-zinc-950/80 text-zinc-300'
                     }`}
                   >
-                    <AvatarBadge
-                      name={name}
-                      color={color}
-                      avatarDataUrl={p?.avatarDataUrl}
-                      size="xs"
-                    />
-                    <span>{name}</span>
-                    {acted && <Check className="h-2.5 w-2.5 text-emerald-400" />}
+                    <span className="font-mono text-[9px] text-zinc-500">{idx + 1}.</span>
+                    {slot.kind === 'enemy' ? (
+                      <Swords className="h-3 w-3 text-rose-400" />
+                    ) : (
+                      <AvatarBadge
+                        name={slot.name}
+                        color={slot.color}
+                        avatarDataUrl={slot.avatarUrl}
+                        size="xs"
+                      />
+                    )}
+                    <span className="max-w-[96px] truncate">{slot.name}</span>
+                    <span
+                      className={`font-mono text-[9px] font-semibold ${
+                        slot.speedDelta < 0
+                          ? 'text-rose-400'
+                          : slot.speedDelta > 0
+                            ? 'text-emerald-300'
+                            : 'text-amber-300/80'
+                      }`}
+                    >
+                      ⚡{slot.initiative}
+                    </span>
+                    {slot.hasActed && <Check className="h-2.5 w-2.5 text-emerald-400" />}
                     {isWriting && (
                       <PenLine className="h-2.5 w-2.5 animate-pulse text-amber-300" />
                     )}
-                    {isActive && countdown && (
+                    {slot.isActive && countdown && (
                       <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-300">
                         <Clock className="h-2.5 w-2.5" />
                         {countdown}
@@ -525,7 +556,8 @@ export function RoundHud() {
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

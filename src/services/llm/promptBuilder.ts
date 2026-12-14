@@ -251,14 +251,29 @@ function formatExceptionOnlyCharacterLine(
     chunks.push('Pack: none (unarmed)');
   }
 
-  // Only list trained skills (Lv >= 1)
+  // Only list trained core & scenario custom skills (Lv >= 1)
+  const trainedSkills: string[] = [];
   if (p.skills) {
-    const trained = SKILL_ORDER.filter((id) => (p.skills?.[id]?.level ?? 0) > 0).map(
-      (id) => `${SKILL_CATALOG[id].shortLabel} ${p.skills![id].level}`
-    );
-    if (trained.length > 0) {
-      chunks.push(`Skills: ${trained.join(', ')}`);
+    for (const id of SKILL_ORDER) {
+      if ((p.skills[id]?.level ?? 0) > 0) {
+        trainedSkills.push(`${SKILL_CATALOG[id].shortLabel} ${p.skills[id].level}`);
+      }
     }
+  }
+  if (p.customSkills) {
+    for (const [cid, prog] of Object.entries(p.customSkills)) {
+      if (prog && prog.level > 0) {
+        const def = world?.schema?.skills?.find((s) => s.id === cid);
+        trainedSkills.push(`${def?.shortLabel || def?.label || cid} ${prog.level}`);
+      }
+    }
+  }
+  if (trainedSkills.length > 0) {
+    chunks.push(`Skills: ${trainedSkills.join(', ')}`);
+  }
+
+  if (p.entryAfflictions && p.entryAfflictions.length > 0) {
+    chunks.push(`Setbacks: ${p.entryAfflictions.map((a) => a.label).join(', ')}`);
   }
 
   if (p.traits && p.traits.length > 0) {

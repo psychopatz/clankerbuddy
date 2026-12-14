@@ -134,9 +134,11 @@ import type {
   BalancingMode,
   BodyPartId,
   CharacterAbility,
+  CharacterPrimitives,
   CharacterProfile,
   CharacterStats,
   CharacterTrait,
+  EntryAffliction,
   ComputePolicy,
   ComputeRole,
   DecisionProviderKind,
@@ -259,6 +261,16 @@ import {
   revealNpcSecretsForActor,
 } from '../services/sim/socialFeelings';
 import { applyRuleSpawnedEnemies, evaluateWorldRules } from '../services/sim/rules';
+import {
+  awardCustomSkillXp,
+  buildSpeedByAccountMap,
+  clampCharacterPrimitives,
+  deriveLegacyStatsFromPrimitives,
+  deriveMaxHpFromVitality,
+  derivePrimitivesFromLegacyStats,
+  matchCustomSkillForAction,
+  resolveSkillAndPrimitiveSynergy,
+} from '../services/sim/primitives';
 import {
   awardSkillXp,
   createInitialSkills,
@@ -472,6 +484,8 @@ interface RpgState {
     occupation?: OccupationId;
     persona: string;
     stats: CharacterStats;
+    primitives?: CharacterPrimitives;
+    entryAfflictions?: EntryAffliction[];
     traits: CharacterTrait[];
     gear: GearItem[];
     abilities: CharacterAbility[];
@@ -2901,6 +2915,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
           });
         }
       }
+      // Universal Primitives & Scenario-Authored Custom Skill Synergy
+      if (sender) {
+        const matchedCustom = matchCustomSkillForAction(clean, rollCategory, state.world.schema);
+        const syn = resolveSkillAndPrimitiveSynergy({
+          actor: sender,
+          coreSkillId: mapCategoryToSkill(rollCategory),
+          customSkill: matchedCustom,
+        });
+        for (const m of syn.modifiers) {
+          modifiers.push(m);
+        }
+      }
       roll = evaluateDiceOutcome({
         dice: phys.faces,
         diceId,
@@ -3125,6 +3151,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
               description: 'Practical experience improved your skill proficiency.',
               durationMs: 4200,
             });
+          }
+          // Also award learn-by-doing XP to any matching scenario-authored custom skill
+          const matchedCustom = matchCustomSkillForAction(clean, roll.category, curWorld.schema);
+          if (matchedCustom) {
+            const cXp = awardCustomSkillXp(simActor.customSkills, matchedCustom.id, xpGain);
+            simActor = { ...simActor, customSkills: cXp.customSkills };
+            if (cXp.leveledUp) {
+              get().pushToast({
+                variant: 'success',
+                title: `${simActor.name} · ${matchedCustom.label} Lv ${cXp.newLevel}!`,
+                description: 'Scenario skill leveled up from field practice.',
+                durationMs: 4200,
+              });
+            }
           }
         }
 
@@ -4402,7 +4442,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const nextRound = startNextRound(
         latest.roundState,
         latest.onlineAccountIds,
-        latest.world!.turnTimerSec
+        latest.world!.turnTimerSec,
+        Date.now(),
+        buildSpeedByAccountMap(latest.participants, latest.onlineAccountIds)
       );
       setAndBroadcastRoundState(nextRound);
     }
@@ -6907,6 +6949,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       occupation = 'ranger',
       persona,
       stats,
+      primitives,
+      entryAfflictions,
       traits,
       gear,
       abilities,
@@ -6921,7 +6965,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       const cleanName = name.trim() || acct?.handle || 'Adventurer';
       const cleanPersona = persona.trim();
-      const safeStats = clampCharacterStats(stats);
+      const safePrimitives = primitives
+        ? clampCharacterPrimitives(primitives, 7)
+        : derivePrimitivesFromLegacyStats(clampCharacterStats(stats));
+      const safeStats = primitives
+        ? deriveLegacyStatsFromPrimitives(safePrimitives)
+        : clampCharacterStats(stats);
+      const vitMaxHp = deriveMaxHpFromVitality(safePrimitives.vitality);
       const existing = state.participants[accountId];
       const freshBody = createHealthyBody();
       const freshNeeds = createInitialNeeds();
@@ -6940,8 +6990,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         role: state.role,
         color: acct?.color || existing?.color || PLAYER_COLORS[0],
         avatarDataUrl: acct?.avatarDataUrl ?? existing?.avatarDataUrl,
-        hp: 100,
-        maxHp: 100,
+        hp: vitMaxHp,
+        maxHp: vitMaxHp,
         energy: 100,
         maxEnergy: 100,
         condition: 'Healthy',
@@ -6951,6 +7001,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         customMeters: ensureCharacterMeters(undefined, state.world?.schema),
         wallet: state.world?.schema?.currency?.startingBalance ?? 40,
         skills: freshSkills,
+        primitives: safePrimitives,
+        ...(entryAfflictions && entryAfflictions.length > 0 ? { entryAfflictions } : {}),
         stats: safeStats,
         traits,
         fateTokens:

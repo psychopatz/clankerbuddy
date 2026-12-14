@@ -683,9 +683,13 @@ export function buildFallbackChoices(location?: string, sceneThreat?: string): S
 export function createInitialRoundState(
   onlineAccountIds: string[],
   turnTimerSec: number,
-  now = Date.now()
+  now = Date.now(),
+  speedByAccount?: Record<string, number>
 ): RoundState {
   const uniqueOrder = Array.from(new Set(onlineAccountIds));
+  if (speedByAccount) {
+    uniqueOrder.sort((a, b) => (speedByAccount[b] ?? 6) - (speedByAccount[a] ?? 6));
+  }
   const active = uniqueOrder[0] ?? null;
   const deadline = active && turnTimerSec > 0 ? now + turnTimerSec * 1000 : null;
 
@@ -836,7 +840,8 @@ export function startNextRound(
   current: RoundState,
   onlineAccountIds: string[],
   turnTimerSec: number,
-  now = Date.now()
+  now = Date.now(),
+  speedByAccount?: Record<string, number>
 ): RoundState {
   const onlineSet = new Set(onlineAccountIds);
   const baseOrder = [
@@ -844,15 +849,19 @@ export function startNextRound(
     ...onlineAccountIds.filter((id) => !current.turnOrder.includes(id)),
   ];
 
-  const rotated =
-    baseOrder.length > 1 ? [...baseOrder.slice(1), baseOrder[0]] : baseOrder;
+  // When speed scores are provided, re-rank turn order dynamically by Effective Speed (Darkest Dungeon initiative!)
+  const nextOrder = speedByAccount
+    ? [...baseOrder].sort((a, b) => (speedByAccount[b] ?? 6) - (speedByAccount[a] ?? 6))
+    : baseOrder.length > 1
+      ? [...baseOrder.slice(1), baseOrder[0]]
+      : baseOrder;
 
-  const active = rotated[0] ?? null;
+  const active = nextOrder[0] ?? null;
 
   return {
     roundNumber: current.roundNumber + 1,
     phase: 'collecting',
-    turnOrder: rotated,
+    turnOrder: nextOrder,
     activeTurnAccountId: active,
     actedAccountIds: [],
     hasHumanAction: false,

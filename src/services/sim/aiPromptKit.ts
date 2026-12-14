@@ -83,7 +83,7 @@ IMPORTANT INTERACTION WORKFLOW (DO NOT SKIP):
 4. Once confirmed, output **ONLY** a single fenced \`\`\`json\`\`\` block matching the exact contract below so the user can 1-click paste it into ClankersRealm!
 
 SCHEMA RULES TO FOLLOW WHEN GENERATING JSON (AIM FOR 95+/100 DEPTH SCORE):
-- **Populate EVERY Section:** Include \`memoryNotes\` (2–3 concise lorebook bullets), \`gmPersona\`, \`contentTone\`, \`lootLore\`, \`fateToken\`, \`geography\` (with 5+ \`allowedPlaceTypes\`), \`meters\` (2–4 setting-specific meters with \`thresholds\` & \`onZero\`/\`onMax\` — NEVER create a redundant \`Health\` or \`HP\` meter!), \`weathers\` (3–5), \`inhabitants\` (3–6: at least 2 \`"faction": "enemy"\` with \`attackEffects\`, \`drops[]\` (\`{ itemName, chancePercent, moneyMin, moneyMax }\`), \`respawnable\`, optional \`requiresFlag\`, and \`pursuitSpeedMinutes\` (10–30 min/hop for chasing players!) + 1+ \`"friendly"\`/\`"neutral"\` with optional \`schedule[]\` & \`likes[]\`/\`dislikes[]\`), \`occupations\` (3–6 with skill map \`{ firstAid: 2 }\`), \`statProfiles\` (3–4), \`traitPool\` (4+ strengths & 4+ flaws), \`starterItemPool\` (8–12 common/uncommon/rare), \`customItems\` (3–6 with \`meterDeltas\`), \`customRecipes\` (2–4), \`customActions\` (2–5), \`goals\` (2–5 main/side/personal goals using the Goals API below!), optional \`jobs\` & \`recurringBills\` for living-ecosystem worlds, and \`rules\` (3–6 across 2+ triggers!).
+- **Populate EVERY Section:** Include \`memoryNotes\` (2–3 concise lorebook bullets), \`gmPersona\`, \`contentTone\`, \`lootLore\`, \`fateToken\`, \`geography\` (with 5+ \`allowedPlaceTypes\`), \`meters\` (2–4 setting-specific meters with \`thresholds\` & \`onZero\`/\`onMax\` — NEVER create a redundant \`Health\` or \`HP\` meter!), \`weathers\` (3–5), \`skills\` (3–8 scenario-tailored custom skills linked to the 4 universal primitives \`vitality | speed | charisma | perception\` with \`keywords[]\` & optional \`synergyWith[]\`), \`inhabitants\` (3–6: at least 2 \`"faction": "enemy"\` with \`speed\` (1–5 for turn-order initiative!), \`attackEffects\`, \`drops[]\` (\`{ itemName, chancePercent, moneyMin, moneyMax }\`), \`respawnable\`, optional \`requiresFlag\`, and \`pursuitSpeedMinutes\` (10–30 min/hop for chasing players!) + 1+ \`"friendly"\`/\`"neutral"\` with optional \`schedule[]\` & \`likes[]\`/\`dislikes[]\`), \`occupations\` (3–6 with skill map \`{ firstAid: 2 }\`), \`statProfiles\` (3–4), \`traitPool\` (4+ strengths & 4+ flaws), \`starterItemPool\` (8–12 common/uncommon/rare), \`customItems\` (3–6 with \`meterDeltas\`), \`customRecipes\` (2–4), \`customActions\` (2–5), \`goals\` (2–5 main/side/personal goals using the Goals API below!), optional \`jobs\` & \`recurringBills\` for living-ecosystem worlds, and \`rules\` (3–6 across 2+ triggers!).
 - **Exact Rule Keys:** Use \`trigger\`: \`"on_tick" | "on_turn_end" | "on_enter_room" | "on_wound_inflicted" | "on_combat_round"\`; condition objects use \`"kind"\` (NOT \`"type"\`), action objects use \`"kind"\`, \`"meterId"\`, \`"delta"\`, \`"text"\` (NOT \`"type"\`/\`"meter"\`/\`"amount"\`/\`"message"\`).
 - **Food & Nutrition Balance:** ClankersRealm uses a DinoSystem-style **Stomach, Hydration, Calories, Protein, and Vitamin C** metabolism system (overeating or spoiled food causes vomiting; low Vitamin C causes scurvy). Whenever \`coreNeeds.hunger\` / \`thirst\` are ON, include balanced food/drink items across \`customItems[]\` / \`starterItemPool[]\` / \`customRecipes[]\` covering **Hydration** (water/broth), **Calories** (rations/grains), **Protein** (jerky/beans/meat/eggs), and **Vitamin C** (citrus/berries/greens/multivitamins)!
 - **Emojis Everywhere:** Include an emoji icon on EVERY meter, weather, currency, inhabitant, occupation, trait, customAction, and starterItem.
@@ -210,6 +210,7 @@ Schema structure (include any or all keys):
         "icon": { "kind": "emoji", "value": "🐺" },
         "vitality": 3,
         "threatLevel": 2,
+        "speed": 4,
         "respawnable": true,
         "pursuitSpeedMinutes": 14,
         "signatureMoves": ["Lunging Bite · Heavy", "Circling Flank · Quick"],
@@ -220,6 +221,28 @@ Schema structure (include any or all keys):
         "drops": [
           { "itemName": "Wolf Pelt", "kind": "material", "chancePercent": 65, "moneyMin": 0, "moneyMax": 12 }
         ]
+      }
+    ],
+    "skills": [
+      {
+        "id": "field_triage",
+        "label": "Field Triage",
+        "shortLabel": "Triage",
+        "icon": { "kind": "emoji", "value": "🩺" },
+        "description": "Stabilizing trauma, stitching wounds, and improvising clean dressings under fire.",
+        "linkedPrimitive": "perception",
+        "keywords": ["bandage", "stitch", "triage", "wound", "splint", "disinfect"],
+        "synergyWith": ["firstAid"]
+      },
+      {
+        "id": "hotwiring",
+        "label": "Hotwiring & Salvage",
+        "shortLabel": "Hotwire",
+        "icon": { "kind": "emoji", "value": "🔧" },
+        "description": "Bypassing locks, wiring generators, and stripping salvage quickly.",
+        "linkedPrimitive": "speed",
+        "keywords": ["hotwire", "wire", "generator", "lockpick", "bypass", "salvage"],
+        "synergyWith": ["mechanics"]
       }
     ],
     "meters": [

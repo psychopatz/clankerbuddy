@@ -166,6 +166,13 @@ export interface LocalAccount {
 
 export type WishRollMode = 'refinement' | 'random';
 
+export interface EntryAffliction {
+  id: string;
+  label: string;
+  description: string;
+  primitivePenalties: Partial<CharacterPrimitives>;
+}
+
 export interface WishRollOutcome {
   mode: WishRollMode;
   wishes: string[];
@@ -173,6 +180,11 @@ export interface WishRollOutcome {
   seed: number;
   throwVector: DiceThrowVector;
   grantedStats?: CharacterStats;
+  grantedPrimitives?: CharacterPrimitives;
+  /** Bonus primitive point earned on an Exact / Critical Greed Roll. */
+  bonusPrimitive?: PrimitiveId;
+  /** Minor starting setback inflicted when a high-Greed startup roll busts. */
+  entryAffliction?: EntryAffliction;
   grantedTraits?: CharacterTrait[];
   grantedGear: GearItem[];
   grantedAbilities: CharacterAbility[];
@@ -492,6 +504,21 @@ export interface ActiveMoodle {
   accentHex?: string;
   effect: string;
   tone: 'warning' | 'danger' | 'info';
+}
+
+export type PrimitiveId = 'vitality' | 'speed' | 'charisma' | 'perception';
+
+export type CharacterPrimitives = Record<PrimitiveId, number>;
+
+export interface CustomSkillDef {
+  id: string;
+  label: string;
+  shortLabel?: string;
+  icon?: UiIconSpec;
+  description: string;
+  linkedPrimitive: PrimitiveId;
+  keywords: string[];
+  synergyWith?: string[];
 }
 
 export type SkillId =
@@ -919,6 +946,8 @@ export interface WorldInhabitantDef {
   skills?: Partial<Record<SkillId, number>>;
   /** Explicit grounded capabilities (e.g. ["Field Surgery", "Gear Repair"]). */
   capabilities?: string[];
+  /** Optional initiative Speed rating (1..5; drives Darkest Dungeon turn-order placement). */
+  speed?: number;
   /** Structured voice, moral boundary & personal drive for grounded LLM roleplay. */
   personalityProfile?: NpcPersonalityProfile;
 }
@@ -1100,6 +1129,8 @@ export interface WorldSchema {
   };
   /** Scenario-agnostic weather/foresight access rule (e.g. Radio, Clairvoyance spell with Mana cost, Met-Sat). */
   forecastAccess?: WorldForecastAccessConfig;
+  /** Scenario-authored custom skills tailored to the setting, linked to universal primitives. */
+  skills?: CustomSkillDef[];
 }
 
 export interface WorldForecastAccessConfig {
@@ -1313,6 +1344,8 @@ export interface RoomEnemy {
   inhabitantId?: string;
   name: string;
   threatLevel: 1 | 2 | 3;
+  /** Optional initiative Speed rating (1..5; defaults from threatLevel/name). */
+  speed?: number;
   vitality: number;
   maxVitality: number;
   defeated?: boolean;
@@ -1637,8 +1670,14 @@ export interface CharacterProfile {
   ruleCooldowns?: Record<string, number>;
   /** Character's grounded currency balance (used by Phase S3 NPC trading). */
   wallet?: number;
-  /** 8 learn-by-doing practical skills (0..5 + XP). */
+  /** 9 learn-by-doing practical skills (0..5 + XP). */
   skills?: CharacterSkills;
+  /** Scenario-authored custom skill progression (0..5 + XP, keyed by CustomSkillDef.id). */
+  customSkills?: Record<string, SkillProgress>;
+  /** 4 universal primitive attributes (Vitality, Speed, Charisma, Perception; 0..5). */
+  primitives?: CharacterPrimitives;
+  /** Minor starting afflictions from high-Greed roll busts (e.g., Twisted Ankle -1 Speed). */
+  entryAfflictions?: EntryAffliction[];
   stats?: CharacterStats;
   traits?: CharacterTrait[];
   /** Strategic reroll meta-tokens (default 3 🍀 Fate Tokens, rare scavenge find). */

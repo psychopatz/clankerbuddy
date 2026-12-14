@@ -23,9 +23,6 @@ import {
   auditCharacterSetupWithAi,
   clampCharacterStats,
   deriveCharacterPools,
-  STAT_BUDGET_SUM,
-  STAT_MAX,
-  STAT_MIN,
   STAT_PRESETS,
 } from '../services/rpg/aiAdjudicator';
 import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
@@ -39,6 +36,15 @@ import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import { computeGreedStakesPreview, parseWishList, resolveWishLoadout } from '../services/rpg/wishRoll';
 import { getGenreOccupationLabel, OCCUPATION_PRESETS, SKILL_CATALOG } from '../services/sim/skills';
 import {
+  DEFAULT_PRIMITIVES,
+  deriveLegacyStatsFromPrimitives,
+  deriveMaxHpFromVitality,
+  derivePrimitivesFromLegacyStats,
+  PRIMITIVE_CATALOG,
+  PRIMITIVE_CREATION_BUDGET,
+  PRIMITIVE_ORDER,
+} from '../services/sim/primitives';
+import {
   DEFAULT_FATE_TOKEN,
   getFallbackStarterItemPool,
   getFallbackTraitPool,
@@ -46,11 +52,13 @@ import {
 import { useRpgStore } from '../store/useRpgStore';
 import type {
   CharacterAuditResult,
+  CharacterPrimitives,
   CharacterStats,
   DiceSweetSpot,
   DiceThrowVector,
   Gender,
   OccupationId,
+  PrimitiveId,
   WishRollMode,
   WishRollOutcome,
 } from '../types/rpg';
@@ -60,8 +68,6 @@ import { ClankersRealmLogo } from './ClankersRealmLogo';
 import type { DiceTrayPlaybackSpec } from './DiceTrayCanvas';
 import { SchemaIcon } from './SchemaIcon';
 import { formatDiceCountLabel, UnifiedDiceRoller } from './UnifiedDiceRoller';
-
-const DEFAULT_STATS: CharacterStats = { body: 2, mind: 1, craft: 0 };
 
 const QUICK_NAMES_MALE = ['Kael', 'Ronan', 'Mateo', 'Dante', 'Soren', 'Taro', 'Gideon', 'Bram'];
 const QUICK_NAMES_FEMALE = ['Lyra', 'Nadia', 'Sora', 'Elena', 'Mira', 'Freya', 'Vesper', 'Talia'];
@@ -148,8 +154,15 @@ export function SessionCharacterModal() {
     return STAT_PRESETS;
   }, [world?.schema?.statProfiles]);
 
-  // Gated Stats & Traits
-  const [stats, setStats] = useState<CharacterStats>(DEFAULT_STATS);
+  // 4 Universal Primitives (Vitality, Speed, Charisma, Perception) — legacy stats derived automatically
+  const [primitives, setPrimitives] = useState<CharacterPrimitives>(DEFAULT_PRIMITIVES);
+  const stats = useMemo<CharacterStats>(
+    () => deriveLegacyStatsFromPrimitives(primitives),
+    [primitives]
+  );
+  const setStats = useCallback((next: CharacterStats) => {
+    setPrimitives(derivePrimitivesFromLegacyStats(next));
+  }, []);
   const [strengthInput, setStrengthInput] = useState('');
   const [flawInput, setFlawInput] = useState('');
 
@@ -219,7 +232,11 @@ export function SessionCharacterModal() {
     setPersona('');
     setSelectedCustomOccId(world.schema?.occupations?.[0]?.id ?? null);
     const firstProfile = world.schema?.statProfiles?.[0];
-    setStats(firstProfile ? clampCharacterStats(firstProfile.stats) : DEFAULT_STATS);
+    setPrimitives(
+      firstProfile
+        ? derivePrimitivesFromLegacyStats(clampCharacterStats(firstProfile.stats))
+        : DEFAULT_PRIMITIVES
+    );
     setStrengthInput('');
     setFlawInput('');
     setWishText('');
@@ -290,17 +307,20 @@ export function SessionCharacterModal() {
     [wishMode, selectedStarterIds.length, parsedWishes.length, activeSpec.count]
   );
 
-  const statSum = stats.body + stats.mind + stats.craft;
-  const remainingPts = STAT_BUDGET_SUM - statSum;
+  const primitiveSum =
+    primitives.vitality + primitives.speed + primitives.charisma + primitives.perception;
+  const remainingPts = PRIMITIVE_CREATION_BUDGET - primitiveSum;
   const derivedPools = useMemo(() => deriveCharacterPools(stats), [stats]);
+  const derivedMaxHp = deriveMaxHpFromVitality(primitives.vitality);
+  const derivedInitSpeed = 4 + primitives.speed * 2;
 
-  const handleAdjustStat = (key: keyof CharacterStats, delta: number) => {
+  const handleAdjustPrimitive = (key: PrimitiveId, delta: number) => {
     if (outcome) return;
-    setStats((prev) => {
+    setPrimitives((prev) => {
       const nextVal = prev[key] + delta;
-      if (nextVal < STAT_MIN || nextVal > STAT_MAX) return prev;
-      const nextSum = prev.body + prev.mind + prev.craft + delta;
-      if (delta > 0 && nextSum > STAT_BUDGET_SUM) return prev;
+      if (nextVal < 0 || nextVal > 3) return prev;
+      const nextSum = prev.vitality + prev.speed + prev.charisma + prev.perception + delta;
+      if (delta > 0 && nextSum > PRIMITIVE_CREATION_BUDGET) return prev;
       return { ...prev, [key]: nextVal };
     });
   };
@@ -462,10 +482,13 @@ export function SessionCharacterModal() {
         auditedWishes: activeAudit.auditedWishes,
         suggestedAbilities: activeAudit.suggestedAbilities,
         allocatedStats: safeStats,
+        allocatedPrimitives: primitives,
         auditedTraits,
       });
 
-      if (wishMode === 'random' && resolved.grantedStats) {
+      if (resolved.grantedPrimitives) {
+        setPrimitives(resolved.grantedPrimitives);
+      } else if (wishMode === 'random' && resolved.grantedStats) {
         setStats(resolved.grantedStats);
       }
       if (roll.band === 'crit') {
@@ -552,6 +575,8 @@ export function SessionCharacterModal() {
       occupation,
       persona: persona.trim() || occFallbackTagline,
       stats: finalStats,
+      primitives: outcome.grantedPrimitives ?? primitives,
+      ...(outcome.entryAffliction ? { entryAfflictions: [outcome.entryAffliction] } : {}),
       traits: finalTraits,
       gear: mergedGear,
       abilities: outcome.grantedAbilities,
@@ -795,11 +820,11 @@ export function SessionCharacterModal() {
             />
           </div>
 
-          {/* 2. Gated Stats Allocation (Fixed Point Budget + Base HP 100) */}
+          {/* 2. Universal Primitives Allocation (Vitality, Speed, Charisma, Perception) */}
           <div className="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-zinc-100">Gated Stats</span>
+                <span className="font-semibold text-zinc-100">Core Primitives</span>
                 <span
                   className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
                     remainingPts === 0
@@ -807,12 +832,16 @@ export function SessionCharacterModal() {
                       : 'bg-amber-500/20 text-amber-300'
                   }`}
                 >
-                  {remainingPts} pt{remainingPts === 1 ? '' : 's'} left (cap {STAT_BUDGET_SUM})
+                  {remainingPts} pt{remainingPts === 1 ? '' : 's'} left (cap {PRIMITIVE_CREATION_BUDGET})
                 </span>
               </div>
               <div className="flex items-center gap-2 font-mono text-[11px]">
-                <span className="text-rose-300" title="Locked Base HP Primitive (0–100)">
-                  HP 100 (Base)
+                <span className="text-rose-300" title="Max HP derived from Vitality (80 + VIT×10)">
+                  ❤️ HP {derivedMaxHp}
+                </span>
+                <span className="text-zinc-600">·</span>
+                <span className="text-amber-300" title="Darkest Dungeon Turn-Order Initiative Speed (4 + SPD×2)">
+                  ⚡ Init {derivedInitSpeed}
                 </span>
                 <span className="text-zinc-600">·</span>
                 <span className="text-sky-300">
@@ -836,47 +865,53 @@ export function SessionCharacterModal() {
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { key: 'body', label: ruleset.statLabels.body, hint: 'Combat / HP' },
-                  { key: 'mind', label: ruleset.statLabels.mind, hint: `${ruleset.resourceLabel} / Social` },
-                  { key: 'craft', label: ruleset.statLabels.craft, hint: 'Tech / Stealth' },
-                ] as const
-              ).map(({ key, label, hint }) => {
-                const val = stats[key];
-                const canDec = !outcome && wishMode === 'refinement' && val > STAT_MIN;
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {PRIMITIVE_ORDER.map((pid) => {
+                const meta = PRIMITIVE_CATALOG[pid];
+                const val = primitives[pid];
+                const canDec = !outcome && wishMode === 'refinement' && val > 0;
                 const canInc =
-                  !outcome && wishMode === 'refinement' && val < STAT_MAX && remainingPts > 0;
+                  !outcome && wishMode === 'refinement' && val < 3 && remainingPts > 0;
                 return (
                   <div
-                    key={key}
+                    key={pid}
+                    title={meta.description}
                     className="flex flex-col items-center justify-between gap-1.5 rounded-lg border border-zinc-800/90 bg-zinc-950/80 p-2"
                   >
                     <div className="text-center">
-                      <div className="font-semibold text-zinc-100">{label}</div>
-                      <div className="text-[9px] text-zinc-500">{hint}</div>
+                      <div className={`font-semibold ${meta.accentClass}`}>
+                        {meta.emoji} {meta.label}
+                      </div>
+                      <div className="text-[9px] text-zinc-500">
+                        {pid === 'vitality'
+                          ? `HP ${deriveMaxHpFromVitality(val)}`
+                          : pid === 'speed'
+                            ? `Init ⚡${4 + val * 2}`
+                            : pid === 'charisma'
+                              ? 'Trust / Barter'
+                              : 'Inspect / Scout'}
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         disabled={!canDec}
-                        onClick={() => handleAdjustStat(key, -1)}
+                        onClick={() => handleAdjustPrimitive(pid, -1)}
                         className="rounded border border-zinc-800 bg-zinc-900 p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-30"
                       >
                         <Minus className="h-3 w-3" />
                       </button>
                       <span
-                        className={`min-w-[26px] text-center font-mono text-sm font-extrabold ${
-                          val > 0 ? 'text-emerald-300' : val < 0 ? 'text-rose-300' : 'text-zinc-300'
+                        className={`min-w-[24px] text-center font-mono text-sm font-extrabold ${
+                          val >= 3 ? 'text-emerald-300' : val === 0 ? 'text-rose-400' : 'text-zinc-200'
                         }`}
                       >
-                        {val >= 0 ? `+${val}` : val}
+                        {val}
                       </span>
                       <button
                         type="button"
                         disabled={!canInc}
-                        onClick={() => handleAdjustStat(key, 1)}
+                        onClick={() => handleAdjustPrimitive(pid, 1)}
                         className="rounded border border-zinc-800 bg-zinc-900 p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-30"
                       >
                         <Plus className="h-3 w-3" />
@@ -886,6 +921,21 @@ export function SessionCharacterModal() {
                 );
               })}
             </div>
+            {world.schema?.skills && world.schema.skills.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 border-t border-zinc-800/70 pt-2 text-[10px]">
+                <span className="text-zinc-500">Scenario Skills:</span>
+                {world.schema.skills.slice(0, 6).map((sk) => (
+                  <span
+                    key={sk.id}
+                    title={`${sk.description} (Synergy: ${PRIMITIVE_CATALOG[sk.linkedPrimitive].label})`}
+                    className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-zinc-300"
+                  >
+                    {sk.icon?.kind === 'emoji' ? `${sk.icon.value} ` : ''}
+                    {sk.label}
+                  </span>
+                ))}
+              </div>
+            )}
             {wishMode === 'random' && !outcome && (
               <p className="text-[10px] text-violet-300/90">
                 Pure RNG will randomize a balanced legal stat array and traits when you throw the

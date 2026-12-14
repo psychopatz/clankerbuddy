@@ -1,6 +1,7 @@
 import type {
   CharacterProfile,
   CharacterStats,
+  CustomSkillDef,
   EnemyAttackEffect,
   GearItem,
   GmStorytellerStyle,
@@ -8,6 +9,7 @@ import type {
   CampaignMapNode,
   MedicalActionKind,
   MeterBoundaryBehavior,
+  PrimitiveId,
   ScenarioCustomRecipe,
   ScenarioMeterDef,
   ScenarioMeterThreshold,
@@ -61,6 +63,7 @@ export const SCHEMA_CAPS = {
   jobs: 10,
   recurringBills: 10,
   facilities: 12,
+  skills: 16,
   traitsPerSide: 16,
   lootLoreChars: 420,
 } as const;
@@ -660,6 +663,12 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         .filter((f): f is NonNullable<typeof f> => Boolean(f))
         .slice(0, SCHEMA_CAPS.facilities)
     : undefined;
+  const cleanSkills = Array.isArray(raw.skills)
+    ? raw.skills
+        .map((sk) => sanitizeCustomSkillDef(sk))
+        .filter((sk): sk is NonNullable<typeof sk> => Boolean(sk))
+        .slice(0, SCHEMA_CAPS.skills)
+    : undefined;
 
   return {
     schemaVersion: 1,
@@ -714,6 +723,7 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ...(cleanJobs && cleanJobs.length > 0 ? { jobs: cleanJobs } : {}),
     ...(cleanBills && cleanBills.length > 0 ? { recurringBills: cleanBills } : {}),
     ...(cleanFacilities && cleanFacilities.length > 0 ? { facilities: cleanFacilities } : {}),
+    ...(cleanSkills && cleanSkills.length > 0 ? { skills: cleanSkills } : {}),
     ...(raw.narratorVoice && typeof raw.narratorVoice === 'object'
       ? {
           narratorVoice: {
@@ -1483,6 +1493,11 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     }
   }
 
+  const speed =
+    typeof raw.speed === 'number' && Number.isFinite(raw.speed)
+      ? clamp(Math.round(raw.speed), 1, 5)
+      : undefined;
+
   return {
     id,
     name,
@@ -1493,6 +1508,7 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     ...(spriteDataUrl ? { spriteDataUrl } : {}),
     ...(vitality !== undefined ? { vitality } : {}),
     ...(threatLevel !== undefined ? { threatLevel } : {}),
+    ...(speed !== undefined ? { speed } : {}),
     ...(signatureMoves && signatureMoves.length > 0 ? { signatureMoves } : {}),
     ...(attackEffects && attackEffects.length > 0 ? { attackEffects } : {}),
     ...(drops && drops.length > 0 ? { drops } : {}),
@@ -1750,6 +1766,66 @@ export function sanitizeCustomAction(raw: Partial<WorldActionVerbDef>): WorldAct
     ...(typeof raw.narrativeHint === 'string' && raw.narrativeHint.trim()
       ? { narrativeHint: raw.narrativeHint.trim().slice(0, 140) }
       : {}),
+  };
+}
+
+const VALID_PRIMITIVES = new Set<PrimitiveId>(['vitality', 'speed', 'charisma', 'perception']);
+
+/**
+ * Sanitizes a scenario-authored CustomSkillDef tailored by the parent LLM.
+ */
+export function sanitizeCustomSkillDef(raw: unknown): CustomSkillDef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const label = typeof r.label === 'string'
+    ? r.label.trim().slice(0, 32)
+    : typeof r.name === 'string'
+      ? r.name.trim().slice(0, 32)
+      : '';
+  if (!label || label.length < 2) return null;
+  const id = slugifyMeterId(typeof r.id === 'string' ? r.id : label) || `sk-${Date.now().toString(36).slice(-4)}`;
+  const rawPrim = typeof r.linkedPrimitive === 'string' ? r.linkedPrimitive.trim().toLowerCase() : '';
+  const linkedPrimitive: PrimitiveId = VALID_PRIMITIVES.has(rawPrim as PrimitiveId)
+    ? (rawPrim as PrimitiveId)
+    : /(fast|run|dodge|sneak|stealth|drive|pilot|reflex|quick|agil)/.test(label.toLowerCase())
+      ? 'speed'
+      : /(talk|persuad|bargain|barter|charm|flirt|lead|social|diplom|intimidat)/.test(label.toLowerCase())
+        ? 'charisma'
+        : /(combat|fight|brawl|endur|survive|strength|heavy|tough|melee|athlet)/.test(label.toLowerCase())
+          ? 'vitality'
+          : 'perception';
+  const keywords = Array.isArray(r.keywords)
+    ? r.keywords
+        .filter((k): k is string => typeof k === 'string' && k.trim().length >= 2)
+        .map((k) => k.trim().toLowerCase().slice(0, 24))
+        .slice(0, 8)
+    : [];
+  const synergyWith = Array.isArray(r.synergyWith)
+    ? r.synergyWith
+        .filter((s): s is string => typeof s === 'string' && s.trim().length >= 2)
+        .map((s) => slugifyMeterId(s))
+        .filter(Boolean)
+        .slice(0, 3)
+    : undefined;
+  const shortLabel =
+    typeof r.shortLabel === 'string' && r.shortLabel.trim()
+      ? r.shortLabel.trim().slice(0, 14)
+      : label.slice(0, 14);
+  const icon = sanitizeUiIconSpec(r.icon) ?? { kind: 'emoji', value: '🎯' };
+  const description =
+    typeof r.description === 'string' && r.description.trim()
+      ? r.description.trim().slice(0, 140)
+      : `Scenario skill governing ${label.toLowerCase()} checks.`;
+
+  return {
+    id,
+    label,
+    shortLabel,
+    icon,
+    description,
+    linkedPrimitive,
+    keywords: keywords.length > 0 ? keywords : [label.toLowerCase()],
+    ...(synergyWith && synergyWith.length > 0 ? { synergyWith } : {}),
   };
 }
 

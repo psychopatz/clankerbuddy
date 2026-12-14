@@ -1,16 +1,24 @@
 import type {
   AuditedWishItem,
   CharacterAbility,
+  CharacterPrimitives,
   CharacterStats,
   CharacterTrait,
   DicePresetId,
   DiceRoll,
   DiceThrowVector,
+  EntryAffliction,
   GearItem,
+  PrimitiveId,
   WishRollMode,
   WishRollOutcome,
   WorldRuleset,
 } from '../../types/rpg';
+import {
+  clampCharacterPrimitives,
+  DEFAULT_PRIMITIVES,
+  PRIMITIVE_ORDER,
+} from '../sim/primitives';
 import {
   auditWishItemLocal,
   clampCharacterStats,
@@ -147,6 +155,7 @@ export function resolveWishLoadout(params: {
   auditedWishes?: AuditedWishItem[];
   suggestedAbilities?: CharacterAbility[];
   allocatedStats?: CharacterStats;
+  allocatedPrimitives?: CharacterPrimitives;
   auditedTraits?: CharacterTrait[];
   rng?: () => number;
 }): WishRollOutcome {
@@ -282,11 +291,51 @@ export function resolveWishLoadout(params: {
     }
   }
 
+  // Startup Greed Stakes tie-in with Universal Primitives & Entry Afflictions:
+  // - Exact / Critical Hit: awards +1 bonus primitive point (can exceed starting 6-pt cap to 7!)
+  // - High-Greed Bust (Miss with 4+ wished items): inflicts a minor Entry Affliction (-1 Speed / Charisma / Perception)
+  const basePrimitives = clampCharacterPrimitives(params.allocatedPrimitives ?? DEFAULT_PRIMITIVES);
+  let bonusPrimitive: PrimitiveId | undefined;
+  let entryAffliction: EntryAffliction | undefined;
+  const grantedPrimitives: CharacterPrimitives = { ...basePrimitives };
+
+  if (effectiveBand === 'crit') {
+    bonusPrimitive = PRIMITIVE_ORDER[Math.abs(seed) % PRIMITIVE_ORDER.length];
+    grantedPrimitives[bonusPrimitive] = Math.min(5, grantedPrimitives[bonusPrimitive] + 1);
+  } else if (effectiveBand === 'miss' && validCandidates.length >= 4) {
+    const bustAfflictions: EntryAffliction[] = [
+      {
+        id: 'aff-twisted-ankle',
+        label: 'Twisted Ankle',
+        description: 'Sprained rushing for extra gear (-1 Speed until healed/rested).',
+        primitivePenalties: { speed: -1 },
+      },
+      {
+        id: 'aff-rattled-nerves',
+        label: 'Rattled Nerves',
+        description: 'Shaken by a chaotic start (-1 Charisma until calmed).',
+        primitivePenalties: { charisma: -1 },
+      },
+      {
+        id: 'aff-ringing-ears',
+        label: 'Ringing Ears',
+        description: 'Disoriented during the scramble (-1 Perception until rested).',
+        primitivePenalties: { perception: -1 },
+      },
+    ];
+    entryAffliction = bustAfflictions[Math.abs(seed) % bustAfflictions.length];
+    rejectedNotes.push(
+      `High-Greed Bust Affliction: ${entryAffliction.label} (${entryAffliction.description})`
+    );
+  }
+
   const summary =
     grantedGear.length > 0
       ? `${roll.label} -> Starting Gear: ${grantedGear
           .map((g) => (g.uses !== undefined ? `${g.name} (×${g.uses})` : g.name))
-          .join(', ')}.`
+          .join(', ')}${bonusPrimitive ? ` · +1 ${bonusPrimitive.toUpperCase()} Edge!` : ''}${
+          entryAffliction ? ` · Setback: ${entryAffliction.label}` : ''
+        }.`
       : `${roll.label} -> Started with minimal gear.`;
 
   return {
@@ -302,6 +351,9 @@ export function resolveWishLoadout(params: {
       spin: 17,
     },
     ...(params.allocatedStats ? { grantedStats: clampCharacterStats(params.allocatedStats) } : {}),
+    grantedPrimitives,
+    ...(bonusPrimitive ? { bonusPrimitive } : {}),
+    ...(entryAffliction ? { entryAffliction } : {}),
     ...(params.auditedTraits ? { grantedTraits: params.auditedTraits } : {}),
     grantedGear,
     grantedAbilities,
