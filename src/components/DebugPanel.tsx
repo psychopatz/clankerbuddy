@@ -28,7 +28,7 @@ import {
   subscribeLlmExchanges,
   subscribeWireEvents,
 } from '../services/debug/debugMode';
-import { clearRuleTraceLog, getRuleTraceLog } from '../services/sim/rules';
+import { clearRuleTraceLog, getRuleTraceLog } from '../services/sim/rulesEngine';
 import { getStorageBreakdown } from '../services/storage/localStore';
 import {
   getActiveAccount,

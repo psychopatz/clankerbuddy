@@ -27,16 +27,15 @@ import {
 import { generateImage } from '../../services/image/client';
 import { createHealthyBody } from '../../services/sim/body';
 import { createInitialNeeds } from '../../services/sim/physiology';
+import { evaluateWorldRules } from '../../services/sim/rulesEngine';
 import {
-  buildScoreUpgradePrompt,
-  evaluateScenarioDepth,
-  evaluateWorldRules,
   formatRuleActionDsl,
   formatRuleConditionDsl,
   formatWorldRuleDsl,
-  mergeWorldSchemaPatch,
   parseWorldRuleDsl,
-} from '../../services/sim/rules';
+} from '../../services/sim/ruleDsl';
+import { mergeWorldSchemaPatch } from '../../services/sim/schemaPatch';
+import { buildScoreUpgradePrompt, evaluateScenarioDepth } from '../../services/sim/scenarioGrader';
 import { sanitizeGoalDef } from '../../services/sim/goals';
 import { sanitizeInlineSvg } from '../../services/sim/svgSanitize';
 import {

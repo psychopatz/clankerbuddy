@@ -309,6 +309,34 @@ export function App() {
     }
   }, [activeAccount]);
 
+  const renderGlobalOverlays = (showVersionPill: boolean) => (
+    <>
+      {showVersionPill && (
+        <button
+          type="button"
+          onClick={() => openSettings('about')}
+          className="fixed bottom-3 left-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 font-mono text-[10px] text-zinc-400 backdrop-blur-md transition hover:border-amber-500/45 hover:text-amber-200"
+          title="About ClankersRealm"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400/80" />
+          ClankersRealm {APP_VERSION_LABEL}
+        </button>
+      )}
+      <Suspense fallback={null}>
+        {settingsOpen && (
+          <SettingsModal
+            open={settingsOpen}
+            initialTab={settingsTab}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+        <DebugPanel />
+      </Suspense>
+      <ToastContainer />
+      <ConfirmDialog />
+    </>
+  );
+
   if (!activeAccount) {
     return (
       <div className="rpg-stage-bg relative min-h-full text-zinc-100">
@@ -320,27 +348,7 @@ export function App() {
             onOpenSettings={() => openSettings('appearance')}
           />
         </div>
-        <Suspense fallback={null}>
-          {settingsOpen && (
-            <SettingsModal
-              open={settingsOpen}
-              initialTab={settingsTab}
-              onClose={() => setSettingsOpen(false)}
-            />
-          )}
-          <DebugPanel />
-        </Suspense>
-        <button
-          type="button"
-          onClick={() => openSettings('about')}
-          className="fixed bottom-3 left-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 font-mono text-[10px] text-zinc-400 backdrop-blur-md transition hover:border-amber-500/45 hover:text-amber-200"
-          title="About ClankersRealm"
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-400/80" />
-          ClankersRealm {APP_VERSION_LABEL}
-        </button>
-        <ToastContainer />
-        <ConfirmDialog />
+        {renderGlobalOverlays(true)}
       </div>
     );
   }
@@ -370,27 +378,7 @@ export function App() {
             />
           </Suspense>
         </div>
-        <button
-          type="button"
-          onClick={() => openSettings('about')}
-          className="fixed bottom-3 left-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1 font-mono text-[10px] text-zinc-400 backdrop-blur-md transition hover:border-amber-500/45 hover:text-amber-200"
-          title="About ClankersRealm"
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-400/80" />
-          ClankersRealm {APP_VERSION_LABEL}
-        </button>
-        <Suspense fallback={null}>
-          {settingsOpen && (
-            <SettingsModal
-              open={settingsOpen}
-              initialTab={settingsTab}
-              onClose={() => setSettingsOpen(false)}
-            />
-          )}
-          <DebugPanel />
-        </Suspense>
-        <ToastContainer />
-        <ConfirmDialog />
+        {renderGlobalOverlays(true)}
       </div>
     );
   }

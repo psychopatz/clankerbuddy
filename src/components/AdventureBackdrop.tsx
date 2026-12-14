@@ -397,7 +397,7 @@ export function AdventureBackdrop({
 
       {/* Subtle adventure showcase badge when cycling saved adventures */}
       {showCaption && effectiveShowcase && activeCaptionSlide && (
-        <div className="fixed bottom-3 left-3 z-10 hidden items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1 text-[10px] text-zinc-300 backdrop-blur-md sm:inline-flex">
+        <div className="fixed bottom-3 right-3 z-10 hidden items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/75 px-3 py-1 text-[10px] text-zinc-300 backdrop-blur-md sm:inline-flex">
           <Sparkles className="h-3 w-3 text-amber-400" />
           <span>Adventure Gallery</span>
           <span className="text-zinc-600">·</span>

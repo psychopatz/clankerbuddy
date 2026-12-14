@@ -34,14 +34,14 @@ import { computeReactiveUiOverrides } from '../../services/sim/rules';
 import { ensureCharacterSkills, SKILL_CATALOG, SKILL_ORDER } from '../../services/sim/skills';
 import { cleanRoomTitleForDisplay } from '../../services/rpg/storybook';
 import { deriveRelationshipStage, RELATIONSHIP_STAGE_META } from '../../services/sim/ecosystem';
-import { getNpcTrust, resolveNpcProfile } from '../../services/sim/npcs';
+import { getNpcTrust } from '../../services/sim/npcs';
 import {
   CONVERSATION_PHASE_LABELS,
   getNpcDisplayNameForActor,
   getNpcRelationshipForActor,
   isNpcMetByActor,
-  isNpcSecretsKnownByActor,
 } from '../../services/sim/socialFeelings';
+import { NpcTraitRow } from './NpcTraitRow';
 import { findShortestRoomPath, getPlayerNode } from '../../services/sim/worldGraph';
 import {
   DEFAULT_CORE_NEEDS,
@@ -1185,8 +1185,6 @@ export function BodyInspectorPanel() {
                         !inSameRoom && world?.campaignMap && myNodeNow && npcNode?.visited
                           ? findShortestRoomPath(world.campaignMap, myNodeNow.id, npcNode.id)
                           : null;
-                      const npcProf = resolveNpcProfile(npc);
-                      const secretsKnown = isNpcSecretsKnownByActor(npc, myProfile?.accountId);
                       return (
                         <div
                           key={npc.id}
@@ -1231,25 +1229,12 @@ export function BodyInspectorPanel() {
                               </button>
                             ) : null}
                           </div>
-                          <div className="flex flex-wrap items-center gap-1">
-                            {npcProf.traits.slice(0, 2).map((tr) => (
-                              <span
-                                key={tr}
-                                className="rounded bg-zinc-900 px-1.5 py-0.5 text-[9px] text-zinc-300"
-                              >
-                                ✦ {tr}
-                              </span>
-                            ))}
-                            {secretsKnown ? (
-                              <span className="rounded bg-rose-950/40 px-1.5 py-0.5 text-[9px] text-rose-200">
-                                Flaw: {npcProf.flaw}
-                              </span>
-                            ) : (
-                              <span className="text-[9px] italic text-zinc-500">
-                                🔒 Flaw/Drive hidden
-                              </span>
-                            )}
-                          </div>
+                          <NpcTraitRow
+                            npc={npc}
+                            accountId={myProfile?.accountId}
+                            showSkills={false}
+                            compact
+                          />
                           {npc.likes && npc.likes.length > 0 && (
                             <div className="text-[9px] text-pink-200/75">
                               🎁 Likes: {npc.likes.slice(0, 3).join(', ')}
