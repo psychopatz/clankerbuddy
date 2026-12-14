@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultWorldSchema } from './worldSchema';
+import { createDefaultWorldSchema, sanitizeStarterItemPool } from './worldSchema';
+import { mergeWorldSchemaPatch } from './rules';
 import { buildScoreUpgradePrompt, evaluateScenarioDepth } from './scenarioGrader';
 
 describe('scenarioGrader (decoupled pinpoint grader)', () => {
@@ -119,5 +120,29 @@ describe('scenarioGrader (decoupled pinpoint grader)', () => {
     const upgradePrompt = buildScoreUpgradePrompt(report, 'Ohio River Quarantine');
     expect(upgradePrompt).toContain('exact pinpoint gaps');
     expect(upgradePrompt).toContain('lower_good');
+  });
+
+  it('normalizes starterItemPool rarity aliases and preserves up to 24 items on additive merge', () => {
+    const base = createDefaultWorldSchema({
+      starterItemPool: Array.from({ length: 14 }, (_, i) => ({
+        id: `common_${i}`,
+        name: `Common ${i}`,
+        tier: 'common' as const,
+        kind: 'consumable' as const,
+        icon: { kind: 'emoji' as const, value: '🥫' },
+      })),
+    });
+
+    const patchPool = sanitizeStarterItemPool([
+      { id: 'start-knife', name: 'Hunting Knife', kind: 'weapon', rarity: 'uncommon', icon: { kind: 'emoji', value: '🔪' } },
+      { id: 'start-rifle', name: 'Hunting Rifle', kind: 'weapon', rarity: 'rare', icon: { kind: 'emoji', value: '🎯' } },
+    ]);
+    expect(patchPool?.[0].tier).toBe('uncommon');
+    expect(patchPool?.[1].tier).toBe('rare');
+
+    const merged = mergeWorldSchemaPatch(base, { starterItemPool: patchPool }, 'merge');
+    expect(merged.starterItemPool?.length).toBe(16);
+    expect(merged.starterItemPool?.some((i) => i.tier === 'uncommon')).toBe(true);
+    expect(merged.starterItemPool?.some((i) => i.tier === 'rare')).toBe(true);
   });
 });

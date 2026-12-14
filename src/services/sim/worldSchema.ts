@@ -1493,12 +1493,17 @@ export function sanitizeStarterItemPool(raw: unknown): WorldStarterItemOption[] 
   const seen = new Set<string>();
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const r = item as Partial<WorldStarterItemOption>;
+    const r = item as Partial<WorldStarterItemOption> & { rarity?: unknown };
     const name = typeof r.name === 'string' ? r.name.trim().slice(0, 36) : '';
     if (!name || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
+    const rawTier = String(r.tier ?? r.rarity ?? 'common').trim().toLowerCase();
     const tier: 'common' | 'uncommon' | 'rare' =
-      r.tier === 'rare' || r.tier === 'uncommon' || r.tier === 'common' ? r.tier : 'common';
+      rawTier === 'rare' || rawTier === 'epic' || rawTier === 'legendary'
+        ? 'rare'
+        : rawTier === 'uncommon'
+          ? 'uncommon'
+          : 'common';
     out.push({
       id: slugifyMeterId(r.id || name) || `starter-${out.length + 1}`,
       name,
@@ -1508,7 +1513,7 @@ export function sanitizeStarterItemPool(raw: unknown): WorldStarterItemOption[] 
       ...(r.effect ? { effect: r.effect } : {}),
       ...(Array.isArray(r.tags) ? { tags: r.tags.filter((t): t is string => typeof t === 'string').slice(0, 4) } : {}),
     });
-    if (out.length >= 14) break;
+    if (out.length >= 24) break;
   }
   return out.length > 0 ? out : undefined;
 }
