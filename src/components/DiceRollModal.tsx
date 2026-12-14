@@ -13,6 +13,7 @@ import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { DicePresetId, DiceSweetSpot, DiceThrowVector } from '../types/rpg';
 import { AvatarBadge } from './AvatarBadge';
 import { DiceTrayCanvas, type DiceTrayPlaybackSpec } from './DiceTrayCanvas';
+import { formatDiceCountLabel } from './UnifiedDiceRoller';
 
 function difficultyBadgeStyle(count: number): string {
   if (count <= 1) return 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200';
@@ -185,7 +186,7 @@ export function DiceRollModal() {
     { length: activeSpec.max - activeSpec.min + 1 },
     (_, i) => activeSpec.min + i
   );
-  const diceNotation = activeSpec.id;
+  const diceNotation = formatDiceCountLabel(activeSpec.count);
   const hasCalledNumber = calledNumber !== null;
 
   const roll = activeDiceEvent?.roll;
@@ -236,7 +237,7 @@ export function DiceRollModal() {
                 <span>Call Your Number &amp; Throw ({diceNotation})</span>
                 <span
                   className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${difficultyBadgeStyle(activeSpec.count)}`}
-                  title="Difficulty gauge: more d6 widens the sum range and dilutes your Called Number odds"
+                  title="Difficulty gauge: more dice widen the sum range and dilute your Called Number odds"
                 >
                   <Gauge className="h-3 w-3" />
                   {activeSpec.difficultyLabel} · {diceNotation}

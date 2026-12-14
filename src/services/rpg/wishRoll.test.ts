@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWorldRuleset } from './ruleset';
-import { parseWishList, resolveWishLoadout } from './wishRoll';
+import { computeGreedStakesPreview, parseWishList, resolveWishLoadout } from './wishRoll';
 
 describe('Loadout Wish Roll & Pure RNG engine', () => {
   it('parses comma/list item wishes cleanly', () => {
@@ -53,5 +53,21 @@ describe('Loadout Wish Roll & Pure RNG engine', () => {
     expect(rngKit.grantedGear.length).toBeGreaterThanOrEqual(2);
     expect(rngKit.grantedAbilities.length).toBeGreaterThanOrEqual(1);
     expect(rngKit.summary).toContain('Pure RNG Kit');
+  });
+
+  it('supports up to 6 greedy starter picks and scales stakes cleanly without legacy 2d6 cutoffs', () => {
+    const parsed = parseWishList('water, beans, bandage, knife, flashlight, radio');
+    expect(parsed).toHaveLength(6);
+
+    const stakes4 = computeGreedStakesPreview(4, 4);
+    expect(stakes4.critKeep).toBe(4);
+    expect(stakes4.hitKeep).toBe(4);
+    expect(stakes4.mixedKeep).toBe(2);
+    expect(stakes4.missKeep).toBe(0);
+
+    const extremeStakes = computeGreedStakesPreview(6, 6);
+    expect(extremeStakes.critKeep).toBe(6);
+    expect(extremeStakes.hitKeep).toBe(5);
+    expect(extremeStakes.mixedKeep).toBe(3);
   });
 });

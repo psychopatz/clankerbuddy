@@ -322,7 +322,7 @@ export function SectorMapView({
               >
                 <title>
                   {!fog.revealed
-                    ? `${fog.title} (Unexplored) — Step inside or attempt a Very Hard Scout (4d6) check to reveal.`
+                    ? `${fog.title} (Unexplored) — Step inside or attempt a Brutal Scout (4 Dice) check to reveal.`
                     : isFrontierLocked
                       ? `${node.title} (${style.label}) — Next path ahead. Clear the current room to unlock.`
                       : `${node.title} (${style.label})\n${node.summary}\nThreat: ${node.threatLabel}`}

@@ -26,7 +26,7 @@ export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
     max: 6,
     difficulty: 'easy',
     difficultyLabel: 'Easy',
-    label: '1d6 (1–6 · Easy / High Call Odds)',
+    label: '1 Die (1–6 · Easy / High Call Odds)',
   },
   '2d6': {
     id: '2d6',
@@ -36,7 +36,7 @@ export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
     max: 12,
     difficulty: 'standard',
     difficultyLabel: 'Standard',
-    label: '2d6 (2–12 · Standard Adventure)',
+    label: '2 Dice (2–12 · Standard Adventure)',
   },
   '3d6': {
     id: '3d6',
@@ -46,7 +46,7 @@ export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
     max: 18,
     difficulty: 'hard',
     difficultyLabel: 'Hard',
-    label: '3d6 (3–18 · Hard / Diluted Odds)',
+    label: '3 Dice (3–18 · Hard / Diluted Odds)',
   },
   '4d6': {
     id: '4d6',
@@ -56,7 +56,7 @@ export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
     max: 24,
     difficulty: 'brutal',
     difficultyLabel: 'Brutal',
-    label: '4d6 (4–24 · Brutal Challenge)',
+    label: '4 Dice (4–24 · Brutal Challenge)',
   },
   '5d6': {
     id: '5d6',
@@ -66,7 +66,7 @@ export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
     max: 30,
     difficulty: 'extreme',
     difficultyLabel: 'Extreme',
-    label: '5d6 (5–30 · Extreme Challenge)',
+    label: '5 Dice (5–30 · Extreme Challenge)',
   },
   '6d6': {
     id: '6d6',
@@ -76,7 +76,7 @@ export const DICE_PRESETS: Record<DicePresetId, DiceSpec> = {
     max: 36,
     difficulty: 'nightmare',
     difficultyLabel: 'Nightmare',
-    label: '6d6 (6–36 · Nightmare Odds)',
+    label: '6 Dice (6–36 · Nightmare Odds)',
   },
 };
 

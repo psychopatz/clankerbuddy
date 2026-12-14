@@ -1907,7 +1907,7 @@ export function WorldMoldStudio({
                   </div>
                   {(schema.customActions ?? []).map((a) => (
                     <div key={a.id} className="flex items-center justify-between rounded bg-zinc-900/80 px-2 py-1 text-[10px]">
-                      <span className="truncate text-amber-200">⚡ {a.label} ({a.difficultyDice}d6)</span>
+                      <span className="truncate text-amber-200">⚡ {a.label} ({a.difficultyDice === 1 ? '1 Die' : `${a.difficultyDice} Dice`})</span>
                       <button
                         type="button"
                         onClick={() =>

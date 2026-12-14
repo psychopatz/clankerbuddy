@@ -190,7 +190,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const effectiveDiceId = selectedChoice?.diceId || activeDiceId;
   const baseDiceSpec = getDiceSpec(effectiveDiceId, selectedChoice?.diceCount);
   const effectiveDiceCount = selectedChoice?.diceCount ?? baseDiceSpec.count;
-  const effectiveDiceNotation = `${effectiveDiceCount}d6`;
+  const effectiveDiceNotation = effectiveDiceCount === 1 ? '1 Die' : `${effectiveDiceCount} Dice`;
   const effectiveCategory =
     selectedChoice?.rollCategory ||
     riskPreview.category ||
@@ -414,7 +414,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const placeholder = openPlaceholder
     ? `Open-ended: ${openPlaceholder}`
     : kind === 'action'
-      ? 'Describe what your character tries to do... (auto-rolls 2d6 on risky moves)'
+      ? 'Describe what your character tries to do... (auto-rolls dice on risky moves)'
       : 'Speak in character...';
 
   return (

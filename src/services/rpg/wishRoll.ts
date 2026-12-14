@@ -25,7 +25,59 @@ export function parseWishList(rawWishText: string): string[] {
     .split(/[\n,;]+|\band\b/gi)
     .map((s) => s.replace(/^[-*•\d.)]+\s*/, '').replace(/^["'`]+|["'`]+$/g, '').trim())
     .filter((s) => s.length >= 2)
-    .slice(0, 4);
+    .slice(0, 6);
+}
+
+export interface GreedStakesPreview {
+  itemCount: number;
+  diceCount: number;
+  critKeep: number;
+  hitKeep: number;
+  mixedKeep: number;
+  missKeep: number;
+  critLabel: string;
+  hitLabel: string;
+  mixedLabel: string;
+  missLabel: string;
+}
+
+/**
+ * Pure deterministic Greed-to-Stakes table shared by both the live UI preview
+ * and `resolveWishLoadout` so players always see the exact stakes before rolling.
+ */
+export function computeGreedStakesPreview(itemCount: number, diceCount: number): GreedStakesPreview {
+  const n = Math.max(0, Math.min(6, Math.round(itemCount)));
+  const d = Math.max(1, Math.min(6, Math.round(diceCount)));
+  if (n === 0) {
+    return {
+      itemCount: 0,
+      diceCount: d,
+      critKeep: 0,
+      hitKeep: 0,
+      mixedKeep: 0,
+      missKeep: 0,
+      critLabel: 'Baseline kit + Bonus Fate Token',
+      hitLabel: 'Full baseline kit',
+      mixedLabel: 'Baseline kit',
+      missLabel: 'Worn baseline kit',
+    };
+  }
+  const critKeep = n;
+  const hitKeep = d >= 5 && n >= 3 ? n - 1 : n;
+  const mixedKeep = Math.max(1, Math.ceil(n / 2));
+  const missKeep = 0;
+  return {
+    itemCount: n,
+    diceCount: d,
+    critKeep,
+    hitKeep,
+    mixedKeep,
+    missKeep,
+    critLabel: `All ${critKeep} pristine + 1 Fate Token`,
+    hitLabel: hitKeep === n ? `All ${hitKeep} item${hitKeep === 1 ? '' : 's'}` : `${hitKeep}/${n} items`,
+    mixedLabel: `${mixedKeep}/${n} worn`,
+    missLabel: 'Haul lost (1 worn basic)',
+  };
 }
 
 function buildItemFromAuditedWish(
@@ -108,8 +160,6 @@ export function resolveWishLoadout(params: {
       ? params.auditedWishes
       : wishes.map((w) => auditWishItemLocal(w, ruleset));
 
-  const rareCount = candidates.filter((c) => c.legal && c.tier === 'rare').length;
-
   const roll =
     params.preResolvedRoll ??
     rollDiceWithCall({
@@ -119,11 +169,8 @@ export function resolveWishLoadout(params: {
       rng,
     });
 
-  // Apply rare-item tension in refinement mode: heavy/rare wishes require a stronger roll to land pristine
-  const effectiveBand: DiceRoll['band'] =
-    mode === 'refinement' && rareCount > 0 && roll.band === 'hit' && roll.total < 10
-      ? 'mixed'
-      : roll.band;
+  // Pure Proximity-to-Call outcome (no legacy 2d6 `total < 10` threshold hacks!)
+  const effectiveBand: DiceRoll['band'] = roll.band;
 
   const starter = createStarterLoadout(ruleset, persona, Math.floor(rng() * 10));
   const grantedGear: GearItem[] = [];
@@ -198,32 +245,40 @@ export function resolveWishLoadout(params: {
   if (validCandidates.length === 0) {
     grantedGear.push(...starter.gear);
   } else {
+    const stakes = computeGreedStakesPreview(validCandidates.length, roll.dice.length);
     const maxKept =
       effectiveBand === 'crit'
-        ? validCandidates.length
+        ? stakes.critKeep
         : effectiveBand === 'hit'
-          ? Math.max(1, Math.min(validCandidates.length, 2))
+          ? stakes.hitKeep
           : effectiveBand === 'mixed'
-            ? 1
-            : 0;
+            ? stakes.mixedKeep
+            : stakes.missKeep;
 
     for (let i = 0; i < maxKept; i += 1) {
-      grantedGear.push(buildItemFromAuditedWish(validCandidates[i], effectiveBand, i));
+      const built = buildItemFromAuditedWish(validCandidates[i], effectiveBand, i);
+      grantedGear.push(
+        effectiveBand === 'mixed'
+          ? { ...built, condition: Math.min(built.condition ?? 100, 65) }
+          : built
+      );
     }
 
     if (effectiveBand === 'miss') {
       grantedGear.push({
         ...starter.gear[0],
         uses: 1,
+        condition: 55,
         name: `Worn ${starter.gear[0].name}`,
       });
       rejectedNotes.push(
-        `Roll missed — wished gear fell through, leaving you with a Worn ${starter.gear[0].name}.`
+        `Greed backfired (Miss) — wished haul fell through, leaving you with a Worn ${starter.gear[0].name}.`
       );
     } else if (maxKept < validCandidates.length) {
       const skipped = validCandidates.slice(maxKept).map((c) => c.raw);
-      rejectedNotes.push(`Only ${maxKept} wish landed (${skipped.join(', ')} left behind).`);
-      grantedGear.push({ ...starter.gear[0], uses: 1 });
+      rejectedNotes.push(
+        `Kept ${maxKept}/${validCandidates.length} items (${skipped.join(', ')} left behind).`
+      );
     }
   }
 

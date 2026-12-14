@@ -160,7 +160,7 @@ export function HostSetupPanel({
 
         <div>
           <label className="mb-1 block text-[11px] text-zinc-400">
-            Base Roll Difficulty (Nd6 Gauge · More Dice = Harder)
+            Base Roll Difficulty (More Dice = Harder)
           </label>
           <select
             value={dicePreset}

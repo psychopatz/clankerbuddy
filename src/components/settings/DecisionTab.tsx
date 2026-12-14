@@ -44,7 +44,7 @@ export function DecisionTab({ cachedModels, onDeleteCachedModel }: DecisionTabPr
           Decision Engine (Pre-Roll Referee &amp; Post-Narration Drift Gate)
         </div>
         <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
-          Runs fast classification before your 3D dice roll (choosing <code className="text-amber-300">1d6–6d6</code>{' '}
+          Runs fast classification before your 3D dice roll (choosing <code className="text-amber-300">1–6 Dice</code>{' '}
           difficulty &amp; D&amp;D miss consequences so failed stealth/social moves don&apos;t blindly
           subtract HP) and checks GM prose for contradictions.
         </p>
@@ -307,7 +307,7 @@ export function DecisionTab({ cachedModels, onDeleteCachedModel }: DecisionTabPr
       {decisionSettings.provider === 'heuristic' && (
         <div className="rounded-xl border border-amber-500/25 bg-amber-950/20 p-3 text-xs text-amber-200">
           Zero-download instant tabletop rules heuristics (&lt;1 ms). Still enforces D&amp;D
-          context-aware miss consequences and Nd6 difficulty scaling with zero network or RAM overhead.
+          context-aware miss consequences and Dice difficulty scaling with zero network or RAM overhead.
         </div>
       )}
 

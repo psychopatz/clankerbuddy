@@ -242,7 +242,7 @@ export function WorldTab() {
               {lightStatus.isDark && !lightStatus.hasLight && (
                 <span className="inline-flex items-center gap-0.5 rounded bg-indigo-950/90 px-1.5 py-0.5 text-indigo-200">
                   <Moon className="h-2.5 w-2.5" />
-                  DARK (+1d6)
+                  DARK (+1 Die)
                 </span>
               )}
               {(myNode.noiseLevel ?? 0) >= 25 && (
@@ -280,7 +280,7 @@ export function WorldTab() {
               disabled={aiBusy || isDead}
               onClick={() => scavengeRoomAction()}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-900/45 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Rummage for supplies (Nd6 roll · +20m · risk of cuts or attracting encounters)"
+              title="Rummage for supplies (Dice roll · +20m · risk of cuts or attracting encounters)"
             >
               <PackageSearch className="h-3.5 w-3.5" />
               Scavenge

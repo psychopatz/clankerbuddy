@@ -3,9 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Dices,
-  Gauge,
   Loader2,
-  Lock,
   Minus,
   Plus,
   RefreshCw,
@@ -38,7 +36,7 @@ import {
   getDiceSpec,
 } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
-import { parseWishList, resolveWishLoadout } from '../services/rpg/wishRoll';
+import { computeGreedStakesPreview, parseWishList, resolveWishLoadout } from '../services/rpg/wishRoll';
 import { getGenreOccupationLabel, OCCUPATION_PRESETS, SKILL_CATALOG } from '../services/sim/skills';
 import {
   DEFAULT_FATE_TOKEN,
@@ -59,8 +57,9 @@ import type {
 import { AvatarBadge } from './AvatarBadge';
 import { AutoTextarea } from './AutoTextarea';
 import { ClankersRealmLogo } from './ClankersRealmLogo';
-import { DiceTrayCanvas, type DiceTrayPlaybackSpec } from './DiceTrayCanvas';
+import type { DiceTrayPlaybackSpec } from './DiceTrayCanvas';
 import { SchemaIcon } from './SchemaIcon';
+import { formatDiceCountLabel, UnifiedDiceRoller } from './UnifiedDiceRoller';
 
 const DEFAULT_STATS: CharacterStats = { body: 2, mind: 1, craft: 0 };
 
@@ -275,12 +274,21 @@ export function SessionCharacterModal() {
 
   const activeSpec = useMemo(() => getDiceSpec(undefined, wishDifficultyCount), [wishDifficultyCount]);
 
-  // Auto-select bell-curve midpoint so 3D dice are immediately visible & ready (still 1-click customizable)
+  // Strictly enforce choosing a Called Number first (never auto-select!); reset only if greed changed the range
   useEffect(() => {
-    if (calledNumber === null || calledNumber < activeSpec.min || calledNumber > activeSpec.max) {
-      setCalledNumber(Math.round((activeSpec.min + activeSpec.max) / 2));
+    if (calledNumber !== null && (calledNumber < activeSpec.min || calledNumber > activeSpec.max)) {
+      setCalledNumber(null);
     }
   }, [activeSpec.min, activeSpec.max, calledNumber]);
+
+  const greedStakes = useMemo(
+    () =>
+      computeGreedStakesPreview(
+        wishMode === 'random' ? 0 : Math.max(selectedStarterIds.length, parsedWishes.length),
+        activeSpec.count
+      ),
+    [wishMode, selectedStarterIds.length, parsedWishes.length, activeSpec.count]
+  );
 
   const statSum = stats.body + stats.mind + stats.craft;
   const remainingPts = STAT_BUDGET_SUM - statSum;
@@ -460,6 +468,9 @@ export function SessionCharacterModal() {
       if (wishMode === 'random' && resolved.grantedStats) {
         setStats(resolved.grantedStats);
       }
+      if (roll.band === 'crit') {
+        setStartupFateTokens((prev) => prev + 1);
+      }
 
       setOutcome(resolved);
       setRollSettled(false);
@@ -502,11 +513,7 @@ export function SessionCharacterModal() {
 
   if (!needsSessionCharacter || !ruleset || !world || !existingProfile || !activeAudit) return null;
 
-  const rangeNums = Array.from(
-    { length: activeSpec.max - activeSpec.min + 1 },
-    (_, i) => activeSpec.min + i
-  );
-  const diceNotation = `${activeSpec.count}d${activeSpec.sides}`;
+  const diceNotation = formatDiceCountLabel(activeSpec.count);
 
   const handleEnterSession = () => {
     const cleanName = charName.trim();
@@ -1138,102 +1145,46 @@ export function SessionCharacterModal() {
             </div>
           )}
 
-          {/* 4. Unified Pure-Nd6 3D Interactive Physics Dice Tray (Hidden until Called Number is chosen!) */}
+          {/* 4. Unified 3D Interactive Physics Dice Roller + Live Greed Stakes */}
           <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
             {!outcome && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
-                  <Target className="h-3.5 w-3.5 text-sky-400" />
-                  {calledNumber !== null
-                    ? `Called Natural Total: #${calledNumber} (${activeSpec.min}–${activeSpec.max})`
-                    : `Pick Your Called Number (${activeSpec.min}–${activeSpec.max}) to Reveal the 3D Dice`}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
-                    activeSpec.count <= 2
-                      ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
-                      : activeSpec.count === 3
-                        ? 'border-orange-500/50 bg-orange-500/15 text-orange-200'
-                        : 'border-rose-500/55 bg-rose-500/15 text-rose-200'
-                  }`}
-                  title="Wish Difficulty Gauge: rarer or more numerous wishes add d6 dice, diluting your odds of hitting your Called Number"
-                >
-                  <Gauge className="h-3 w-3" />
-                  {activeSpec.difficultyLabel} · {diceNotation}
-                </span>
-              </div>
-            )}
-
-            {!outcome && (
-              <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto">
-                {rangeNums.map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setCalledNumber(n)}
-                    className={`h-7 min-w-[28px] rounded border font-mono text-[11px] font-bold transition ${
-                      calledNumber === n
-                        ? 'scale-105 border-sky-400 bg-sky-500 text-zinc-950 shadow-sm'
-                        : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-sky-500/50'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {playbackSpec || calledNumber !== null ? (
-              <DiceTrayCanvas
-                mode={playbackSpec ? 'playback' : 'aim'}
-                sides={6}
-                diceCount={activeSpec.count}
-                sweetSpot={aimSweetSpot}
-                accentColor={activeAccount?.color || '#f59e0b'}
-                soundEnabled={soundEnabled}
-                playback={playbackSpec}
-                onThrow={handleThrowLoadoutDice}
-                onSettled={handleSettled}
-              />
-            ) : (
-              <div className="flex aspect-[16/9] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-sky-500/35 bg-zinc-950/60 p-5 text-center">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-sky-500/35 bg-sky-500/10 text-sky-300">
-                  <Lock className="h-4 w-4" />
+              <div className="rounded-lg border border-zinc-800/90 bg-zinc-950/80 px-3 py-2 text-[10px]">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold uppercase tracking-wider text-amber-300">
+                    Greed Stakes · {formatDiceCountLabel(activeSpec.count)} ({activeSpec.difficultyLabel})
+                  </span>
+                  <span className="font-mono text-zinc-400">Greed {greedScore} pts</span>
                 </div>
-                <div className="text-xs font-semibold text-zinc-100">
-                  Choose a Called Number Above to Unlock the 3D Dice Tray
+                <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+                  <div className="rounded bg-emerald-950/40 px-2 py-1 text-emerald-200">
+                    <span className="font-bold">Crit:</span> {greedStakes.critLabel}
+                  </div>
+                  <div className="rounded bg-sky-950/40 px-2 py-1 text-sky-200">
+                    <span className="font-bold">Hit:</span> {greedStakes.hitLabel}
+                  </div>
+                  <div className="rounded bg-amber-950/40 px-2 py-1 text-amber-200">
+                    <span className="font-bold">Mixed:</span> {greedStakes.mixedLabel}
+                  </div>
+                  <div className="rounded bg-rose-950/40 px-2 py-1 text-rose-200">
+                    <span className="font-bold">Miss:</span> {greedStakes.missLabel}
+                  </div>
                 </div>
-                <p className="max-w-md text-[11px] leading-relaxed text-zinc-400">
-                  Rarer or larger wishlists add more d6 dice ({diceNotation} ·{' '}
-                  <strong className="text-amber-200">{activeSpec.difficultyLabel}</strong>),
-                  diluting your odds. Exact Call guarantees a Critical loadout!
-                </p>
               </div>
             )}
 
-            {!outcome && calledNumber !== null && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-zinc-400">
-                  One fair roll per session character — grab &amp; flick the 3D dice, or Quick Toss:
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleThrowLoadoutDice({
-                      startX: 0.18 + Math.random() * 0.1,
-                      startY: 0.62 + Math.random() * 0.14,
-                      vx: 1.5 + Math.random() * 0.5,
-                      vy: -0.95 - Math.random() * 0.45,
-                      spin: (Math.random() > 0.5 ? 1 : -1) * (15 + Math.random() * 7),
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
-                >
-                  <Dices className="h-3.5 w-3.5 text-amber-400" />
-                  Quick Toss {diceNotation} (Call #{calledNumber})
-                </button>
-              </div>
-            )}
+            <UnifiedDiceRoller
+              diceCount={activeSpec.count}
+              calledNumber={calledNumber}
+              onSelectCalledNumber={setCalledNumber}
+              sweetSpot={aimSweetSpot}
+              accentColor={activeAccount?.color || '#f59e0b'}
+              soundEnabled={soundEnabled}
+              playback={playbackSpec}
+              onThrow={handleThrowLoadoutDice}
+              onSettled={handleSettled}
+              hideControls={Boolean(outcome)}
+              hintText="One fair roll per session character — grab & flick the 3D dice, or click Roll:"
+            />
 
             {outcome && rollSettled && (
               <div className="cb-animate-card space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-[11px]">
