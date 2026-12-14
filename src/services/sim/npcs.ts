@@ -12,6 +12,11 @@ import type {
 import { resolveWorldRuleset, toCoreGenreKey } from '../rpg/ruleset';
 import { ensureCharacterSkills } from './skills';
 import { estimateItemBaseValue } from './worldSchema';
+import {
+  getNpcDisplayNameForActor,
+  getNpcRelationshipForActor,
+  isNpcNameKnownByActor,
+} from './socialFeelings';
 
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
@@ -946,8 +951,16 @@ export function formatRoomNpcsForPrompt(
   const here = getNpcsInRoom(npcs, nodeId).filter((n) => n.alive);
   if (here.length === 0) return [];
   const sym = currency?.symbol || '$';
+  const primaryAccountId = roomPlayers?.[0]?.accountId;
   return here.map((n) => {
     const trust = getNpcTrust(n);
+    const nameKnown = primaryAccountId ? isNpcNameKnownByActor(n, primaryAccountId) : true;
+    const displayName = primaryAccountId ? getNpcDisplayNameForActor(n, primaryAccountId) : n.name;
+    const rel = getNpcRelationshipForActor(n, primaryAccountId);
+    const relTag = ` | ${rel.phase.replace('_', ' ')} W:${rel.warmth} R:${rel.respect} Ten:${rel.tension}`;
+    const hiddenNameHint = !nameKnown
+      ? ' [NAME NOT YET SHARED — refer by role/appearance, NOT by name unless asked]'
+      : '';
     const genderTag = n.gender === 'female' ? 'F, ' : n.gender === 'male' ? 'M, ' : n.gender === 'nonbinary' ? 'NB, ' : '';
     const followTag = n.followingAccountId ? ' [FOLLOWER]' : '';
     const moodTag =
@@ -971,9 +984,9 @@ export function formatRoomNpcsForPrompt(
       .join(', ');
     const wanted = (n.wantedTags ?? []).slice(0, 3).join('/');
     const memSummary = (n.memory ?? []).slice(-3).join('; ');
-    return `  NPC: ${n.name} (${genderTag}${n.role}${followTag}, ${n.stance.toUpperCase()} ${trust >= 0 ? `+${trust}` : trust}${moodTag}${
+    return `  NPC: ${displayName}${hiddenNameHint} (${genderTag}${n.role}${followTag}, ${n.stance.toUpperCase()} ${trust >= 0 ? `+${trust}` : trust}${moodTag}${
       !currency?.barterOnly && n.wallet !== undefined ? `, ${sym}${n.wallet}` : ''
-    })${perPlayerTag}${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
+    })${relTag}${perPlayerTag}${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
       memSummary ? ` | remembers: ${memSummary}` : ''
     }`;
   });

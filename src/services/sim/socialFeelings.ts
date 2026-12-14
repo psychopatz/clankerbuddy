@@ -1,8 +1,10 @@
 import type {
   CampaignNpc,
   CharacterProfile,
+  NpcConversationPhase,
   NpcMoodKind,
   NpcMoodState,
+  NpcRelationshipAxes,
   WorldContentTone,
 } from '../../types/rpg';
 import { appendNpcMemoryEntry, getNpcTrust, trustToStance } from './npcs';
@@ -66,6 +68,133 @@ export function getNpcMoodForActor(npc: CampaignNpc, accountId?: string): NpcMoo
     return npc.moodByAccount[accountId];
   }
   return npc.mood ?? { mood: npc.stance === 'hostile' ? 'furious' : npc.stance === 'wary' ? 'guarded' : 'calm' };
+}
+
+/**
+ * Project Hoomans-inspired Fog-of-War & Identity Reveal helpers.
+ * Unmet NPCs in other rooms stay completely hidden until encountered in the same room.
+ * Met NPCs display as `Stranger (Role)` until the player asks their name, trades/gifts/hires them,
+ * or the NPC introduces themselves.
+ */
+export function isNpcMetByActor(npc: CampaignNpc, accountId?: string): boolean {
+  if (!accountId) return true;
+  if (npc.followingAccountId === accountId) return true;
+  return Boolean(npc.metByAccount?.[accountId]);
+}
+
+export function isNpcNameKnownByActor(npc: CampaignNpc, accountId?: string): boolean {
+  if (!accountId) return true;
+  if (npc.followingAccountId === accountId) return true;
+  return Boolean(npc.nameKnownByAccount?.[accountId]);
+}
+
+export function getNpcDisplayNameForActor(npc: CampaignNpc, accountId?: string): string {
+  if (isNpcNameKnownByActor(npc, accountId)) return npc.name;
+  const roleLabel = npc.role?.trim() || 'Local';
+  return `Stranger (${roleLabel})`;
+}
+
+export function isAskingForNpcName(rawText: string): boolean {
+  const norm = normalizeSpeechForSentiment(rawText);
+  return /\b(what'?s your name|what is your name|who are you|who might you be|what do i call you|what should i call you|introduce yourself|know your name|catch your name|tell me your name|got a name|have a name)\b/.test(
+    norm
+  );
+}
+
+export function computeConversationPhase(
+  axes: { trust: number; warmth: number; respect: number; tension: number },
+  hasInteracted: boolean
+): NpcConversationPhase {
+  if (axes.tension >= 55 || axes.trust <= -20) return 'strained';
+  if (axes.trust >= 50 && axes.warmth >= 55 && axes.tension <= 30) return 'close_bond';
+  if (axes.trust >= 22 && axes.warmth >= 30 && axes.tension <= 40) return 'open_rapport';
+  if (!hasInteracted) return 'first_contact';
+  return 'guarded_talk';
+}
+
+export const CONVERSATION_PHASE_LABELS: Record<
+  NpcConversationPhase,
+  { label: string; badgeClass: string }
+> = {
+  first_contact: { label: 'First Contact', badgeClass: 'bg-zinc-800 text-zinc-300' },
+  guarded_talk: { label: 'Guarded', badgeClass: 'bg-amber-950/60 text-amber-200' },
+  open_rapport: { label: 'Open Rapport', badgeClass: 'bg-emerald-500/20 text-emerald-200' },
+  strained: { label: 'Strained', badgeClass: 'bg-rose-500/25 text-rose-200' },
+  close_bond: { label: 'Close Bond', badgeClass: 'bg-pink-500/20 text-pink-200' },
+};
+
+export function getNpcRelationshipForActor(
+  npc: CampaignNpc,
+  accountId?: string
+): NpcRelationshipAxes {
+  if (accountId && npc.relByAccount?.[accountId]) {
+    return npc.relByAccount[accountId];
+  }
+  const trust = getNpcTrustForActor(npc, accountId);
+  const warmth = clamp(Math.round(trust * 0.6), -100, 100);
+  const respect = clamp(Math.round(trust * 0.5), -100, 100);
+  const tension = trust < 0 ? clamp(Math.abs(trust), 15, 100) : npc.stance === 'wary' ? 30 : 12;
+  const hasInteracted = Boolean(accountId && npc.trustByAccount && accountId in npc.trustByAccount);
+  return {
+    trust,
+    warmth,
+    respect,
+    tension,
+    phase: computeConversationPhase({ trust, warmth, respect, tension }, hasInteracted),
+    topics: [],
+  };
+}
+
+export function markRoomNpcsMet(
+  npcs: CampaignNpc[] | undefined,
+  nodeId: string,
+  accountId: string
+): CampaignNpc[] | undefined {
+  if (!npcs || npcs.length === 0 || !nodeId || !accountId) return npcs;
+  let changed = false;
+  const next = npcs.map((n) => {
+    if (!n.alive || n.currentNodeId !== nodeId) return n;
+    if (n.metByAccount?.[accountId]) return n;
+    changed = true;
+    return {
+      ...n,
+      metByAccount: { ...(n.metByAccount ?? {}), [accountId]: true },
+    };
+  });
+  return changed ? next : npcs;
+}
+
+export function revealNpcNameForActor(
+  npcs: CampaignNpc[] | undefined,
+  targetNameOrId: string,
+  accountId: string
+): { npcs: CampaignNpc[]; revealedNpc?: CampaignNpc } {
+  if (!npcs || npcs.length === 0 || !targetNameOrId.trim() || !accountId) {
+    return { npcs: npcs ?? [] };
+  }
+  const key = targetNameOrId.trim().toLowerCase();
+  let revealedNpc: CampaignNpc | undefined;
+  const next = npcs.map((n) => {
+    const disp = getNpcDisplayNameForActor(n, accountId).toLowerCase();
+    const matches =
+      n.id.toLowerCase() === key ||
+      n.name.trim().toLowerCase() === key ||
+      n.name.trim().toLowerCase().includes(key) ||
+      disp === key ||
+      n.role.trim().toLowerCase() === key;
+    if (!matches) return n;
+    if (n.nameKnownByAccount?.[accountId] && n.metByAccount?.[accountId]) {
+      return n;
+    }
+    const updated: CampaignNpc = {
+      ...n,
+      metByAccount: { ...(n.metByAccount ?? {}), [accountId]: true },
+      nameKnownByAccount: { ...(n.nameKnownByAccount ?? {}), [accountId]: true },
+    };
+    revealedNpc = updated;
+    return updated;
+  });
+  return { npcs: next, revealedNpc };
 }
 
 export interface SpeechSentimentResult {
@@ -215,18 +344,23 @@ export function applyNpcSocialReaction(params: {
   matchedNpc?: CampaignNpc;
   sentiment?: SpeechSentimentResult;
   newTrust?: number;
+  nameRevealed?: boolean;
 } {
   const { npcs, targetNameOrId, actor, text, clockTotalMinutes = 0, contentTone } = params;
   if (!npcs || npcs.length === 0 || !targetNameOrId.trim()) {
     return { npcs: npcs ?? [] };
   }
   const key = targetNameOrId.trim().toLowerCase();
-  const idx = npcs.findIndex(
-    (n) =>
+  const idx = npcs.findIndex((n) => {
+    const disp = getNpcDisplayNameForActor(n, actor.accountId).toLowerCase();
+    return (
       n.id.toLowerCase() === key ||
       n.name.trim().toLowerCase() === key ||
-      n.name.trim().toLowerCase().includes(key)
-  );
+      n.name.trim().toLowerCase().includes(key) ||
+      disp === key ||
+      n.role.trim().toLowerCase() === key
+    );
+  });
   if (idx < 0) return { npcs };
 
   const prev = npcs[idx];
@@ -237,8 +371,82 @@ export function applyNpcSocialReaction(params: {
     contentTone,
   });
 
+  const prevRel = getNpcRelationshipForActor(prev, actor.accountId);
   const prevActorTrust = getNpcTrustForActor(prev, actor.accountId);
   const nextActorTrust = clamp(prevActorTrust + sentiment.trustDelta, -100, 100);
+
+  // 4-axis deltas driven by social category
+  let warmthDelta = 0;
+  let respectDelta = 0;
+  let tensionDelta = 0;
+  let topicTag: string | null = null;
+  switch (sentiment.category) {
+    case 'insult':
+      warmthDelta = -14;
+      respectDelta = -10;
+      tensionDelta = 24;
+      topicTag = 'insult';
+      break;
+    case 'threat':
+      warmthDelta = -12;
+      respectDelta = -6;
+      tensionDelta = 28;
+      topicTag = 'threat';
+      break;
+    case 'crude_advance':
+      warmthDelta = -10;
+      respectDelta = -12;
+      tensionDelta = 18;
+      topicTag = 'boundaries';
+      break;
+    case 'romance':
+      warmthDelta = 8;
+      respectDelta = 2;
+      tensionDelta = -6;
+      topicTag = 'romance';
+      break;
+    case 'apology':
+      warmthDelta = 6;
+      respectDelta = 5;
+      tensionDelta = -14;
+      topicTag = 'apology';
+      break;
+    case 'kindness':
+      warmthDelta = 8;
+      respectDelta = 6;
+      tensionDelta = -8;
+      topicTag = 'kindness';
+      break;
+    default:
+      warmthDelta = 2;
+      respectDelta = 1;
+      tensionDelta = -3;
+      break;
+  }
+
+  const nextWarmth = clamp(prevRel.warmth + warmthDelta, -100, 100);
+  const nextRespect = clamp(prevRel.respect + respectDelta, -100, 100);
+  const nextTension = clamp(prevRel.tension + tensionDelta, 0, 100);
+  const prevTopics = prevRel.topics ?? [];
+  const nextTopics = topicTag
+    ? [...prevTopics.filter((t) => t !== topicTag), topicTag].slice(-4)
+    : prevTopics;
+  const nextRel: NpcRelationshipAxes = {
+    trust: nextActorTrust,
+    warmth: nextWarmth,
+    respect: nextRespect,
+    tension: nextTension,
+    phase: computeConversationPhase(
+      { trust: nextActorTrust, warmth: nextWarmth, respect: nextRespect, tension: nextTension },
+      true
+    ),
+    topics: nextTopics,
+  };
+
+  const askedName = isAskingForNpcName(text);
+  const wasNameKnown = isNpcNameKnownByActor(prev, actor.accountId);
+  const nameRevealed = askedName && !wasNameKnown;
+
   const nextTrustMap: Record<string, number> = {
     ...(prev.trustByAccount ?? {}),
     [actor.accountId]: nextActorTrust,
@@ -252,6 +460,17 @@ export function applyNpcSocialReaction(params: {
     ...(prev.moodByAccount ?? {}),
     [actor.accountId]: nextMoodState,
   };
+  const nextRelMap: Record<string, NpcRelationshipAxes> = {
+    ...(prev.relByAccount ?? {}),
+    [actor.accountId]: nextRel,
+  };
+  const nextMetMap: Record<string, boolean> = {
+    ...(prev.metByAccount ?? {}),
+    [actor.accountId]: true,
+  };
+  const nextNameKnownMap: Record<string, boolean> = nameRevealed
+    ? { ...(prev.nameKnownByAccount ?? {}), [actor.accountId]: true }
+    : prev.nameKnownByAccount ?? {};
 
   // Global trust reflects average across players who interacted (or single player's trust in solo)
   const vals = Object.values(nextTrustMap);
@@ -269,6 +488,9 @@ export function applyNpcSocialReaction(params: {
     mood: nextMoodState,
     trustByAccount: nextTrustMap,
     moodByAccount: nextMoodMap,
+    relByAccount: nextRelMap,
+    metByAccount: nextMetMap,
+    ...(Object.keys(nextNameKnownMap).length > 0 ? { nameKnownByAccount: nextNameKnownMap } : {}),
     memory: appendNpcMemoryEntry(prev.memory, memLine, 3),
   };
 
@@ -279,6 +501,7 @@ export function applyNpcSocialReaction(params: {
     matchedNpc: updatedNpc,
     sentiment,
     newTrust: nextActorTrust,
+    nameRevealed,
   };
 }
 

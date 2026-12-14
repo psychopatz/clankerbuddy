@@ -1264,16 +1264,43 @@ export function movePlayerToRoom(params: {
     return { ok: false, map: params.map, actor: params.actor, minutesSpent: 0, error: 'Destination not found.' };
   }
 
-  // Check if a direct locked exit is blocking the requested destination for a helpful error message
+  // Check if a direct locked exit is blocking the requested destination:
+  // Unified pipeline: auto-unlock if actor carries the matching key/bypass tool, otherwise block with exact hint!
+  let workingMap = params.map;
   const directExit = (current.exits ?? []).find((e) => e.toNodeId === params.toNodeId);
   if (directExit && directExit.locked && !directExit.unlocked) {
-    return {
-      ok: false,
-      map: params.map,
-      actor: params.actor,
-      minutesSpent: 0,
-      error: directExit.puzzleHint || `Locked — requires ${directExit.requiredKeyName || 'a key'}.`,
-    };
+    const reqKeyId = directExit.requiredKeyId?.trim().toLowerCase();
+    const reqKeyName = directExit.requiredKeyName?.trim().toLowerCase();
+    const matchingKey = (params.actor.gear ?? []).find((g) => {
+      if (g.uses !== undefined && g.uses <= 0) return false;
+      if (reqKeyId && g.keyId?.toLowerCase() === reqKeyId) return true;
+      if (reqKeyName && g.name.toLowerCase().includes(reqKeyName)) return true;
+      if (!reqKeyId && !reqKeyName && (g.kind === 'key' || (g.tags ?? []).includes('lockpick'))) return true;
+      return false;
+    });
+    if (matchingKey) {
+      workingMap = {
+        ...params.map,
+        nodes: params.map.nodes.map((n) =>
+          n.id === current.id
+            ? {
+                ...n,
+                exits: (n.exits ?? []).map((ex) =>
+                  ex.toNodeId === params.toNodeId ? { ...ex, unlocked: true, discovered: true } : ex
+                ),
+              }
+            : n
+        ),
+      };
+    } else {
+      return {
+        ok: false,
+        map: params.map,
+        actor: params.actor,
+        minutesSpent: 0,
+        error: directExit.puzzleHint || `Locked — requires ${directExit.requiredKeyName || 'a key'}.`,
+      };
+    }
   }
   if (directExit && !directExit.discovered && !target.visited) {
     return {
@@ -1285,11 +1312,11 @@ export function movePlayerToRoom(params: {
     };
   }
 
-  const route = findShortestRoomPath(params.map, fromId, params.toNodeId);
+  const route = findShortestRoomPath(workingMap, fromId, params.toNodeId);
   if (!route || route.length < 2) {
     return {
       ok: false,
-      map: params.map,
+      map: workingMap,
       actor: params.actor,
       minutesSpent: 0,
       error: 'No connected unlocked path to that area yet.',
@@ -1298,7 +1325,7 @@ export function movePlayerToRoom(params: {
 
   const imp = computeBodyImpairment(params.actor.body, 'Athletics');
   const minsPerHop = Math.max(6, Math.round(12 * imp.travelTimeMultiplier));
-  const byId = new Map(params.map.nodes.map((n) => [n.id, n]));
+  const byId = new Map(workingMap.nodes.map((n) => [n.id, n]));
 
   // Walk hop-by-hop along the route; stop early if an intermediate hop has active hostiles
   const walkedIds: string[] = [fromId];
@@ -1323,10 +1350,10 @@ export function movePlayerToRoom(params: {
   const walkedSet = new Set(walkedIds);
 
   const nextMap: CampaignMap = {
-    ...params.map,
+    ...workingMap,
     activeNodeId: finalNodeId,
     pathVotes: {},
-    nodes: params.map.nodes.map((n) => {
+    nodes: workingMap.nodes.map((n) => {
       if (!walkedSet.has(n.id)) return n;
       const idxInWalk = walkedIds.indexOf(n.id);
       const prevHopId = idxInWalk > 0 ? walkedIds[idxInWalk - 1] : null;

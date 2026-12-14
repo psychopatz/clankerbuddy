@@ -35,6 +35,12 @@ import { ensureCharacterSkills, SKILL_CATALOG, SKILL_ORDER } from '../../service
 import { cleanRoomTitleForDisplay } from '../../services/rpg/storybook';
 import { deriveRelationshipStage, RELATIONSHIP_STAGE_META } from '../../services/sim/ecosystem';
 import { getNpcTrust } from '../../services/sim/npcs';
+import {
+  CONVERSATION_PHASE_LABELS,
+  getNpcDisplayNameForActor,
+  getNpcRelationshipForActor,
+  isNpcMetByActor,
+} from '../../services/sim/socialFeelings';
 import { findShortestRoomPath, getPlayerNode } from '../../services/sim/worldGraph';
 import {
   DEFAULT_CORE_NEEDS,
@@ -1141,80 +1147,99 @@ export function BodyInspectorPanel() {
               </div>
             )}
 
-            {/* People & Relationships Directory (Last Known Location, Trust, Gift Clues & Walk-To) */}
-            {(world?.npcs?.length ?? 0) > 0 && (
-              <div className="space-y-2 rounded-xl border border-pink-500/25 bg-zinc-900/70 p-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-pink-200">
-                    🤝 People &amp; Relationships
+            {/* People & Relationships Directory (Fog-of-War: only shows people you've actually met!) */}
+            {(() => {
+              const myNodeNow = getPlayerNode(world?.campaignMap, myProfile);
+              const knownNpcs = (world?.npcs ?? []).filter(
+                (n) =>
+                  (myNodeNow && n.currentNodeId === myNodeNow.id) ||
+                  isNpcMetByActor(n, myProfile?.accountId)
+              );
+              if (knownNpcs.length === 0) return null;
+              return (
+                <div className="space-y-2 rounded-xl border border-pink-500/25 bg-zinc-900/70 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-pink-200">
+                      🤝 People &amp; Relationships
+                    </div>
+                    <span className="font-mono text-[10px] text-zinc-400">
+                      {knownNpcs.length} met
+                    </span>
                   </div>
-                  <span className="font-mono text-[10px] text-zinc-400">
-                    {world!.npcs!.length} locals
-                  </span>
-                </div>
-                <div className="space-y-1.5">
-                  {world!.npcs!.map((npc) => {
-                    const trust = getNpcTrust(npc);
-                    const stage = deriveRelationshipStage(trust, npc.relationshipStage);
-                    const stageMeta = RELATIONSHIP_STAGE_META[stage];
-                    const npcNode = world?.campaignMap?.nodes.find(
-                      (n) => n.id === npc.currentNodeId
-                    );
-                    const myNodeNow = getPlayerNode(world?.campaignMap, myProfile);
-                    const inSameRoom = Boolean(
-                      myNodeNow && npc.currentNodeId && myNodeNow.id === npc.currentNodeId
-                    );
-                    const walkPath =
-                      !inSameRoom && world?.campaignMap && myNodeNow && npcNode?.visited
-                        ? findShortestRoomPath(world.campaignMap, myNodeNow.id, npcNode.id)
-                        : null;
-                    return (
-                      <div
-                        key={npc.id}
-                        className="space-y-1 rounded-lg border border-zinc-800 bg-zinc-950/75 px-2.5 py-2"
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate font-semibold text-zinc-100">
-                            {npc.name}{' '}
-                            <span className="font-normal text-zinc-400">· {npc.role}</span>
-                          </span>
-                          <span className="shrink-0 rounded-full border border-pink-500/35 bg-pink-950/35 px-1.5 py-0.5 text-[9px] font-semibold text-pink-200">
-                            {stageMeta.emoji} {stageMeta.label} ({trust})
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-zinc-400">
-                          <span className="truncate">
-                            📍{' '}
-                            {npcNode
-                              ? cleanRoomTitleForDisplay(npcNode.title)
-                              : 'Unknown location'}
-                          </span>
-                          {inSameRoom ? (
-                            <span className="font-mono text-[9px] font-semibold text-emerald-300">
-                              Here now
+                  <div className="space-y-1.5">
+                    {knownNpcs.map((npc) => {
+                      const trust = getNpcTrust(npc);
+                      const displayName = getNpcDisplayNameForActor(npc, myProfile?.accountId);
+                      const rel = getNpcRelationshipForActor(npc, myProfile?.accountId);
+                      const phaseMeta = CONVERSATION_PHASE_LABELS[rel.phase];
+                      const stage = deriveRelationshipStage(trust, npc.relationshipStage);
+                      const stageMeta = RELATIONSHIP_STAGE_META[stage];
+                      const npcNode = world?.campaignMap?.nodes.find(
+                        (n) => n.id === npc.currentNodeId
+                      );
+                      const inSameRoom = Boolean(
+                        myNodeNow && npc.currentNodeId && myNodeNow.id === npc.currentNodeId
+                      );
+                      const walkPath =
+                        !inSameRoom && world?.campaignMap && myNodeNow && npcNode?.visited
+                          ? findShortestRoomPath(world.campaignMap, myNodeNow.id, npcNode.id)
+                          : null;
+                      return (
+                        <div
+                          key={npc.id}
+                          className="space-y-1 rounded-lg border border-zinc-800 bg-zinc-950/75 px-2.5 py-2"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate font-semibold text-zinc-100">
+                              {displayName}{' '}
+                              <span className="font-normal text-zinc-400">· {npc.role}</span>
                             </span>
-                          ) : walkPath && walkPath.length >= 2 ? (
-                            <button
-                              type="button"
-                              disabled={aiBusy || isDead}
-                              onClick={() => travelToMapNode(npcNode!.id)}
-                              className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
-                            >
-                              👣 Walk ({walkPath.length - 1}h)
-                            </button>
-                          ) : null}
-                        </div>
-                        {npc.likes && npc.likes.length > 0 && (
-                          <div className="text-[9px] text-pink-200/75">
-                            🎁 Likes: {npc.likes.slice(0, 3).join(', ')}
+                            <div className="flex shrink-0 items-center gap-1">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${phaseMeta.badgeClass}`}
+                                title={`Warmth ${rel.warmth} · Respect ${rel.respect} · Tension ${rel.tension}`}
+                              >
+                                {phaseMeta.label}
+                              </span>
+                              <span className="rounded-full border border-pink-500/35 bg-pink-950/35 px-1.5 py-0.5 text-[9px] font-semibold text-pink-200">
+                                {stageMeta.emoji} {stageMeta.label} ({trust})
+                              </span>
+                            </div>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-zinc-400">
+                            <span className="truncate">
+                              📍{' '}
+                              {npcNode
+                                ? cleanRoomTitleForDisplay(npcNode.title)
+                                : 'Unknown location'}
+                            </span>
+                            {inSameRoom ? (
+                              <span className="font-mono text-[9px] font-semibold text-emerald-300">
+                                Here now
+                              </span>
+                            ) : walkPath && walkPath.length >= 2 ? (
+                              <button
+                                type="button"
+                                disabled={aiBusy || isDead}
+                                onClick={() => travelToMapNode(npcNode!.id)}
+                                className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                              >
+                                👣 Walk ({walkPath.length - 1}h)
+                              </button>
+                            ) : null}
+                          </div>
+                          {npc.likes && npc.likes.length > 0 && (
+                            <div className="text-[9px] text-pink-200/75">
+                              🎁 Likes: {npc.likes.slice(0, 3).join(', ')}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         );
       })()}

@@ -28,7 +28,14 @@ import {
   Users,
 } from 'lucide-react';
 import { buildCampaignStatsSummary } from '../../services/rpg/campaignMap';
-import { getNpcMoodForActor, NPC_MOOD_META } from '../../services/sim/socialFeelings';
+import {
+  CONVERSATION_PHASE_LABELS,
+  getNpcDisplayNameForActor,
+  getNpcMoodForActor,
+  getNpcRelationshipForActor,
+  isNpcMetByActor,
+  NPC_MOOD_META,
+} from '../../services/sim/socialFeelings';
 import { ShelterPerceptionBadge } from '../SurvivalPerceptionHud';
 import { SafehousePanel } from './SafehousePanel';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
@@ -61,7 +68,6 @@ export function WorldTab() {
   const voteForMapNode = useRpgStore((s) => s.voteForMapNode);
   const inspectRoomAction = useRpgStore((s) => s.inspectRoomAction);
   const scavengeRoomAction = useRpgStore((s) => s.scavengeRoomAction);
-  const unlockExitAction = useRpgStore((s) => s.unlockExitAction);
   const lootCorpseAction = useRpgStore((s) => s.lootCorpseAction);
   const tradeWithNpcAction = useRpgStore((s) => s.tradeWithNpcAction);
   const recruitNpcAction = useRpgStore((s) => s.recruitNpcAction);
@@ -110,7 +116,7 @@ export function WorldTab() {
   const roomCorpses = (myNode?.corpses ?? []).filter((c) => c.loot.length > 0);
   const roomNpcs = myNode ? getNpcsInRoom(world.npcs, myNode.id) : [];
   const otherNpcs = (world.npcs ?? []).filter(
-    (n) => !roomNpcs.some((rn) => rn.id === n.id)
+    (n) => !roomNpcs.some((rn) => rn.id === n.id) && isNpcMetByActor(n, myAccountId)
   );
   const currency = world.schema?.currency;
   const currSym = currency?.symbol || '$';
@@ -347,11 +353,11 @@ export function WorldTab() {
                       <button
                         type="button"
                         disabled={aiBusy || isDead}
-                        onClick={() => unlockExitAction(ex.toNodeId)}
+                        onClick={() => travelToMapNode(ex.toNodeId)}
                         className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
                       >
                         <KeyRound className="h-2.5 w-2.5" />
-                        Unlock
+                        Unlock &amp; Go
                       </button>
                     ) : (
                       <button
@@ -442,6 +448,9 @@ export function WorldTab() {
           <div className="space-y-2">
             {roomNpcs.map((npc) => {
               const trust = getNpcTrust(npc);
+              const displayName = getNpcDisplayNameForActor(npc, myAccountId);
+              const rel = getNpcRelationshipForActor(npc, myAccountId);
+              const phaseMeta = CONVERSATION_PHASE_LABELS[rel.phase];
               const isFollower = Boolean(npc.followingAccountId && npc.followingAccountId === myAccountId);
               const tradeOpen = openTradeNpcId === npc.id;
               const stockAvailable = (npc.stock ?? []).filter((s) => s.qty > 0);
@@ -454,13 +463,19 @@ export function WorldTab() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className={`truncate font-semibold ${
                             npc.alive ? 'text-zinc-100' : 'text-zinc-500 line-through'
                           }`}
                         >
-                          {npc.name}
+                          {displayName}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.2 text-[9px] font-semibold ${phaseMeta.badgeClass}`}
+                          title={`Warmth ${rel.warmth} · Respect ${rel.respect} · Tension ${rel.tension}`}
+                        >
+                          {phaseMeta.label}
                         </span>
                         {isFollower && (
                           <span className="rounded bg-emerald-500/20 px-1.5 py-0.2 font-mono text-[9px] font-bold text-emerald-300">
@@ -728,13 +743,13 @@ export function WorldTab() {
                   className="flex items-start justify-between gap-2 rounded-lg bg-zinc-950/75 px-2.5 py-1.5 text-[11px]"
                 >
                   <div className="min-w-0">
-                    <div
-                      className={`font-semibold ${
-                        npc.alive ? 'text-zinc-200' : 'text-zinc-500 line-through'
-                      }`}
-                    >
-                      {npc.name}
-                    </div>
+                      <div
+                        className={`font-semibold ${
+                          npc.alive ? 'text-zinc-200' : 'text-zinc-500 line-through'
+                        }`}
+                      >
+                        {getNpcDisplayNameForActor(npc, myAccountId)}
+                      </div>
                     <div className="truncate text-[10px] text-zinc-500">
                       {npc.role}
                       {locNode ? ` · at ${locNode.title}` : ''}

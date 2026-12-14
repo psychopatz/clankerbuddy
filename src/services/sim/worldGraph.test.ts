@@ -97,7 +97,9 @@ describe('Split-Party World Graph, Inspection, Puzzles, Scavenging & Corpses (Ph
       toNodeId: 'node-2b',
     });
     expect(to2b.ok).toBe(true);
-    expect(movePlayerToRoom({ map: to2b.map, actor: to2b.actor, toNodeId: 'node-boss' }).ok).toBe(false);
+    // An actor without the required key is blocked from entering the locked boss room
+    const actorWithoutKey = { ...to2b.actor, gear: [], inventory: [] };
+    expect(movePlayerToRoom({ map: to2b.map, actor: actorWithoutKey, toNodeId: 'node-boss' }).ok).toBe(false);
 
     const unlocked = unlockRoomExit({
       map: to2b.map,

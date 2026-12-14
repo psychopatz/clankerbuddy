@@ -1081,6 +1081,25 @@ export interface WorldSchema {
     presetId: 'dry_camera' | 'gritty_realism' | 'slice_of_life' | 'noir_minimal' | 'custom';
     customPrompt?: string;
   };
+  /** Scenario-agnostic weather/foresight access rule (e.g. Radio, Clairvoyance spell with Mana cost, Met-Sat). */
+  forecastAccess?: WorldForecastAccessConfig;
+}
+
+export interface WorldForecastAccessConfig {
+  /** Label shown in the Forecast UI (e.g. "Emergency Weather Radio", "Clairvoyance Spell"). */
+  label: string;
+  /** How many hours ahead are revealed when unlocked (4..48, e.g. 10h for Clairvoyance, 24h for Radio). */
+  horizonHours: number;
+  /** Optional item name/tag that unlocks forecasting (e.g. "radio", "scrying_orb", "barometer"). */
+  requiredItemTag?: string;
+  /** Optional safehouse facility ID or category that unlocks forecasting (e.g. "comms", "power_rig"). */
+  requiredFacilityId?: string;
+  /** Optional world flag or character ability/skill that unlocks forecasting (e.g. "clairvoyance", "radio_online"). */
+  requiredFlagOrAbility?: string;
+  /** Optional resource constraint paid to check/cast the forecast (e.g. { meterId: "mana", cost: 10 }). */
+  meterCost?: { meterId: string; cost: number };
+  /** Grounded lock hint shown when requirements are not met. */
+  lockedHint: string;
 }
 
 export type FacilityCategory =
@@ -1413,6 +1432,27 @@ export interface NpcMoodState {
   updatedAtMinute?: number;
 }
 
+export type NpcConversationPhase =
+  | 'first_contact'
+  | 'guarded_talk'
+  | 'open_rapport'
+  | 'strained'
+  | 'close_bond';
+
+export interface NpcRelationshipAxes {
+  /** -100..+100 reliability & trust. */
+  trust: number;
+  /** 0..100 friendliness & emotional warmth. */
+  warmth: number;
+  /** 0..100 regard & competence respect. */
+  respect: number;
+  /** 0..100 social friction / awkwardness / hostility tension. */
+  tension: number;
+  phase: NpcConversationPhase;
+  /** Compact memory of discussed topics (e.g. "asked_name", "apologized", "helped"). */
+  topics?: string[];
+}
+
 export interface CampaignNpc {
   id: string;
   name: string;
@@ -1453,6 +1493,12 @@ export interface CampaignNpc {
   trustByAccount?: Record<string, number>;
   /** Per-player emotional reaction map so an NPC can be furious at Bob while staying warm toward Alice. */
   moodByAccount?: Record<string, NpcMoodState>;
+  /** Project Hoomans-style 4-axis per-player relationship state (trust/warmth/respect/tension + phase). */
+  relByAccount?: Record<string, NpcRelationshipAxes>;
+  /** Fog-of-war: true once this player has physically met/seen this NPC (unmet NPCs are hidden!). */
+  metByAccount?: Record<string, boolean>;
+  /** Identity reveal: true once this player has asked/learned this NPC's real name (otherwise shown as Stranger). */
+  nameKnownByAccount?: Record<string, boolean>;
 }
 
 export interface CampaignMap {
@@ -1629,6 +1675,10 @@ export interface StoryEntry {
   authorName: string;
   content: string;
   timestamp: number;
+  /** Formatted in-game simulation time when this entry occurred (e.g. "Day 1 · 10:50"). */
+  worldClockLabel?: string;
+  /** Simulated in-game minutes elapsed by this action/round (e.g. 12 => "+12m"). */
+  elapsedMinutes?: number;
   editedAt?: number;
   model?: string;
   roundNumber?: number;

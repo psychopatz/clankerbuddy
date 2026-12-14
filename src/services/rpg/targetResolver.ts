@@ -64,31 +64,44 @@ export function matchTravelDestinationNode(params: {
   let best: { node: CampaignMapNode; score: number } | null = null;
   for (const node of map.nodes) {
     if (node.id === current.id) continue;
-    // Only allow matching revealed/visited rooms OR immediate discovered exits
+    // Only allow matching revealed/visited rooms OR immediate discovered exits (including locked/gated ones!)
     const directExit = (current.exits ?? []).find((e) => e.toNodeId === node.id && e.discovered);
     if (!node.visited && !node.scouted && !directExit) continue;
 
     const cleanTitle = norm(cleanRoomTitleForDisplay(node.title));
     const fullTitle = norm(node.title);
     const exitLabel = directExit ? norm(directExit.passageLabel || directExit.label || '') : '';
+    const qWords = q.split(' ').filter((w) => w.length >= 3);
 
     let score = 0;
     if (cleanTitle === q || fullTitle === q) score = 100;
+    else if (exitLabel && exitLabel === q) score = 98;
+    else if (exitLabel && (exitLabel.includes(q) || q.includes(exitLabel))) score = 88;
     else if (cleanTitle.includes(q) || q.includes(cleanTitle)) score = 80;
-    else if (exitLabel && (exitLabel.includes(q) || q.includes(exitLabel))) score = 70;
     else {
-      const qWords = q.split(' ').filter((w) => w.length >= 3);
+      if (exitLabel) {
+        const eWords = new Set(exitLabel.split(' '));
+        const eOverlap = qWords.filter((w) => eWords.has(w)).length;
+        if (eOverlap >= 1 && eOverlap >= Math.ceil(qWords.length * 0.5)) {
+          score = Math.max(score, 58 + eOverlap * 12);
+        }
+      }
       const tWords = new Set(cleanTitle.split(' '));
       const overlap = qWords.filter((w) => tWords.has(w)).length;
       if (overlap >= 1 && overlap >= Math.ceil(qWords.length * 0.5)) {
-        score = 45 + overlap * 12;
+        score = Math.max(score, 45 + overlap * 12);
       }
     }
 
     if (score > 0 && (!best || score > best.score)) {
-      const route = findShortestRoomPath(map, current.id, node.id);
-      if (route && route.length >= 2) {
+      // Direct discovered exits (even locked/gated ones!) always resolve into the unified travel/unlock pipeline
+      if (directExit) {
         best = { node, score };
+      } else {
+        const route = findShortestRoomPath(map, current.id, node.id);
+        if (route && route.length >= 2) {
+          best = { node, score };
+        }
       }
     }
   }
@@ -125,9 +138,9 @@ export function resolveTurnIntent(params: {
 
   // 1. Travel Intent Detection (`@walk <dest>`, `@go <dest>`, OR natural language "go back to <dest>")
   if (params.kind === 'action' && params.map && !params.inCombat) {
-    const atWalk = /^@(?:walk|go|move|travel|head)\s+(.+)$/i.exec(raw);
+    const atWalk = /^@(?:walk|go|move|travel|head|enter)\s+(.+)$/i.exec(raw);
     const nlWalk =
-      /^(?:i(?:'?ll| will|'?m going to| want to)?\s+)?(?:walk|go|head|return|travel|move|jog|sprint|run|sneak|drive|ride|bike)\s+(?:back\s+)?(?:to|into|toward|towards|over to)\s+(?:the\s+)?(.+?)[.!?]*$/i.exec(
+      /^(?:i(?:'?ll| will|'?m going to| want to)?\s+)?(?:walk|go|head|return|travel|move|jog|sprint|run|sneak|drive|ride|bike|enter|take|climb|descend|step|follow)\s+(?:back\s+)?(?:(?:to|into|toward|towards|over to|through|down|up)\s+)?(?:the\s+)?(.+?)[.!?]*$/i.exec(
         raw
       );
     const destPhrase = atWalk?.[1] || nlWalk?.[1];
@@ -286,8 +299,30 @@ export function buildAtSuggestions(params: {
         targetLabel: feat.name,
       });
     }
+    // Include direct discovered exits (using passageLabel + lock badge) so `@walk <passageLabel>` works identically to clicking the exit!
+    const suggestedNodeIds = new Set<string>();
+    for (const ex of current.exits ?? []) {
+      if (!ex.discovered) continue;
+      const destNode = params.map.nodes.find((n) => n.id === ex.toNodeId);
+      if (!destNode) continue;
+      suggestedNodeIds.add(destNode.id);
+      const label = destNode.visited
+        ? cleanRoomTitleForDisplay(destNode.title)
+        : ex.passageLabel || ex.label || 'Unknown Passage';
+      const isLocked = Boolean(ex.locked && !ex.unlocked);
+      items.push({
+        id: `exit-${ex.toNodeId}`,
+        insertText: `@walk ${label}`,
+        label: isLocked ? `🔒 ${label}` : label,
+        sublabel: isLocked
+          ? `Locked · requires ${ex.requiredKeyName || 'key'}`
+          : `1 hop · ~12m`,
+        group: 'place',
+        emoji: isLocked ? '🔒' : '🚪',
+      });
+    }
     for (const node of params.map.nodes) {
-      if (node.id === currentId || !node.visited) continue;
+      if (node.id === currentId || !node.visited || suggestedNodeIds.has(node.id)) continue;
       const route = findShortestRoomPath(params.map, currentId!, node.id);
       if (!route || route.length < 2) continue;
       const title = cleanRoomTitleForDisplay(node.title);

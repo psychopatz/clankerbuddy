@@ -205,6 +205,7 @@ import {
 } from '../services/sim/body';
 import {
   advanceWorldClock,
+  formatWorldClock,
   deriveWeatherSeed,
   getDaylightPhase,
   parseActionDurationMinutes,
@@ -249,6 +250,9 @@ import { ingestFoodIntoStomach } from '../services/sim/metabolism';
 import {
   applyNpcSocialReaction,
   extractFallbackNpcSpeech,
+  getNpcDisplayNameForActor,
+  markRoomNpcsMet,
+  revealNpcNameForActor,
 } from '../services/sim/socialFeelings';
 import { applyRuleSpawnedEnemies, evaluateWorldRules } from '../services/sim/rules';
 import {
@@ -564,6 +568,8 @@ interface RpgState {
   recruitNpcAction: (npcId: string, dismiss?: boolean) => void;
   healNpcAction: (npcId: string) => void;
   giveGiftToNpcAction: (npcId: string, itemId: string) => void;
+  /** Spends the active scenario's forecastAccess.meterCost (e.g. Clairvoyance Mana) if affordable. */
+  spendForecastMeterCostAction: () => boolean;
   workJobShiftAction: (jobId: string) => void;
   claimSafehouseAction: (nodeId: string) => void;
   repairSafehouseAction: (nodeId: string, target: 'condition' | 'barricade', paymentMode: 'materials' | 'money') => void;
@@ -1093,20 +1099,26 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
   const commitEntryAsHost = (entry: StoryEntry) => {
     const curState = get();
+    const stampedWorldClock =
+      entry.worldClockLabel ??
+      (curState.world?.clock ? formatWorldClock(curState.world.clock) : undefined);
+    const baseEntry: StoryEntry = stampedWorldClock
+      ? { ...entry, worldClockLabel: stampedWorldClock }
+      : entry;
     const enrichedEntry: StoryEntry =
-      entry.kind === 'action' && !entry.cardMeta
+      baseEntry.kind === 'action' && !baseEntry.cardMeta
         ? {
-            ...entry,
+            ...baseEntry,
             cardMeta: classifyActionBeat({
-              text: entry.content,
-              decisionCategory: entry.roll?.category,
+              text: baseEntry.content,
+              decisionCategory: baseEntry.roll?.category,
               inCombat: Boolean(curState.world?.combat?.active),
-              usedItemName: entry.usedItemName,
-              targetLabel: entry.targetLabel,
+              usedItemName: baseEntry.usedItemName,
+              targetLabel: baseEntry.targetLabel,
               worldTone: curState.world?.schema?.contentTone,
             }),
           }
-        : entry;
+        : baseEntry;
 
     set((s) => {
       const nextTyping = { ...s.typingPeers };
@@ -2265,6 +2277,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
         )
       : null;
 
+    const metNpcs = markRoomNpcsMet(
+      npcSchedTick ? npcSchedTick.npcs : state.world.npcs,
+      moved.enteredNode.id,
+      actor.accountId
+    );
     let nextWorld: WorldConfig = {
       ...state.world,
       location: moved.enteredNode.title,
@@ -2274,7 +2291,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       scene: nextSceneForRoom,
       campaignMap: finalMap,
       combat: null,
-      ...(npcSchedTick ? { npcs: npcSchedTick.npcs } : {}),
+      ...(metNpcs ? { npcs: metNpcs } : {}),
     };
 
     const combatEntry = enterCombat(nextWorld, moved.enteredNode.id);
@@ -2324,6 +2341,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         .filter(Boolean)
         .join(' ') || `${travelHeadline} (+${moved.minutesSpent} min).`,
       timestamp: Date.now(),
+      elapsedMinutes: moved.minutesSpent,
       roundNumber:
         nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
       cardMeta: {
@@ -2534,13 +2552,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
       minutes: 5,
     });
     const nextClockTotal = sim.world.clock?.totalMinutes ?? 600;
-    const nextWorld: WorldConfig = {
-      ...sim.world,
-      npcs: recordNpcMemory(
+    const tradedNpcs = revealNpcNameForActor(
+      recordNpcMemory(
         restockNpcsOverMinutes(sim.world.npcs, nextClockTotal),
         npcId,
         `${actor.name}: ${res.summary.slice(0, 48)}`
       ),
+      npcId,
+      actor.accountId
+    ).npcs;
+    const nextWorld: WorldConfig = {
+      ...sim.world,
+      npcs: tradedNpcs,
     };
     for (const t of sim.toasts) get().pushToast(t);
     set({
@@ -2600,7 +2623,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return;
     }
 
-    const nextWorld: WorldConfig = { ...state.world, npcs: res.npcs };
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      npcs: revealNpcNameForActor(res.npcs, npcId, actor.accountId).npcs,
+    };
     set((s) => ({
       world: nextWorld,
       participants: { ...s.participants, [res.actor.accountId]: res.actor },
@@ -2650,7 +2676,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return;
     }
 
-    const nextWorld: WorldConfig = { ...state.world, npcs: res.npcs };
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      npcs: revealNpcNameForActor(res.npcs, npcId, actor.accountId).npcs,
+    };
     set((s) => ({
       world: nextWorld,
       participants: { ...s.participants, [res.actor.accountId]: res.actor },
@@ -2901,6 +2930,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
       });
       if (socialRes.matchedNpc && socialRes.sentiment) {
         effectiveWorldForTurn = { ...effectiveWorldForTurn, npcs: socialRes.npcs };
+        const npcShownName = getNpcDisplayNameForActor(
+          socialRes.matchedNpc,
+          effectiveActorForTurn.accountId
+        );
+        if (socialRes.nameRevealed) {
+          socialDeltas.push({
+            actorAccountId: effectiveActorForTurn.accountId,
+            actorName: socialRes.matchedNpc.name,
+            summary: `Introduced themselves as ${socialRes.matchedNpc.name} (${socialRes.matchedNpc.role}).`,
+          });
+        }
         if (socialRes.sentiment.category !== 'neutral') {
           const dStr =
             socialRes.sentiment.trustDelta >= 0
@@ -2908,7 +2948,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
               : `${socialRes.sentiment.trustDelta}`;
           socialDeltas.push({
             actorAccountId: effectiveActorForTurn.accountId,
-            actorName: socialRes.matchedNpc.name,
+            actorName: npcShownName,
             summary: `${socialRes.sentiment.mood.toUpperCase()} toward ${effectiveActorForTurn.name} (Trust ${dStr} → ${socialRes.matchedNpc.stance})`,
           });
         }
@@ -3625,6 +3665,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
             tu.note,
             currentNodeBefore?.id
           );
+        }
+      }
+      if (sceneEvo.npcIntroduced && sceneEvo.npcIntroduced.length > 0 && updatedNpcs) {
+        const roomAccIds = Object.values(get().participants)
+          .filter(
+            (p) =>
+              !currentNodeBefore?.id ||
+              (p.currentNodeId || activeWorld.campaignMap?.activeNodeId) === currentNodeBefore.id
+          )
+          .map((p) => p.accountId);
+        for (const introName of sceneEvo.npcIntroduced) {
+          for (const accId of roomAccIds) {
+            updatedNpcs = revealNpcNameForActor(updatedNpcs, introName, accId).npcs;
+          }
         }
       }
 
@@ -8305,7 +8359,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
         return;
       }
 
-      const nextNpcs = (state.world.npcs ?? []).map((n) => (n.id === npcId ? res.updatedNpc : n));
+      const nextNpcs = revealNpcNameForActor(
+        (state.world.npcs ?? []).map((n) => (n.id === npcId ? res.updatedNpc : n)),
+        npcId,
+        actor.accountId
+      ).npcs;
       const nextParticipants = { ...state.participants, [actor.accountId]: res.updatedActor };
       let nextWorld: WorldConfig = { ...state.world, npcs: nextNpcs };
 
@@ -8353,6 +8411,37 @@ export const useRpgStore = create<RpgState>((set, get) => {
           },
         });
       }
+    },
+
+    spendForecastMeterCostAction: () => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      const costDef = state.world?.schema?.forecastAccess?.meterCost;
+      if (!state.world || !actor || !costDef || costDef.cost <= 0) return true;
+      const meterDef = state.world.schema?.meters?.find((m) => m.id === costDef.meterId);
+      if (!meterDef) return true;
+      const cur = actor.customMeters?.[meterDef.id] ?? meterDef.initial;
+      if (cur < costDef.cost) {
+        get().pushToast({
+          variant: 'warning',
+          title: `Not enough ${meterDef.label}`,
+          description: `Needs ${costDef.cost} ${meterDef.label} (have ${Math.round(cur)}).`,
+          durationMs: 3600,
+        });
+        return false;
+      }
+      const nextVal = Math.max(meterDef.min, cur - costDef.cost);
+      const updatedActor: CharacterProfile = {
+        ...actor,
+        customMeters: { ...(actor.customMeters ?? {}), [meterDef.id]: nextVal },
+      };
+      set((s) => ({
+        participants: { ...s.participants, [actor.accountId]: updatedActor },
+      }));
+      broadcast({ type: 'PROFILE_UPDATE', profile: updatedActor });
+      persistCurrentRoom();
+      return true;
     },
 
     workJobShiftAction: (jobId) => {

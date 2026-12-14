@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Clock,
   CloudRain,
   Flame,
+  Lock,
   MapPin,
   Moon,
   PauseCircle,
@@ -23,7 +25,8 @@ import {
   getDaylightPhase,
 } from '../services/sim/clock';
 import { cleanRoomTitleForDisplay } from '../services/rpg/storybook';
-import { resolveActiveWeatherDef } from '../services/sim/worldSchema';
+import { getPlayerNode } from '../services/sim/worldGraph';
+import { checkForecastAccess, resolveActiveWeatherDef } from '../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { AvatarBadge } from './AvatarBadge';
 import { MoodleStrip } from './MoodleStrip';
@@ -50,8 +53,12 @@ export function RoundHud() {
   const forceResolveRound = useRpgStore((s) => s.forceResolveRound);
 
   const submitEntry = useRpgStore((s) => s.submitEntry);
+  const spendForecastMeterCostAction = useRpgStore((s) => s.spendForecastMeterCostAction);
   const [now, setNow] = useState(() => Date.now());
   const [clockMenuOpen, setClockMenuOpen] = useState(false);
+  const [castUnlockedSlot, setCastUnlockedSlot] = useState<number | null>(null);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({ top: 92, left: 16 });
+  const clockBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (
@@ -106,8 +113,18 @@ export function RoundHud() {
             {/* Activity-Based World Clock & Seeded Weather Forecast Popover */}
             <div className="relative shrink-0">
               <button
+                ref={clockBtnRef}
                 type="button"
-                onClick={() => setClockMenuOpen((v) => !v)}
+                onClick={() => {
+                  if (!clockMenuOpen && clockBtnRef.current) {
+                    const rect = clockBtnRef.current.getBoundingClientRect();
+                    setPopoverPos({
+                      top: Math.min(window.innerHeight - 260, rect.bottom + 8),
+                      left: Math.max(12, Math.min(window.innerWidth - 340, rect.left)),
+                    });
+                  }
+                  setClockMenuOpen((v) => !v);
+                }}
                 style={
                   customWeatherDef?.accentHex
                     ? {
@@ -117,7 +134,7 @@ export function RoundHud() {
                     : undefined
                 }
                 className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 font-mono text-[10px] text-zinc-200 transition hover:border-amber-500/50"
-                title="Click for 48h Seeded Weather Forecast & Pass-Time Controls"
+                title="Click for Weather Forecast & Pass-Time Controls"
               >
                 {customWeatherDef?.icon ? (
                   <SchemaIcon icon={customWeatherDef.icon} alt={customWeatherDef.label} sizePx={13} />
@@ -145,89 +162,172 @@ export function RoundHud() {
                 )}
               </button>
 
-              {clockMenuOpen && (() => {
-                const seed = deriveWeatherSeed(world);
-                const forecast = buildWeatherForecast({
-                  weatherSeed: seed,
-                  clock: world.clock,
-                  baseWeather: world.weather,
-                  schema: world.schema,
-                  slots: 6,
-                });
-                const inCombat = Boolean(world.combat?.active);
-                const quickPass = (text: string) => {
-                  setClockMenuOpen(false);
-                  submitEntry('action', text);
-                };
-                return (
-                  <div className="absolute left-0 top-full z-50 mt-1.5 w-80 max-w-[92vw] space-y-2.5 rounded-xl border border-zinc-700/90 bg-zinc-950/96 p-3 text-xs shadow-2xl backdrop-blur-xl">
-                    <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5">
-                      <span className="font-bold text-amber-200">
-                        ⛅ Seeded Forecast (36h)
-                      </span>
-                      <span className="font-mono text-[9px] text-zinc-500">
-                        Seed #{seed.toString(16).slice(0, 6)}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {forecast.map((slot, idx) => (
+              {clockMenuOpen &&
+                createPortal(
+                  (() => {
+                    const seed = deriveWeatherSeed(world);
+                    const activeNode = getPlayerNode(world.campaignMap, myProfile);
+                    const access = checkForecastAccess(world, myProfile, activeNode);
+                    const currentSlotKey = Math.floor((world.clock?.totalMinutes ?? 600) / 360);
+                    const horizonSlots = Math.max(
+                      2,
+                      Math.min(8, Math.ceil(access.config.horizonHours / 6) + 1)
+                    );
+                    const forecast = buildWeatherForecast({
+                      weatherSeed: seed,
+                      clock: world.clock,
+                      baseWeather: world.weather,
+                      schema: world.schema,
+                      slots: horizonSlots,
+                    });
+                    const futureVisible =
+                      access.unlocked &&
+                      (!access.requiresCastCost || castUnlockedSlot === currentSlotKey);
+                    const inCombat = Boolean(world.combat?.active);
+                    const quickPass = (text: string) => {
+                      setClockMenuOpen(false);
+                      submitEntry('action', text);
+                    };
+                    return (
+                      <>
                         <div
-                          key={slot.slotIndex}
-                          className={`rounded-lg border px-2 py-1.5 text-[10px] ${
-                            idx === 0
-                              ? 'border-amber-500/45 bg-amber-950/25'
-                              : slot.hazardous
-                                ? 'border-rose-500/35 bg-rose-950/20'
-                                : 'border-zinc-800 bg-zinc-900/70'
-                          }`}
+                          className="fixed inset-0 z-[110]"
+                          onClick={() => setClockMenuOpen(false)}
+                        />
+                        <div
+                          style={{ top: popoverPos.top, left: popoverPos.left }}
+                          className="fixed z-[120] w-80 max-w-[92vw] space-y-2.5 rounded-xl border border-zinc-700/90 bg-zinc-950/96 p-3 text-xs shadow-2xl backdrop-blur-xl"
                         >
-                          <div className="flex items-center justify-between text-[9px] text-zinc-400">
-                            <span>{idx === 0 ? 'Now' : `D${slot.day} ${slot.periodLabel.slice(0, 3)}`}</span>
-                            <span>{slot.emoji}</span>
+                          <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5">
+                            <span className="font-bold text-amber-200">
+                              ⛅ {access.config.label} ({access.config.horizonHours}h)
+                            </span>
+                            <span className="font-mono text-[9px] text-zinc-500">
+                              Seed #{seed.toString(16).slice(0, 6)}
+                            </span>
                           </div>
-                          <div className="truncate font-semibold text-zinc-100">{slot.label}</div>
-                          <div className="font-mono text-[9px] text-sky-300">
-                            {Math.round(slot.ambientTempC)}°C · {slot.wind}km/h
-                          </div>
+                          {futureVisible ? (
+                            <>
+                              {access.unlockedVia && (
+                                <div className="text-[10px] text-emerald-300/90">
+                                  ✓ Active via {access.unlockedVia}
+                                </div>
+                              )}
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {forecast.map((slot, idx) => (
+                                  <div
+                                    key={slot.slotIndex}
+                                    className={`rounded-lg border px-2 py-1.5 text-[10px] ${
+                                      idx === 0
+                                        ? 'border-amber-500/45 bg-amber-950/25'
+                                        : slot.hazardous
+                                          ? 'border-rose-500/35 bg-rose-950/20'
+                                          : 'border-zinc-800 bg-zinc-900/70'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between text-[9px] text-zinc-400">
+                                      <span>
+                                        {idx === 0
+                                          ? 'Now'
+                                          : `D${slot.day} ${slot.periodLabel.slice(0, 3)}`}
+                                      </span>
+                                      <span>{slot.emoji}</span>
+                                    </div>
+                                    <div className="truncate font-semibold text-zinc-100">
+                                      {slot.label}
+                                    </div>
+                                    <div className="font-mono text-[9px] text-sky-300">
+                                      {Math.round(slot.ambientTempC)}°C · {slot.wind}km/h
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </>
+                          ) : (
+                            <div className="space-y-2">
+                              {forecast[0] && (
+                                <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 px-2.5 py-1.5 text-[10px]">
+                                  <div className="flex items-center justify-between text-[9px] text-zinc-400">
+                                    <span>Current Sky (Observed)</span>
+                                    <span>{forecast[0].emoji}</span>
+                                  </div>
+                                  <div className="font-semibold text-zinc-100">
+                                    {forecast[0].label} · {Math.round(forecast[0].ambientTempC)}°C ·{' '}
+                                    {forecast[0].wind}km/h
+                                  </div>
+                                </div>
+                              )}
+                              <div className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-2.5 text-[11px] text-zinc-300">
+                                <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-300">
+                                  <Lock className="h-3.5 w-3.5" />
+                                  Future Forecast Gated ({access.config.horizonHours}h)
+                                </div>
+                                <p className="text-[10px] leading-relaxed text-zinc-400">
+                                  {access.lockedReason}
+                                </p>
+                                {access.unlocked &&
+                                  access.requiresCastCost &&
+                                  access.config.meterCost && (
+                                    <button
+                                      type="button"
+                                      disabled={!access.canAffordCost}
+                                      onClick={() => {
+                                        if (spendForecastMeterCostAction()) {
+                                          setCastUnlockedSlot(currentSlotKey);
+                                        }
+                                      }}
+                                      className="mt-2 w-full rounded-lg border border-violet-500/50 bg-violet-500/15 px-2.5 py-1.5 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-40"
+                                    >
+                                      ✨ Read Forecast (-{access.config.meterCost.cost}{' '}
+                                      {access.costMeterLabel || access.config.meterCost.meterId})
+                                    </button>
+                                  )}
+                              </div>
+                            </div>
+                          )}
+                          {!inCombat && (
+                            <div className="space-y-1.5 border-t border-zinc-800 pt-2">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                                Pass Time (Ticks Needs &amp; Weather)
+                              </div>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={aiBusy}
+                                  onClick={() =>
+                                    quickPass('Wait quietly and keep watch for 30 minutes.')
+                                  }
+                                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-500/50 disabled:opacity-40"
+                                >
+                                  ⏳ Wait 30m
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={aiBusy}
+                                  onClick={() =>
+                                    quickPass('Rest and catch my breath for 2 hours.')
+                                  }
+                                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-500/50 disabled:opacity-40"
+                                >
+                                  ☕ Rest 2h
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={aiBusy}
+                                  onClick={() => quickPass('Sleep in shelter until dawn.')}
+                                  className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-2 py-1 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-900/50 disabled:opacity-40"
+                                >
+                                  🌙 Until Dawn
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      ))}
-                    </div>
-                    {!inCombat && (
-                      <div className="space-y-1.5 border-t border-zinc-800 pt-2">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                          Pass Time (Ticks Needs &amp; Weather)
-                        </div>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <button
-                            type="button"
-                            disabled={aiBusy}
-                            onClick={() => quickPass('Wait quietly and keep watch for 30 minutes.')}
-                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-500/50 disabled:opacity-40"
-                          >
-                            ⏳ Wait 30m
-                          </button>
-                          <button
-                            type="button"
-                            disabled={aiBusy}
-                            onClick={() => quickPass('Rest and catch my breath for 2 hours.')}
-                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-500/50 disabled:opacity-40"
-                          >
-                            ☕ Rest 2h
-                          </button>
-                          <button
-                            type="button"
-                            disabled={aiBusy}
-                            onClick={() => quickPass('Sleep in shelter until dawn.')}
-                            className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-2 py-1 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-900/50 disabled:opacity-40"
-                          >
-                            🌙 Until Dawn
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
+                      </>
+                    );
+                  })(),
+                  document.body
+                )}
             </div>
 
             {world.location.trim() && (

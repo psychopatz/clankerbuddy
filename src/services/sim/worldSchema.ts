@@ -5,6 +5,7 @@ import type {
   GearItem,
   GmStorytellerStyle,
   InhabitantFaction,
+  CampaignMapNode,
   MedicalActionKind,
   MeterBoundaryBehavior,
   ScenarioCustomRecipe,
@@ -19,6 +20,7 @@ import type {
   WorldContentTone,
   WorldCoreNeedsConfig,
   WorldFateTokenConfig,
+  WorldForecastAccessConfig,
   WorldGeography,
   WorldGmPersona,
   WorldInhabitantDef,
@@ -725,6 +727,38 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
             ...(typeof raw.narratorVoice.customPrompt === 'string' && raw.narratorVoice.customPrompt.trim()
               ? { customPrompt: raw.narratorVoice.customPrompt.trim().slice(0, 320) }
               : {}),
+          },
+        }
+      : {}),
+    ...(raw.forecastAccess && typeof raw.forecastAccess === 'object' && typeof raw.forecastAccess.label === 'string' && raw.forecastAccess.label.trim()
+      ? {
+          forecastAccess: {
+            label: raw.forecastAccess.label.trim().slice(0, 48),
+            horizonHours: clamp(Math.round(Number(raw.forecastAccess.horizonHours) || 18), 4, 48),
+            ...(typeof raw.forecastAccess.requiredItemTag === 'string' && raw.forecastAccess.requiredItemTag.trim()
+              ? { requiredItemTag: raw.forecastAccess.requiredItemTag.trim().toLowerCase().slice(0, 32) }
+              : {}),
+            ...(typeof raw.forecastAccess.requiredFacilityId === 'string' && raw.forecastAccess.requiredFacilityId.trim()
+              ? { requiredFacilityId: raw.forecastAccess.requiredFacilityId.trim().toLowerCase().slice(0, 32) }
+              : {}),
+            ...(typeof raw.forecastAccess.requiredFlagOrAbility === 'string' && raw.forecastAccess.requiredFlagOrAbility.trim()
+              ? { requiredFlagOrAbility: raw.forecastAccess.requiredFlagOrAbility.trim().toLowerCase().slice(0, 32) }
+              : {}),
+            ...(raw.forecastAccess.meterCost &&
+            typeof raw.forecastAccess.meterCost.meterId === 'string' &&
+            Number.isFinite(Number(raw.forecastAccess.meterCost.cost)) &&
+            Number(raw.forecastAccess.meterCost.cost) > 0
+              ? {
+                  meterCost: {
+                    meterId: slugifyMeterId(raw.forecastAccess.meterCost.meterId),
+                    cost: clamp(Math.round(Number(raw.forecastAccess.meterCost.cost)), 1, 80),
+                  },
+                }
+              : {}),
+            lockedHint:
+              typeof raw.forecastAccess.lockedHint === 'string' && raw.forecastAccess.lockedHint.trim()
+                ? raw.forecastAccess.lockedHint.trim().slice(0, 140)
+                : `Acquire ${raw.forecastAccess.label.trim()} to unlock weather forecasting.`,
           },
         }
       : {}),
@@ -1883,4 +1917,149 @@ export function resolveCharacterCustomRollBonus(
 
 export function getWorldSchema(world: WorldConfig | null | undefined): WorldSchema {
   return ensureWorldSchema(world?.schema);
+}
+
+/**
+ * Resolves the active scenario's weather forecast access rule.
+ * Uses scenario-authored `schema.forecastAccess` when present, or a clean genre-aware default
+ * so players never get free 36h omniscient weather spoilers without an in-world device/spell/facility.
+ */
+export function resolveForecastAccessConfig(
+  world: WorldConfig | null | undefined
+): WorldForecastAccessConfig {
+  const explicit = world?.schema?.forecastAccess;
+  if (explicit && explicit.label) return explicit;
+
+  const genre = world?.ruleset?.genre ?? 'fantasy';
+  const hasMana = world?.schema?.meters?.some((m) => m.id === 'mana' || /mana|aether|spirit|energy/i.test(m.label));
+
+  if (genre === 'fantasy') {
+    return {
+      label: 'Clairvoyance / Sky Augury',
+      horizonHours: 12,
+      requiredItemTag: 'augury',
+      requiredFlagOrAbility: 'clairvoyance',
+      ...(hasMana ? { meterCost: { meterId: 'mana', cost: 10 } } : {}),
+      lockedHint: hasMana
+        ? 'Requires Clairvoyance / Sky Augury ability, an augury focus item, or casting with Mana.'
+        : 'Requires a Sky Augury / Clairvoyance ability or weather-scrying charm.',
+    };
+  }
+  if (genre === 'scifi') {
+    return {
+      label: 'Orbital Met-Sat Uplink',
+      horizonHours: 36,
+      requiredItemTag: 'comms',
+      requiredFacilityId: 'comms_array',
+      lockedHint: 'Requires a Comms/Scanner item or a Safehouse Comms Array to pull orbital weather telemetry.',
+    };
+  }
+  return {
+    label: 'Emergency Weather Radio',
+    horizonHours: 24,
+    requiredItemTag: 'radio',
+    requiredFacilityId: 'ham_radio',
+    lockedHint: 'Requires a Radio / Walkie-Talkie item or a Safehouse Radio Station to receive weather broadcasts.',
+  };
+}
+
+export interface ForecastAccessEvaluation {
+  config: WorldForecastAccessConfig;
+  unlocked: boolean;
+  unlockedVia?: string;
+  lockedReason: string;
+  requiresCastCost: boolean;
+  canAffordCost: boolean;
+  costMeterLabel?: string;
+  costMeterValue?: number;
+}
+
+export function checkForecastAccess(
+  world: WorldConfig | null | undefined,
+  actor?: CharacterProfile | null,
+  activeNode?: CampaignMapNode | null
+): ForecastAccessEvaluation {
+  const config = resolveForecastAccessConfig(world);
+  const hasReqItem = Boolean(config.requiredItemTag?.trim());
+  const hasReqFac = Boolean(config.requiredFacilityId?.trim());
+  const hasReqFlag = Boolean(config.requiredFlagOrAbility?.trim());
+
+  let unlocked = false;
+  let unlockedVia: string | undefined;
+
+  // 1. Item tag/name match
+  if (hasReqItem && actor?.gear) {
+    const needle = config.requiredItemTag!.trim().toLowerCase();
+    const matched = actor.gear.find(
+      (it) =>
+        (it.uses === undefined || it.uses > 0) &&
+        (it.tags?.some((t) => t.toLowerCase().includes(needle)) ||
+          it.name.toLowerCase().includes(needle))
+    );
+    if (matched) {
+      unlocked = true;
+      unlockedVia = matched.name;
+    }
+  }
+
+  // 2. Safehouse facility match (active room base)
+  if (!unlocked && hasReqFac) {
+    const needle = config.requiredFacilityId!.trim().toLowerCase();
+    const fac = activeNode?.base?.facilities?.find((f) =>
+      f.facilityId.toLowerCase().includes(needle)
+    );
+    if (fac) {
+      unlocked = true;
+      unlockedVia = `${fac.facilityId} (Lv${fac.level})`;
+    }
+  }
+
+  // 3. World flag or character ability match
+  if (!unlocked && hasReqFlag) {
+    const needle = config.requiredFlagOrAbility!.trim().toLowerCase();
+    const hasFlag = (world?.worldFlags ?? []).some((f) => f.toLowerCase() === needle);
+    const hasAbility = (actor?.abilities ?? []).some(
+      (a) => a.id.toLowerCase().includes(needle) || a.name.toLowerCase().includes(needle)
+    );
+    if (hasFlag || hasAbility) {
+      unlocked = true;
+      unlockedVia = hasAbility ? config.label : `Flag: ${config.requiredFlagOrAbility}`;
+    }
+  }
+
+  // 4. Meter-cost castable (e.g. Clairvoyance using Mana)
+  const costDef = config.meterCost;
+  let requiresCastCost = false;
+  let canAffordCost = true;
+  let costMeterLabel: string | undefined;
+  let costMeterValue: number | undefined;
+  if (costDef && costDef.cost > 0) {
+    const schema = getWorldSchema(world);
+    const meterDef = schema.meters.find((m) => m.id === costDef.meterId);
+    if (meterDef) {
+      requiresCastCost = true;
+      costMeterLabel = meterDef.label;
+      costMeterValue = actor?.customMeters?.[meterDef.id] ?? meterDef.initial;
+      canAffordCost = costMeterValue >= costDef.cost;
+    }
+  }
+
+  // If no item/facility/flag gate is configured at all, it's either free or purely meter-castable
+  if (!hasReqItem && !hasReqFac && !hasReqFlag) {
+    unlocked = true;
+    unlockedVia = config.label;
+  }
+
+  return {
+    config,
+    unlocked,
+    unlockedVia,
+    lockedReason:
+      config.lockedHint ||
+      `Requires ${config.label} to read the ${config.horizonHours}h weather forecast.`,
+    requiresCastCost,
+    canAffordCost,
+    costMeterLabel,
+    costMeterValue,
+  };
 }

@@ -1367,6 +1367,13 @@ Schema structure (include any or all keys):
     },
     "lootLore": "Scarce, location-appropriate supplies only — kitchens hold food, clinics hold medicine, workshops hold tools.",
     "fateToken": { "name": "Fate Token", "icon": { "kind": "emoji", "value": "🍀" }, "startingCount": 3, "maxCount": 5 },
+    "forecastAccess": {
+      "label": "Genre-appropriate forecast device/spell (e.g. Emergency Weather Radio, Clairvoyance, Orbital Met-Sat)",
+      "horizonHours": 24,
+      "requiredItemTag": "radio",
+      "requiredFacilityId": "ham_radio",
+      "lockedHint": "Requires a Weather Radio or Safehouse Ham Radio to read upcoming forecasts."
+    },
     "coreNeeds": { "hunger": true, "thirst": true, "fatigue": true, "boredom": true, "temperature": true, "lethalMode": true },
     "odds": { "needsPace": 1.0, "scavengeFindChance": 65, "scavengeWoundChance": 55, "encounterChance": 45, "clothingProtectionScale": 1.0, "weatherShiftChance": 35 },
     "uiTheme": {
@@ -2061,6 +2068,34 @@ export function parseAndLintSchemaPaste(
   }
   const cleanFate = sanitizeFateToken(rawSchemaObj.fateToken as Partial<NonNullable<WorldSchema['fateToken']>>);
   if (cleanFate) schemaPatch.fateToken = cleanFate;
+  if (rawSchemaObj.forecastAccess && typeof rawSchemaObj.forecastAccess === 'object') {
+    const fa = rawSchemaObj.forecastAccess as Record<string, unknown>;
+    const label = typeof fa.label === 'string' ? fa.label.trim().slice(0, 64) : '';
+    if (label) {
+      const horizonHours = Math.max(6, Math.min(72, Math.round(Number(fa.horizonHours) || 18)));
+      const mc = fa.meterCost && typeof fa.meterCost === 'object' ? (fa.meterCost as Record<string, unknown>) : null;
+      const mcId = mc && typeof mc.meterId === 'string' ? mc.meterId.trim().slice(0, 32) : '';
+      const mcCost = mc ? Math.max(1, Math.min(100, Math.round(Number(mc.cost) || 0))) : 0;
+      schemaPatch.forecastAccess = {
+        label,
+        horizonHours,
+        ...(typeof fa.requiredItemTag === 'string' && fa.requiredItemTag.trim()
+          ? { requiredItemTag: fa.requiredItemTag.trim().slice(0, 40) }
+          : {}),
+        ...(typeof fa.requiredFacilityId === 'string' && fa.requiredFacilityId.trim()
+          ? { requiredFacilityId: fa.requiredFacilityId.trim().slice(0, 40) }
+          : {}),
+        ...(typeof fa.requiredFlagOrAbility === 'string' && fa.requiredFlagOrAbility.trim()
+          ? { requiredFlagOrAbility: fa.requiredFlagOrAbility.trim().slice(0, 40) }
+          : {}),
+        ...(mcId && mcCost > 0 ? { meterCost: { meterId: mcId, cost: mcCost } } : {}),
+        lockedHint:
+          typeof fa.lockedHint === 'string' && fa.lockedHint.trim()
+            ? fa.lockedHint.trim().slice(0, 140)
+            : `Requires ${label} to read the ${horizonHours}h weather forecast.`,
+      };
+    }
+  }
   const cleanTraits = sanitizeTraitPool(rawSchemaObj.traitPool as Partial<NonNullable<WorldSchema['traitPool']>>);
   if (cleanTraits) schemaPatch.traitPool = cleanTraits;
   const cleanStarters = sanitizeStarterItemPool(rawSchemaObj.starterItemPool);
@@ -2330,6 +2365,7 @@ export function mergeWorldSchemaPatch(
     ...(patch.contentTone ? { contentTone: patch.contentTone } : {}),
     ...(patch.lootLore ? { lootLore: patch.lootLore } : {}),
     ...(patch.fateToken ? { fateToken: { ...base.fateToken, ...patch.fateToken } } : {}),
+    ...(patch.forecastAccess ? { forecastAccess: patch.forecastAccess } : base.forecastAccess ? { forecastAccess: base.forecastAccess } : {}),
     ...(mergedTraitPool ? { traitPool: mergedTraitPool } : {}),
     ...(mergedStarterPool.length > 0 ? { starterItemPool: mergedStarterPool } : {}),
     ...(mergedActions.length > 0 ? { customActions: mergedActions } : {}),

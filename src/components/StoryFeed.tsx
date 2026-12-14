@@ -387,7 +387,23 @@ const StoryEntryCard = memo(function StoryEntryCard({
                 {entry.model}
               </span>
             )}
-            <span className="text-[11px] text-zinc-500">{formatTime(entry.timestamp)}</span>
+            <span
+              className="inline-flex items-center gap-1 text-[11px] text-zinc-500"
+              title={`Real time: ${formatTime(entry.timestamp)}`}
+            >
+              {entry.worldClockLabel ? (
+                <>
+                  <span className="font-mono text-amber-200/75">{entry.worldClockLabel}</span>
+                  {typeof entry.elapsedMinutes === 'number' && entry.elapsedMinutes > 0 && (
+                    <span className="rounded bg-zinc-800/90 px-1 py-0.5 font-mono text-[9px] text-sky-300">
+                      +{entry.elapsedMinutes}m
+                    </span>
+                  )}
+                </>
+              ) : (
+                formatTime(entry.timestamp)
+              )}
+            </span>
             {entry.editedAt && <span className="text-[10px] italic text-zinc-500">(edited)</span>}
           </div>
 
