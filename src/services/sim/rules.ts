@@ -126,8 +126,10 @@ export function evaluateRuleCondition(cond: RuleCondition, ctx: RuleEvalContext,
       return compareNumbers(body.bleedingRate, cond.op, cond.value);
     case 'body_temp':
       return compareNumbers(ctx.actor.bodyTempC ?? 37.0, cond.op, cond.value);
-    case 'need':
-      return compareNumbers(needs[cond.needId] ?? 0, cond.op, cond.value);
+    case 'need': {
+      const rawVal = needs[cond.needId];
+      return compareNumbers(typeof rawVal === 'number' ? rawVal : 0, cond.op, cond.value);
+    }
     case 'room_dark':
       return ctx.isDarkRoom === cond.value;
     case 'room_indoor':
@@ -1364,7 +1366,7 @@ Schema structure (include any or all keys):
     },
     "lootLore": "Scarce, location-appropriate supplies only — kitchens hold food, clinics hold medicine, workshops hold tools.",
     "fateToken": { "name": "Fate Token", "icon": { "kind": "emoji", "value": "🍀" }, "startingCount": 3, "maxCount": 5 },
-    "coreNeeds": { "hunger": true, "thirst": true, "fatigue": true, "boredom": true, "temperature": true, "lethalMode": true },
+    "coreNeeds": { "hunger": true, "thirst": true, "fatigue": true, "boredom": true, "temperature": true, "lethalMode": true, "detailedMetabolism": false },
     "odds": { "needsPace": 1.0, "scavengeFindChance": 65, "scavengeWoundChance": 55, "encounterChance": 45, "clothingProtectionScale": 1.0, "weatherShiftChance": 35 },
     "uiTheme": {
       "accentHex": "#f59e0b",

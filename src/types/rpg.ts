@@ -322,6 +322,13 @@ export interface NutritionStats {
   boredomDelta?: number;
   /** True if unsafe/unboiled water (risks nausea/illness). */
   tainted?: boolean;
+  /** Optional DinoSystem-style detailed macronutrient & stomach payload (0..100 scale). */
+  calories?: number;
+  protein?: number;
+  vitaminC?: number;
+  stomachFill?: number;
+  /** 0..100 spoilage/nausea risk (spoiled/raw food spikes nausea & can trigger vomiting). */
+  spoilageRisk?: number;
 }
 
 export interface GearItem {
@@ -410,6 +417,25 @@ export interface BodyState {
   parts: Record<BodyPartId, BodyPartState>;
 }
 
+export interface MetabolismState {
+  /** 0 (empty) .. 100 (stuffed; >92% risks nausea/vomiting). */
+  stomachFill: number;
+  /** 0 (starved/sluggish) .. 100 (energized) bloodstream calories. */
+  calories: number;
+  /** 0 (weak/slow healing) .. 100 (strong) bloodstream protein. */
+  protein: number;
+  /** 0 (scurvy/bleeding gums) .. 100 (healthy) Vitamin C reserve. */
+  vitaminC: number;
+  /** 0 (calm) .. 100 (vomiting threshold >= 80). */
+  nausea: number;
+  /** Undigested nutrients currently sitting in the stomach, absorbed over simulated minutes. */
+  pendingCalories: number;
+  pendingProtein: number;
+  pendingVitaminC: number;
+  /** Total simulated minutes at last vomiting event (for sensory/UI feedback). */
+  lastVomitedMinute?: number;
+}
+
 export interface PhysiologyNeeds {
   /** 0 (sated) .. 100 (starving). */
   hunger: number;
@@ -429,6 +455,8 @@ export interface PhysiologyNeeds {
   wetness: number;
   /** 0 (healthy) .. 100 (fever/illness from infections or tainted water). */
   sickness: number;
+  /** Optional modular DinoSystem-style stomach & macronutrient state (active when coreNeeds.detailedMetabolism is ON). */
+  metabolism?: MetabolismState;
 }
 
 export type MoodleId =
@@ -601,6 +629,8 @@ export interface WorldCoreNeedsConfig {
   temperature: boolean;
   /** When false, hitting terminal state triggers non-lethal recovery/aftercare instead of permadeath corpse drop. */
   lethalMode: boolean;
+  /** Optional modular DinoSystem-style Stomach Fill, Digestion, Vomiting, Calories, Protein & Vitamin C system. */
+  detailedMetabolism?: boolean;
 }
 
 export interface WorldOddsConfig {

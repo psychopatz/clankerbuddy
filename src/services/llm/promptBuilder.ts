@@ -13,6 +13,7 @@ import { formatRoomPopulationHint } from '../sim/ecosystem';
 import { formatActiveGoalsForPrompt } from '../sim/goals';
 import { formatRoomNpcsForPrompt } from '../sim/npcs';
 import { formatExceptionOnlyStatus } from '../sim/physiology';
+import { formatMetabolismSensoryCue } from '../sim/metabolism';
 import { formatSafehouseForPrompt, getActiveFacilityCatalog } from '../sim/safehouse';
 import { SKILL_CATALOG, SKILL_ORDER } from '../sim/skills';
 import {
@@ -486,6 +487,10 @@ function buildSensoryAnchors(participants: CharacterProfile[], world: WorldConfi
       if (p.needs.fatigue >= 75) cues.push(`${p.name}: heavy exhaustion`);
       else if (p.needs.thirst >= 75) cues.push(`${p.name}: parched throat`);
       else if (p.needs.hunger >= 75) cues.push(`${p.name}: hollow hunger`);
+      if (world.schema?.coreNeeds?.detailedMetabolism) {
+        const metaCue = formatMetabolismSensoryCue(p.needs);
+        if (metaCue) cues.push(`${p.name}: ${metaCue}`);
+      }
     }
     const dyingLight = (p.gear ?? []).find(
       (g) => g.kind === 'light' && g.equipped && typeof g.lightMinutes === 'number' && g.lightMinutes <= 20

@@ -17,6 +17,8 @@ import {
   type WorldTransitionToast,
 } from './eventDirector';
 import { evaluateWorldRules } from './rules';
+import { tickMetabolismOverMinutes } from './metabolism';
+import { ensurePhysiologyNeeds } from './physiology';
 import {
   getActiveFacilityCatalog,
   resolveBarricadeSiege,
@@ -187,6 +189,27 @@ export function advanceSimulationTime(
     for (const fl of baseTick.grantedFlags) {
       if (!nextFlags.includes(fl)) nextFlags.push(fl);
     }
+  }
+
+  // 2c. Optional Modular DinoSystem-Style Stomach & Nutrient Digestion Tick
+  if (prevWorld.schema?.coreNeeds?.detailedMetabolism) {
+    const needsPace = prevWorld.schema.odds?.needsPace ?? 1.0;
+    const updatedParticipants: Record<string, CharacterProfile> = { ...nextParticipants };
+    for (const [accId, p] of Object.entries(nextParticipants)) {
+      if (p.body?.deceased) continue;
+      const mTick = tickMetabolismOverMinutes({
+        needs: ensurePhysiologyNeeds(p.needs),
+        minutes: safeMinutes,
+        needsPace,
+        clockTotalMinutes: nextClock.totalMinutes,
+      });
+      updatedParticipants[accId] = { ...p, needs: mTick.needs };
+      for (const c of mTick.cues) {
+        worldCues.push(`${p.name}: ${c}`);
+        toasts.push({ variant: 'warning', title: `${p.name} · Nutrition`, description: c, durationMs: 4200 });
+      }
+    }
+    nextParticipants = updatedParticipants;
   }
 
   // 5. Time-driven Enemy BFS Pursuit (barricaded safehouses absorb breaches & trigger on_barricade_hit mod rules!)

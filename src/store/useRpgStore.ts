@@ -245,6 +245,7 @@ import {
   createInitialNeeds,
   ensurePhysiologyNeeds,
 } from '../services/sim/physiology';
+import { ingestFoodIntoStomach } from '../services/sim/metabolism';
 import { applyRuleSpawnedEnemies, evaluateWorldRules } from '../services/sim/rules';
 import {
   awardSkillXp,
@@ -1525,6 +1526,24 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const nutRes = consumeNutritionItem(nextNeeds, item);
       nextNeeds = nutRes.needs;
       summaryParts.push(nutRes.summary);
+    }
+    // Modular DinoSystem-style Stomach & Nutrient Ingestion (when enabled in WorldSchema)
+    if (state.world.schema?.coreNeeds?.detailedMetabolism && (item.kind === 'food' || item.kind === 'water' || item.nutrition)) {
+      const ingest = ingestFoodIntoStomach({
+        needs: nextNeeds,
+        item,
+        clockTotalMinutes: state.world.clock?.totalMinutes ?? 0,
+      });
+      nextNeeds = ingest.needs;
+      summaryParts.push(ingest.summary);
+      if (ingest.vomited) {
+        get().pushToast({
+          variant: 'error',
+          title: `${actor.name} Vomited! 🤢`,
+          description: ingest.summary,
+          durationMs: 4800,
+        });
+      }
     }
 
     let nextMeters = actor.customMeters;

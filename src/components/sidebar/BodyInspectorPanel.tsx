@@ -29,6 +29,7 @@ import {
   getTotalCarryWeightKg,
 } from '../../services/sim/equipment';
 import { ensurePhysiologyNeeds } from '../../services/sim/physiology';
+import { StomachMetabolismWidget } from '../SurvivalPerceptionHud';
 import { computeReactiveUiOverrides } from '../../services/sim/rules';
 import { ensureCharacterSkills, SKILL_CATALOG, SKILL_ORDER } from '../../services/sim/skills';
 import { cleanRoomTitleForDisplay } from '../../services/rpg/storybook';
@@ -684,6 +685,14 @@ export function BodyInspectorPanel() {
                   );
                 })}
               </div>
+            )}
+
+            {/* Optional Modular DinoSystem-style Animated Stomach & Nutrients HUD */}
+            {activeTarget && (
+              <StomachMetabolismWidget
+                actor={activeTarget}
+                enabled={Boolean(coreNeeds.detailedMetabolism)}
+              />
             )}
 
             {/* Compact Survival Bars (gated by WorldSchema coreNeeds & deduplicated against customMeters) */}

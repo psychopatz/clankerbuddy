@@ -977,6 +977,7 @@ export function WorldMoldStudio({
                       ['fatigue', 'Fatigue'],
                       ['boredom', 'Boredom'],
                       ['temperature', 'Temp / Wet'],
+                      ['detailedMetabolism', 'Stomach & Nutrients'],
                       ['lethalMode', 'Lethal Permadeath'],
                     ] as const
                   ).map(([key, label]) => {

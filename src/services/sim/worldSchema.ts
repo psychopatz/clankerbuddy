@@ -490,6 +490,9 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
       typeof raw.coreNeeds?.lethalMode === 'boolean'
         ? raw.coreNeeds.lethalMode
         : base.coreNeeds.lethalMode,
+    ...(typeof raw.coreNeeds?.detailedMetabolism === 'boolean'
+      ? { detailedMetabolism: raw.coreNeeds.detailedMetabolism }
+      : {}),
   };
 
   const odds: WorldOddsConfig = {

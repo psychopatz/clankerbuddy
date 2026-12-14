@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react';
 import { buildCampaignStatsSummary } from '../../services/rpg/campaignMap';
+import { ShelterPerceptionBadge } from '../SurvivalPerceptionHud';
 import { SafehousePanel } from './SafehousePanel';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../../services/rpg/ruleset';
@@ -197,7 +198,8 @@ export function WorldTab() {
         />
       )}
 
-      {/* Grounded Room Explorer: Inspect Features, Scavenge Pool, Exits/Locks & Corpses */}
+      {/* Animated DinoSystem-style Perceived Shelter & Climate HUD + Claimable Safehouse */}
+      {myNode && <ShelterPerceptionBadge node={myNode} world={world} />}
       {myNode && (
         <SafehousePanel
           world={world}
