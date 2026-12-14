@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Backpack,
-  ChevronDown,
-  ChevronUp,
   Dices,
   Heart,
   Loader2,
@@ -31,7 +29,6 @@ import {
   getActiveAccount,
   useRpgStore,
 } from '../store/useRpgStore';
-import type { SuggestedChoice } from '../types/rpg';
 import { AutoTextarea } from './AutoTextarea';
 import { getNodeKindStyle, NodeKindIcon } from './sidebar/SectorMapView';
 
@@ -73,9 +70,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     label: string;
     accountId?: string;
   } | null>(null);
-  const [openPlaceholder, setOpenPlaceholder] = useState<string | null>(null);
-  const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
-  const [choicesExpanded, setChoicesExpanded] = useState(false);
   const [judging, setJudging] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
@@ -105,8 +99,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       setSelectedItemId(null);
       setSelectedAbilityId(null);
       setSelectedTarget(null);
-      setSelectedChoiceId(null);
-      setOpenPlaceholder(null);
       setTyping(false, 'ic');
     }
   }, [activeDiceEvent, myAccountId, setTyping]);
@@ -147,21 +139,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
   const freeformTracker = computeFreeformTurnTracker(entries, participants, onlineAccountIds);
 
-  // Pull the 3 recommended choices from the most recent GM situation entry
-  const latestChoices = useMemo<SuggestedChoice[]>(() => {
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      if (entries[i].kind === 'gm' && entries[i].choices && entries[i].choices!.length > 0) {
-        return entries[i].choices!;
-      }
-    }
-    return [];
-  }, [entries]);
-
-  const selectedChoice = useMemo(
-    () => (selectedChoiceId ? latestChoices.find((c) => c.id === selectedChoiceId) ?? null : null),
-    [selectedChoiceId, latestChoices]
-  );
-
   const riskPreview = useMemo(
     () => assessActionRisk(kind, text, { forceRoll }),
     [kind, text, forceRoll]
@@ -178,21 +155,17 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     });
   }, [text, myProfile, world, selectedItemId, selectedAbilityId]);
 
-  const choiceDirectedRoll = Boolean(
-    selectedChoice && !selectedChoice.openEnded && selectedChoice.llmDirected && kind === 'action'
-  );
   const effectiveNeedsRoll =
     capabilityPreview?.status === 'no_magic' ||
     capabilityPreview?.status === 'unowned_improvised' ||
     forceRoll ||
-    (choiceDirectedRoll ? selectedChoice!.autoRoll : riskPreview.requiresRoll);
+    riskPreview.requiresRoll;
 
-  const effectiveDiceId = selectedChoice?.diceId || activeDiceId;
-  const baseDiceSpec = getDiceSpec(effectiveDiceId, selectedChoice?.diceCount);
-  const effectiveDiceCount = selectedChoice?.diceCount ?? baseDiceSpec.count;
+  const effectiveDiceId = activeDiceId;
+  const baseDiceSpec = getDiceSpec(effectiveDiceId);
+  const effectiveDiceCount = baseDiceSpec.count;
   const effectiveDiceNotation = effectiveDiceCount === 1 ? '1 Die' : `${effectiveDiceCount} Dice`;
   const effectiveCategory =
-    selectedChoice?.rollCategory ||
     riskPreview.category ||
     capabilityPreview?.linkedAbility?.category ||
     'Check';
@@ -302,7 +275,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       travelToMapNode(intent.travelTargetNodeId);
       setText('');
       setForceRoll(false);
-      setSelectedChoiceId(null);
       setTyping(false, 'ic');
       return;
     }
@@ -325,7 +297,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
           kind,
           content: clean,
           forceRoll,
-          selectedChoice,
+          selectedChoice: null,
           linkedItem,
           linkedAbility,
           settings: decisionSettings,
@@ -355,7 +327,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
         kind,
         content: clean,
         category: effectiveCategory,
-        forceRoll: forceRoll || Boolean(choiceDirectedRoll && selectedChoice?.autoRoll),
+        forceRoll,
         diceId: effectiveDiceId,
         diceCount: effectiveDiceCount,
         usedItemId: selectedItemId ?? undefined,
@@ -378,8 +350,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     setSelectedItemId(null);
     setSelectedAbilityId(null);
     setSelectedTarget(null);
-    setSelectedChoiceId(null);
-    setOpenPlaceholder(null);
     setTyping(false, 'ic');
   };
 
@@ -388,32 +358,11 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     submitEntry('pass', 'Holds position and observes.');
     setText('');
     setForceRoll(false);
-    setSelectedChoiceId(null);
-    setOpenPlaceholder(null);
     setTyping(false, 'ic');
   };
 
-  const handlePickChoice = (choice: SuggestedChoice) => {
-    if (icLocked) return;
-    setKind('action');
-    setSelectedChoiceId(choice.id);
-
-    if (choice.openEnded) {
-      setText('');
-      setOpenPlaceholder(choice.text);
-    } else {
-      setText(choice.text);
-      setOpenPlaceholder(null);
-    }
-
-    window.setTimeout(() => {
-      textareaRef.current?.focus();
-    }, 0);
-  };
-
-  const placeholder = openPlaceholder
-    ? `Open-ended: ${openPlaceholder}`
-    : kind === 'action'
+  const placeholder =
+    kind === 'action'
       ? 'Describe what your character tries to do... (auto-rolls dice on risky moves)'
       : 'Speak in character...';
 
@@ -482,7 +431,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                     ?.enemies?.find((e) => !e.defeated && e.vitality > 0);
                   const eName = enemy?.name || 'the hostile';
                   const weapon = myProfile.gear.find(
-                    (g) => (g.kind === 'weapon' || g.kind === 'tool') && (g.uses === undefined || g.uses > 0)
+                    (g) => g.kind === 'weapon' && (g.uses === undefined || g.uses > 0)
                   );
                   const med = myProfile.gear.find(
                     (g) => (g.kind === 'medical' || g.effect === 'heal') && (g.uses === undefined || g.uses > 0)
@@ -534,7 +483,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                         setKind('action');
                         setText(cmd.fill);
                         setSelectedItemId(cmd.itemId);
-                        setSelectedChoiceId(null);
+                        setSelectedAbilityId(null);
                         textareaRef.current?.focus();
                       }}
                       className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${cmd.tone}`}
@@ -611,105 +560,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                     );
                   })}
                 </div>
-              </div>
-            )}
-
-            {/* Suggested Moves — compact solid card floating cleanly over the transparent stage */}
-            {!disconnectedGuest && latestChoices.length > 0 && (
-              <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/92 px-2.5 py-1.5 shadow-md backdrop-blur-md">
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setChoicesExpanded((v) => !v)}
-                    className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] font-medium text-zinc-300 hover:text-amber-200"
-                  >
-                    <Sparkles className="h-3 w-3 shrink-0 text-amber-400" />
-                    <span className="shrink-0">Suggested Moves ({latestChoices.length})</span>
-                    {!choicesExpanded && latestChoices[0] && (
-                      <span className="hidden truncate text-zinc-500 sm:inline">
-                        — {latestChoices[0].text}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChoicesExpanded((v) => !v)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-                  >
-                    {choicesExpanded ? (
-                      <>
-                        Hide
-                        <ChevronDown className="h-3 w-3" />
-                      </>
-                    ) : (
-                      <>
-                        Show
-                        <ChevronUp className="h-3 w-3" />
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {choicesExpanded && (
-                  <div className="mt-1.5 flex flex-col gap-1 pb-1">
-                    {latestChoices.map((choice, idx) => {
-                      const isSelected = selectedChoiceId === choice.id;
-                      return (
-                        <button
-                          key={choice.id}
-                          type="button"
-                          disabled={icLocked}
-                          onClick={() => {
-                            handlePickChoice(choice);
-                            setChoicesExpanded(false);
-                          }}
-                          className={`group flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-1.5 text-left transition disabled:opacity-40 ${
-                            choice.openEnded
-                              ? isSelected
-                                ? 'border-sky-400/75 bg-sky-500/15 text-sky-50'
-                                : 'border-dashed border-zinc-700/90 bg-zinc-950/60 text-zinc-200 hover:border-sky-500/50 hover:bg-sky-950/25'
-                              : isSelected
-                                ? 'border-amber-400/75 bg-amber-500/15 text-amber-50'
-                                : 'border-zinc-800 bg-zinc-950/75 text-zinc-100 hover:border-amber-500/50 hover:bg-zinc-900'
-                          }`}
-                        >
-                          <span
-                            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-bold ${
-                              choice.openEnded
-                                ? 'bg-sky-500/20 text-sky-300'
-                                : 'bg-amber-500/20 text-amber-300'
-                            }`}
-                          >
-                            {choice.openEnded ? <PenLine className="h-2.5 w-2.5" /> : idx + 1}
-                          </span>
-                          <span className="min-w-0 flex-1 text-xs leading-snug text-zinc-100">
-                            {choice.openEnded && (
-                              <span className="mr-1 font-semibold text-sky-300">Open-Ended:</span>
-                            )}
-                            {choice.text}
-                          </span>
-                          {!choice.openEnded && choice.autoRoll ? (
-                            <span
-                              className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/30 bg-rose-950/50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-rose-200"
-                              title={`Triggers ${choice.diceCount ? `${choice.diceCount}d${getDiceSpec(choice.diceId || activeDiceId).sides}` : choice.diceId || activeDiceId} roll (${choice.rollCategory || 'Check'})`}
-                            >
-                              <Dices className="h-2.5 w-2.5 text-rose-400" />
-                              {choice.diceCount
-                                ? `${choice.diceCount}d${getDiceSpec(choice.diceId || activeDiceId).sides}`
-                                : choice.diceId || activeDiceId}
-                              {choice.rollCategory ? ` · ${choice.rollCategory}` : ''}
-                            </span>
-                          ) : !choice.openEnded && choice.llmDirected ? (
-                            <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-emerald-500/30 bg-emerald-950/40 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-200">
-                              <ShieldCheck className="h-2.5 w-2.5 text-emerald-400" />
-                              Safe
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
             )}
 
@@ -1010,14 +860,12 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                           title="Opens the 3D interactive physics dice tray"
                         >
                           <Dices className="h-3.5 w-3.5 text-rose-400" />
-                          {choiceDirectedRoll
-                            ? `GM Roll · ${effectiveDiceNotation} (${effectiveCategory})`
-                            : `${effectiveDiceNotation} · ${effectiveCategory}`}
+                          {`${effectiveDiceNotation} · ${effectiveCategory}`}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs text-zinc-300">
                           <ShieldCheck className="h-3.5 w-3.5 text-emerald-400/80" />
-                          {choiceDirectedRoll ? 'GM-marked safe move' : riskPreview.reason}
+                          {riskPreview.reason}
                         </span>
                       ))}
                   </>
@@ -1097,9 +945,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 disabled={icLocked}
                 onChange={(e) => {
                   setText(e.target.value);
-                  if (selectedChoiceId && e.target.value === '') {
-                    setSelectedChoiceId(null);
-                  }
                   notifyTyping();
                 }}
                 onBlur={() => setTyping(false, 'ic')}

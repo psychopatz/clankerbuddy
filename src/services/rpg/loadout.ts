@@ -61,10 +61,10 @@ function textMentionsItem(lowerText: string, item: GearItem): boolean {
 }
 
 function textMentionsAbility(lowerText: string, ability: CharacterAbility): boolean {
-  const cleanName = ability.name.toLowerCase();
-  if (lowerText.includes(cleanName)) return true;
-  const nameTokens = cleanName.split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
-  return nameTokens.some((tok) => new RegExp(`\\b${tok}\\b`, 'i').test(lowerText));
+  const cleanName = ability.name.trim().toLowerCase();
+  if (cleanName.length < 3) return false;
+  // Require the explicit ability name (not generic combat words like "strike") so physical moves never fire phantom spells!
+  return lowerText.includes(cleanName);
 }
 
 /**

@@ -170,7 +170,9 @@ describe('buildRpgPrompt', () => {
     expect(built.prompt).toContain('[Speech by Mira]: "Keep it quiet, two guards just walked past."');
     expect(built.prompt).toContain('[Kael (@sam) holds position and watches cautiously]');
     expect(built.prompt).toContain('BEAT [SCENE]:');
-    expect(built.prompt).toContain('react to all active players (Kael (@psychopatz), Mira, Kael (@sam))');
+    expect(built.prompt).toContain(
+      'characters present in "Helix Tower Loading Bay" (Kael (@psychopatz), Mira, Kael (@sam))'
+    );
     expect(built.prompt).not.toContain('brb grabbing water lol');
     expect(built.includedEntries).toBe(4);
 
@@ -284,7 +286,7 @@ describe('buildRpgPrompt', () => {
 
     // Split-party awareness & occupied rooms only
     expect(built.prompt).toContain('SPLIT PARTY (2 separate rooms');
-    expect(built.prompt).toContain('ROOM [Shuttered Pharmacy');
+    expect(built.prompt).toContain('[ROOM: Shuttered Pharmacy');
     expect(built.prompt).toContain('Day 1 · 22:15 (night)');
     // Exception-only serialization: mentions wounded Hand_R, omits healthy Foot_L / Head
     expect(built.prompt).toContain('Hand_R(Shattered Vial Cut');

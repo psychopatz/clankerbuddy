@@ -3375,7 +3375,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       if (!isOoc && get().world?.gameMode === 'round_robin') {
         const fresh = get();
-        const { roundState, roundComplete, pausedForAfk } = advanceTurnQueue(
+        const { roundState, pausedForAfk } = advanceTurnQueue(
           fresh.roundState,
           params.accountId,
           fresh.onlineAccountIds,
@@ -3397,7 +3397,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
         commitEntryAsHost(entry);
         setAndBroadcastRoundState(roundState);
-        if (roundComplete) {
+        // Immediate per-turn GM spotlight (P1 -> GM -> P2 -> GM): every real player beat
+        // gets an immediate room-locked GM narration; AFK timeouts advance cleanly without GM spam.
+        if (!params.isTimeout) {
           void get().triggerGm('respond');
         }
         return;

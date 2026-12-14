@@ -527,6 +527,7 @@ export function buildLiveWorldTruthBlock(params: {
   recalledMemories?: RecalledMemory[];
   recentDeltas: MechanicalDelta[];
   newSurvivorArrivalNote?: string | null;
+  spotlightNodeId?: string | null;
   compactMode?: boolean;
 }): string {
   const {
@@ -537,6 +538,7 @@ export function buildLiveWorldTruthBlock(params: {
     recalledMemories,
     recentDeltas,
     newSurvivorArrivalNote,
+    spotlightNodeId,
     compactMode = false,
   } = params;
 
@@ -577,7 +579,7 @@ export function buildLiveWorldTruthBlock(params: {
     const isSplitParty = byNode.size > 1;
     if (isSplitParty) {
       lines.push(
-        `- SPLIT PARTY (${byNode.size} separate rooms — narrate one brief paragraph per occupied room; players in different rooms cannot hand items or hear whispers directly)`
+        `- SPLIT PARTY (${byNode.size} separate rooms — STRICT SPATIAL WALL: characters in different [ROOM: ...] blocks CANNOT see, hear, assist, or teleport to each other)`
       );
     }
 
@@ -604,8 +606,14 @@ export function buildLiveWorldTruthBlock(params: {
         node.cleared ? 'ROOM CLEARED' : '',
       ].filter(Boolean);
 
+      const roomSpotlightTag =
+        isSplitParty && spotlightNodeId
+          ? node.id === spotlightNodeId
+            ? ' — ACTIVE SPOTLIGHT'
+            : ' — DIFFERENT LOCATION (DO NOT MERGE INTO SPOTLIGHT)'
+          : '';
       lines.push(
-        `- ROOM [${node.title} · ${envTags.join(' | ')}]: ${node.summary}`
+        `- [ROOM: ${node.title}${roomSpotlightTag}] (${envTags.join(' | ')}): ${node.summary}`
       );
 
       const baseLine = formatSafehouseForPrompt(node, getActiveFacilityCatalog(world.schema));
@@ -831,6 +839,51 @@ export function buildRpgPrompt({
     }
   }
 
+  // Identify the latest active player beat since the last GM message (for strict room spotlighting)
+  const postGmEntries = entries.slice(lastGmIdx + 1);
+  const latestBeat = [...postGmEntries]
+    .reverse()
+    .find(
+      (e) =>
+        e.kind === 'action' ||
+        e.kind === 'dialogue' ||
+        (e.kind === 'system' && /\bmoved to\b/i.test(e.content))
+    );
+  const spotlightActor = latestBeat
+    ? participants.find(
+        (p) =>
+          (latestBeat.authorAccountId && p.accountId === latestBeat.authorAccountId) ||
+          (latestBeat.authorPeerId && p.peerId === latestBeat.authorPeerId)
+      )
+    : undefined;
+
+  const occupiedNodeIds = new Set(
+    participants.map((p) => getPlayerNodeId(world.campaignMap, p))
+  );
+  const occupiedNodes = (world.campaignMap?.nodes ?? []).filter((n) => occupiedNodeIds.has(n.id));
+  const allOccupiedCleared =
+    occupiedNodes.length > 0 && occupiedNodes.every((n) => Boolean(n.cleared));
+  const fallbackActiveNode = occupiedNodes[0] ?? getActiveMapNode(world.campaignMap);
+  const spotlightNodeId = spotlightActor
+    ? getPlayerNodeId(world.campaignMap, spotlightActor)
+    : fallbackActiveNode?.id;
+  const activeNode =
+    (spotlightNodeId && world.campaignMap?.nodes.find((n) => n.id === spotlightNodeId)) ||
+    fallbackActiveNode;
+
+  // Partition participants into same-room vs other-room relative to activeNode
+  const getSpeakerName = (p: CharacterProfile): string =>
+    (p.accountId && speakerMap.get(`acct:${p.accountId}`)) ||
+    speakerMap.get(p.peerId) ||
+    p.name.trim();
+
+  const sameRoomPlayers = activeNode
+    ? participants.filter((p) => getPlayerNodeId(world.campaignMap, p) === activeNode.id)
+    : participants;
+  const otherRoomPlayers = activeNode
+    ? participants.filter((p) => getPlayerNodeId(world.campaignMap, p) !== activeNode.id)
+    : [];
+
   // KV-Cache-Friendly Layout:
   // Static rules + campaign setting stay at the top (`system`), while rapidly changing
   // clock/wounds/rooms/settled ledger sit right at the bottom for both cache reuse & recency focus!
@@ -843,35 +896,22 @@ export function buildRpgPrompt({
     recalledMemories,
     recentDeltas,
     newSurvivorArrivalNote,
+    spotlightNodeId: activeNode?.id ?? null,
     compactMode,
   });
 
-  const partyNames = participants
-    .map(
-      (p) =>
-        (p.accountId && speakerMap.get(`acct:${p.accountId}`)) ||
-        speakerMap.get(p.peerId) ||
-        p.name.trim()
-    )
-    .filter(Boolean);
+  const sameRoomNames = sameRoomPlayers.map(getSpeakerName).filter(Boolean);
   const perspectiveHint =
-    partyNames.length <= 1
-      ? ` Use strict 3rd-person by character name (${partyNames[0] || 'the character'}) — NEVER use 2nd-person ("you").`
-      : ` Use strict 3rd-person by name and react to all active players (${partyNames.join(', ')}) in their respective locations.`;
+    sameRoomNames.length <= 1
+      ? ` Use strict 3rd-person by character name (${sameRoomNames[0] || 'the character'}) — NEVER use 2nd-person ("you").`
+      : ` Use strict 3rd-person by name for the characters present in "${activeNode?.title || world.location}" (${sameRoomNames.join(', ')}).`;
 
   const hasNewWound = recentDeltas.some((d) => /wound|bleed|laceration|embedded|fracture|burn|bite/i.test(d.summary));
   const woundFlavorHint = hasNewWound
     ? ' Fresh wound: include WOUND_DETAIL: PartId | Vivid Name | lodged or none in DIRECTOR:.'
     : '';
 
-  const occupiedNodeIds = new Set(
-    participants.map((p) => getPlayerNodeId(world.campaignMap, p))
-  );
-  const occupiedNodes = (world.campaignMap?.nodes ?? []).filter((n) => occupiedNodeIds.has(n.id));
-  const allOccupiedCleared =
-    occupiedNodes.length > 0 && occupiedNodes.every((n) => Boolean(n.cleared));
-  const activeNode = occupiedNodes[0] ?? getActiveMapNode(world.campaignMap);
-  const stayInRoomLock = ` STAY IN "${activeNode?.title || world.location}" — NEVER move characters to another room or invent items not in Pack.`;
+  const stayInRoomLock = ` STAY STRICTLY IN "${activeNode?.title || world.location}" — NEVER move characters to another room, NEVER mention or teleport players from other rooms, and NEVER invent items not in Pack.`;
 
   // First-person Say dialogue targeting an NPC -> snappy [NPC_REPLY: <Name>] "..." + 1 short 3rd-person body language sentence
   const latestDialogueEntry = [...entries.slice(lastGmIdx + 1)]
@@ -923,10 +963,50 @@ export function buildRpgPrompt({
     .filter(Boolean)
     .join(', ');
 
-  // Slim per-turn format anchor (full rules live once in Tier 1 KV-cached system prompt)
-  const schemaReminder = ` End with CHOICES: (2 grounded leads + 1 [SAFE] Open-ended hook)${
-    extraDirectorTags ? ` and DIRECTOR: only if state changed (${extraDirectorTags}, ROOM_FACT:).` : ' and DIRECTOR: only if state changed.'
-  }`;
+  // Slim per-turn format anchor (full rules live once in Tier 1 KV-cached system prompt; no CHOICES: spam)
+  const schemaReminder = extraDirectorTags
+    ? ` Output DIRECTOR: ONLY if state changed (${extraDirectorTags}, ROOM_FACT:). Do NOT output CHOICES:.`
+    : ' Output DIRECTOR: ONLY if state changed. Do NOT output CHOICES:.';
+
+  // Post-History Mandatory Beat Anchor — keeps 7B-32B local models locked to the exact acting player, room & settled outcome
+  const mandatoryBeatLines: string[] = [];
+  if (latestBeat && mode !== 'continue') {
+    const actorLabel =
+      (spotlightActor ? getSpeakerName(spotlightActor) : latestBeat.authorName) || 'Character';
+    const roomTitle = activeNode?.title || world.location;
+    mandatoryBeatLines.push('[MANDATORY BEAT TO NARRATE — ALREADY HAPPENED]');
+    mandatoryBeatLines.push(`- Active Room: [ROOM: ${roomTitle}]`);
+    mandatoryBeatLines.push(
+      `- Acting Character: ${actorLabel} (${latestBeat.kind === 'dialogue' ? `said to ${latestBeat.targetLabel || 'room'}` : 'acted'}) -> "${latestBeat.content.trim().slice(0, 180)}"`
+    );
+    if (recentDeltas.length > 0) {
+      mandatoryBeatLines.push(
+        `- Settled Mechanical Outcome (HONOR EXACTLY): ${recentDeltas
+          .slice(0, 5)
+          .map((d) => d.summary)
+          .join(' | ')}`
+      );
+    } else if (latestBeat.roll) {
+      mandatoryBeatLines.push(
+        `- Settled Roll Outcome: ${latestBeat.roll.label.toUpperCase()} (${latestBeat.roll.total} vs Call #${latestBeat.roll.calledNumber ?? '?'})`
+      );
+    }
+    if (otherRoomPlayers.length > 0) {
+      const awayList = otherRoomPlayers
+        .map((p) => {
+          const awayNode = world.campaignMap?.nodes.find(
+            (n) => n.id === getPlayerNodeId(world.campaignMap, p)
+          );
+          return `${getSpeakerName(p)} (in ${awayNode?.title || 'another room'})`;
+        })
+        .join(', ');
+      mandatoryBeatLines.push(
+        `- NOT IN THIS ROOM (DO NOT MENTION, INCLUDE, OR TELEPORT HERE): ${awayList}`
+      );
+    }
+  }
+  const mandatoryBeatBlock =
+    mandatoryBeatLines.length > 0 ? `\n\n${mandatoryBeatLines.join('\n')}` : '';
 
   const latestInChar = entries
     .filter((e) => e.kind !== 'ooc' && e.content.trim().length > 0)
@@ -960,7 +1040,7 @@ export function buildRpgPrompt({
                 : `BEAT [SCENE]: Resolve the latest action in 1-2 grounded 3rd-person paragraphs (~85-125 words) honoring every settled outcome, ending on a concrete sensory detail or nearby lead.${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`;
 
   const header = `${staticSystemContext}\n\nRecent story:\n`;
-  const footer = `\n\n${liveWorldTruth}\n\n[${roundDirective}]\nNarrator:`;
+  const footer = `\n\n${liveWorldTruth}${mandatoryBeatBlock}\n\n[${roundDirective}]\nNarrator:`;
 
   // Compact mode keeps context small (~1250 tokens) so <7B Fast Mode & small local ONNX stay focused
   const effectiveContextCap = compactMode
@@ -1054,7 +1134,7 @@ export function buildRpgPrompt({
   }
   flushUserLines();
 
-  const finalTurnPayload = `${liveWorldTruth}\n\n${roundDirective}`;
+  const finalTurnPayload = `${liveWorldTruth}${mandatoryBeatBlock}\n\n${roundDirective}`;
 
   if (mode === 'continue') {
     messages.push({

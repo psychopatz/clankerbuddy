@@ -53,10 +53,17 @@ export function buildWorldRuleset(genre: WorldGenre): WorldRuleset {
 }
 
 export function inferWorldGenre(
-  world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat'>
+  world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'schema'>
 ): WorldGenre {
-  const hay = `${world.title} ${world.setting} ${world.location} ${world.sceneThreat}`.toLowerCase();
+  const rawHay = `${world.title} ${world.setting} ${world.location} ${world.sceneThreat}`.toLowerCase();
+  // Strip negated motifs like "no-magic", "no magic", "no supernatural", "no sci-fi" BEFORE matching!
+  const hay = rawHay
+    .replace(/\bno[-\s]+(?:magic|supernatural|fantasy|sci[-\s]?fi|spells?|wizards?)\b/g, ' ')
+    .replace(/\bwithout\s+(?:magic|supernatural|spells?)\b/g, ' ');
 
+  if (/\b(zombie|outbreak|quarantine|infected|apocalypse|post-apocalyptic|wasteland|plague|virus|pandemic)\b/.test(hay)) {
+    return 'survival';
+  }
   if (/\b(steampunk|airship|skyship|clockwork|brass casino|steam engine|aether)\b/.test(hay)) {
     return 'steampunk';
   }
@@ -122,8 +129,18 @@ export function inferAdaptiveRuleset(
 }
 
 export function resolveWorldRuleset(
-  world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'ruleset'>
+  world: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'ruleset' | 'schema'>
 ): WorldRuleset {
+  const forbiddenText = [
+    world.setting || '',
+    ...(world.schema?.geography?.forbiddenMotifs ?? []),
+  ]
+    .join(' ')
+    .toLowerCase();
+  const magicForbidden = /\bno[-\s]+magic\b|\bno\s+supernatural\b|\bwithout\s+magic\b/.test(
+    forbiddenText
+  );
+
   if (
     world.ruleset &&
     typeof world.ruleset.genre === 'string' &&
@@ -134,9 +151,16 @@ export function resolveWorldRuleset(
     world.ruleset.statLabels?.mind &&
     world.ruleset.statLabels?.craft
   ) {
+    if (magicForbidden && world.ruleset.magicAllowed) {
+      return buildWorldRuleset('survival');
+    }
     return world.ruleset;
   }
-  return inferAdaptiveRuleset(world);
+  const inferred = inferAdaptiveRuleset(world);
+  if (magicForbidden && inferred.magicAllowed) {
+    return buildWorldRuleset('survival');
+  }
+  return inferred;
 }
 
 /** Baseline offline/fallback gear templates (only used when AI procedural generation is unavailable). */
