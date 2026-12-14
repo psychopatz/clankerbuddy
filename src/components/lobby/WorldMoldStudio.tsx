@@ -382,6 +382,9 @@ export function WorldMoldStudio({
   const summaryBits = [
     `${schema.meters.length} meter${schema.meters.length === 1 ? '' : 's'}`,
     `${schema.rules.length} rule${schema.rules.length === 1 ? '' : 's'}`,
+    (schema.goals?.length ?? 0) > 0
+      ? `${schema.goals?.length} goal${schema.goals?.length === 1 ? '' : 's'}`
+      : '',
     `${schema.geography.mapRoomCount}R ${schema.geography.mapMode}`,
     (schema.inhabitants?.length ?? 0) > 0 ? `${schema.inhabitants?.length} cast` : '',
     schema.weathers.length > 0 ? `${schema.weathers.length} weather` : '',

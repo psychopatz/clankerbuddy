@@ -855,6 +855,56 @@ export interface WorldStatProfileDef {
   stats: CharacterStats;
 }
 
+export type GoalKind = 'main' | 'side' | 'personal' | 'hidden';
+export type GoalScope = 'party' | 'personal';
+export type GoalStatus = 'locked' | 'active' | 'completed' | 'failed';
+
+export type GoalCondition =
+  | { kind: 'reach_location'; location: string; requireCleared?: boolean }
+  | { kind: 'survive_days'; days: number }
+  | { kind: 'npc_survive_days'; npcName: string; days: number }
+  | { kind: 'collect_items'; itemNameOrTag: string; count?: number }
+  | { kind: 'npc_has_item'; npcName: string; itemNameOrTag: string; count?: number }
+  | { kind: 'defeat_target'; targetName: string; count?: number }
+  | { kind: 'npc_relation'; npcName: string; stance?: NpcStance; minTrust?: number; flag?: string }
+  | { kind: 'has_flag'; flag: string }
+  | { kind: 'reach_meter'; meterId: string; op: RuleComparator; value: number }
+  | { kind: 'reach_currency'; amount: number };
+
+export interface GoalReward {
+  money?: number;
+  fateTokens?: number;
+  setFlag?: string;
+  meterDeltas?: Record<string, number>;
+  itemName?: string;
+  toast?: string;
+}
+
+export interface WorldGoalDef {
+  id: string;
+  title: string;
+  description: string;
+  icon?: UiIconSpec;
+  kind: GoalKind;
+  scope?: GoalScope;
+  /** Optional owner accountId for personal co-op goals. */
+  ownerAccountId?: string;
+  status: GoalStatus;
+  /** Optional world flag required before this goal unlocks from 'locked' -> 'active'. */
+  requiresFlag?: string;
+  /** Optional day deadline — if world clock passes deadlineDay while incomplete, goal fails. */
+  deadlineDay?: number;
+  /** If true, completing this goal declares Campaign Victory (default false in Sandbox). */
+  endsCampaign?: boolean;
+  logic?: 'ALL' | 'ANY';
+  conditions: GoalCondition[];
+  rewards?: GoalReward;
+  /** Compact progress text computed dynamically by the engine (e.g. "Day 3/7 · Dr. Evelyn Alive"). */
+  progressLabel?: string;
+  /** Marks emergent goals dynamically spawned mid-game by the GM via DIRECTOR: GOAL_ADD. */
+  source?: 'schema' | 'gm' | 'player';
+}
+
 export interface WorldSchema {
   schemaVersion: 1;
   coreNeeds: WorldCoreNeedsConfig;
@@ -888,6 +938,8 @@ export interface WorldSchema {
   occupations?: WorldOccupationDef[];
   /** Gated catered starting stat builds (up to 4, sum <= 3). */
   statProfiles?: WorldStatProfileDef[];
+  /** Declarative sandbox/expedition goals & contracts (main, side, personal, hidden chains). */
+  goals?: WorldGoalDef[];
 }
 
 export type AbilityKind = 'skill' | 'spell' | 'perk';
@@ -1076,7 +1128,7 @@ export interface CampaignMapNode {
   floorItems?: GearItem[];
 }
 
-export type NpcStance = 'hostile' | 'wary' | 'neutral' | 'allied';
+export type NpcStance = 'hostile' | 'wary' | 'neutral' | 'allied' | 'intimate';
 
 export interface NpcStockItem {
   item: GearItem;
@@ -1291,6 +1343,10 @@ export interface WorldConfig {
   combat?: CombatEncounter | null;
   /** Host-authoritative world/story milestone flags (e.g., 'power_out', 'bitten', 'helicopter_done'). */
   worldFlags?: string[];
+  /** Live sandbox/expedition goals & contracts (seeded from schema.goals + emergent GM GOAL_ADD). */
+  goals?: WorldGoalDef[];
+  /** Cumulative enemy defeat counts keyed by lowercased enemy name for defeat_target goals. */
+  defeatedTargets?: Record<string, number>;
   /** Storyteller pacing counter tracking quiet turns since the last major event. */
   turnsSinceLastEvent?: number;
   activeModelLabel?: string;

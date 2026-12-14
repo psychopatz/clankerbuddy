@@ -24,6 +24,7 @@ import { ensureBodyState, inflictWound, selectContextualBodyPart } from './body'
 import { getDaylightPhase } from './clock';
 import { ensurePhysiologyNeeds } from './physiology';
 import { sanitizeHexColor, sanitizeInlineSvg, sanitizeUiIconSpec } from './svgSanitize';
+import { sanitizeGoalDef } from './goals';
 import {
   adjustCharacterMeter,
   ensureCharacterMeters,
@@ -1323,10 +1324,102 @@ Schema structure (include any or all keys):
         "tags": ["mana", "potion", "drink"]
       }
     ],
-    "rules": []
+    "customRecipes": [
+      {
+        "id": "recipe-salve",
+        "name": "Field Poultice",
+        "description": "Improvised medical dressing crafted from cloth and herbs.",
+        "minutesSpent": 15,
+        "ingredientTags": ["cloth", "herb"],
+        "outputItem": { "id": "field-poultice", "name": "Field Poultice", "kind": "consumable", "effect": "heal", "uses": 1, "tags": ["medical"] }
+      }
+    ],
+    "customActions": [
+      {
+        "id": "barricade",
+        "label": "Barricade Entry",
+        "icon": "🪚",
+        "keywords": ["barricade", "board", "fortify"],
+        "skill": "mechanics",
+        "difficultyDice": 2,
+        "onSuccessMeters": { "stress": -5 },
+        "onFailMeters": { "stress": 8 },
+        "narrativeHint": "Requires tools/planks and makes noise while hammering."
+      }
+    ],
+    "goals": [
+      {
+        "id": "goal-survive-week",
+        "title": "Survive the First Week",
+        "description": "Stay alive through Day 7 while the county collapses.",
+        "icon": "🗓️",
+        "kind": "main",
+        "scope": "party",
+        "status": "active",
+        "endsCampaign": false,
+        "logic": "ALL",
+        "conditions": [{ "kind": "survive_days", "days": 7 }],
+        "rewards": { "fateTokens": 1, "setFlag": "week_one_survived", "toast": "You endured the first seven days!" }
+      },
+      {
+        "id": "goal-deliver-meds",
+        "title": "Supply Dr. Evelyn",
+        "description": "Bring medical supplies to Dr. Evelyn and keep her alive through Day 5.",
+        "icon": "💉",
+        "kind": "side",
+        "scope": "party",
+        "status": "active",
+        "deadlineDay": 5,
+        "logic": "ALL",
+        "conditions": [
+          { "kind": "npc_has_item", "npcName": "Dr. Evelyn", "itemNameOrTag": "medical", "count": 1 },
+          { "kind": "npc_survive_days", "npcName": "Dr. Evelyn", "days": 5 }
+        ],
+        "rewards": { "money": 50, "setFlag": "clinic_supplied" }
+      }
+    ],
+    "rules": [
+      {
+        "id": "rule-exposure",
+        "name": "Unprotected Storm Exposure",
+        "enabled": true,
+        "trigger": "on_tick",
+        "logic": "ALL",
+        "conditions": [
+          {
+            "kind": "group",
+            "logic": "ANY",
+            "conditions": [
+              { "kind": "room_shelter", "shelter": "outdoor" },
+              { "kind": "room_windows_broken", "value": true }
+            ]
+          },
+          { "kind": "weather", "weatherId": "mana_drain" }
+        ],
+        "actions": [
+          { "kind": "adjust_meter", "meterId": "mana", "delta": -12, "perHour": true },
+          { "kind": "toast", "text": "The mist seeps in through the exposure!", "tone": "warning" }
+        ],
+        "narrativeHint": "Only sealed shelter with intact windows blocks the mist."
+      }
+    ]
   }
 }
 \`\`\`
+
+GOALS API REFERENCE (populate 2–5 goals for rich sandbox/expedition play):
+Supported \`conditions[].kind\` values (all evaluated deterministically by the engine):
+- \`{ "kind": "reach_location", "location": "Radio Tower", "requireCleared": false }\`
+- \`{ "kind": "survive_days", "days": 7 }\`
+- \`{ "kind": "npc_survive_days", "npcName": "Dr. Evelyn", "days": 5 }\` (auto-fails if NPC dies!)
+- \`{ "kind": "collect_items", "itemNameOrTag": "Antibiotics", "count": 2 }\`
+- \`{ "kind": "npc_has_item", "npcName": "Dr. Evelyn", "itemNameOrTag": "medical", "count": 1 }\`
+- \`{ "kind": "defeat_target", "targetName": "Raider", "count": 3 }\`
+- \`{ "kind": "npc_relation", "npcName": "Dr. Evelyn", "stance": "allied"|"intimate", "minTrust": 60, "flag": "optional_bond_flag" }\` (works for alliances, romance, 18+ encounters, betrayals!)
+- \`{ "kind": "has_flag", "flag": "custom_milestone_flag" }\` (any bespoke narrative/roleplay milestone!)
+- \`{ "kind": "reach_meter", "meterId": "reputation", "op": ">=", "value": 80 }\`
+- \`{ "kind": "reach_currency", "amount": 250 }\`
+Set \`"requiresFlag": "prev_flag"\` + \`"status": "locked"\` for multi-stage quest chains, \`"scope": "personal"\` for individual co-op goals, and \`"endsCampaign": false\` for open sandboxes!
 
 ${closingCta}`;
 }
@@ -1838,6 +1931,13 @@ export function parseAndLintSchemaPaste(
       .slice(0, 4);
     if (cleanProf.length > 0) schemaPatch.statProfiles = cleanProf;
   }
+  if (Array.isArray(rawSchemaObj.goals)) {
+    const cleanGoals = rawSchemaObj.goals
+      .map((g) => sanitizeGoalDef(g as Record<string, unknown>))
+      .filter((g): g is NonNullable<typeof g> => Boolean(g))
+      .slice(0, 12);
+    if (cleanGoals.length > 0) schemaPatch.goals = cleanGoals;
+  }
   if (normalizedRules) {
     schemaPatch.rules = normalizedRules;
     const knownMeters = [...(existingSchema?.meters ?? []), ...(sanitizedMeters ?? [])];
@@ -1970,6 +2070,7 @@ export function mergeWorldSchemaPatch(
     ...(patch.inhabitants ? { inhabitants: patch.inhabitants } : {}),
     ...(patch.occupations ? { occupations: patch.occupations } : {}),
     ...(patch.statProfiles ? { statProfiles: patch.statProfiles } : {}),
+    ...(patch.goals ? { goals: patch.goals } : {}),
     meters: mergedMeters,
     weathers: mergedWeathers,
     customItems: mergedItems,
@@ -2079,12 +2180,20 @@ export function evaluateScenarioDepth(
     if (schema.lootLore && schema.lootLore.trim().length >= 20) s += 3;
     else gaps.push('Add lootLore (era/material palette guide for grounded scavenging)');
 
-    if (schema.gmPersona && schema.gmPersona.name && schema.gmPersona.demeanor) s += 4;
-    else gaps.push('Pick a RimWorld-style gmPersona (Storyteller name, style & demeanor)');
+    if (schema.gmPersona && schema.gmPersona.name && schema.gmPersona.demeanor) s += 3;
+    else gaps.push('Pick a GM pacing persona (name, style & demeanor)');
+
+    if ((schema.goals?.length ?? 0) >= 2) s += 2;
+    else if ((schema.goals?.length ?? 0) === 1) {
+      s += 1;
+      gaps.push('Add 2+ sandbox/expedition goals[] (e.g. survive_days, reach_location, npc_relation, collect_items)');
+    } else {
+      gaps.push('Add declarative goals[] so the world tracks real objectives & contracts');
+    }
 
     pillars.push({
       id: 'story',
-      label: 'Story & Identity',
+      label: 'Story & Goals',
       score: Math.min(15, s),
       max: 15,
       status: s >= 12 ? 'rich' : s >= 6 ? 'partial' : 'missing',

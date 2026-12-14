@@ -177,6 +177,52 @@ export function WorldTab() {
         </div>
       )}
 
+      {/* Sandbox & Expedition Goals / Contracts */}
+      {((world.goals ?? world.schema?.goals ?? []).filter((g) => g.status !== 'locked')).length > 0 && (
+        <div className="space-y-2 rounded-xl border border-amber-500/30 bg-zinc-900/70 p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-200">
+              <Target className="h-3.5 w-3.5 text-amber-400" />
+              Goals &amp; Contracts
+            </div>
+            <span className="font-mono text-[10px] text-zinc-400">
+              {(world.goals ?? world.schema?.goals ?? []).filter((g) => g.status === 'active').length} active
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {(world.goals ?? world.schema?.goals ?? [])
+              .filter((g) => g.status !== 'locked' && (g.kind !== 'hidden' || g.status !== 'active'))
+              .map((g) => {
+                const badgeCls =
+                  g.status === 'completed'
+                    ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
+                    : g.status === 'failed'
+                      ? 'border-rose-500/40 bg-rose-950/35 text-rose-200 line-through opacity-75'
+                      : 'border-zinc-800 bg-zinc-950/75 text-zinc-100';
+                return (
+                  <div key={g.id} className={`rounded-lg border px-2.5 py-1.5 ${badgeCls}`}>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-semibold">
+                        {g.icon?.kind === 'emoji' ? `${g.icon.value} ` : ''}
+                        {g.title}
+                      </span>
+                      <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[9px] uppercase text-zinc-300">
+                        {g.status === 'active' ? g.kind : g.status}
+                      </span>
+                    </div>
+                    {g.progressLabel && (
+                      <div className="mt-0.5 font-mono text-[10px] text-amber-300/90">
+                        {g.progressLabel}
+                        {g.deadlineDay ? ` · by Day ${g.deadlineDay}` : ''}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
       {/* FTL / Binding of Isaac Branching Sector Map (Split-Party Player Pins & Backtracking) */}
       {world.campaignMap && (
         <SectorMapView

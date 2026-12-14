@@ -15,7 +15,10 @@ import type {
   SceneState,
   SuggestedChoice,
   WorldConfig,
+  WorldGoalDef,
 } from '../../types/rpg';
+import { sanitizeGoalDef } from '../sim/goals';
+import { slugifyMeterId } from '../sim/worldSchema';
 import { BODY_PART_ORDER } from '../sim/body';
 import { inferDefaultMissConsequence } from '../decision/client';
 import { getActiveMapNode, markActiveNodeCleared } from './campaignMap';
@@ -680,6 +683,8 @@ export interface ParsedSceneEvolution {
   meterChanges?: ParsedMeterChange[];
   weatherId?: string;
   timeMinutes?: number;
+  goalAdds?: WorldGoalDef[];
+  goalFlags?: string[];
 }
 
 export function upsertCampaignNpc(
@@ -734,7 +739,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
   // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / NPC_TRUST: / WOUND_DETAIL: / CRAFT: / TIME_MINS: / METER: / WEATHER:
   const headerlessRx =
-    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_TRUST|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
+    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
 
   let block = '';
   let cleanedProse = rawProse;
@@ -777,6 +782,8 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   const meterChanges: ParsedMeterChange[] = [];
   let weatherId: string | undefined;
   let timeMinutes: number | undefined;
+  const goalAdds: WorldGoalDef[] = [];
+  const goalFlags: string[] = [];
   const bodyPartByLower = new Map<string, BodyPartId>(
     BODY_PART_ORDER.map((id) => [id.toLowerCase(), id])
   );
@@ -784,7 +791,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
     const m =
-      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_TRUST|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
+      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
         line
       );
     if (!m) continue;
@@ -884,22 +891,24 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
           ...(note ? { note } : {}),
         });
       }
-    } else if (key === 'NPC_STANCE' || key === 'NPC') {
+    } else if (key === 'NPC_STANCE' || key === 'NPC_STATUS' || key === 'NPC') {
       const parts = val.split('|').map((p) => p.trim());
       const npcName = trimAtWordBoundary(parts[0] || '', 34);
       if (npcName.length >= 2) {
         const rawStance = (parts[1] || '').toLowerCase();
         const isDead = /dead|deceased|killed|slain/.test(rawStance);
         const stance: NpcStance | undefined =
-          rawStance.includes('hostile')
-            ? 'hostile'
-            : rawStance.includes('wary') || rawStance.includes('suspicious')
-              ? 'wary'
-              : rawStance.includes('allied') || rawStance.includes('friendly')
-                ? 'allied'
-                : rawStance.includes('neutral')
-                  ? 'neutral'
-                  : undefined;
+          rawStance.includes('intimate') || rawStance.includes('romance') || rawStance.includes('lover')
+            ? 'intimate'
+            : rawStance.includes('hostile')
+              ? 'hostile'
+              : rawStance.includes('wary') || rawStance.includes('suspicious')
+                ? 'wary'
+                : rawStance.includes('allied') || rawStance.includes('friendly')
+                  ? 'allied'
+                  : rawStance.includes('neutral')
+                    ? 'neutral'
+                    : undefined;
         const note = parts[2] ? trimAtWordBoundary(parts[2], 70) : undefined;
         npcUpdates.push({
           name: npcName,
@@ -907,6 +916,52 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
           ...(isDead ? { alive: false } : {}),
           ...(note ? { note } : {}),
         });
+      }
+    } else if (key === 'GOAL_FLAG') {
+      const flag = slugifyMeterId(val);
+      if (flag && !goalFlags.includes(flag)) {
+        goalFlags.push(flag);
+      }
+    } else if (key === 'GOAL_ADD') {
+      // Syntax: GOAL_ADD: Title | type=defeat_target/collect_items/reach_location/survive_days/npc_relation/has_flag | target=... | count=N
+      const parts = val.split('|').map((p) => p.trim()).filter(Boolean);
+      const title = trimAtWordBoundary(parts[0] || '', 54);
+      if (title.length >= 3 && goalAdds.length < 2) {
+        const kv: Record<string, string> = {};
+        for (const seg of parts.slice(1)) {
+          const eq = seg.indexOf('=');
+          if (eq > 0) {
+            kv[seg.slice(0, eq).trim().toLowerCase()] = seg.slice(eq + 1).trim();
+          }
+        }
+        const condType = kv.type || kv.kind || 'has_flag';
+        const target = kv.target || kv.location || kv.npc || kv.item || slugifyMeterId(title);
+        const count = Number(kv.count ?? kv.days ?? 1) || 1;
+        const built = sanitizeGoalDef({
+          id: `gm-goal-${slugifyMeterId(title)}-${Date.now().toString(36).slice(-3)}`,
+          title,
+          description: kv.desc || title,
+          kind: kv.scope === 'personal' ? 'personal' : 'side',
+          scope: kv.scope === 'personal' ? 'personal' : 'party',
+          status: 'active',
+          source: 'gm',
+          ...(kv.deadline ? { deadlineDay: Number(kv.deadline) } : {}),
+          conditions: [
+            {
+              kind: condType,
+              target,
+              location: target,
+              npcName: kv.npc || target,
+              itemNameOrTag: kv.item || target,
+              targetName: target,
+              flag: kv.flag || slugifyMeterId(target),
+              days: count,
+              count,
+              ...(kv.stance ? { stance: kv.stance } : {}),
+            },
+          ],
+        });
+        if (built) goalAdds.push(built);
       }
     } else if (key.startsWith('TARGET')) {
       const names = val
@@ -943,6 +998,8 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     ...(meterChanges.length > 0 ? { meterChanges } : {}),
     ...(weatherId ? { weatherId } : {}),
     ...(timeMinutes !== undefined ? { timeMinutes } : {}),
+    ...(goalAdds.length > 0 ? { goalAdds } : {}),
+    ...(goalFlags.length > 0 ? { goalFlags } : {}),
   };
 }
 

@@ -205,39 +205,26 @@ export function LobbyView({
       return;
     }
 
-    const compactPrompt = buildExternalAiPromptKit({
-      scope: 'full',
-      mode: 'guided',
-      startFresh: kitStartFresh,
-      seedIdea: scenarioIdea.trim() || undefined,
-      urlCompact: true,
-      worldTitle: title,
-      worldSetting: setting,
-      existingSchema: worldSchema,
-    });
-
     if (provider === 'chatgpt') {
-      const url = `https://chatgpt.com/?q=${encodeURIComponent(compactPrompt)}`;
-      window.open(url, '_blank', 'noopener,noreferrer');
+      window.open('https://chatgpt.com/', '_blank', 'noopener,noreferrer');
       pushToast({
-        variant: 'info',
-        title: 'Opened ChatGPT with pre-filled prompt',
-        description: 'Full prompt was also copied to clipboard (Ctrl+V if needed).',
+        variant: 'success',
+        title: 'Full detailed prompt copied for ChatGPT!',
+        description: 'Press Ctrl+V (or Paste) in ChatGPT — full schema, rules & Goals API included with zero URL truncation.',
       });
     } else if (provider === 'claude') {
-      const url = `https://claude.ai/new?q=${encodeURIComponent(compactPrompt)}`;
-      window.open(url, '_blank', 'noopener,noreferrer');
+      window.open('https://claude.ai/new', '_blank', 'noopener,noreferrer');
       pushToast({
-        variant: 'info',
-        title: 'Opened Claude with pre-filled prompt',
-        description: 'Full prompt was also copied to clipboard (Ctrl+V if needed).',
+        variant: 'success',
+        title: 'Full detailed prompt copied for Claude!',
+        description: 'Press Ctrl+V (or Paste) in Claude — full schema, rules & Goals API included with zero URL truncation.',
       });
     } else {
       window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
       pushToast({
         variant: 'success',
-        title: 'Prompt copied for Gemini!',
-        description: 'Press Ctrl+V (or Paste) into Gemini — it will interview you first.',
+        title: 'Full detailed prompt copied for Gemini!',
+        description: 'Press Ctrl+V (or Paste) in Gemini — full schema, rules & Goals API included.',
       });
     }
   };
@@ -591,19 +578,19 @@ export function LobbyView({
                     type="button"
                     onClick={() => void handleLaunchExternalAi('chatgpt')}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
-                    title="Auto-fills ChatGPT's input box via ?q= and copies the full prompt as backup"
+                    title="Copies the full detailed Co-Designer prompt (including Goals & Rules API) and opens ChatGPT"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
-                    ChatGPT
+                    ChatGPT (Copy + Open)
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleLaunchExternalAi('claude')}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
-                    title="Auto-fills Claude's input box via ?q= and copies the full prompt as backup"
+                    title="Copies the full detailed Co-Designer prompt (including Goals & Rules API) and opens Claude"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
-                    Claude
+                    Claude (Copy + Open)
                   </button>
                   <button
                     type="button"

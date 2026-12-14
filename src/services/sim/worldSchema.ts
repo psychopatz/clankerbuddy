@@ -34,6 +34,7 @@ import type {
   WoundArchetype,
 } from '../../types/rpg';
 import { SKILL_ORDER } from './skills';
+import { sanitizeGoalDef } from './goals';
 import { sanitizeHexColor, sanitizeUiIconSpec } from './svgSanitize';
 
 export const GM_PERSONA_PRESETS: WorldGmPersona[] = [
@@ -210,6 +211,9 @@ export function createDefaultWorldSchema(
       : {}),
     ...(Array.isArray(partial?.statProfiles)
       ? { statProfiles: partial.statProfiles.map((sp) => ({ ...sp, stats: clampStatTriple(sp.stats) })) }
+      : {}),
+    ...(Array.isArray(partial?.goals)
+      ? { goals: partial.goals.map((g) => ({ ...g, conditions: g.conditions.map((c) => ({ ...c })) })) }
       : {}),
   };
 }
@@ -559,6 +563,12 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         .filter((sp): sp is NonNullable<typeof sp> => Boolean(sp))
         .slice(0, 4)
     : undefined;
+  const cleanGoals = Array.isArray(raw.goals)
+    ? raw.goals
+        .map((g) => sanitizeGoalDef(g))
+        .filter((g): g is NonNullable<typeof g> => Boolean(g))
+        .slice(0, 12)
+    : undefined;
 
   return {
     schemaVersion: 1,
@@ -609,6 +619,7 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ...(cleanInhabitants && cleanInhabitants.length > 0 ? { inhabitants: cleanInhabitants } : {}),
     ...(cleanOccupations && cleanOccupations.length > 0 ? { occupations: cleanOccupations } : {}),
     ...(cleanStatProfiles && cleanStatProfiles.length > 0 ? { statProfiles: cleanStatProfiles } : {}),
+    ...(cleanGoals && cleanGoals.length > 0 ? { goals: cleanGoals } : {}),
   };
 }
 

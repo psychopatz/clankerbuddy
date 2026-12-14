@@ -9,6 +9,7 @@ import type {
 import { getActiveMapNode } from '../rpg/campaignMap';
 import { resolveWorldRuleset } from '../rpg/ruleset';
 import { formatWorldClock, getDaylightPhase } from '../sim/clock';
+import { formatActiveGoalsForPrompt } from '../sim/goals';
 import { formatRoomNpcsForPrompt } from '../sim/npcs';
 import { formatExceptionOnlyStatus } from '../sim/physiology';
 import { SKILL_CATALOG, SKILL_ORDER } from '../sim/skills';
@@ -574,6 +575,11 @@ export function buildLiveWorldTruthBlock(params: {
     lines.push(
       `- ACTIVE COMBAT (Round ${world.combat.round}): Narrate tactical combat blow-by-blow; respect guarding allies and telegraphed enemy intent.`
     );
+  }
+
+  const goalsBlock = formatActiveGoalsForPrompt(world.goals ?? world.schema?.goals);
+  if (goalsBlock) {
+    lines.push(goalsBlock);
   }
 
   if (recentDeltas.length > 0) {

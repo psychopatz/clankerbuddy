@@ -114,6 +114,7 @@ import {
   saveSoundEnabled,
   saveUiSettings,
 } from '../services/storage/localStore';
+import { evaluateWorldGoals } from '../services/sim/goals';
 import { TrysteroAdapter } from '../services/transport/trysteroAdapter';
 import type { WireMessage } from '../types/protocol';
 import type {
@@ -3384,6 +3385,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
       }
 
+      // Merge GM-created emergent goals (GOAL_ADD, capped at 6 active GM goals) & milestone flags (GOAL_FLAG)
+      let mergedFlags = [...(activeWorld.worldFlags ?? [])];
+      if (sceneEvo.goalFlags && sceneEvo.goalFlags.length > 0) {
+        for (const f of sceneEvo.goalFlags) {
+          if (!mergedFlags.includes(f)) mergedFlags.push(f);
+        }
+      }
+      let mergedGoals = [...(activeWorld.goals ?? activeWorld.schema?.goals ?? [])];
+      if (sceneEvo.goalAdds && sceneEvo.goalAdds.length > 0) {
+        const activeGmCount = mergedGoals.filter((g) => g.source === 'gm' && g.status === 'active').length;
+        let addedNow = 0;
+        for (const g of sceneEvo.goalAdds) {
+          if (activeGmCount + addedNow >= 6) break;
+          if (mergedGoals.some((x) => x.title.toLowerCase() === g.title.toLowerCase())) continue;
+          mergedGoals.push(g);
+          addedNow += 1;
+          get().pushToast({
+            variant: 'info',
+            title: `New Goal: ${g.title}`,
+            description: g.description,
+            durationMs: 4200,
+          });
+        }
+      }
+
       activeWorld = {
         ...activeWorld,
         // Never allow LLM DIRECTOR: LOCATION: to silently teleport/desync away from an active CampaignMap node!
@@ -3394,7 +3420,48 @@ export const useRpgStore = create<RpgState>((set, get) => {
         scene: nextScene,
         ...(nextMap ? { campaignMap: nextMap } : {}),
         ...(updatedNpcs ? { npcs: updatedNpcs } : {}),
+        ...(mergedFlags.length > 0 ? { worldFlags: mergedFlags } : {}),
+        ...(mergedGoals.length > 0 ? { goals: mergedGoals } : {}),
       };
+
+      // Deterministically evaluate all active/locked goals against live world, clock, NPC & inventory state
+      if (mergedGoals.length > 0) {
+        const curParticipantsList = Object.values(get().participants);
+        const goalEval = evaluateWorldGoals({
+          goals: mergedGoals,
+          world: activeWorld,
+          participants: curParticipantsList,
+          clock: activeWorld.clock,
+        });
+        if (goalEval.addedFlags.length > 0) {
+          for (const f of goalEval.addedFlags) {
+            if (!mergedFlags.includes(f)) mergedFlags.push(f);
+          }
+        }
+        activeWorld = {
+          ...activeWorld,
+          goals: goalEval.goals,
+          ...(mergedFlags.length > 0 ? { worldFlags: mergedFlags } : {}),
+          ...(goalEval.triggeredCampaignVictory && activeWorld.campaignMap
+            ? { campaignMap: { ...activeWorld.campaignMap, completed: true } }
+            : {}),
+        };
+        for (const t of goalEval.toasts) {
+          get().pushToast({ variant: t.variant, title: t.title, description: t.description, durationMs: 4800 });
+        }
+        if (goalEval.rewardMoneyDelta !== 0 || goalEval.rewardFateTokensDelta !== 0) {
+          const curP = { ...get().participants };
+          for (const [pid, p] of Object.entries(curP)) {
+            curP[pid] = {
+              ...p,
+              wallet: Math.max(0, (p.wallet ?? 0) + goalEval.rewardMoneyDelta),
+              fateTokens: Math.min(8, (p.fateTokens ?? 3) + goalEval.rewardFateTokensDelta),
+            };
+          }
+          set({ participants: curP });
+        }
+      }
+
       set({ world: activeWorld });
       broadcast({ type: 'WORLD_UPDATE', world: activeWorld });
 
@@ -6846,6 +6913,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       const normalizedWorld = normalizeWorldConfig({
         ...world,
+        goals: world.goals ?? world.schema?.goals ?? [],
         gmInstructions: world.gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
         activeModelLabel: getActiveModelLabel(get().llmSettings),
       });

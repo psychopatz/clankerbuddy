@@ -19,7 +19,7 @@ export const DEFAULT_GM_INSTRUCTIONS = `You are the Game Master of a grounded, r
 - After CHOICES:, emit a compact DIRECTOR: block ONLY if state changed or was earned:
   DIRECTOR:
   PHASE: standard|breather|ambush|climax
-  (Optional tags ONLY when applicable: WOUND_DETAIL: PartId | Vivid Wound Name | lodged object or none; CRAFT: OutputName | Ing1 + Ing2; TIME_MINS: N; NPC_STANCE: Name | hostile/wary/neutral/allied | note; PROGRESS: +1; ROOM_CLEARED: yes)`;
+  (Optional tags ONLY when applicable: WOUND_DETAIL: PartId | Vivid Wound Name | lodged object or none; CRAFT: OutputName | Ing1 + Ing2; TIME_MINS: N; NPC_STANCE: Name | hostile/wary/neutral/allied/intimate/dead | note; GOAL_ADD: Title | type=reach_location/survive_days/collect_items/defeat_target/npc_relation/has_flag | target=... | count=N; GOAL_FLAG: milestone_flag_id; PROGRESS: +1; ROOM_CLEARED: yes)`;
 
 export interface WorldPreset {
   id: string;
