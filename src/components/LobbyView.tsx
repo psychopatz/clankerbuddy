@@ -716,16 +716,20 @@ export function LobbyView({
                               <>
                                 <div className="font-semibold text-zinc-300">
                                   {externalPasteFeedback.report.total >= 90
-                                    ? 'Polish hints to hit 100/100:'
-                                    : 'Areas lacking depth:'}
+                                    ? 'Pinpoint polish hints to hit 100/100:'
+                                    : 'Pinpoint areas lacking depth:'}
                                 </div>
-                                {externalPasteFeedback.report.topGaps.slice(0, 4).map((g, i) => (
+                                {externalPasteFeedback.report.topGaps.slice(0, 5).map((g, i) => (
                                   <div key={`paste-gap-${i}`}>• {g}</div>
                                 ))}
                               </>
-                            ) : (
+                            ) : externalPasteFeedback.report.total >= 100 ? (
                               <div className="text-emerald-200/90">
-                                All pillars maxed! Want fresh NPCs, enemy drops, or plot twists?
+                                Perfect 100/100! Want fresh NPCs, secret goals, or plot twists?
+                              </div>
+                            ) : (
+                              <div className="text-amber-200/90">
+                                Polish remaining pillars to reach 100/100.
                               </div>
                             )}
                           </div>
