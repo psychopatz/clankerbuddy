@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_GM_INSTRUCTIONS, WORLD_PRESETS, type WorldPreset } from '../data/presets';
 import { generateScenarioFromIdea, pickRandomScenarioIdea } from '../services/llm/autoFill';
-import { createDefaultWorldSchema, ensureWorldSchema } from '../services/sim/worldSchema';
+import { ensureWorldSchema } from '../services/sim/worldSchema';
 import {
   deleteCustomPreset,
   loadCustomPresets,
@@ -25,6 +25,7 @@ import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { AiJobStatus, DicePresetId, GameMode, GmTriggerMode, WorldSchema } from '../types/rpg';
 import { generatePassphrase, generateRoomId } from '../utils/invite';
+import { APP_VERSION_LABEL } from '../version';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
 import { ClankerBuddyLogo } from './ClankerBuddyLogo';
@@ -251,15 +252,7 @@ export function LobbyView({
           gmInstructions: gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
           memoryNotes: generated.memoryNotes,
           ruleset: generated.ruleset,
-          schema: createDefaultWorldSchema({
-            geography: {
-              regionAnchor: generated.location,
-              allowedPlaceTypes: [],
-              forbiddenMotifs: [],
-              mapRoomCount: 10,
-              mapMode: 'expedition',
-            },
-          }),
+          schema: ensureWorldSchema(generated.schema),
         },
         openingChoices: generated.openingChoices,
       };
@@ -572,60 +565,62 @@ export function LobbyView({
                   onRetry={() => void handleAutoFillScenario()}
                   compact
                 />
+              </section>
 
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/70 pt-2.5">
-                  <span className="mr-1 text-[11px] font-medium text-zinc-500">Quick Presets:</span>
-                  {allPresets.map((preset) => {
-                    const isSelected = selectedPresetId === preset.id;
-                    if (preset.isCustom) {
-                      return (
-                        <div
-                          key={preset.id}
-                          className={`inline-flex items-center overflow-hidden rounded-lg border text-xs font-medium transition ${
-                            isSelected
-                              ? 'border-violet-400/70 bg-violet-500/20 text-violet-100'
-                              : 'border-violet-500/30 bg-violet-950/35 text-violet-200 hover:border-violet-400/50'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => void applyPreset(preset.id)}
-                            title={preset.tagline}
-                            className="inline-flex items-center gap-1 px-2.5 py-1"
-                          >
-                            <Sparkles className="h-3 w-3 shrink-0 text-violet-300" />
-                            <span className="max-w-[160px] truncate">{preset.label}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteCustomPreset(preset.id)}
-                            title={`Remove "${preset.label}" from Quick Presets`}
-                            className="border-l border-violet-500/25 px-1.5 py-1 text-violet-300/70 hover:bg-rose-500/20 hover:text-rose-200"
-                            aria-label={`Remove ${preset.label}`}
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      );
-                    }
+              <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-zinc-800/80 bg-zinc-900/60 px-3.5 py-2.5">
+                <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Quick Presets:
+                </span>
+                {allPresets.map((preset) => {
+                  const isSelected = selectedPresetId === preset.id;
+                  if (preset.isCustom) {
                     return (
-                      <button
+                      <div
                         key={preset.id}
-                        type="button"
-                        onClick={() => void applyPreset(preset.id)}
-                        title={preset.tagline}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                        className={`inline-flex items-center overflow-hidden rounded-lg border text-xs font-medium transition ${
                           isSelected
-                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                            : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                            ? 'border-violet-400/70 bg-violet-500/20 text-violet-100'
+                            : 'border-violet-500/30 bg-violet-950/35 text-violet-200 hover:border-violet-400/50'
                         }`}
                       >
-                        {preset.label}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => void applyPreset(preset.id)}
+                          title={preset.tagline}
+                          className="inline-flex items-center gap-1 px-2.5 py-1"
+                        >
+                          <Sparkles className="h-3 w-3 shrink-0 text-violet-300" />
+                          <span className="max-w-[160px] truncate">{preset.label}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCustomPreset(preset.id)}
+                          title={`Remove "${preset.label}" from Quick Presets`}
+                          className="border-l border-violet-500/25 px-1.5 py-1 text-violet-300/70 hover:bg-rose-500/20 hover:text-rose-200"
+                          aria-label={`Remove ${preset.label}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
                     );
-                  })}
-                </div>
-              </section>
+                  }
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => void applyPreset(preset.id)}
+                      title={preset.tagline}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                        isSelected
+                          ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                          : 'border-zinc-800 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
 
               <WorldMoldStudio
                 schema={worldSchema}
@@ -800,6 +795,11 @@ export function LobbyView({
         )}
 
         {tab === 'saved' && <SavedCampaignsPanel />}
+
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-3 text-[11px] text-zinc-500">
+          <span>ClankerBuddy {APP_VERSION_LABEL} · Serverless P2P AI Tabletop</span>
+          <span>Local-first saves · WebRTC E2EE</span>
+        </footer>
       </div>
     </div>
   );

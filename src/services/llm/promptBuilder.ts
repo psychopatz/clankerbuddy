@@ -308,6 +308,25 @@ export function buildStaticSystemContext(
     if (enabledRules.length > 0) {
       parts.push(`WORLD LAWS: ${enabledRules.map((r) => r.name).join('; ')}`);
     }
+    if (schema.inhabitants && schema.inhabitants.length > 0) {
+      const friendlies = schema.inhabitants
+        .filter((i) => i.faction === 'friendly' || i.faction === 'neutral')
+        .slice(0, 6)
+        .map((i) => `${i.name} (${i.role || i.faction})`)
+        .join(', ');
+      const hostiles = schema.inhabitants
+        .filter((i) => i.faction === 'enemy' || i.faction === 'boss')
+        .slice(0, 6)
+        .map((i) => `${i.name}${i.faction === 'boss' ? ' [BOSS]' : ''}`)
+        .join(', ');
+      const castBits = [
+        friendlies ? `Friendlies/Neutrals: ${friendlies}` : '',
+        hostiles ? `Hostiles/Bestiary: ${hostiles}` : '',
+      ].filter(Boolean);
+      if (castBits.length > 0) {
+        parts.push(`Regional Inhabitants: ${castBits.join(' | ')}`);
+      }
+    }
   }
 
   if (world.memoryNotes.trim()) {

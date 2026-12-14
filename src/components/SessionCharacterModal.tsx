@@ -54,8 +54,18 @@ import { AvatarBadge } from './AvatarBadge';
 import { AutoTextarea } from './AutoTextarea';
 import { ClankerBuddyLogo } from './ClankerBuddyLogo';
 import { DiceTrayCanvas, type DiceTrayPlaybackSpec } from './DiceTrayCanvas';
+import { SchemaIcon } from './SchemaIcon';
 
 const DEFAULT_STATS: CharacterStats = { body: 2, mind: 1, craft: 0 };
+
+const QUICK_NAMES_MALE = ['Kael', 'Ronan', 'Mateo', 'Dante', 'Soren', 'Taro', 'Gideon', 'Bram'];
+const QUICK_NAMES_FEMALE = ['Lyra', 'Nadia', 'Sora', 'Elena', 'Mira', 'Freya', 'Vesper', 'Talia'];
+const QUICK_APPEARANCES = [
+  'Weathered coat over practical layers, sharp watchful eyes, ink-stained fingers, and a calm, measured stance.',
+  'Lean athletic build, cropped dark hair, faint scar across the cheekbone, and worn utility boots ready to move.',
+  'Broad-shouldered frame, heavy hooded cloak, brass compass clipped to the belt, and a dry, observant expression.',
+  'Compact agile frame, tucked scarf, satchel stuffed with field notes, and restless hands always checking gear.',
+];
 
 export function SessionCharacterModal() {
   const roomId = useRpgStore((s) => s.roomId);
@@ -97,10 +107,29 @@ export function SessionCharacterModal() {
   const [charName, setCharName] = useState('');
   const [gender, setGender] = useState<Gender>('male');
   const [occupation, setOccupation] = useState<OccupationId>('ranger');
+  const [selectedCustomOccId, setSelectedCustomOccId] = useState<string | null>(null);
   const [persona, setPersona] = useState('');
   const [bioSeed, setBioSeed] = useState('');
   const [bioBusy, setBioBusy] = useState(false);
   const [bioTakes, setBioTakes] = useState(0);
+
+  const customOccupations = world?.schema?.occupations ?? [];
+  const hasCustomOccupations = customOccupations.length > 0;
+  const activeCustomOcc = hasCustomOccupations
+    ? customOccupations.find((o) => o.id === selectedCustomOccId) ?? customOccupations[0]
+    : null;
+
+  const activeStatProfiles = useMemo(() => {
+    const custom = world?.schema?.statProfiles ?? [];
+    if (custom.length > 0) {
+      return custom.map((p) => ({
+        id: p.id,
+        label: p.label,
+        stats: clampCharacterStats(p.stats),
+      }));
+    }
+    return STAT_PRESETS;
+  }, [world?.schema?.statProfiles]);
 
   // Gated Stats & Traits
   const [stats, setStats] = useState<CharacterStats>(DEFAULT_STATS);
@@ -130,7 +159,9 @@ export function SessionCharacterModal() {
     setAimSweetSpot(createSweetSpot(generateRollSeed()));
     setCharName('');
     setPersona('');
-    setStats(DEFAULT_STATS);
+    setSelectedCustomOccId(world.schema?.occupations?.[0]?.id ?? null);
+    const firstProfile = world.schema?.statProfiles?.[0];
+    setStats(firstProfile ? clampCharacterStats(firstProfile.stats) : DEFAULT_STATS);
     setStrengthInput('');
     setFlawInput('');
     setWishText('');
@@ -197,18 +228,41 @@ export function SessionCharacterModal() {
     });
   };
 
+  const handleQuickFillCharacter = () => {
+    if (outcome) return;
+    const pool = gender === 'female' ? QUICK_NAMES_FEMALE : QUICK_NAMES_MALE;
+    const pickedName = pool[Math.floor(Math.random() * pool.length)];
+    const pickedLook = QUICK_APPEARANCES[Math.floor(Math.random() * QUICK_APPEARANCES.length)];
+    setCharName(pickedName);
+    setPersona(pickedLook);
+    setBioSeed(pickedLook);
+    if (hasCustomOccupations) {
+      const randOcc = customOccupations[Math.floor(Math.random() * customOccupations.length)];
+      setSelectedCustomOccId(randOcc.id);
+    } else {
+      const randOcc = OCCUPATION_PRESETS[Math.floor(Math.random() * OCCUPATION_PRESETS.length)];
+      setOccupation(randOcc.id);
+    }
+    const randProf = activeStatProfiles[Math.floor(Math.random() * activeStatProfiles.length)];
+    if (randProf) setStats({ ...randProf.stats });
+    setAiAudit(null);
+  };
+
   const handleAutoBio = async () => {
     if (bioBusy || !ruleset || !world) return;
     setBioBusy(true);
     const nextTake = bioTakes + 1;
     try {
       const selectedOcc = OCCUPATION_PRESETS.find((o) => o.id === occupation);
-      const occLabel = getGenreOccupationLabel(occupation, ruleset.genre);
-      const startingSkills = selectedOcc
-        ? Object.entries(selectedOcc.startingSkills).map(
-            ([k, v]) => `${SKILL_CATALOG[k as keyof typeof SKILL_CATALOG].label} +${v}`
-          )
-        : [];
+      const occLabel = activeCustomOcc
+        ? activeCustomOcc.label
+        : getGenreOccupationLabel(occupation, ruleset.genre);
+      const rawSkills = activeCustomOcc
+        ? activeCustomOcc.startingSkills
+        : selectedOcc?.startingSkills ?? {};
+      const startingSkills = Object.entries(rawSkills).map(
+        ([k, v]) => `${SKILL_CATALOG[k as keyof typeof SKILL_CATALOG]?.label || k} +${v}`
+      );
       const statsSummary = `${ruleset.statLabels.body} ${stats.body >= 0 ? '+' : ''}${stats.body}, ${ruleset.statLabels.mind} ${stats.mind >= 0 ? '+' : ''}${stats.mind}, ${ruleset.statLabels.craft} ${stats.craft >= 0 ? '+' : ''}${stats.craft}`;
 
       const res = await generateCharacterBioFromIdea({
@@ -397,23 +451,35 @@ export function SessionCharacterModal() {
     const finalTraits = outcome.grantedTraits ?? [activeAudit.strength, activeAudit.flaw];
     const occPreset = OCCUPATION_PRESETS.find((o) => o.id === occupation) ?? OCCUPATION_PRESETS[0];
     const occGear = occPreset.starterGear();
-    // Merge occupation base clothing & survival supplies with any unique rolled wishlist items
-    const existingNames = new Set(occGear.map((g) => g.name.toLowerCase()));
+    const customOccGear = (activeCustomOcc?.starterGearNames ?? []).map((itemName, idx) => ({
+      id: `occ-item-${idx}-${Date.now().toString(36)}`,
+      name: itemName,
+      kind: 'tool' as const,
+      effect: 'utility' as const,
+      weightKg: 0.5,
+      condition: 100,
+      tags: ['starter'],
+    }));
+    // Merge occupation base clothing & survival supplies with any custom occupation & rolled wishlist items
+    const baseGear = [...customOccGear, ...occGear];
+    const existingNames = new Set(baseGear.map((g) => g.name.toLowerCase()));
     const mergedGear = [
-      ...occGear,
+      ...baseGear,
       ...outcome.grantedGear.filter((g) => !existingNames.has(g.name.toLowerCase())),
     ];
+    const occDisplayLabel = activeCustomOcc ? activeCustomOcc.label : occPreset.label;
+    const occFallbackTagline = activeCustomOcc?.tagline || occPreset.tagline;
 
     completeSessionCharacter({
       name: cleanName,
       gender,
       occupation,
-      persona: persona.trim() || occPreset.tagline,
+      persona: persona.trim() || occFallbackTagline,
       stats: finalStats,
       traits: finalTraits,
       gear: mergedGear,
       abilities: outcome.grantedAbilities,
-      wishSummary: `${occPreset.label} (${gender === 'female' ? 'F' : 'M'}) · ${outcome.summary}`,
+      wishSummary: `${occDisplayLabel} (${gender === 'female' ? 'F' : 'M'}) · ${outcome.summary}`,
     });
   };
 
@@ -453,9 +519,20 @@ export function SessionCharacterModal() {
           {/* 1. Identity & Mode Switch */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-medium text-zinc-300">
-                Session Character Name *
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="font-medium text-zinc-300">Session Character Name *</label>
+                {!outcome && (
+                  <button
+                    type="button"
+                    onClick={handleQuickFillCharacter}
+                    className="inline-flex items-center gap-1 rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/25"
+                    title="Auto-fill name, appearance, occupation, and stat profile in one click"
+                  >
+                    <Sparkles className="h-2.5 w-2.5" />
+                    Quick Fill
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 value={charName}
@@ -534,42 +611,83 @@ export function SessionCharacterModal() {
 
             <div className="sm:col-span-8">
               <label className="mb-1 block font-medium text-zinc-300">
-                Background / Occupation (Starting Skills &amp; Clothing)
+                {hasCustomOccupations
+                  ? `${world.title} Occupations (Gated Scenario Kits)`
+                  : 'Background / Occupation (Starting Skills & Clothing)'}
               </label>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {OCCUPATION_PRESETS.map((occ) => {
-                  const selected = occupation === occ.id;
-                  const skillTags = Object.entries(occ.startingSkills)
-                    .map(([k, v]) => `${SKILL_CATALOG[k as keyof typeof SKILL_CATALOG].shortLabel} +${v}`)
-                    .join(' · ');
-                  return (
-                    <button
-                      key={occ.id}
-                      type="button"
-                      disabled={Boolean(outcome)}
-                      onClick={() => setOccupation(occ.id)}
-                      title={`${occ.tagline} (${skillTags})`}
-                      className={`rounded-lg border px-2 py-1.5 text-left transition disabled:opacity-50 ${
-                        selected
-                          ? 'border-amber-400/75 bg-amber-500/15 text-amber-100'
-                          : 'border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:border-zinc-700'
-                      }`}
-                    >
-                      <div className="truncate text-[11px] font-semibold">
-                        {getGenreOccupationLabel(occ.id, ruleset?.genre)}
-                      </div>
-                      <div className="truncate font-mono text-[9px] text-zinc-400">{skillTags}</div>
-                    </button>
-                  );
-                })}
+                {hasCustomOccupations
+                  ? customOccupations.map((occ) => {
+                      const selected = activeCustomOcc?.id === occ.id;
+                      const skillTags = Object.entries(occ.startingSkills)
+                        .map(
+                          ([k, v]) =>
+                            `${SKILL_CATALOG[k as keyof typeof SKILL_CATALOG]?.shortLabel || k} +${v}`
+                        )
+                        .join(' · ');
+                      return (
+                        <button
+                          key={occ.id}
+                          type="button"
+                          disabled={Boolean(outcome)}
+                          onClick={() => setSelectedCustomOccId(occ.id)}
+                          title={`${occ.tagline || occ.label} (${skillTags})`}
+                          className={`rounded-lg border px-2 py-1.5 text-left transition disabled:opacity-50 ${
+                            selected
+                              ? 'border-amber-400/75 bg-amber-500/15 text-amber-100'
+                              : 'border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:border-zinc-700'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1 truncate text-[11px] font-semibold">
+                            {occ.icon && <SchemaIcon icon={occ.icon} sizePx={13} />}
+                            <span className="truncate">{occ.label}</span>
+                          </div>
+                          <div className="truncate font-mono text-[9px] text-zinc-400">
+                            {skillTags || occ.tagline || 'Custom Kit'}
+                          </div>
+                        </button>
+                      );
+                    })
+                  : OCCUPATION_PRESETS.map((occ) => {
+                      const selected = occupation === occ.id;
+                      const skillTags = Object.entries(occ.startingSkills)
+                        .map(
+                          ([k, v]) =>
+                            `${SKILL_CATALOG[k as keyof typeof SKILL_CATALOG].shortLabel} +${v}`
+                        )
+                        .join(' · ');
+                      return (
+                        <button
+                          key={occ.id}
+                          type="button"
+                          disabled={Boolean(outcome)}
+                          onClick={() => setOccupation(occ.id)}
+                          title={`${occ.tagline} (${skillTags})`}
+                          className={`rounded-lg border px-2 py-1.5 text-left transition disabled:opacity-50 ${
+                            selected
+                              ? 'border-amber-400/75 bg-amber-500/15 text-amber-100'
+                              : 'border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:border-zinc-700'
+                          }`}
+                        >
+                          <div className="truncate text-[11px] font-semibold">
+                            {getGenreOccupationLabel(occ.id, ruleset?.genre)}
+                          </div>
+                          <div className="truncate font-mono text-[9px] text-zinc-400">
+                            {skillTags}
+                          </div>
+                        </button>
+                      );
+                    })}
               </div>
             </div>
           </div>
 
-          {/* Concept / Role */}
+          {/* Character Appearance & Characteristics */}
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
-              <label className="font-medium text-zinc-300">Role / Concept in This World</label>
+              <label className="font-medium text-zinc-300">
+                Character Appearance &amp; Characteristics
+              </label>
               <button
                 type="button"
                 disabled={bioBusy}
@@ -583,7 +701,7 @@ export function SessionCharacterModal() {
                 ) : (
                   <Wand2 className="h-2.5 w-2.5" />
                 )}
-                {bioTakes > 0 ? 'Regenerate Bio' : 'AI Auto-Fill Bio'}
+                {bioTakes > 0 ? 'Regenerate Look' : 'AI Auto-Fill Look & Vibe'}
               </button>
             </div>
             <AutoTextarea
@@ -595,12 +713,12 @@ export function SessionCharacterModal() {
                 setBioSeed(e.target.value);
                 setAiAudit(null);
               }}
-              placeholder={`Fresh role/concept for ${world.title} (feeds AI referee & starting skills)`}
+              placeholder={`Describe physical appearance, clothing vibe & traits for ${world.title} (used by the GM & portrait generator)`}
               className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-2.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
-          {/* 2. Gated Stats Allocation (Fixed Point Budget + Live Derived HP/Resource) */}
+          {/* 2. Gated Stats Allocation (Fixed Point Budget + Base HP 100) */}
           <div className="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -616,7 +734,9 @@ export function SessionCharacterModal() {
                 </span>
               </div>
               <div className="flex items-center gap-2 font-mono text-[11px]">
-                <span className="text-rose-300">HP {derivedPools.maxHp}</span>
+                <span className="text-rose-300" title="Locked Base HP Primitive (0–100)">
+                  HP 100 (Base)
+                </span>
                 <span className="text-zinc-600">·</span>
                 <span className="text-sky-300">
                   {ruleset.resourceLabel} {derivedPools.maxEnergy}
@@ -626,7 +746,7 @@ export function SessionCharacterModal() {
 
             {wishMode === 'refinement' && !outcome && (
               <div className="flex flex-wrap gap-1">
-                {STAT_PRESETS.map((p) => (
+                {activeStatProfiles.map((p) => (
                   <button
                     key={p.id}
                     type="button"

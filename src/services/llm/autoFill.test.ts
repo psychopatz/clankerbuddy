@@ -81,4 +81,37 @@ CHOICE3: Improvise your own daring escape, bluff the guards, or grab loot on the
     expect(list3[0].id).toBe('c3');
     expect(list3[1].id).toBe('c2');
   });
+
+  it('synthesizes a complete coherent WorldSchema (geography, drain_hp modules, currency, inhabitants) from Auto-Fill', () => {
+    const raw = `TITLE: Sunken Brass Opera
+LOCATION: Flooded Balcony Box
+THREAT: Rising tide and masked clockwork guards
+RULESET: steampunk | Steam | magic no | Brawn, Wit, Craft
+REGION: Flooded Venetian Canal District
+PLACES: Flooded Balcony Box, Clockwork Catwalk, Drowned Vault, Gondola Dock
+MODULES: Steam Pressure, Sanity
+WEATHER: Canal Tempest
+CURRENCY: Ducats | D | 🪙
+FRIENDLIES: Maestro Bellini
+ENEMIES: Brass Automaton, Grand Conductor
+SETTING: A flooded opera house ruled by rival guilds.
+OPENING: Water laps against the velvet stairs as gears groan overhead.
+MEMORY:
+- Goal: Steal the cipher score before high tide.
+CHOICE1: Climb the brass catwalk above the orchestra pit
+CHOICE2: Slip behind the velvet curtain to eavesdrop
+CHOICE3: Improvise a plan with your gear`;
+
+    const parsed = parseGeneratedScenario(raw, 'Venetian steampunk heist', 'test-model');
+    expect(parsed.schema.geography.regionAnchor).toBe('Flooded Venetian Canal District');
+    // Deduplicates starting location out of allowedPlaceTypes
+    expect(parsed.schema.geography.allowedPlaceTypes).not.toContain('Flooded Balcony Box');
+    expect(parsed.schema.geography.allowedPlaceTypes).toContain('Clockwork Catwalk');
+    expect(parsed.schema.currency.name).toBe('Ducats');
+    expect(parsed.schema.currency.icon).toEqual({ kind: 'emoji', value: '🪙' });
+    expect(parsed.schema.meters.length).toBe(2);
+    expect(parsed.schema.weathers[0].label).toBe('Canal Tempest');
+    expect(parsed.schema.inhabitants?.some((i) => i.name === 'Maestro Bellini' && i.faction === 'friendly')).toBe(true);
+    expect(parsed.schema.inhabitants?.some((i) => i.name === 'Grand Conductor' && i.faction === 'boss')).toBe(true);
+  });
 });

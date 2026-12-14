@@ -2173,6 +2173,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (combatEntry.entered) {
       nextWorld = combatEntry.world;
       playSoundEffect('combat_start', get().soundEnabled);
+      queueBackgroundEnemySpriteAsHost(nextWorld, moved.enteredNode.id);
     }
 
     for (const t of collectWorldTransitionToasts({
@@ -2887,6 +2888,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
               nextWorld = entered.world;
               if (entered.entered) {
                 playSoundEffect('combat_start', get().soundEnabled);
+                queueBackgroundEnemySpriteAsHost(nextWorld, activeNode.id);
               }
             }
             if (nextWorld.combat?.active) {
@@ -3903,7 +3905,58 @@ export const useRpgStore = create<RpgState>((set, get) => {
     roomRuntime.activeImageAttempt = null;
     roomRuntime.remoteImagePeerId = null;
 
-    if (params.targetEntryId && fresh.entries.some((e) => e.id === params.targetEntryId)) {
+    if (params.targetEntryId?.startsWith('asset:enemy:')) {
+      const [, , nodeId, enemyId] = params.targetEntryId.split(':');
+      const curWorld = get().world;
+      if (curWorld && curWorld.campaignMap && nodeId && enemyId) {
+        let matchedInhId: string | undefined;
+        const nextNodes = curWorld.campaignMap.nodes.map((n) => {
+          if (n.id !== nodeId) return n;
+          return {
+            ...n,
+            enemies: (n.enemies ?? []).map((e) => {
+              if (e.id !== enemyId) return e;
+              matchedInhId = e.inhabitantId;
+              return { ...e, spriteDataUrl: params.imageDataUrl };
+            }),
+          };
+        });
+        const nextSchema =
+          curWorld.schema && matchedInhId
+            ? {
+                ...curWorld.schema,
+                inhabitants: (curWorld.schema.inhabitants ?? []).map((inh) =>
+                  inh.id === matchedInhId ? { ...inh, spriteDataUrl: params.imageDataUrl } : inh
+                ),
+              }
+            : curWorld.schema;
+        const updatedWorld: WorldConfig = {
+          ...curWorld,
+          ...(nextSchema ? { schema: nextSchema } : {}),
+          campaignMap: { ...curWorld.campaignMap, nodes: nextNodes },
+        };
+        set({ world: updatedWorld });
+        persistCurrentRoom();
+        broadcast({ type: 'WORLD_UPDATE', world: updatedWorld });
+      }
+    } else if (params.targetEntryId?.startsWith('asset:avatar:')) {
+      const targetAccountId = params.targetEntryId.slice('asset:avatar:'.length);
+      const targetProfile = get().participants[targetAccountId];
+      if (targetProfile) {
+        const updatedProfile: CharacterProfile = {
+          ...targetProfile,
+          avatarDataUrl: params.imageDataUrl,
+        };
+        set((s) => ({
+          participants: {
+            ...s.participants,
+            [targetAccountId]: updatedProfile,
+          },
+        }));
+        persistCurrentRoom();
+        broadcast({ type: 'PROFILE_UPDATE', profile: updatedProfile });
+      }
+    } else if (params.targetEntryId && fresh.entries.some((e) => e.id === params.targetEntryId)) {
       set((s) => ({
         entries: s.entries.map((e) =>
           e.id === params.targetEntryId
@@ -4530,7 +4583,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     try {
       const result = await generateImage({
         prompt: params.prompt,
-        aspect: 'scene',
+        aspect: params.targetEntryId?.startsWith('asset:') ? 'avatar' : 'scene',
         imageSettings,
         hordeApiKey: llmSettings.hordeApiKey,
         signal: abortController.signal,
@@ -4756,6 +4809,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
     set({ interruptedImage: null });
 
     await launchImageOnCandidateAsHost(primary || selfAccountId);
+  };
+
+  const queueBackgroundEnemySpriteAsHost = (world: WorldConfig, nodeId: string) => {
+    const state = get();
+    if (state.role !== 'host' || !state.uiSettings.autoIllustrateRooms) return;
+    if (state.imageStatus.state === 'queued' || state.imageStatus.state === 'generating') return;
+    const node = world.campaignMap?.nodes.find((n) => n.id === nodeId);
+    const enemy = (node?.enemies ?? []).find((e) => !e.defeated && e.vitality > 0 && !e.spriteDataUrl);
+    if (!enemy) return;
+    const prompt = `JRPG tactical enemy portrait sprite, centered bust on dark dramatic vignette background, painterly tabletop RPG art, ${enemy.name}, setting: ${world.setting.slice(0, 120)}`;
+    void dispatchImageJobAsHost(prompt, `Enemy sprite: ${enemy.name}`, `asset:enemy:${nodeId}:${enemy.id}`);
+  };
+
+  const queueBackgroundCharacterPortraitAsHost = (profile: CharacterProfile, world: WorldConfig) => {
+    const state = get();
+    if (state.role !== 'host' || !state.uiSettings.autoIllustrateRooms) return;
+    if (profile.avatarDataUrl) return;
+    if (state.imageStatus.state === 'queued' || state.imageStatus.state === 'generating') return;
+    const genderLabel = profile.gender === 'female' ? 'female' : 'male';
+    const occLabel = profile.occupation || 'adventurer';
+    const look = profile.persona.trim().slice(0, 180) || 'weathered practical outfit';
+    const prompt = `Tabletop RPG character portrait bust, expressive painterly illustration on moody dark background, ${genderLabel} ${occLabel} named ${profile.name}, appearance: ${look}, world: ${world.setting.slice(0, 110)}`;
+    void dispatchImageJobAsHost(prompt, `Portrait: ${profile.name}`, `asset:avatar:${profile.accountId}`);
   };
 
   const handleIncomingMessage = (message: WireMessage, fromPeerId: string) => {
@@ -6368,6 +6444,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
               : `${profile.name} entered the session — ${wishSummary}`,
             timestamp: Date.now(),
           });
+        }
+        if (state.world && !profile.avatarDataUrl) {
+          queueBackgroundCharacterPortraitAsHost(profile, state.world);
         }
       } else if (state.hostPeerId) {
         broadcast(

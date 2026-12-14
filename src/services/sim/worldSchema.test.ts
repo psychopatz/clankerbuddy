@@ -20,6 +20,8 @@ import {
   createDefaultWorldSchema,
   ensureCharacterMeters,
   guessMeterStyleLocal,
+  sanitizeOccupationDef,
+  sanitizeStatProfileDef,
 } from './worldSchema';
 
 function makeSurvivor(overrides: Partial<CharacterProfile> = {}): CharacterProfile {
@@ -252,5 +254,82 @@ RULE: Fallout Storm | ON: on_tick | IF: weather.id == nuclear_winter AND NOT roo
     expect(built.messages[0].content).toContain('No Mt. Everest');
     expect(built.messages[0].content).toContain('WORLD LAWS:');
     expect(built.messages[1].content).toContain('Radiation 80/100');
+  });
+
+  it('defaults currency to Gold with coin emoji, enforces gated occupations/stat profiles, and supports startFresh AI Kit', () => {
+    const defSchema = createDefaultWorldSchema();
+    expect(defSchema.currency.name).toBe('Gold');
+    expect(defSchema.currency.symbol).toBe('G');
+    expect(defSchema.currency.icon).toEqual({ kind: 'emoji', value: '🪙' });
+
+    // Gated occupation sanitizer caps 2/skill, 4 total pts, ignores unknown skills, caps gear at 3
+    const occ = sanitizeOccupationDef({
+      label: 'Overpowered Archmage',
+      tagline: 'Tries to cheat skill caps',
+      startingSkills: {
+        combat: 5,
+        stealth: 4,
+        perception: 3,
+        // @ts-expect-error testing unknown skill rejection
+        fireball_god: 9,
+      },
+      starterGearNames: ['Staff', 'Robe', 'Ring', 'Extra 4th Item'],
+    });
+    expect(occ).not.toBeNull();
+    const totalPts = Object.values(occ!.startingSkills).reduce((acc, v) => acc + (v ?? 0), 0);
+    expect(totalPts).toBeLessThanOrEqual(4);
+    for (const v of Object.values(occ!.startingSkills)) {
+      expect(v).toBeLessThanOrEqual(2);
+    }
+    expect(occ!.starterGearNames?.length).toBeLessThanOrEqual(3);
+
+    // Gated stat profile sanitizer clamps each stat to [-1..3] and sum <= 3
+    const prof = sanitizeStatProfileDef({
+      label: 'Cheater (+9/+9/+9)',
+      stats: { body: 9, mind: 9, craft: 9 },
+    });
+    expect(prof).not.toBeNull();
+    expect(prof!.stats.body + prof!.stats.mind + prof!.stats.craft).toBeLessThanOrEqual(3);
+
+    // startFresh omits existing world title/setting so Frostfall never hijacks a new world
+    const freshPrompt = buildExternalAiPromptKit({
+      scope: 'full',
+      mode: 'guided',
+      startFresh: true,
+      worldTitle: 'Frostfall Outpost',
+      worldSetting: 'Alaskan whiteout.',
+      existingSchema: defSchema,
+    });
+    expect(freshPrompt).not.toContain('Frostfall Outpost');
+    expect(freshPrompt).not.toContain('Current World:');
+    expect(freshPrompt).toContain('Do NOT output JSON yet.');
+
+    // Hardened parser strips <think>, comments, trailing commas, and imports inhabitants/occupations/statProfiles
+    const messyPaste = `<think>Let me craft this world.</think>
+Here is your JSON:
+\`\`\`json
+{
+  // Scenario pack
+  "title": "Sunken Venice",
+  "schema": {
+    "currency": { "name": "Ducats", "symbol": "D", "icon": { "kind": "emoji", "value": "🪙" }, "startingBalance": 60, },
+    "inhabitants": [
+      { "name": "Lagoon Stalker", "faction": "enemy", "vitality": 4, "threatLevel": 2, "signatureMoves": ["Tidal Lunge"] },
+    ],
+    "occupations": [
+      { "label": "Gondolier", "startingSkills": { "scouting": 2, "endurance": 2 }, "starterGearNames": ["Oar Pole"] },
+    ],
+    "statProfiles": [
+      { "label": "Agile (+0/+1/+2)", "stats": { "body": 0, "mind": 1, "craft": 2 } },
+    ],
+  }
+}
+\`\`\``;
+    const parsed = parseAndLintSchemaPaste(messyPaste, defSchema);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.worldTextPatch?.title).toBe('Sunken Venice');
+    expect(parsed.schemaPatch.inhabitants?.[0].name).toBe('Lagoon Stalker');
+    expect(parsed.schemaPatch.occupations?.[0].label).toBe('Gondolier');
+    expect(parsed.schemaPatch.statProfiles?.[0].label).toBe('Agile (+0/+1/+2)');
   });
 });

@@ -355,8 +355,7 @@ export function BodyInspectorPanel() {
   });
   const customMeterVals = ensureCharacterMeters(activeTarget.customMeters, schema);
   const primaryPct = Math.max(0, Math.min(100, Math.round(body.overallHealth)));
-  const barFillPct =
-    uiTheme?.primaryBarPolarity === 'fill_to_peak' ? 100 - primaryPct : primaryPct;
+  const barFillPct = primaryPct;
   const barHighHex = uiTheme?.primaryBarHighHex || '#34d399';
   const barMidHex = uiTheme?.primaryBarMidHex || '#f59e0b';
   const barLowHex = uiTheme?.primaryBarLowHex || '#f43f5e';

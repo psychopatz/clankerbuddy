@@ -727,6 +727,43 @@ export interface RuleTraceEntry {
   summary: string;
 }
 
+export type InhabitantFaction = 'friendly' | 'neutral' | 'enemy' | 'boss';
+
+export interface WorldInhabitantDef {
+  id: string;
+  name: string;
+  faction: InhabitantFaction;
+  role: string;
+  description: string;
+  /** Emoji or sanitized 24x24 SVG sprite (0 LLM tokens). */
+  icon?: UiIconSpec;
+  /** Optional AI-generated enemy/NPC portrait or sprite data URL. */
+  spriteDataUrl?: string;
+  /** Enemy/Boss starting vitality (2..8). */
+  vitality?: number;
+  threatLevel?: 1 | 2 | 3;
+  /** Bespoke telegraphed JRPG combat intents (e.g., "Lunging Frostbite · Heavy"). */
+  signatureMoves?: string[];
+}
+
+export interface WorldOccupationDef {
+  id: string;
+  label: string;
+  tagline: string;
+  icon?: UiIconSpec;
+  /** Strictly gated by Engine Law: max 2 per skill, max 4 total points. */
+  startingSkills: Partial<Record<SkillId, number>>;
+  /** Up to 3 balanced starter item names (auto-converted to GearItem). */
+  starterGearNames?: string[];
+}
+
+export interface WorldStatProfileDef {
+  id: string;
+  label: string;
+  /** Strictly gated by clampCharacterStats ([-1..3], sum <= 3). */
+  stats: CharacterStats;
+}
+
 export interface WorldSchema {
   schemaVersion: 1;
   coreNeeds: WorldCoreNeedsConfig;
@@ -740,6 +777,12 @@ export interface WorldSchema {
   customItems: GearItem[];
   customRecipes: ScenarioCustomRecipe[];
   rules: WorldRuleBlock[];
+  /** Grounded regional cast (Friendlies, Neutrals, Enemies, Bosses) with sprites & moves. */
+  inhabitants?: WorldInhabitantDef[];
+  /** Gated custom scenario occupations (up to 6, max 4 skill pts each). */
+  occupations?: WorldOccupationDef[];
+  /** Gated catered starting stat builds (up to 4, sum <= 3). */
+  statProfiles?: WorldStatProfileDef[];
 }
 
 export type AbilityKind = 'skill' | 'spell' | 'perk';
@@ -833,11 +876,19 @@ export interface EnemyIntent {
 
 export interface RoomEnemy {
   id: string;
+  /** Links back to `WorldInhabitantDef.id` so generated sprites are reused across rooms! */
+  inhabitantId?: string;
   name: string;
   threatLevel: 1 | 2 | 3;
   vitality: number;
   maxVitality: number;
   defeated?: boolean;
+  /** Emoji or sanitized 24x24 SVG sprite for JRPG CombatStageBanner. */
+  icon?: UiIconSpec;
+  /** Optional AI-generated sprite/portrait data URL. */
+  spriteDataUrl?: string;
+  /** Bespoke telegraphed JRPG combat intents drawn from WorldInhabitantDef. */
+  signatureMoves?: string[];
   /** Telegraphed next move displayed in the JRPG Combat Stage Banner. */
   intent?: EnemyIntent;
   /** Current tactical posture (staggered enemies deal reduced damage and lose heavy windups). */

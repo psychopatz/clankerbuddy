@@ -19,6 +19,7 @@ import type {
   WorldWeather,
   WoundArchetype,
 } from '../../types/rpg';
+import { extractReasoningAndContent } from '../llm/reasoning';
 import { ensureBodyState, inflictWound, selectContextualBodyPart } from './body';
 import { getDaylightPhase } from './clock';
 import { ensurePhysiologyNeeds } from './physiology';
@@ -30,7 +31,10 @@ import {
   guessMeterStyleLocal,
   resolveActiveWeatherDef,
   resolveTerminalLabels,
+  sanitizeInhabitantDef,
   sanitizeMeterDef,
+  sanitizeOccupationDef,
+  sanitizeStatProfileDef,
   sanitizeWeatherDef,
   slugifyMeterId,
 } from './worldSchema';
@@ -901,16 +905,20 @@ export function buildExternalAiPromptKit(params: {
   scope: PromptKitScope;
   /** 'guided' (default) instructs ChatGPT/Claude to interview & guide the user first before outputting JSON. */
   mode?: 'guided' | 'instant';
+  /** When true, omits current world context so the AI helps design a brand-new world from scratch! */
+  startFresh?: boolean;
   worldTitle?: string;
   worldSetting?: string;
   existingSchema?: WorldSchema;
 }): string {
-  const ctxHeader = params.worldTitle
-    ? `Current World: "${params.worldTitle}"\nSetting: ${params.worldSetting || '(custom)'}\n`
-    : '';
-  const existingMeters = params.existingSchema?.meters?.length
-    ? `Existing stat modules: ${params.existingSchema.meters.map((m) => `${m.id} (${m.label})`).join(', ')}\n`
-    : '';
+  const ctxHeader =
+    !params.startFresh && params.worldTitle
+      ? `Current World: "${params.worldTitle}"\nSetting: ${params.worldSetting || '(custom)'}\n`
+      : '';
+  const existingMeters =
+    !params.startFresh && params.existingSchema?.meters?.length
+      ? `Existing stat modules: ${params.existingSchema.meters.map((m) => `${m.id} (${m.label})`).join(', ')}\n`
+      : '';
 
   if (params.scope === 'rules') {
     return `You are designing declarative World Logic Blocks for ClankerBuddy RPG.
@@ -992,7 +1000,42 @@ Schema structure (include any or all keys):
       "mapRoomCount": 12,
       "mapMode": "expedition"
     },
-    "currency": { "name": "Dollars", "symbol": "$", "startingBalance": 40, "barterOnly": false },
+    "currency": { "name": "Gold", "symbol": "G", "startingBalance": 40, "icon": { "kind": "emoji", "value": "🪙" }, "barterOnly": false },
+    "occupations": [
+      {
+        "id": "ember_apothecary",
+        "label": "Ember Apothecary",
+        "tagline": "Field healer brewing salves and tonics under pressure.",
+        "icon": { "kind": "emoji", "value": "⚗️" },
+        "startingSkills": { "firstAid": 2, "perception": 1, "scavenging": 1 },
+        "starterGearNames": ["Healing Salve", "Herb Satchel"]
+      }
+    ],
+    "statProfiles": [
+      { "id": "spellblade", "label": "Spellblade (+2/+1/0)", "stats": { "body": 2, "mind": 1, "craft": 0 } },
+      { "id": "archmage", "label": "Archmage (-1/+3/+1)", "stats": { "body": -1, "mind": 3, "craft": 1 } }
+    ],
+    "inhabitants": [
+      {
+        "id": "local_trader",
+        "name": "Quartermaster Mara",
+        "faction": "friendly",
+        "role": "Supply Trader",
+        "description": "Weathered local quartermaster trading fuel and remedies.",
+        "icon": { "kind": "emoji", "value": "🧑‍🔧" }
+      },
+      {
+        "id": "apex_stalker",
+        "name": "Frostbite Wolf Pack",
+        "faction": "enemy",
+        "role": "Pack Hunter",
+        "description": "Pale frost-rimmed wolves stalking dark corridors.",
+        "icon": { "kind": "emoji", "value": "🐺" },
+        "vitality": 3,
+        "threatLevel": 2,
+        "signatureMoves": ["Lunging Bite · Heavy", "Circling Flank · Quick"]
+      }
+    ],
     "meters": [
       {
         "id": "mana",
@@ -1052,15 +1095,21 @@ export interface SmartPasteResult {
 }
 
 function stripJsonChatter(raw: string): string {
-  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
-  let text = fence ? fence[1].trim() : raw.trim();
+  const { content: noThink } = extractReasoningAndContent(raw);
+  // If multiple fenced blocks exist, pick the largest JSON-looking block
+  const fences = Array.from(noThink.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi))
+    .map((m) => (m[1] ?? '').trim())
+    .filter((b) => b.includes('{') && b.includes('}'))
+    .sort((a, b) => b.length - a.length);
+  let text = fences[0] || noThink.trim();
   const firstBrace = text.indexOf('{');
   const lastBrace = text.lastIndexOf('}');
   if (firstBrace >= 0 && lastBrace > firstBrace) {
     text = text.slice(firstBrace, lastBrace + 1);
   }
-  // Remove JS line comments outside strings & trailing commas
+  // Remove block comments, JS line comments outside strings, & trailing commas
   text = text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '')
     .replace(/,\s*([}\]])/g, '$1');
   return text;
@@ -1272,6 +1321,27 @@ export function parseAndLintSchemaPaste(
   if (Array.isArray(rawSchemaObj.customRecipes)) {
     schemaPatch.customRecipes = rawSchemaObj.customRecipes as WorldSchema['customRecipes'];
   }
+  if (Array.isArray(rawSchemaObj.inhabitants)) {
+    const cleanInh = rawSchemaObj.inhabitants
+      .map((h) => sanitizeInhabitantDef(h as Partial<WorldSchema['inhabitants'] extends (infer U)[] | undefined ? U : never>))
+      .filter((h): h is NonNullable<typeof h> => Boolean(h))
+      .slice(0, 12);
+    if (cleanInh.length > 0) schemaPatch.inhabitants = cleanInh;
+  }
+  if (Array.isArray(rawSchemaObj.occupations)) {
+    const cleanOcc = rawSchemaObj.occupations
+      .map((o) => sanitizeOccupationDef(o as Partial<NonNullable<WorldSchema['occupations']>[number]>))
+      .filter((o): o is NonNullable<typeof o> => Boolean(o))
+      .slice(0, 6);
+    if (cleanOcc.length > 0) schemaPatch.occupations = cleanOcc;
+  }
+  if (Array.isArray(rawSchemaObj.statProfiles)) {
+    const cleanProf = rawSchemaObj.statProfiles
+      .map((sp) => sanitizeStatProfileDef(sp as Partial<NonNullable<WorldSchema['statProfiles']>[number]>))
+      .filter((sp): sp is NonNullable<typeof sp> => Boolean(sp))
+      .slice(0, 4);
+    if (cleanProf.length > 0) schemaPatch.statProfiles = cleanProf;
+  }
   if (normalizedRules) {
     schemaPatch.rules = normalizedRules;
     const knownMeters = [...(existingSchema?.meters ?? []), ...(sanitizedMeters ?? [])];
@@ -1394,6 +1464,9 @@ export function mergeWorldSchemaPatch(
       : {}),
     ...(patch.geography ? { geography: { ...base.geography, ...patch.geography } } : {}),
     ...(patch.currency ? { currency: { ...base.currency, ...patch.currency } } : {}),
+    ...(patch.inhabitants ? { inhabitants: patch.inhabitants } : {}),
+    ...(patch.occupations ? { occupations: patch.occupations } : {}),
+    ...(patch.statProfiles ? { statProfiles: patch.statProfiles } : {}),
     meters: mergedMeters,
     weathers: mergedWeathers,
     customItems: mergedItems,

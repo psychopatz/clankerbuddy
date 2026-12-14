@@ -1,6 +1,7 @@
 import { AlertTriangle, Heart, Shield, Sparkles, Swords, Users, Zap } from 'lucide-react';
 import { computeCoopRoomBonus, getPlayerNode } from '../services/sim/worldGraph';
 import { useRpgStore } from '../store/useRpgStore';
+import { SchemaIcon } from './SchemaIcon';
 
 /**
  * JRPG / Pokémon-style Tactical Battle Stage Banner pinned above the Story Feed
@@ -54,30 +55,47 @@ export function CombatStageBanner() {
               return (
                 <div
                   key={enemy.id}
-                  className="rounded-lg border border-rose-500/35 bg-zinc-950/80 px-2.5 py-1.5"
+                  className="flex items-center gap-2.5 rounded-lg border border-rose-500/35 bg-zinc-950/80 px-2.5 py-1.5"
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-bold text-rose-100">{enemy.name}</span>
-                    <span className="shrink-0 font-mono text-[10px] font-bold text-rose-300">
-                      VIT {enemy.vitality}/{enemy.maxVitality}
-                    </span>
-                  </div>
-                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-300"
-                      style={{ width: `${pct}%` }}
+                  {enemy.spriteDataUrl ? (
+                    <img
+                      src={enemy.spriteDataUrl}
+                      alt={enemy.name}
+                      className="h-11 w-11 shrink-0 rounded-lg border border-rose-500/45 object-cover shadow-sm"
                     />
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px]">
-                    <span className="inline-flex items-center gap-1 text-amber-300">
-                      <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                      {enemy.intent?.label || 'Preparing attack'}
-                    </span>
-                    {isStaggered && (
-                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-sky-200">
-                        Staggered
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-rose-500/35 bg-rose-950/50 text-xl">
+                      {enemy.icon ? (
+                        <SchemaIcon icon={enemy.icon} sizePx={24} />
+                      ) : (
+                        <Swords className="h-5 w-5 text-rose-400" />
+                      )}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate font-bold text-rose-100">{enemy.name}</span>
+                      <span className="shrink-0 font-mono text-[10px] font-bold text-rose-300">
+                        VIT {enemy.vitality}/{enemy.maxVitality}
                       </span>
-                    )}
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                      <span className="inline-flex items-center gap-1 text-amber-300">
+                        <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                        {enemy.intent?.label || 'Preparing attack'}
+                      </span>
+                      {isStaggered && (
+                        <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-sky-200">
+                          Staggered
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

@@ -24,6 +24,23 @@ export function rollNextEnemyIntent(enemy: RoomEnemy, round: number): EnemyInten
   }
   const idx = (round + enemy.threatLevel + enemy.name.length) % INTENT_POOL.length;
   const base = INTENT_POOL[idx];
+  const dangerDice: 2 | 3 | 4 =
+    enemy.threatLevel >= 3 && base.kind === 'heavy' ? 4 : base.dangerDice;
+  const sigMoves = enemy.signatureMoves?.filter((m) => m.trim().length > 0);
+  if (sigMoves && sigMoves.length > 0) {
+    const moveName = sigMoves[(round + enemy.threatLevel) % sigMoves.length];
+    const tag =
+      dangerDice >= 4
+        ? 'Lethal'
+        : base.kind === 'heavy'
+          ? 'Heavy Hit'
+          : base.kind === 'quick'
+            ? 'Quick Strike'
+            : base.kind === 'debuff'
+              ? 'Disrupt'
+              : 'Tactical';
+    return { label: `${moveName} · ${tag}`, kind: base.kind, dangerDice };
+  }
   if (enemy.threatLevel >= 3 && base.kind === 'heavy') {
     return { ...base, label: 'Overwhelming Assault · Lethal', dangerDice: 4 };
   }

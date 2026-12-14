@@ -1,22 +1,46 @@
 import type {
   CharacterProfile,
+  CharacterStats,
   GearItem,
+  InhabitantFaction,
   MedicalActionKind,
   MeterBoundaryBehavior,
   ScenarioMeterDef,
   ScenarioMeterThreshold,
   ScenarioWeatherDef,
+  SkillId,
   WeatherKind,
   WorldConfig,
   WorldCoreNeedsConfig,
   WorldGeography,
+  WorldInhabitantDef,
+  WorldOccupationDef,
   WorldOddsConfig,
   WorldSchema,
+  WorldStatProfileDef,
   WorldUiTheme,
   WorldWeather,
   WoundArchetype,
 } from '../../types/rpg';
+import { SKILL_ORDER } from './skills';
 import { sanitizeHexColor, sanitizeUiIconSpec } from './svgSanitize';
+
+function clampStatTriple(raw?: Partial<CharacterStats>): CharacterStats {
+  const stats: CharacterStats = {
+    body: Math.max(-1, Math.min(3, Math.round(raw?.body ?? 1))),
+    mind: Math.max(-1, Math.min(3, Math.round(raw?.mind ?? 1))),
+    craft: Math.max(-1, Math.min(3, Math.round(raw?.craft ?? 1))),
+  };
+  let sum = stats.body + stats.mind + stats.craft;
+  const order: (keyof CharacterStats)[] = ['body', 'mind', 'craft'];
+  while (sum > 3) {
+    order.sort((a, b) => stats[b] - stats[a]);
+    if (stats[order[0]] <= -1) break;
+    stats[order[0]] -= 1;
+    sum -= 1;
+  }
+  return stats;
+}
 
 export const DEFAULT_CORE_NEEDS: WorldCoreNeedsConfig = {
   hunger: true,
@@ -57,13 +81,13 @@ export function createDefaultWorldSchema(
     weathers: Array.isArray(partial?.weathers) ? partial.weathers.map((w) => ({ ...w })) : [],
     geography: { ...DEFAULT_WORLD_GEOGRAPHY, ...(partial?.geography ?? {}) },
     currency: {
-      name: partial?.currency?.name || 'Dollars',
-      symbol: partial?.currency?.symbol || '$',
+      name: partial?.currency?.name || 'Gold',
+      symbol: partial?.currency?.symbol || 'G',
       startingBalance:
         typeof partial?.currency?.startingBalance === 'number'
           ? Math.max(0, Math.round(partial.currency.startingBalance))
           : 40,
-      ...(partial?.currency?.icon ? { icon: partial.currency.icon } : {}),
+      icon: partial?.currency?.icon ?? { kind: 'emoji', value: '🪙' },
       ...(partial?.currency?.barterOnly ? { barterOnly: true } : {}),
     },
     customItems: Array.isArray(partial?.customItems)
@@ -73,6 +97,15 @@ export function createDefaultWorldSchema(
       ? partial.customRecipes.map((r) => ({ ...r }))
       : [],
     rules: Array.isArray(partial?.rules) ? partial.rules.map((r) => ({ ...r })) : [],
+    ...(Array.isArray(partial?.inhabitants)
+      ? { inhabitants: partial.inhabitants.map((h) => ({ ...h })) }
+      : {}),
+    ...(Array.isArray(partial?.occupations)
+      ? { occupations: partial.occupations.map((o) => ({ ...o, startingSkills: { ...o.startingSkills } })) }
+      : {}),
+    ...(Array.isArray(partial?.statProfiles)
+      ? { statProfiles: partial.statProfiles.map((sp) => ({ ...sp, stats: clampStatTriple(sp.stats) })) }
+      : {}),
   };
 }
 
@@ -813,6 +846,138 @@ export function resolveTerminalLabels(schema?: WorldSchema | null): {
     terminalLabel: schema?.uiTheme?.terminalLabel || (schema?.coreNeeds?.lethalMode === false ? 'Spent' : 'Deceased'),
     lethalMode: schema?.coreNeeds?.lethalMode ?? true,
   };
+}
+
+const VALID_FACTIONS = new Set<InhabitantFaction>(['friendly', 'neutral', 'enemy', 'boss']);
+const VALID_SKILLS = new Set<SkillId>(SKILL_ORDER);
+
+/**
+ * Sanitizes a WorldInhabitantDef (Friendly/Neutral NPC, Enemy, or Boss) from presets or external AI JSON.
+ */
+export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldInhabitantDef | null {
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 44) : '';
+  if (!name || name.length < 2) return null;
+  const id = slugifyMeterId(typeof raw.id === 'string' && raw.id.trim() ? raw.id : name) || `inh-${Date.now().toString(36).slice(-4)}`;
+  const faction: InhabitantFaction =
+    typeof raw.faction === 'string' && VALID_FACTIONS.has(raw.faction as InhabitantFaction)
+      ? (raw.faction as InhabitantFaction)
+      : 'enemy';
+  const role =
+    typeof raw.role === 'string' && raw.role.trim()
+      ? raw.role.trim().slice(0, 36)
+      : faction === 'friendly'
+        ? 'Local Ally'
+        : faction === 'neutral'
+          ? 'Trader / Local'
+          : faction === 'boss'
+            ? 'Apex Threat'
+            : 'Hostile';
+  const description =
+    typeof raw.description === 'string' && raw.description.trim()
+      ? raw.description.trim().slice(0, 140)
+      : `${name} (${role})`;
+  const icon = sanitizeUiIconSpec(raw.icon);
+  const spriteDataUrl =
+    typeof raw.spriteDataUrl === 'string' && raw.spriteDataUrl.startsWith('data:image/')
+      ? raw.spriteDataUrl
+      : undefined;
+  const threatLevel: 1 | 2 | 3 | undefined =
+    faction === 'enemy' || faction === 'boss'
+      ? raw.threatLevel === 3 || faction === 'boss'
+        ? 3
+        : raw.threatLevel === 1
+          ? 1
+          : 2
+      : undefined;
+  const vitality =
+    faction === 'enemy' || faction === 'boss'
+      ? Number.isFinite(raw.vitality)
+        ? clamp(Math.round(Number(raw.vitality)), 2, 8)
+        : faction === 'boss'
+          ? 5
+          : 3
+      : undefined;
+  const signatureMoves = Array.isArray(raw.signatureMoves)
+    ? raw.signatureMoves
+        .filter((m): m is string => typeof m === 'string' && m.trim().length >= 3)
+        .map((m) => m.trim().slice(0, 48))
+        .slice(0, 4)
+    : undefined;
+
+  return {
+    id,
+    name,
+    faction,
+    role,
+    description,
+    ...(icon ? { icon } : {}),
+    ...(spriteDataUrl ? { spriteDataUrl } : {}),
+    ...(vitality !== undefined ? { vitality } : {}),
+    ...(threatLevel !== undefined ? { threatLevel } : {}),
+    ...(signatureMoves && signatureMoves.length > 0 ? { signatureMoves } : {}),
+  };
+}
+
+/**
+ * Engine-Law Gated Occupation Sanitizer:
+ * Enforces max 2 per skill, max 4 total starting skill points, valid SkillIds only,
+ * and max 3 starter items so external LLMs can never sneak in overpowered classes!
+ */
+export function sanitizeOccupationDef(raw: Partial<WorldOccupationDef>): WorldOccupationDef | null {
+  const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 32) : '';
+  if (!label || label.length < 2) return null;
+  const id = slugifyMeterId(typeof raw.id === 'string' && raw.id.trim() ? raw.id : label) || `occ-${Date.now().toString(36).slice(-4)}`;
+  const tagline =
+    typeof raw.tagline === 'string' && raw.tagline.trim()
+      ? raw.tagline.trim().slice(0, 96)
+      : `Trained ${label} adapted to this world.`;
+  const icon = sanitizeUiIconSpec(raw.icon);
+
+  const startingSkills: Partial<Record<SkillId, number>> = {};
+  let budgetLeft = 4;
+  if (raw.startingSkills && typeof raw.startingSkills === 'object') {
+    for (const [k, v] of Object.entries(raw.startingSkills)) {
+      if (budgetLeft <= 0) break;
+      if (!VALID_SKILLS.has(k as SkillId)) continue;
+      const lvl = clamp(Math.round(Number(v) || 0), 0, Math.min(2, budgetLeft));
+      if (lvl > 0) {
+        startingSkills[k as SkillId] = lvl;
+        budgetLeft -= lvl;
+      }
+    }
+  }
+  if (Object.keys(startingSkills).length === 0) {
+    startingSkills.endurance = 1;
+    startingSkills.perception = 1;
+  }
+
+  const starterGearNames = Array.isArray(raw.starterGearNames)
+    ? raw.starterGearNames
+        .filter((s): s is string => typeof s === 'string' && s.trim().length >= 2)
+        .map((s) => s.trim().slice(0, 36))
+        .slice(0, 3)
+    : undefined;
+
+  return {
+    id,
+    label,
+    tagline,
+    ...(icon ? { icon } : {}),
+    startingSkills,
+    ...(starterGearNames && starterGearNames.length > 0 ? { starterGearNames } : {}),
+  };
+}
+
+/**
+ * Engine-Law Gated Starting Stat Profile Sanitizer:
+ * Clamps every stat to [-1..3] and enforces total sum <= 3 via `clampCharacterStats`.
+ */
+export function sanitizeStatProfileDef(raw: Partial<WorldStatProfileDef>): WorldStatProfileDef | null {
+  const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 28) : '';
+  if (!label || label.length < 2) return null;
+  const id = slugifyMeterId(typeof raw.id === 'string' && raw.id.trim() ? raw.id : label) || `prof-${Date.now().toString(36).slice(-4)}`;
+  const stats = clampStatTriple(raw.stats);
+  return { id, label, stats };
 }
 
 export function resolveAfflictionDisplayName(

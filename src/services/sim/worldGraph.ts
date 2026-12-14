@@ -199,7 +199,7 @@ function inferNodeLootTags(node: CampaignMapNode): ScavengeLootTag[] {
  */
 export function ensureWorldGraph(
   map: CampaignMap,
-  world?: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'ruleset'>
+  world?: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'ruleset' | 'schema'>
 ): CampaignMap {
   if (!map || !Array.isArray(map.nodes) || map.nodes.length === 0) return map;
 
@@ -373,20 +373,52 @@ export function ensureWorldGraph(
             return list;
           })();
 
-    // Seed grounded room enemies on monster/boss/incident rooms
+    // Seed grounded room enemies on monster/boss/incident rooms (prefer WorldSchema bestiary!)
+    const schemaInhabitants = world?.schema?.inhabitants ?? [];
+    const schemaBosses = schemaInhabitants.filter((i) => i.faction === 'boss');
+    const schemaEnemies = schemaInhabitants.filter((i) => i.faction === 'enemy');
+    const enemyPool =
+      node.kind === 'boss'
+        ? schemaBosses.length > 0
+          ? schemaBosses
+          : schemaEnemies
+        : schemaEnemies.length > 0
+          ? schemaEnemies
+          : schemaBosses;
+
     const enemies: RoomEnemy[] =
       node.enemies ??
       (node.kind === 'monster' || node.kind === 'boss'
-        ? [
-            {
-              id: `enemy-${node.id}`,
-              name: node.threatLabel.split(/[;,.]/)[0].trim().slice(0, 44) || 'Hostile Threat',
-              threatLevel: node.kind === 'boss' ? 3 : 2,
-              vitality: node.kind === 'boss' ? 4 + sectorNum : 2 + Math.min(2, sectorNum),
-              maxVitality: node.kind === 'boss' ? 4 + sectorNum : 2 + Math.min(2, sectorNum),
-              defeated: node.cleared,
-            },
-          ]
+        ? (() => {
+            const template =
+              enemyPool.length > 0
+                ? enemyPool[(sectorNum + node.layer + node.id.length) % enemyPool.length]
+                : null;
+            const defaultVitality =
+              node.kind === 'boss' ? 4 + sectorNum : 2 + Math.min(2, sectorNum);
+            const vitality = template?.vitality
+              ? Math.max(1, template.vitality + Math.max(0, sectorNum - 1))
+              : defaultVitality;
+            const threatLevel: 1 | 2 | 3 =
+              template?.threatLevel ?? (node.kind === 'boss' ? 3 : 2);
+            return [
+              {
+                id: `enemy-${node.id}`,
+                inhabitantId: template?.id,
+                name:
+                  template?.name ||
+                  node.threatLabel.split(/[;,.]/)[0].trim().slice(0, 44) ||
+                  'Hostile Threat',
+                icon: template?.icon,
+                spriteDataUrl: template?.spriteDataUrl,
+                signatureMoves: template?.signatureMoves,
+                threatLevel,
+                vitality,
+                maxVitality: vitality,
+                defeated: node.cleared,
+              },
+            ];
+          })()
         : []);
 
     return {

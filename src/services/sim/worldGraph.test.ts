@@ -169,4 +169,66 @@ describe('Split-Party World Graph, Inspection, Puzzles, Scavenging & Corpses (Ph
     expect(recovered.taken).toHaveLength(1);
     expect(recovered.actor.gear.length).toBe(bob.gear.length + 1);
   });
+
+  it('seeds monster and boss nodes from WorldSchema inhabitants with icons and signature moves', () => {
+    const base = buildProceduralCampaignMap({
+      title: 'Iron Marches',
+      setting: 'Dark fantasy borderlands.',
+      location: 'Crossroads Tavern',
+      sceneThreat: 'Ghouls on the road',
+      memoryNotes: '',
+    });
+    const map = ensureWorldGraph(base, {
+      title: 'Iron Marches',
+      setting: 'Dark fantasy borderlands.',
+      location: 'Crossroads Tavern',
+      sceneThreat: 'Ghouls on the road',
+      schema: {
+        schemaVersion: 1,
+        coreNeeds: { hunger: true, thirst: true, fatigue: true, boredom: false, temperature: true, lethalMode: true },
+        odds: { needsPace: 1, scavengeFindChance: 60, scavengeWoundChance: 50, encounterChance: 40, clothingProtectionScale: 1, weatherShiftChance: 30 },
+        uiTheme: {},
+        afflictions: {},
+        meters: [],
+        weathers: [],
+        geography: { regionAnchor: 'Iron Marches', allowedPlaceTypes: [], forbiddenMotifs: [], mapRoomCount: 7, mapMode: 'expedition' },
+        currency: { name: 'Gold', symbol: 'G', startingBalance: 40 },
+        customItems: [],
+        customRecipes: [],
+        rules: [],
+        inhabitants: [
+          {
+            id: 'inh-ghoul',
+            name: 'Ash-Caked Ghoul',
+            faction: 'enemy',
+            role: 'Crypt scavenger',
+            description: 'Prowls damp stonework.',
+            icon: { kind: 'emoji', value: '🧟' },
+            vitality: 3,
+            threatLevel: 2,
+            signatureMoves: ['Cinder Claw'],
+          },
+          {
+            id: 'inh-wraith',
+            name: 'Bellwatch Wraith',
+            faction: 'boss',
+            role: 'Sanctum guardian',
+            description: 'Wreathed in mist.',
+            icon: { kind: 'emoji', value: '👻' },
+            vitality: 5,
+            threatLevel: 3,
+            signatureMoves: ['Soul Siphon'],
+          },
+        ],
+      },
+    });
+    const monsterNode = map.nodes.find((n) => n.kind === 'monster');
+    const bossNode = map.nodes.find((n) => n.kind === 'boss');
+    expect(monsterNode?.enemies?.[0].name).toBe('Ash-Caked Ghoul');
+    expect(monsterNode?.enemies?.[0].inhabitantId).toBe('inh-ghoul');
+    expect(monsterNode?.enemies?.[0].signatureMoves).toEqual(['Cinder Claw']);
+    expect(bossNode?.enemies?.[0].name).toBe('Bellwatch Wraith');
+    expect(bossNode?.enemies?.[0].inhabitantId).toBe('inh-wraith');
+    expect(bossNode?.enemies?.[0].icon).toEqual({ kind: 'emoji', value: '👻' });
+  });
 });

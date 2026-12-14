@@ -7,6 +7,7 @@ import {
 } from '../services/storage/onnxCache';
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
+import { APP_VERSION_LABEL } from '../version';
 import { AppearanceTab } from './settings/AppearanceTab';
 import { DecisionTab } from './settings/DecisionTab';
 import { ImageGenTab } from './studio/ImageGenTab';
@@ -249,7 +250,8 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
           </p>
         </div>
 
-        <div className="flex justify-end border-t border-zinc-800 px-5 py-3">
+        <div className="flex items-center justify-between border-t border-zinc-800 px-5 py-3">
+          <span className="font-mono text-[11px] text-zinc-500">ClankerBuddy {APP_VERSION_LABEL}</span>
           <button
             type="button"
             onClick={() => void handleRequestClose()}

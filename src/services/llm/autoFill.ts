@@ -1,7 +1,21 @@
-import type { AiJobStatus, LlmSettings, WorldRuleset } from '../../types/rpg';
+import type {
+  AiJobStatus,
+  LlmSettings,
+  ScenarioMeterDef,
+  ScenarioWeatherDef,
+  WorldInhabitantDef,
+  WorldRuleset,
+  WorldSchema,
+} from '../../types/rpg';
 import { parseProceduralRulesetLine } from '../rpg/aiAdjudicator';
 import { inferAdaptiveRuleset } from '../rpg/ruleset';
 import { isBrokenChoiceText, trimAtWordBoundary } from '../rpg/validator';
+import {
+  createDefaultWorldSchema,
+  guessMeterStyleLocal,
+  sanitizeInhabitantDef,
+  slugifyMeterId,
+} from '../sim/worldSchema';
 import { generateGmResponse } from './client';
 import type { ChatMessage } from './promptBuilder';
 import { extractReasoningAndContent } from './reasoning';
@@ -14,6 +28,7 @@ export interface GeneratedScenario {
   openingScene: string;
   memoryNotes: string;
   ruleset: WorldRuleset;
+  schema: WorldSchema;
   openingChoices: {
     concrete: [string, string];
     openEndedHint: string;
@@ -68,6 +83,14 @@ export function parseGeneratedScenario(
     'LOCATION',
     'THREAT',
     'RULESET',
+    'REGION',
+    'PLACES',
+    'FORBIDDEN',
+    'MODULES',
+    'WEATHER',
+    'CURRENCY',
+    'FRIENDLIES',
+    'ENEMIES',
     'SETTING',
     'OPENING',
     'MEMORY',
@@ -97,6 +120,14 @@ export function parseGeneratedScenario(
     'LOCATION',
     'THREAT',
     'RULESET',
+    'REGION',
+    'PLACES',
+    'FORBIDDEN',
+    'MODULES',
+    'WEATHER',
+    'CURRENCY',
+    'FRIENDLIES',
+    'ENEMIES',
     'CHOICE1',
     'CHOICE2',
     'CHOICE3',
@@ -169,6 +200,139 @@ export function parseGeneratedScenario(
     ? rawC3
     : `Improvise your own plan, speak in character, or use your gear`;
 
+function splitCommaList(raw?: string, limit = 6): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[,;|]/)
+    .map((s) => s.trim().replace(/^[-•*]\s*/, ''))
+    .filter((s) => s.length >= 2)
+    .slice(0, limit);
+}
+
+function synthesizeSchemaFromScenario(params: {
+  extracted: Record<string, string>;
+  title: string;
+  location: string;
+  setting: string;
+  ruleset: WorldRuleset;
+}): WorldSchema {
+  const { extracted, title, location, setting, ruleset } = params;
+  const genreLower = `${ruleset.genre} ${setting}`.toLowerCase();
+  const isSciFi = /\b(sci[- ]?fi|cyber|space|orbital|neon|starship|station|mech)\b/.test(genreLower);
+  const isFantasy = /\b(fantasy|arcana|magic|medieval|dungeon|alchemy|curse|dragon|crypt)\b/.test(genreLower);
+  const isHorror = /\b(horror|haunt|eldritch|occult|asylum|lighthouse|phantom|ghost)\b/.test(genreLower);
+
+  const regionAnchor =
+    (extracted.REGION || '').trim().slice(0, 120) ||
+    `${title} — ${location}`;
+  const locLower = location.trim().toLowerCase();
+  const allowedPlaceTypes = splitCommaList(extracted.PLACES, 8).filter(
+    (p) => p.toLowerCase() !== locLower
+  );
+  const forbiddenMotifs = splitCommaList(extracted.FORBIDDEN, 6);
+
+  // Currency: default Gold (🪙) unless explicitly specified or sci-fi
+  let currencyName = 'Gold';
+  let currencySymbol = 'G';
+  let currencyEmoji = '🪙';
+  if (extracted.CURRENCY) {
+    const parts = extracted.CURRENCY.split('|').map((s) => s.trim());
+    if (parts[0]) currencyName = parts[0].slice(0, 24);
+    if (parts[1]) currencySymbol = parts[1].slice(0, 6);
+    if (parts[2]) currencyEmoji = parts[2].slice(0, 4);
+  } else if (isSciFi) {
+    currencyName = 'Credits';
+    currencySymbol = '¤';
+    currencyEmoji = '💳';
+  }
+
+  // Stat modules (drain_hp default for survival hazards)
+  const rawModules = splitCommaList(extracted.MODULES, 3);
+  const meters: ScenarioMeterDef[] = [];
+  for (const mName of rawModules) {
+    const styled = guessMeterStyleLocal(mName);
+    meters.push({
+      ...styled,
+      onZero: styled.onZero === 'terminal' ? 'drain_hp' : styled.onZero,
+      onMax: styled.onMax === 'terminal' ? 'drain_hp' : styled.onMax,
+      ...(styled.onZero === 'terminal' || styled.onMax === 'terminal' ? { hpDrainPerHour: 10 } : {}),
+    });
+  }
+  if (meters.length === 0 && ruleset.magicAllowed) {
+    meters.push(guessMeterStyleLocal(ruleset.resourceLabel || 'Mana'));
+  }
+
+  // Weather definitions
+  const rawWeathers = splitCommaList(extracted.WEATHER, 2);
+  const weathers: ScenarioWeatherDef[] = rawWeathers.map((wLabel, idx) => {
+    const lower = wLabel.toLowerCase();
+    const isCold = /snow|blizzard|frost|ice|winter|freeze/.test(lower);
+    const isStorm = /storm|rain|drizzle|tempest|acid|monsoon/.test(lower);
+    const isEerie = /mist|fog|mana|ash|rad|void|smog/.test(lower);
+    return {
+      id: slugifyMeterId(wLabel) || `weather_${idx + 1}`,
+      label: wLabel.slice(0, 32),
+      description: `${wLabel} rolling across ${regionAnchor}.`,
+      accentHex: isCold ? '#38bdf8' : isEerie ? '#a78bfa' : isStorm ? '#60a5fa' : '#f59e0b',
+      icon: { kind: 'emoji', value: isCold ? '❄️' : isStorm ? '🌧️' : isEerie ? '🌫️' : '🌤️' },
+      tempOffsetC: isCold ? -14 : isStorm ? -3 : 0,
+      wind: isStorm ? 45 : 20,
+      wetnessPerHour: isStorm ? 18 : isCold ? 8 : 0,
+      ambienceStyle: isStorm ? 'storm' : isEerie ? 'eerie' : isSciFi ? 'scifi' : 'wind',
+    };
+  });
+
+  // Inhabitants (Friendlies + Hostiles/Bosses)
+  const inhabitants: WorldInhabitantDef[] = [];
+  const friendlies = splitCommaList(extracted.FRIENDLIES, 4);
+  for (const name of friendlies) {
+    const item = sanitizeInhabitantDef({
+      name,
+      faction: 'friendly',
+      role: 'Local contact',
+      icon: { kind: 'emoji', value: isSciFi ? '🕶️' : isFantasy ? '🧙' : '🧭' },
+    });
+    if (item) inhabitants.push(item);
+  }
+  const enemies = splitCommaList(extracted.ENEMIES, 4);
+  enemies.forEach((name, idx) => {
+    const isBoss = idx === enemies.length - 1 && enemies.length >= 2;
+    const item = sanitizeInhabitantDef({
+      name,
+      faction: isBoss ? 'boss' : 'enemy',
+      role: isBoss ? 'Regional apex threat' : 'Local hostile',
+      icon: { kind: 'emoji', value: isBoss ? '💀' : isSciFi ? '🤖' : isHorror ? '👻' : '👹' },
+      vitality: isBoss ? 5 : 3,
+      threatLevel: isBoss ? 3 : 2,
+    });
+    if (item) inhabitants.push(item);
+  });
+
+  const accentHex = isSciFi ? '#22d3ee' : isFantasy ? '#818cf8' : isHorror ? '#f43f5e' : '#f59e0b';
+
+  return createDefaultWorldSchema({
+    uiTheme: {
+      accentHex,
+      heartIcon: { kind: 'emoji', value: '❤️' },
+    },
+    geography: {
+      regionAnchor,
+      allowedPlaceTypes,
+      forbiddenMotifs,
+      mapRoomCount: 10,
+      mapMode: 'expedition',
+    },
+    currency: {
+      name: currencyName,
+      symbol: currencySymbol,
+      icon: { kind: 'emoji', value: currencyEmoji },
+      startingBalance: 50,
+    },
+    meters,
+    weathers,
+    inhabitants,
+  });
+}
   const finalTitle = trimAtWordBoundary(title, 72) || 'Custom Adventure';
   const finalLocation = trimAtWordBoundary(location, 96) || 'Frontier Outpost';
   const finalThreat = trimAtWordBoundary(sceneThreat, 160) || 'Rising danger closes in on the party';
@@ -179,6 +343,13 @@ export function parseGeneratedScenario(
     setting,
   });
   const ruleset = parseProceduralRulesetLine(extracted.RULESET, fallbackRuleset);
+  const schema = synthesizeSchemaFromScenario({
+    extracted,
+    title: finalTitle,
+    location: finalLocation,
+    setting,
+    ruleset,
+  });
 
   return {
     title: finalTitle,
@@ -188,6 +359,7 @@ export function parseGeneratedScenario(
     openingScene,
     memoryNotes,
     ruleset,
+    schema,
     openingChoices: {
       concrete: [c1, c2],
       openEndedHint: c3,
@@ -215,6 +387,13 @@ TITLE: short 2 to 5 word campaign title
 LOCATION: concise starting location name (under 10 words)
 THREAT: one concise urgent active threat
 RULESET: genre_name | resource_name (like Mana, Stamina, Steam, Qi, Charge, or Resolve) | magic yes or no | BodyStat, MindStat, CraftStat
+REGION: concise geographic region anchor (e.g., Sunken Venetian Canal District)
+PLACES: 4 to 5 distinct nearby place types, comma-separated (do not repeat LOCATION)
+MODULES: 1 to 2 optional custom survival/world meters, comma-separated (e.g., Mana, Blight, Lantern Fuel, Heat, Oxygen)
+WEATHER: 1 to 2 signature local weather types, comma-separated
+CURRENCY: Name | Symbol | Emoji (e.g., Gold | G | 🪙)
+FRIENDLIES: 1 to 2 named local friendly or neutral inhabitants, comma-separated
+ENEMIES: 2 to 3 local hostile creatures or factions (last one is the regional boss), comma-separated
 SETTING: 2 to 3 vivid sentences describing the world, tone, and factions
 OPENING: 3 to 4 atmospheric sentences dropping the party into the opening scene with a concrete hook without controlling player actions
 MEMORY:
@@ -291,7 +470,7 @@ export async function generateCharacterBioFromIdea(params: {
       ? ` Make it noticeably different from earlier drafts (take #${params.variationSeed}).`
       : '';
 
-  const system = `You write concise, vivid tabletop RPG character bios (1 to 2 sentences, max 240 characters). Strictly honor every selected character sheet detail (gender, background/occupation, stats, world genre, magic availability, traits, and wished gear) — NEVER invent conflicting gear, magic in a no-magic world, or contradict the chosen occupation/gender. Output ONLY the bio text with no quotes, no character name prefix, no thinking tags, and no extra notes.${twist}`;
+  const system = `You write concise, vivid tabletop RPG character appearance & characteristics blurbs (1 to 2 sentences, max 240 characters). Describe physical build, face/hair, distinctive attire/vibe, and mannerisms so both the GM and portrait generator can picture them clearly. Strictly honor every selected character sheet detail (gender, background/occupation, stats, world genre, magic availability, traits, and wished gear) — NEVER invent conflicting gear, magic in a no-magic world, or contradict the chosen occupation/gender. Output ONLY the description text with no quotes, no character name prefix, no thinking tags, and no extra notes.${twist}`;
 
   const detailLines: string[] = [`Character Name: ${cleanName}`];
   if (ctx?.gender) detailLines.push(`Gender: ${ctx.gender}`);

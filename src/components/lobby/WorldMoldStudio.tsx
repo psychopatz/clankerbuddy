@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
@@ -11,6 +12,8 @@ import {
   Download,
   Gauge,
   Heart,
+  Image as ImageIcon,
+  Loader2,
   Map as MapIcon,
   Palette,
   Play,
@@ -20,7 +23,9 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
+import { generateImage } from '../../services/image/client';
 import { createHealthyBody } from '../../services/sim/body';
 import { createInitialNeeds } from '../../services/sim/physiology';
 import {
@@ -37,10 +42,13 @@ import { sanitizeInlineSvg } from '../../services/sim/svgSanitize';
 import {
   ensureCharacterMeters,
   guessMeterStyleLocal,
+  sanitizeInhabitantDef,
   slugifyMeterId,
 } from '../../services/sim/worldSchema';
+import { useRpgStore } from '../../store/useRpgStore';
 import type {
   GearItem,
+  InhabitantFaction,
   MeterBoundaryBehavior,
   ScenarioMeterDef,
   ScenarioWeatherDef,
@@ -113,6 +121,19 @@ export function WorldMoldStudio({
   const [newItemName, setNewItemName] = useState('');
   const [newItemMeterId, setNewItemMeterId] = useState('');
   const [newItemMeterDelta, setNewItemMeterDelta] = useState('25');
+
+  // Simplified AI Kit mode (default: New World From Scratch so Frostfall never hijacks the chat!)
+  const [kitStartFresh, setKitStartFresh] = useState(true);
+
+  // Inhabitants / Bestiary state
+  const [newInhName, setNewInhName] = useState('');
+  const [newInhFaction, setNewInhFaction] = useState<InhabitantFaction>('enemy');
+  const [newInhRole, setNewInhRole] = useState('');
+  const [newInhEmoji, setNewInhEmoji] = useState('👹');
+  const [spriteBusyId, setSpriteBusyId] = useState<string | null>(null);
+  const imageSettings = useRpgStore((s) => s.imageSettings);
+  const hordeApiKey = useRpgStore((s) => s.llmSettings.hordeApiKey);
+  const pushToast = useRpgStore((s) => s.pushToast);
 
   const copyText = async (text: string, label: string) => {
     try {
@@ -327,10 +348,65 @@ export function WorldMoldStudio({
     setNewItemName('');
   };
 
+  const handleAddInhabitant = () => {
+    const clean = newInhName.trim();
+    if (!clean) return;
+    const list = schema.inhabitants ?? [];
+    if (list.length >= 24) return;
+    const item = sanitizeInhabitantDef({
+      name: clean,
+      faction: newInhFaction,
+      role: newInhRole.trim() || (newInhFaction === 'friendly' ? 'Local ally' : newInhFaction === 'boss' ? 'Area boss' : 'Local hostile'),
+      icon: { kind: 'emoji', value: newInhEmoji.trim().slice(0, 6) || (newInhFaction === 'friendly' ? '🧭' : newInhFaction === 'boss' ? '💀' : '👹') },
+      vitality: newInhFaction === 'boss' ? 5 : newInhFaction === 'enemy' ? 3 : undefined,
+      threatLevel: newInhFaction === 'boss' ? 3 : newInhFaction === 'enemy' ? 2 : undefined,
+    });
+    if (!item) return;
+    onChange({ ...schema, inhabitants: [...list, item] });
+    setNewInhName('');
+    setNewInhRole('');
+  };
+
+  const handleGenerateInhabitantSprite = async (inhId: string) => {
+    const target = (schema.inhabitants ?? []).find((i) => i.id === inhId);
+    if (!target || spriteBusyId) return;
+    setSpriteBusyId(inhId);
+    try {
+      const prompt = `JRPG character sprite portrait, centered bust on dark moody vignette background, crisp painterly tabletop RPG token art, ${target.name} (${target.role || target.faction})${target.description ? `, ${target.description}` : ''}, setting: ${worldSetting.slice(0, 120)}`;
+      const res = await generateImage({
+        prompt,
+        aspect: 'avatar',
+        imageSettings,
+        hordeApiKey,
+        onStatus: () => {},
+      });
+      onChange({
+        ...schema,
+        inhabitants: (schema.inhabitants ?? []).map((x) =>
+          x.id === inhId ? { ...x, spriteDataUrl: res.imageDataUrl } : x
+        ),
+      });
+      pushToast({
+        variant: 'success',
+        title: `Sprite ready for ${target.name}`,
+        description: `Generated via ${res.model}.`,
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        title: 'Sprite generation failed',
+        description: err instanceof Error ? err.message : 'Check Image Gen settings.',
+      });
+    } finally {
+      setSpriteBusyId(null);
+    }
+  };
+
   const summaryBits = [
     `${schema.meters.length} meter${schema.meters.length === 1 ? '' : 's'}`,
     `${schema.rules.length} rule${schema.rules.length === 1 ? '' : 's'}`,
     `${schema.geography.mapRoomCount}R ${schema.geography.mapMode}`,
+    (schema.inhabitants?.length ?? 0) > 0 ? `${schema.inhabitants?.length} cast` : '',
     schema.weathers.length > 0 ? `${schema.weathers.length} weather` : '',
   ].filter(Boolean);
 
@@ -428,10 +504,15 @@ export function WorldMoldStudio({
                 {previewWeather.label}
               </span>
             )}
-            <span className="ml-auto font-mono text-[10px] text-amber-300">
-              {schema.currency.barterOnly
-                ? 'Barter Only'
-                : `${schema.currency.symbol}${schema.currency.startingBalance} ${schema.currency.name}`}
+            <span className="ml-auto inline-flex items-center gap-1 font-mono text-[10px] text-amber-300">
+              {schema.currency.barterOnly ? (
+                'Barter Only'
+              ) : (
+                <>
+                  {schema.currency.icon && <SchemaIcon icon={schema.currency.icon} sizePx={13} />}
+                  {`${schema.currency.startingBalance} ${schema.currency.name}`}
+                </>
+              )}
             </span>
           </div>
 
@@ -442,7 +523,7 @@ export function WorldMoldStudio({
                 ...(isUnified ? ([['story', 'Story & Lore', BookOpen]] as const) : []),
                 ['meters', 'Stat Modules', Palette],
                 ['rules', `Rules (${schema.rules.length})`, Code2],
-                ['map', 'Map & Odds', MapIcon],
+                ['map', 'Map & Cast', MapIcon],
                 ['weather', 'Weather & Loot', CloudRain],
                 ['kit', 'AI Kit', Upload],
               ] as const
@@ -468,17 +549,41 @@ export function WorldMoldStudio({
             <div className="space-y-3">{storyTabContent}</div>
           )}
 
-          {/* TAB 1: EXTERNAL AI COPY/PASTE GUIDED ARCHITECT KIT */}
+          {/* TAB 1: SIMPLIFIED EXTERNAL AI CO-DESIGNER KIT */}
           {subTab === 'kit' && (
             <div className="space-y-2.5">
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Copy the <strong>Guided Co-Designer Prompt</strong> into{' '}
-                <strong>ChatGPT, Gemini, or Claude</strong> — it will interview you with 4–5 quick
-                questions first so you aren&apos;t hit with raw JSON, then generate a clean recipe to
-                paste right back here.
+                Paste the prompt below into <strong>ChatGPT, Gemini, or Claude</strong> — it will
+                interview you step-by-step and output one clean JSON block (world, cast, occupations,
+                stat profiles &amp; rules) to import right back here.
               </p>
 
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setKitStartFresh(true)}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                      kitStartFresh
+                        ? 'bg-amber-500/20 text-amber-200'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    New World From Scratch
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setKitStartFresh(false)}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                      !kitStartFresh
+                        ? 'bg-violet-500/20 text-violet-200'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Refine Current World
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={() =>
@@ -486,6 +591,7 @@ export function WorldMoldStudio({
                       buildExternalAiPromptKit({
                         scope: 'full',
                         mode: 'guided',
+                        startFresh: kitStartFresh,
                         worldTitle,
                         worldSetting,
                         existingSchema: schema,
@@ -493,48 +599,12 @@ export function WorldMoldStudio({
                       'guided'
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/55 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/55 bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30"
                 >
-                  {copiedBadge === 'guided' ? <Check className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
-                  {copiedBadge === 'guided' ? 'Copied Guided Prompt!' : 'Copy Guided Co-Designer Prompt'}
+                  {copiedBadge === 'guided' ? <Check className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {copiedBadge === 'guided' ? 'Copied Prompt!' : 'Copy AI Co-Designer Prompt'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyText(
-                      buildExternalAiPromptKit({
-                        scope: 'full',
-                        mode: 'instant',
-                        worldTitle,
-                        worldSetting,
-                        existingSchema: schema,
-                      }),
-                      'full'
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-amber-400"
-                >
-                  {copiedBadge === 'full' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                  {copiedBadge === 'full' ? 'Copied Instant Kit!' : 'Copy Instant JSON Prompt'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyText(
-                      buildExternalAiPromptKit({
-                        scope: 'rules',
-                        worldTitle,
-                        worldSetting,
-                        existingSchema: schema,
-                      }),
-                      'rules'
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
-                >
-                  {copiedBadge === 'rules' ? <Check className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
-                  {copiedBadge === 'rules' ? 'Copied Rule Kit!' : 'Copy Rule Forge Prompt'}
-                </button>
+
                 <button
                   type="button"
                   onClick={() =>
@@ -543,10 +613,11 @@ export function WorldMoldStudio({
                       'json'
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-violet-400"
+                  className="ml-auto inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 hover:border-violet-400 hover:text-zinc-100"
+                  title="Export current world + mold as JSON"
                 >
                   {copiedBadge === 'json' ? <Check className="h-3 w-3" /> : <Download className="h-3 w-3" />}
-                  {copiedBadge === 'json' ? 'Copied JSON!' : 'Copy Current Mold JSON'}
+                  {copiedBadge === 'json' ? 'Exported!' : 'Export JSON'}
                 </button>
               </div>
 
@@ -908,9 +979,64 @@ export function WorldMoldStudio({
                           DO: {r.actions.map(formatRuleActionDsl).join(', ')}
                         </span>
                       </div>
+                      {(() => {
+                        const knownIds = new Set(schema.meters.map((m) => m.id));
+                        const missing: string[] = [];
+                        for (const c of r.conditions) {
+                          if (c.kind === 'meter' && c.meterId && !knownIds.has(c.meterId)) {
+                            missing.push(c.meterId);
+                          }
+                        }
+                        for (const a of r.actions) {
+                          if ((a.kind === 'adjust_meter' || a.kind === 'set_meter') && a.meterId && !knownIds.has(a.meterId)) {
+                            missing.push(a.meterId);
+                          }
+                        }
+                        if (missing.length === 0) return null;
+                        return (
+                          <div className="flex items-center gap-1 text-[10px] text-amber-300">
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                            References undefined meter: {Array.from(new Set(missing)).join(', ')}
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))
                 )}
+              </div>
+
+              {/* 1-Click Rule Templates */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Quick Templates:
+                </span>
+                {[
+                  {
+                    label: 'Darkness Drain',
+                    dsl: `RULE: Darkness Drain | ON: on_tick | IF: room.dark | DO: add_meter(${schema.meters[0]?.id || 'sanity'}, -4)`,
+                  },
+                  {
+                    label: 'Outdoor Exposure',
+                    dsl: `RULE: Outdoor Exposure | ON: on_tick | IF: room.outdoor | DO: add_meter(${schema.meters[0]?.id || 'light'}, -6)`,
+                  },
+                  {
+                    label: 'High Noise Ambush',
+                    dsl: 'RULE: Loud Noise Ambush | ON: on_turn_end | IF: room.noise >= 70 | DO: spawn_enemy("Alerted Stalker", 3)',
+                  },
+                  {
+                    label: 'Low HP Warning UI',
+                    dsl: 'RULE: Critical Pulse UI | ON: on_tick | IF: hp <= 30 | DO: set_accent("#f43f5e")',
+                  },
+                ].map((tpl) => (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    onClick={() => setDslInput(tpl.dsl)}
+                    className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-amber-500/45 hover:text-amber-200"
+                  >
+                    + {tpl.label}
+                  </button>
+                ))}
               </div>
 
               <textarea
@@ -1077,8 +1203,8 @@ export function WorldMoldStudio({
                 </div>
               </div>
 
-              {/* World Currency */}
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5 sm:grid-cols-4">
+              {/* World Currency (with Emoji Override) */}
+              <div className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5 sm:grid-cols-5">
                 <div>
                   <label className="mb-1 flex items-center gap-1 text-[10px] text-zinc-400">
                     <Coins className="h-3 w-3 text-amber-400" />
@@ -1094,6 +1220,26 @@ export function WorldMoldStudio({
                       })
                     }
                     className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Icon Emoji</label>
+                  <input
+                    type="text"
+                    value={schema.currency.icon?.kind === 'emoji' ? schema.currency.icon.value : ''}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        currency: {
+                          ...schema.currency,
+                          icon: e.target.value.trim()
+                            ? { kind: 'emoji', value: e.target.value.trim().slice(0, 6) }
+                            : undefined,
+                        },
+                      })
+                    }
+                    placeholder="🪙"
+                    className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-center text-xs text-zinc-100"
                   />
                 </div>
                 <div>
@@ -1149,6 +1295,141 @@ export function WorldMoldStudio({
                     {schema.currency.barterOnly ? 'Barter Only ON' : 'Use Money'}
                   </button>
                 </div>
+              </div>
+
+              {/* Regional Inhabitants & Bestiary (Friendlies, Enemies, Bosses + Sprites) */}
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                    <Users className="h-3 w-3 text-amber-400" />
+                    Inhabitants &amp; Bestiary ({schema.inhabitants?.length ?? 0})
+                  </div>
+                  <span className="text-[10px] text-zinc-500">
+                    Guides LLM cast &amp; combat spawns
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newInhEmoji}
+                    onChange={(e) => setNewInhEmoji(e.target.value)}
+                    placeholder="👹"
+                    className="w-10 rounded-lg border border-zinc-800 bg-zinc-900 px-1 py-1 text-center text-xs"
+                    title="Inhabitant Emoji"
+                  />
+                  <input
+                    type="text"
+                    value={newInhName}
+                    onChange={(e) => setNewInhName(e.target.value)}
+                    placeholder="Name (e.g. Frostbite Wolf, Innkeeper Bram)..."
+                    className="min-w-[130px] flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                  <select
+                    value={newInhFaction}
+                    onChange={(e) => {
+                      const v = e.target.value as InhabitantFaction;
+                      setNewInhFaction(v);
+                      if (v === 'friendly') setNewInhEmoji('🧭');
+                      else if (v === 'neutral') setNewInhEmoji('👤');
+                      else if (v === 'boss') setNewInhEmoji('💀');
+                      else setNewInhEmoji('👹');
+                    }}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+                  >
+                    <option value="friendly">Friendly</option>
+                    <option value="neutral">Neutral</option>
+                    <option value="enemy">Enemy</option>
+                    <option value="boss">Boss</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newInhRole}
+                    onChange={(e) => setNewInhRole(e.target.value)}
+                    placeholder="Role (optional)"
+                    className="w-28 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newInhName.trim()}
+                    onClick={handleAddInhabitant}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add
+                  </button>
+                </div>
+
+                {(schema.inhabitants?.length ?? 0) > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    {(schema.inhabitants ?? []).map((inh) => (
+                      <div
+                        key={inh.id}
+                        className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/75 px-2.5 py-1.5"
+                      >
+                        {inh.spriteDataUrl ? (
+                          <img
+                            src={inh.spriteDataUrl}
+                            alt={inh.name}
+                            className="h-8 w-8 rounded-lg border border-zinc-700 object-cover"
+                          />
+                        ) : (
+                          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-base">
+                            {inh.icon ? <SchemaIcon icon={inh.icon} sizePx={18} /> : '👤'}
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-semibold text-zinc-100">{inh.name}</span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                inh.faction === 'boss'
+                                  ? 'bg-rose-500/20 text-rose-200'
+                                  : inh.faction === 'enemy'
+                                    ? 'bg-amber-500/20 text-amber-200'
+                                    : inh.faction === 'friendly'
+                                      ? 'bg-emerald-500/20 text-emerald-200'
+                                      : 'bg-zinc-800 text-zinc-300'
+                              }`}
+                            >
+                              {inh.faction}
+                            </span>
+                          </div>
+                          {inh.role && (
+                            <div className="truncate text-[10px] text-zinc-400">{inh.role}</div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={spriteBusyId !== null}
+                          onClick={() => void handleGenerateInhabitantSprite(inh.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-40"
+                          title="Generate JRPG portrait sprite using your active Image Gen engine"
+                        >
+                          {spriteBusyId === inh.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <ImageIcon className="h-3 w-3" />
+                          )}
+                          {inh.spriteDataUrl ? 'Redo Sprite' : 'Sprite'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...schema,
+                              inhabitants: (schema.inhabitants ?? []).filter((x) => x.id !== inh.id),
+                            })
+                          }
+                          className="text-zinc-500 hover:text-rose-300"
+                          title="Remove inhabitant"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Editable Simulation Odds Sliders */}
@@ -1255,6 +1536,28 @@ export function WorldMoldStudio({
                           })
                         }
                         className="h-5 w-5 cursor-pointer rounded border border-zinc-700 bg-transparent"
+                      />
+                      <input
+                        type="text"
+                        value={w.icon?.kind === 'emoji' ? w.icon.value : ''}
+                        onChange={(e) =>
+                          onChange({
+                            ...schema,
+                            weathers: schema.weathers.map((x) =>
+                              x.id === w.id
+                                ? {
+                                    ...x,
+                                    icon: e.target.value.trim()
+                                      ? { kind: 'emoji', value: e.target.value.trim().slice(0, 6) }
+                                      : undefined,
+                                  }
+                                : x
+                            ),
+                          })
+                        }
+                        placeholder="🌤️"
+                        className="w-9 rounded border border-zinc-800 bg-zinc-900 px-1 py-0.5 text-center text-xs"
+                        title="Weather Emoji"
                       />
                       <span className="font-semibold text-zinc-100">{w.label}</span>
                       <span className="font-mono text-[10px] text-zinc-400">
