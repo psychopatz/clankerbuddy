@@ -9,6 +9,7 @@ import type {
 import { getActiveMapNode } from '../rpg/campaignMap';
 import { resolveWorldRuleset } from '../rpg/ruleset';
 import { formatWorldClock, getDaylightPhase } from '../sim/clock';
+import { formatRoomPopulationHint } from '../sim/ecosystem';
 import { formatActiveGoalsForPrompt } from '../sim/goals';
 import { formatRoomNpcsForPrompt } from '../sim/npcs';
 import { formatExceptionOnlyStatus } from '../sim/physiology';
@@ -542,10 +543,17 @@ export function buildLiveWorldTruthBlock(params: {
         .slice(0, 5)
         .map(
           (n) =>
-            `${n.name} (${n.alive ? n.stance.toUpperCase() : 'DECEASED'}${n.note ? ` — ${n.note}` : ''})`
+            `${n.name} (${n.alive ? (n.relationshipStage ? `${n.relationshipStage.toUpperCase()}/${n.stance.toUpperCase()}` : n.stance.toUpperCase()) : 'DECEASED'}${n.note ? ` — ${n.note}` : ''})`
         )
         .join('; ');
       lines.push(`- Known NPCs: ${npcList}`);
+    }
+    const popHint = formatRoomPopulationHint(
+      getActiveMapNode(world.campaignMap),
+      world.clock?.hour ?? 10
+    );
+    if (popHint) {
+      lines.push(`- Local Activity: ${popHint}`);
     }
   }
 

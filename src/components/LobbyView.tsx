@@ -117,6 +117,7 @@ export function LobbyView({
   );
   const [hostRoomId, setHostRoomId] = useState(() => generateRoomId());
   const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
+  const [publicListing, setPublicListing] = useState(false);
 
   useEffect(() => {
     onWorkStateChange?.(isCampaignDirty);
@@ -403,6 +404,7 @@ export function LobbyView({
         turnTimerSec,
         maxTurnChars,
         roomLocked: false,
+        publicListing,
       },
     });
   };
@@ -985,6 +987,8 @@ export function LobbyView({
               onHostRoomIdChange={setHostRoomId}
               hostPassphrase={hostPassphrase}
               onHostPassphraseChange={setHostPassphrase}
+              publicListing={publicListing}
+              onPublicListingChange={setPublicListing}
               onOpenLlmSettings={() => onOpenSettings('text')}
               onLaunch={handleHostStart}
             />

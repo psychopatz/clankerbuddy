@@ -35,6 +35,7 @@ import type {
 } from '../../types/rpg';
 import { SKILL_ORDER } from './skills';
 import { sanitizeGoalDef } from './goals';
+import { sanitizeJobDef, sanitizeRecurringBillDef, sanitizeScheduleSlot } from './ecosystem';
 import { sanitizeHexColor, sanitizeUiIconSpec } from './svgSanitize';
 
 export const GM_PERSONA_PRESETS: WorldGmPersona[] = [
@@ -214,6 +215,10 @@ export function createDefaultWorldSchema(
       : {}),
     ...(Array.isArray(partial?.goals)
       ? { goals: partial.goals.map((g) => ({ ...g, conditions: g.conditions.map((c) => ({ ...c })) })) }
+      : {}),
+    ...(Array.isArray(partial?.jobs) ? { jobs: partial.jobs.map((j) => ({ ...j })) } : {}),
+    ...(Array.isArray(partial?.recurringBills)
+      ? { recurringBills: partial.recurringBills.map((b) => ({ ...b })) }
       : {}),
   };
 }
@@ -569,6 +574,18 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         .filter((g): g is NonNullable<typeof g> => Boolean(g))
         .slice(0, 12)
     : undefined;
+  const cleanJobs = Array.isArray(raw.jobs)
+    ? raw.jobs
+        .map((j) => sanitizeJobDef(j))
+        .filter((j): j is NonNullable<typeof j> => Boolean(j))
+        .slice(0, 8)
+    : undefined;
+  const cleanBills = Array.isArray(raw.recurringBills)
+    ? raw.recurringBills
+        .map((b) => sanitizeRecurringBillDef(b))
+        .filter((b): b is NonNullable<typeof b> => Boolean(b))
+        .slice(0, 6)
+    : undefined;
 
   return {
     schemaVersion: 1,
@@ -620,6 +637,8 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ...(cleanOccupations && cleanOccupations.length > 0 ? { occupations: cleanOccupations } : {}),
     ...(cleanStatProfiles && cleanStatProfiles.length > 0 ? { statProfiles: cleanStatProfiles } : {}),
     ...(cleanGoals && cleanGoals.length > 0 ? { goals: cleanGoals } : {}),
+    ...(cleanJobs && cleanJobs.length > 0 ? { jobs: cleanJobs } : {}),
+    ...(cleanBills && cleanBills.length > 0 ? { recurringBills: cleanBills } : {}),
   };
 }
 
@@ -1175,6 +1194,25 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
         .slice(0, 4)
     : undefined;
 
+  const schedule = Array.isArray(raw.schedule)
+    ? raw.schedule
+        .map((s) => sanitizeScheduleSlot(s))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s))
+        .slice(0, 6)
+    : undefined;
+  const likes = Array.isArray(raw.likes)
+    ? raw.likes
+        .filter((s): s is string => typeof s === 'string' && s.trim().length >= 2)
+        .map((s) => s.trim().slice(0, 28))
+        .slice(0, 8)
+    : undefined;
+  const dislikes = Array.isArray(raw.dislikes)
+    ? raw.dislikes
+        .filter((s): s is string => typeof s === 'string' && s.trim().length >= 2)
+        .map((s) => s.trim().slice(0, 28))
+        .slice(0, 8)
+    : undefined;
+
   return {
     id,
     name,
@@ -1187,6 +1225,9 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     ...(threatLevel !== undefined ? { threatLevel } : {}),
     ...(signatureMoves && signatureMoves.length > 0 ? { signatureMoves } : {}),
     ...(attackEffects && attackEffects.length > 0 ? { attackEffects } : {}),
+    ...(schedule && schedule.length > 0 ? { schedule } : {}),
+    ...(likes && likes.length > 0 ? { likes } : {}),
+    ...(dislikes && dislikes.length > 0 ? { dislikes } : {}),
   };
 }
 

@@ -7,6 +7,7 @@ import type {
   GoalReward,
   GoalScope,
   GoalStatus,
+  NpcRelationshipStage,
   NpcStance,
   RuleComparator,
   UiIconSpec,
@@ -20,6 +21,24 @@ import { slugifyMeterId } from './worldSchema';
 const VALID_GOAL_KINDS = new Set<GoalKind>(['main', 'side', 'personal', 'hidden']);
 const VALID_GOAL_STATUS = new Set<GoalStatus>(['locked', 'active', 'completed', 'failed']);
 const VALID_STANCES = new Set<NpcStance>(['hostile', 'wary', 'neutral', 'allied', 'intimate']);
+const VALID_STAGES = new Set<NpcRelationshipStage>([
+  'stranger',
+  'acquaintance',
+  'friend',
+  'dating',
+  'partner',
+  'married',
+  'rival',
+]);
+const STAGE_RANK: Record<NpcRelationshipStage, number> = {
+  rival: -1,
+  stranger: 0,
+  acquaintance: 1,
+  friend: 2,
+  dating: 3,
+  partner: 4,
+  married: 5,
+};
 const VALID_OPS = new Set<RuleComparator>(['<=', '>=', '<', '>', '==', '!=']);
 
 function clamp(n: number, min: number, max: number): number {
@@ -98,12 +117,25 @@ function normalizeCondition(raw: unknown): GoalCondition | null {
         : /allied|ally|friend|trust/.test(rawStance)
           ? 'allied'
           : undefined;
+    const rawStage = String(c.stage ?? c.relationshipStage ?? '').toLowerCase().trim();
+    const stage: NpcRelationshipStage | undefined = VALID_STAGES.has(rawStage as NpcRelationshipStage)
+      ? (rawStage as NpcRelationshipStage)
+      : /marr|wed|spouse/.test(rawStage)
+        ? 'married'
+        : /partner|engaged|fiance/.test(rawStage)
+          ? 'partner'
+          : /dat|girlfriend|boyfriend|lover/.test(rawStage)
+            ? 'dating'
+            : /friend/.test(rawStage)
+              ? 'friend'
+              : undefined;
     const minTrust = Number.isFinite(Number(c.minTrust)) ? clamp(Math.round(Number(c.minTrust)), -100, 100) : undefined;
     const flag = typeof c.flag === 'string' && c.flag.trim() ? slugifyMeterId(c.flag) : undefined;
     return {
       kind: 'npc_relation',
       npcName,
       ...(stance ? { stance } : {}),
+      ...(stage ? { stage } : {}),
       ...(minTrust !== undefined ? { minTrust } : {}),
       ...(flag ? { flag } : {}),
     };
@@ -334,12 +366,22 @@ function evaluateSingleGoalCondition(
       }
       const flagMet = c.flag ? flags.has(c.flag.toLowerCase()) : false;
       const stanceMet = c.stance ? npc?.stance === c.stance : true;
+      const stageMet = c.stage
+        ? STAGE_RANK[npc?.relationshipStage ?? 'stranger'] >= STAGE_RANK[c.stage]
+        : true;
       const trustMet = c.minTrust !== undefined ? (npc?.trust ?? 0) >= c.minTrust : true;
-      const met = flagMet || (Boolean(npc) && stanceMet && trustMet && (Boolean(c.stance) || c.minTrust !== undefined));
-      const targetDesc = c.stance ? c.stance : c.minTrust !== undefined ? `Trust ${c.minTrust}+` : c.flag || 'bond';
+      const hasCriterion = Boolean(c.stance || c.stage || c.minTrust !== undefined);
+      const met = flagMet || (Boolean(npc) && stanceMet && stageMet && trustMet && hasCriterion);
+      const targetDesc = c.stage
+        ? c.stage
+        : c.stance
+          ? c.stance
+          : c.minTrust !== undefined
+            ? `Trust ${c.minTrust}+`
+            : c.flag || 'bond';
       return {
         met,
-        label: `${c.npcName}: ${npc?.stance || 'unknown'} → ${targetDesc}`,
+        label: `${c.npcName}: ${npc?.relationshipStage || npc?.stance || 'unknown'} → ${targetDesc}`,
       };
     }
     case 'has_flag': {
@@ -414,7 +456,14 @@ export function evaluateWorldGoals(params: {
 
     if (next.status !== 'active') return next;
 
-    const results = next.conditions.map((c) => evaluateSingleGoalCondition(c, params));
+    // Scope personal goals strictly to their owner when ownerAccountId is set
+    const scopedParticipants =
+      next.scope === 'personal' && next.ownerAccountId
+        ? params.participants.filter((p) => p.accountId === next.ownerAccountId)
+        : params.participants;
+    const results = next.conditions.map((c) =>
+      evaluateSingleGoalCondition(c, { ...params, participants: scopedParticipants })
+    );
     next.progressLabel = results.map((r) => r.label).join(' · ').slice(0, 96);
 
     const anyFailed = results.some((r) => r.failed);

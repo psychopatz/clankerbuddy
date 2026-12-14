@@ -25,6 +25,7 @@ import { getDaylightPhase } from './clock';
 import { ensurePhysiologyNeeds } from './physiology';
 import { sanitizeHexColor, sanitizeInlineSvg, sanitizeUiIconSpec } from './svgSanitize';
 import { sanitizeGoalDef } from './goals';
+import { sanitizeJobDef, sanitizeRecurringBillDef } from './ecosystem';
 import {
   adjustCharacterMeter,
   ensureCharacterMeters,
@@ -1415,11 +1416,16 @@ Supported \`conditions[].kind\` values (all evaluated deterministically by the e
 - \`{ "kind": "collect_items", "itemNameOrTag": "Antibiotics", "count": 2 }\`
 - \`{ "kind": "npc_has_item", "npcName": "Dr. Evelyn", "itemNameOrTag": "medical", "count": 1 }\`
 - \`{ "kind": "defeat_target", "targetName": "Raider", "count": 3 }\`
-- \`{ "kind": "npc_relation", "npcName": "Dr. Evelyn", "stance": "allied"|"intimate", "minTrust": 60, "flag": "optional_bond_flag" }\` (works for alliances, romance, 18+ encounters, betrayals!)
+- \`{ "kind": "npc_relation", "npcName": "Dr. Evelyn", "stance": "allied"|"intimate", "stage": "friend"|"dating"|"partner"|"married", "minTrust": 60, "flag": "optional_bond_flag" }\` (works for alliances, romance, marriage, 18+ encounters, betrayals!)
 - \`{ "kind": "has_flag", "flag": "custom_milestone_flag" }\` (any bespoke narrative/roleplay milestone!)
 - \`{ "kind": "reach_meter", "meterId": "reputation", "op": ">=", "value": 80 }\`
 - \`{ "kind": "reach_currency", "amount": 250 }\`
 Set \`"requiresFlag": "prev_flag"\` + \`"status": "locked"\` for multi-stage quest chains, \`"scope": "personal"\` for individual co-op goals, and \`"endsCampaign": false\` for open sandboxes!
+
+LIVING ECOSYSTEM API (optional — ideal for life-sim, town, or deep sandbox worlds):
+- On any \`inhabitants[]\` NPC, add \`"schedule": [{ "startHour": 8, "endHour": 17, "locationHint": "Bakery", "activity": "Working the counter" }]\`, \`"likes": ["coffee", "flowers", "ring"]\`, and \`"dislikes": ["junk"]\` so NPCs move across locations by time-of-day and react to gifts/proposals!
+- Add \`"jobs": [{ "id": "barista", "title": "Café Shift", "icon": "☕", "locationHint": "Café", "payPerShift": 45, "hoursSpent": 4, "skill": "persuasion", "fatigueCost": 18 }]\` for repeatable day-to-day work shifts.
+- Add \`"recurringBills": [{ "id": "rent", "label": "Apartment Rent", "icon": "🏠", "amount": 200, "everyNDays": 7, "onUnpaidFlag": "rent_overdue" }]\` for recurring rent, guild dues, or generator upkeep.
 
 ${closingCta}`;
 }
@@ -1938,6 +1944,20 @@ export function parseAndLintSchemaPaste(
       .slice(0, 12);
     if (cleanGoals.length > 0) schemaPatch.goals = cleanGoals;
   }
+  if (Array.isArray(rawSchemaObj.jobs)) {
+    const cleanJobs = rawSchemaObj.jobs
+      .map((j) => sanitizeJobDef(j))
+      .filter((j): j is NonNullable<typeof j> => Boolean(j))
+      .slice(0, 8);
+    if (cleanJobs.length > 0) schemaPatch.jobs = cleanJobs;
+  }
+  if (Array.isArray(rawSchemaObj.recurringBills)) {
+    const cleanBills = rawSchemaObj.recurringBills
+      .map((b) => sanitizeRecurringBillDef(b))
+      .filter((b): b is NonNullable<typeof b> => Boolean(b))
+      .slice(0, 6);
+    if (cleanBills.length > 0) schemaPatch.recurringBills = cleanBills;
+  }
   if (normalizedRules) {
     schemaPatch.rules = normalizedRules;
     const knownMeters = [...(existingSchema?.meters ?? []), ...(sanitizedMeters ?? [])];
@@ -2071,6 +2091,8 @@ export function mergeWorldSchemaPatch(
     ...(patch.occupations ? { occupations: patch.occupations } : {}),
     ...(patch.statProfiles ? { statProfiles: patch.statProfiles } : {}),
     ...(patch.goals ? { goals: patch.goals } : {}),
+    ...(patch.jobs ? { jobs: patch.jobs } : {}),
+    ...(patch.recurringBills ? { recurringBills: patch.recurringBills } : {}),
     meters: mergedMeters,
     weathers: mergedWeathers,
     customItems: mergedItems,

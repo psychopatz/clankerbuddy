@@ -764,6 +764,58 @@ export interface EnemyAttackEffect {
   chancePercent?: number;
 }
 
+export type NpcRelationshipStage =
+  | 'stranger'
+  | 'acquaintance'
+  | 'friend'
+  | 'dating'
+  | 'partner'
+  | 'married'
+  | 'rival';
+
+export interface NpcScheduleSlot {
+  startHour: number; // 0..23
+  endHour: number;   // 1..24
+  /** Room title or place-type keyword (e.g. "Bakery", "Apartment", "Clinic"). */
+  locationHint: string;
+  activity: string;
+}
+
+export interface WorldJobDef {
+  id: string;
+  title: string;
+  icon?: UiIconSpec;
+  /** Place keyword where this job can be worked (or empty for anywhere). */
+  locationHint?: string;
+  payPerShift: number;
+  hoursSpent: number;
+  skill?: SkillId;
+  fatigueCost?: number;
+}
+
+export interface WorldRecurringBillDef {
+  id: string;
+  label: string;
+  icon?: UiIconSpec;
+  amount: number;
+  everyNDays: number;
+  lastPaidDay?: number;
+  /** World flag set if the player cannot afford the bill when due (e.g. 'rent_overdue'). */
+  onUnpaidFlag?: string;
+}
+
+export interface PublicRoomBeacon {
+  roomId: string;
+  title: string;
+  hostHandle: string;
+  playerCount: number;
+  maxPlayers: number;
+  contentTone?: WorldContentTone;
+  mapMode?: 'expedition' | 'sandbox';
+  hasPassphrase: boolean;
+  updatedAt: number;
+}
+
 export interface WorldInhabitantDef {
   id: string;
   name: string;
@@ -781,6 +833,12 @@ export interface WorldInhabitantDef {
   signatureMoves?: string[];
   /** Deterministic mechanical payloads on enemy hit (e.g., Zombie Bite -> bite wound + infection +25). */
   attackEffects?: EnemyAttackEffect[];
+  /** Daily time-of-day routine for living ecosystem simulation. */
+  schedule?: NpcScheduleSlot[];
+  /** Item names or tags this NPC loves as gifts (+trust / romance). */
+  likes?: string[];
+  /** Item names or tags this NPC dislikes as gifts (-trust). */
+  dislikes?: string[];
 }
 
 export type GmStorytellerStyle = 'balanced' | 'chaotic' | 'merciful' | 'brutal';
@@ -866,7 +924,14 @@ export type GoalCondition =
   | { kind: 'collect_items'; itemNameOrTag: string; count?: number }
   | { kind: 'npc_has_item'; npcName: string; itemNameOrTag: string; count?: number }
   | { kind: 'defeat_target'; targetName: string; count?: number }
-  | { kind: 'npc_relation'; npcName: string; stance?: NpcStance; minTrust?: number; flag?: string }
+  | {
+      kind: 'npc_relation';
+      npcName: string;
+      stance?: NpcStance;
+      stage?: NpcRelationshipStage;
+      minTrust?: number;
+      flag?: string;
+    }
   | { kind: 'has_flag'; flag: string }
   | { kind: 'reach_meter'; meterId: string; op: RuleComparator; value: number }
   | { kind: 'reach_currency'; amount: number };
@@ -940,6 +1005,10 @@ export interface WorldSchema {
   statProfiles?: WorldStatProfileDef[];
   /** Declarative sandbox/expedition goals & contracts (main, side, personal, hidden chains). */
   goals?: WorldGoalDef[];
+  /** Repeatable shift jobs for day-to-day life-sim / sandbox economies. */
+  jobs?: WorldJobDef[];
+  /** Recurring bills/rent/upkeep obligations checked automatically on day rollover. */
+  recurringBills?: WorldRecurringBillDef[];
 }
 
 export type AbilityKind = 'skill' | 'spell' | 'perk';
@@ -1166,6 +1235,11 @@ export interface CampaignNpc {
   health?: number; // 0..100
   bleeding?: boolean;
   pack?: GearItem[];
+  /** Living ecosystem fields: daily schedule, gift tastes & relationship progression. */
+  schedule?: NpcScheduleSlot[];
+  likes?: string[];
+  dislikes?: string[];
+  relationshipStage?: NpcRelationshipStage;
 }
 
 export interface CampaignMap {
@@ -1345,6 +1419,10 @@ export interface WorldConfig {
   worldFlags?: string[];
   /** Live sandbox/expedition goals & contracts (seeded from schema.goals + emergent GM GOAL_ADD). */
   goals?: WorldGoalDef[];
+  /** Live recurring bills/rent state (seeded from schema.recurringBills). */
+  recurringBills?: WorldRecurringBillDef[];
+  /** Whether this host room is publicly advertised in the serverless Nostr Lobby Browser. */
+  publicListing?: boolean;
   /** Cumulative enemy defeat counts keyed by lowercased enemy name for defeat_target goals. */
   defeatedTargets?: Record<string, number>;
   /** Storyteller pacing counter tracking quiet turns since the last major event. */

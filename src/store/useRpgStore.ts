@@ -115,6 +115,12 @@ import {
   saveUiSettings,
 } from '../services/storage/localStore';
 import { evaluateWorldGoals } from '../services/sim/goals';
+import {
+  giveGiftToNpc,
+  processRecurringBills,
+  tickNpcSchedules,
+  workJobShift,
+} from '../services/sim/ecosystem';
 import { TrysteroAdapter } from '../services/transport/trysteroAdapter';
 import type { WireMessage } from '../types/protocol';
 import type {
@@ -531,6 +537,8 @@ interface RpgState {
   tradeWithNpcAction: (npcId: string, mode: 'buy' | 'sell', itemId: string) => void;
   recruitNpcAction: (npcId: string, dismiss?: boolean) => void;
   healNpcAction: (npcId: string) => void;
+  giveGiftToNpcAction: (npcId: string, itemId: string) => void;
+  workJobShiftAction: (jobId: string) => void;
   advanceToNextSector: () => void;
   retreatToCamp: () => void;
   triggerGm: (mode?: 'respond' | 'continue') => Promise<void>;
@@ -3423,6 +3431,51 @@ export const useRpgStore = create<RpgState>((set, get) => {
         ...(mergedFlags.length > 0 ? { worldFlags: mergedFlags } : {}),
         ...(mergedGoals.length > 0 ? { goals: mergedGoals } : {}),
       };
+
+      // Tick living ecosystem: NPC daily schedules & recurring bills/rent on clock advancement
+      const curClock = activeWorld.clock;
+      if (curClock) {
+        const schedRes = tickNpcSchedules(
+          activeWorld.npcs,
+          activeWorld.campaignMap,
+          curClock.hour
+        );
+        if (schedRes.movedSummaries.length > 0) {
+          activeWorld = { ...activeWorld, npcs: schedRes.npcs };
+        }
+        const liveBills = activeWorld.recurringBills ?? activeWorld.schema?.recurringBills ?? [];
+        if (liveBills.length > 0) {
+          const billRes = processRecurringBills({
+            bills: liveBills,
+            participants: Object.values(get().participants),
+            day: curClock.day,
+            currencyName: activeWorld.schema?.currency?.name || 'Gold',
+          });
+          if (billRes.toasts.length > 0) {
+            for (const f of billRes.addedFlags) {
+              if (!mergedFlags.includes(f)) mergedFlags.push(f);
+            }
+            const nextPMap = { ...get().participants };
+            for (const p of billRes.participants) {
+              nextPMap[p.accountId] = p;
+            }
+            set({ participants: nextPMap });
+            activeWorld = {
+              ...activeWorld,
+              recurringBills: billRes.bills,
+              ...(mergedFlags.length > 0 ? { worldFlags: mergedFlags } : {}),
+            };
+            for (const t of billRes.toasts) {
+              get().pushToast({
+                variant: t.variant,
+                title: t.title,
+                description: t.description,
+                durationMs: 4800,
+              });
+            }
+          }
+        }
+      }
 
       // Deterministically evaluate all active/locked goals against live world, clock, NPC & inventory state
       if (mergedGoals.length > 0) {
@@ -6914,6 +6967,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const normalizedWorld = normalizeWorldConfig({
         ...world,
         goals: world.goals ?? world.schema?.goals ?? [],
+        recurringBills: world.recurringBills ?? world.schema?.recurringBills ?? [],
         gmInstructions: world.gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
         activeModelLabel: getActiveModelLabel(get().llmSettings),
       });
@@ -7949,6 +8003,114 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
       if (!myAcctId) return;
       applyNpcRecruitAsHost(myAcctId, npcId, dismiss);
+    },
+
+    giveGiftToNpcAction: (npcId, itemId) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world || !actor) return;
+      const npc = (state.world.npcs ?? []).find((n) => n.id === npcId);
+      if (!npc) return;
+
+      const res = giveGiftToNpc({ actor, npc, itemId });
+      if (!res.ok) {
+        get().pushToast({ variant: 'error', title: 'Gift failed', description: res.error || '' });
+        return;
+      }
+
+      const nextNpcs = (state.world.npcs ?? []).map((n) => (n.id === npcId ? res.updatedNpc : n));
+      const nextParticipants = { ...state.participants, [actor.accountId]: res.updatedActor };
+      let nextWorld: WorldConfig = { ...state.world, npcs: nextNpcs };
+
+      // Re-evaluate goals immediately so gift/delivery/marriage goals trigger right away!
+      const curGoals = nextWorld.goals ?? nextWorld.schema?.goals ?? [];
+      if (curGoals.length > 0) {
+        const goalEval = evaluateWorldGoals({
+          goals: curGoals,
+          world: nextWorld,
+          participants: Object.values(nextParticipants),
+          clock: nextWorld.clock,
+        });
+        nextWorld = { ...nextWorld, goals: goalEval.goals };
+        for (const t of goalEval.toasts) {
+          get().pushToast({ variant: t.variant, title: t.title, description: t.description, durationMs: 4800 });
+        }
+      }
+
+      set({ participants: nextParticipants, world: nextWorld });
+      broadcast({ type: 'PROFILE_UPDATE', profile: res.updatedActor });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      persistCurrentRoom();
+      get().pushToast({
+        variant: res.reaction === 'disliked' ? 'warning' : 'success',
+        title: res.reaction === 'proposal' ? `💍 Married ${npc.name}!` : `Gift to ${npc.name}`,
+        description: res.summary,
+        durationMs: 4500,
+      });
+    },
+
+    workJobShiftAction: (jobId) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world || !actor) return;
+      const job = (state.world.schema?.jobs ?? []).find((j) => j.id === jobId);
+      if (!job) return;
+      const clock = state.world.clock ?? { totalMinutes: 600, day: 1, hour: 10, minute: 0 };
+      const res = workJobShift({ actor, job, clock, schema: state.world.schema });
+
+      const nextParticipants = { ...state.participants, [actor.accountId]: res.updatedActor };
+      const schedRes = tickNpcSchedules(state.world.npcs, state.world.campaignMap, res.updatedClock.hour);
+      let nextWorld: WorldConfig = {
+        ...state.world,
+        clock: res.updatedClock,
+        ...(schedRes.movedSummaries.length > 0 ? { npcs: schedRes.npcs } : {}),
+      };
+
+      const liveBills = nextWorld.recurringBills ?? nextWorld.schema?.recurringBills ?? [];
+      if (liveBills.length > 0) {
+        const billRes = processRecurringBills({
+          bills: liveBills,
+          participants: Object.values(nextParticipants),
+          day: res.updatedClock.day,
+          currencyName: nextWorld.schema?.currency?.name || 'Gold',
+        });
+        if (billRes.toasts.length > 0) {
+          for (const p of billRes.participants) {
+            nextParticipants[p.accountId] = p;
+          }
+          nextWorld = { ...nextWorld, recurringBills: billRes.bills };
+          for (const t of billRes.toasts) {
+            get().pushToast({ variant: t.variant, title: t.title, description: t.description, durationMs: 4800 });
+          }
+        }
+      }
+
+      const curGoals = nextWorld.goals ?? nextWorld.schema?.goals ?? [];
+      if (curGoals.length > 0) {
+        const goalEval = evaluateWorldGoals({
+          goals: curGoals,
+          world: nextWorld,
+          participants: Object.values(nextParticipants),
+          clock: res.updatedClock,
+        });
+        nextWorld = { ...nextWorld, goals: goalEval.goals };
+        for (const t of goalEval.toasts) {
+          get().pushToast({ variant: t.variant, title: t.title, description: t.description, durationMs: 4800 });
+        }
+      }
+
+      set({ participants: nextParticipants, world: nextWorld });
+      broadcast({ type: 'PROFILE_UPDATE', profile: nextParticipants[actor.accountId] });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      persistCurrentRoom();
+      get().pushToast({
+        variant: 'success',
+        title: `Shift Complete: ${job.title}`,
+        description: res.summary,
+        durationMs: 4200,
+      });
     },
 
     healNpcAction: (npcId) => {

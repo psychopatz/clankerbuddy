@@ -1,6 +1,8 @@
-import { useState } from 'react';
-import { Lock, Users } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Globe, Lock, Radio, Users } from 'lucide-react';
+import { subscribePublicRooms } from '../../services/transport/lobbyBeacon';
 import { useRpgStore } from '../../store/useRpgStore';
+import type { PublicRoomBeacon } from '../../types/rpg';
 import { parseInviteInput } from '../../utils/invite';
 
 interface JoinRoomPanelProps {
@@ -21,6 +23,11 @@ export function JoinRoomPanel({
   const [joinNeedsPassphrase, setJoinNeedsPassphrase] = useState(
     initialRequiresPassphrase && !initialJoinPassphrase
   );
+  const [publicRooms, setPublicRooms] = useState<PublicRoomBeacon[]>([]);
+
+  useEffect(() => {
+    return subscribePublicRooms(setPublicRooms);
+  }, []);
 
   const handleJoinInputChange = (val: string) => {
     const parsed = parseInviteInput(val);
@@ -47,7 +54,63 @@ export function JoinRoomPanel({
   };
 
   return (
-    <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-6">
+    <div className="mx-auto max-w-xl space-y-4">
+      {/* Serverless Public Room Browser (Nostr Beacon Directory) */}
+      <section className="space-y-2.5 rounded-2xl border border-sky-500/30 bg-zinc-900/55 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-200">
+            <Globe className="h-3.5 w-3.5 text-sky-400" />
+            Live Public Rooms (Serverless)
+          </div>
+          <span className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-300">
+            <Radio className="h-3 w-3 animate-pulse" />
+            {publicRooms.length} live
+          </span>
+        </div>
+        {publicRooms.length === 0 ? (
+          <p className="text-[11px] text-zinc-400">
+            Listening on public Nostr relays for open tables… Hosts can toggle{' '}
+            <strong>Public Lobby</strong> in Host Setup to appear here automatically.
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            {publicRooms.map((r) => (
+              <div
+                key={r.roomId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
+                    {r.hasPassphrase && <Lock className="h-3 w-3 shrink-0 text-amber-400" />}
+                    <span className="truncate">{r.title}</span>
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
+                    Host @{r.hostHandle} · {r.playerCount}/{r.maxPlayers} players
+                    {r.mapMode ? ` · ${r.mapMode}` : ''}
+                    {r.contentTone ? ` · ${r.contentTone}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (r.hasPassphrase) {
+                      setJoinInput(r.roomId);
+                      setJoinNeedsPassphrase(true);
+                    } else {
+                      joinRoomAsGuest({ roomId: r.roomId, passphrase: '' });
+                    }
+                  }}
+                  className="rounded-lg bg-sky-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 transition hover:bg-sky-400"
+                >
+                  {r.hasPassphrase ? 'Enter Key' : 'Join'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-6">
       <div>
         <h2 className="text-base font-semibold text-zinc-100">Join a Multiplayer Room</h2>
         <p className="mt-1 text-xs text-zinc-400">
@@ -105,6 +168,7 @@ export function JoinRoomPanel({
         <Users className="h-4 w-4" />
         Connect &amp; Join Adventure
       </button>
-    </section>
+      </section>
+    </div>
   );
 }

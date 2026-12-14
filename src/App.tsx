@@ -15,6 +15,7 @@ import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
 import { roomAmbience } from './services/audio/ambience';
 import { primeAudioContext } from './services/audio/sfx';
+import { publishPublicRoomBeacon, stopPublicRoomBeacon } from './services/transport/lobbyBeacon';
 import { getPlayerNode } from './services/sim/worldGraph';
 import { collectAdventureGallery } from './services/storage/gallery';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
@@ -48,6 +49,7 @@ export function App() {
   const resumeSavedRoom = useRpgStore((s) => s.resumeSavedRoom);
   const dismissPendingInvite = useRpgStore((s) => s.dismissPendingInvite);
   const roomId = useRpgStore((s) => s.roomId);
+  const passphrase = useRpgStore((s) => s.passphrase);
   const role = useRpgStore((s) => s.role);
   const selfPeerId = useRpgStore((s) => s.selfPeerId);
   const participants = useRpgStore((s) => s.participants);
@@ -175,6 +177,37 @@ export function App() {
   ]);
 
   useEffect(() => () => roomAmbience.stop(), []);
+
+  // Advertise public host rooms in the serverless Nostr Lobby Browser (never broadcasts passphrases)
+  useEffect(() => {
+    if (role === 'host' && roomId && world?.publicListing && !world.roomLocked) {
+      publishPublicRoomBeacon({
+        roomId,
+        title: world.title || 'Untitled Adventure',
+        hostHandle: activeAccount?.handle || 'Host',
+        playerCount: Math.max(1, Object.keys(participants).length),
+        maxPlayers: 6,
+        contentTone: world.schema?.contentTone,
+        mapMode: world.schema?.geography?.mapMode,
+        hasPassphrase: Boolean(passphrase?.trim()),
+      });
+      return;
+    }
+    stopPublicRoomBeacon();
+  }, [
+    role,
+    roomId,
+    world?.publicListing,
+    world?.roomLocked,
+    world?.title,
+    world?.schema?.contentTone,
+    world?.schema?.geography?.mapMode,
+    activeAccount?.handle,
+    participants,
+    passphrase,
+  ]);
+
+  useEffect(() => () => stopPublicRoomBeacon(), []);
 
   // Seamless auto-resume when refreshing a browser tab whose #room=... hash points to a locally hosted save
   useEffect(() => {

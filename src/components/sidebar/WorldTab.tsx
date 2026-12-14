@@ -11,6 +11,7 @@ import {
   DoorOpen,
   Eye,
   Flame,
+  Gift,
   KeyRound,
   Lock,
   MapPin,
@@ -30,6 +31,7 @@ import { buildCampaignStatsSummary } from '../../services/rpg/campaignMap';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../../services/rpg/ruleset';
 import { getDaylightPhase } from '../../services/sim/clock';
+import { RELATIONSHIP_STAGE_META } from '../../services/sim/ecosystem';
 import { computeNpcTradePrice, getNpcsInRoom, getNpcTrust } from '../../services/sim/npcs';
 import { ensureCharacterSkills } from '../../services/sim/skills';
 import {
@@ -61,11 +63,14 @@ export function WorldTab() {
   const tradeWithNpcAction = useRpgStore((s) => s.tradeWithNpcAction);
   const recruitNpcAction = useRpgStore((s) => s.recruitNpcAction);
   const healNpcAction = useRpgStore((s) => s.healNpcAction);
+  const giveGiftToNpcAction = useRpgStore((s) => s.giveGiftToNpcAction);
+  const workJobShiftAction = useRpgStore((s) => s.workJobShiftAction);
   const advanceToNextSector = useRpgStore((s) => s.advanceToNextSector);
   const retreatToCamp = useRpgStore((s) => s.retreatToCamp);
 
   const [loreOpen, setLoreOpen] = useState(false);
   const [openTradeNpcId, setOpenTradeNpcId] = useState<string | null>(null);
+  const [openGiftNpcId, setOpenGiftNpcId] = useState<string | null>(null);
 
   if (!world || !role) return null;
 
@@ -191,7 +196,12 @@ export function WorldTab() {
           </div>
           <div className="space-y-1.5">
             {(world.goals ?? world.schema?.goals ?? [])
-              .filter((g) => g.status !== 'locked' && (g.kind !== 'hidden' || g.status !== 'active'))
+              .filter(
+                (g) =>
+                  g.status !== 'locked' &&
+                  (g.kind !== 'hidden' || g.status !== 'active') &&
+                  (g.scope !== 'personal' || !g.ownerAccountId || g.ownerAccountId === myAccountId)
+              )
               .map((g) => {
                 const badgeCls =
                   g.status === 'completed'
@@ -220,6 +230,63 @@ export function WorldTab() {
                 );
               })}
           </div>
+        </div>
+      )}
+
+      {/* Living Ecosystem: Jobs & Recurring Bills (Rent / Upkeep) */}
+      {((world.schema?.jobs?.length ?? 0) > 0 ||
+        (world.recurringBills ?? world.schema?.recurringBills ?? []).length > 0) && (
+        <div className="space-y-2 rounded-xl border border-emerald-500/25 bg-zinc-900/70 p-3 text-xs">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">
+            Work &amp; Recurring Bills
+          </div>
+          {(world.schema?.jobs ?? []).length > 0 && (
+            <div className="space-y-1">
+              {(world.schema?.jobs ?? []).map((job) => (
+                <div
+                  key={job.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/75 px-2.5 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-zinc-100">
+                      {job.icon?.kind === 'emoji' ? `${job.icon.value} ` : '💼 '}
+                      {job.title}
+                    </div>
+                    <div className="font-mono text-[10px] text-zinc-400">
+                      +{job.payPerShift} {world.schema?.currency?.symbol || 'G'} · {job.hoursSpent}h shift
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={aiBusy || isDead}
+                    onClick={() => workJobShiftAction(job.id)}
+                    className="shrink-0 rounded-md border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                  >
+                    Work Shift
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {(world.recurringBills ?? world.schema?.recurringBills ?? []).length > 0 && (
+            <div className="space-y-1 border-t border-zinc-800/80 pt-1.5">
+              {(world.recurringBills ?? world.schema?.recurringBills ?? []).map((b) => {
+                const nextDue = (b.lastPaidDay ?? 1) + b.everyNDays;
+                return (
+                  <div
+                    key={b.id}
+                    className="flex items-center justify-between text-[10px] text-amber-200/90"
+                  >
+                    <span>
+                      {b.icon?.kind === 'emoji' ? `${b.icon.value} ` : '🧾 '}
+                      {b.label} ({b.amount} {world.schema?.currency?.symbol || 'G'})
+                    </span>
+                    <span className="font-mono text-zinc-400">Due Day {nextDue}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -581,6 +648,43 @@ export function WorldTab() {
                           Bandage ({Math.round(npc.health ?? 60)}%)
                         </button>
                       )}
+
+                      {npc.relationshipStage && (
+                        <span className="inline-flex items-center gap-0.5 rounded border border-pink-500/35 bg-pink-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-pink-200">
+                          {RELATIONSHIP_STAGE_META[npc.relationshipStage].emoji}{' '}
+                          {RELATIONSHIP_STAGE_META[npc.relationshipStage].label}
+                        </span>
+                      )}
+
+                      {npc.stance !== 'hostile' && (myProfile?.gear?.length ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          disabled={isDead}
+                          onClick={() => setOpenGiftNpcId(openGiftNpcId === npc.id ? null : npc.id)}
+                          className="inline-flex items-center gap-1 rounded border border-pink-500/40 bg-pink-950/30 px-2 py-0.5 text-[10px] font-semibold text-pink-200 hover:bg-pink-900/40 disabled:opacity-40"
+                        >
+                          <Gift className="h-2.5 w-2.5" />
+                          {openGiftNpcId === npc.id ? 'Cancel Gift' : 'Give Gift'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {openGiftNpcId === npc.id && npc.alive && (myProfile?.gear?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap gap-1 border-t border-zinc-800/80 pt-1.5">
+                      {(myProfile?.gear ?? []).slice(0, 8).map((item) => (
+                        <button
+                          key={`gift-${npc.id}-${item.id}`}
+                          type="button"
+                          onClick={() => {
+                            giveGiftToNpcAction(npc.id, item.id);
+                            setOpenGiftNpcId(null);
+                          }}
+                          className="rounded border border-pink-500/35 bg-zinc-950 px-2 py-0.5 text-[10px] text-pink-100 hover:border-pink-400 hover:bg-pink-950/40"
+                        >
+                          🎁 {item.name}
+                        </button>
+                      ))}
                     </div>
                   )}
 

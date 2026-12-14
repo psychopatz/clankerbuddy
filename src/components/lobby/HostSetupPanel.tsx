@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Cpu,
   Dices,
+  Globe,
   KeyRound,
   Lock,
   MessageSquare,
@@ -30,6 +31,8 @@ interface HostSetupPanelProps {
   onHostRoomIdChange: (id: string) => void;
   hostPassphrase: string;
   onHostPassphraseChange: (pass: string) => void;
+  publicListing: boolean;
+  onPublicListingChange: (next: boolean) => void;
   onOpenLlmSettings: () => void;
   onLaunch: () => void;
 }
@@ -49,6 +52,8 @@ export function HostSetupPanel({
   onHostRoomIdChange,
   hostPassphrase,
   onHostPassphraseChange,
+  publicListing,
+  onPublicListingChange,
   onOpenLlmSettings,
   onLaunch,
 }: HostSetupPanelProps) {
@@ -271,6 +276,24 @@ export function HostSetupPanel({
               <KeyRound className="h-4 w-4" />
             </button>
           </div>
+        </div>
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-zinc-950/75 px-2.5 py-2 text-[11px]">
+          <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
+            <Globe className={`h-3.5 w-3.5 ${publicListing ? 'text-sky-400' : 'text-zinc-500'}`} />
+            Public Lobby Directory
+          </span>
+          <button
+            type="button"
+            onClick={() => onPublicListingChange(!publicListing)}
+            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${
+              publicListing
+                ? 'border-sky-400/70 bg-sky-500 text-zinc-950'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+            }`}
+            title="Advertise this room in the serverless Nostr Public Room Browser (never shares passphrases)"
+          >
+            {publicListing ? 'Public ON' : 'Private'}
+          </button>
         </div>
       </div>
 
