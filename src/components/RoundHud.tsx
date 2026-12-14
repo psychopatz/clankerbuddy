@@ -57,6 +57,9 @@ export function RoundHud() {
   const spendForecastMeterCostAction = useRpgStore((s) => s.spendForecastMeterCostAction);
   const [now, setNow] = useState(() => Date.now());
   const [clockMenuOpen, setClockMenuOpen] = useState(false);
+  const [hudExpanded, setHudExpanded] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 640 : true
+  );
   const [castUnlockedSlot, setCastUnlockedSlot] = useState<number | null>(null);
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({ top: 92, left: 16 });
   const clockBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -410,13 +413,21 @@ export function RoundHud() {
               </div>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => setHudExpanded((v) => !v)}
+            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:text-zinc-200 sm:hidden"
+            title={hudExpanded ? 'Collapse HUD details' : 'Expand HUD details'}
+          >
+            {hudExpanded ? '▲ HUD' : '▼ HUD'}
+          </button>
         </div>
 
         {/* Live PZ Moodles & Custom Meter Thresholds Row */}
-        <MoodleStrip profile={myProfile} schema={world.schema} compact />
+        {hudExpanded && <MoodleStrip profile={myProfile} schema={world.schema} compact />}
 
         {/* Compact Row 2 (Round-Robin): Darkest Dungeon Speed Turn-Order Ribbon + Host Pacing Controls */}
-        {isRoundRobin && (() => {
+        {hudExpanded && isRoundRobin && (() => {
           const ribbonSlots = buildTurnOrderRibbonSlots({
             participants,
             onlineAccountIds: roundState.turnOrder,

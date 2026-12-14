@@ -661,7 +661,7 @@ export function SessionCharacterModal() {
 
   return (
     <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs sm:p-5">
-      <div className="cb-animate-modal flex max-h-[95vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-zinc-950 shadow-2xl">
+      <div className="cb-animate-modal flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-zinc-950 shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/60 px-5 py-3.5">
           <div className="flex items-center gap-2.5">

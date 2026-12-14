@@ -138,7 +138,7 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="cb-animate-modal flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur-md"
+        className="cb-animate-modal flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur-md"
       >
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div>

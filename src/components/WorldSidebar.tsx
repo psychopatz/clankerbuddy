@@ -1,4 +1,4 @@
-import { BookMarked, MessageCircle, User, Users } from 'lucide-react';
+import { BookMarked, MessageCircle, User, Users, X } from 'lucide-react';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { BodyInspectorPanel } from './sidebar/BodyInspectorPanel';
 import { OocTab } from './sidebar/OocTab';
@@ -11,9 +11,10 @@ interface WorldSidebarProps {
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
   oocCount: number;
+  onClose?: () => void;
 }
 
-export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarProps) {
+export function WorldSidebar({ activeTab, onSelectTab, oocCount, onClose }: WorldSidebarProps) {
   const roomId = useRpgStore((s) => s.roomId);
   const role = useRpgStore((s) => s.role);
   const world = useRpgStore((s) => s.world);
@@ -32,7 +33,8 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
   return (
     <aside className="flex h-full w-full flex-col border-l border-zinc-800/75 bg-zinc-950/68 backdrop-blur-md md:w-[22rem] lg:w-[25rem] xl:w-[27rem]">
       <div className="shrink-0 border-b border-zinc-800/70 bg-zinc-900/35 p-2">
-        <div className="grid grid-cols-4 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[11px]">
+        <div className="flex items-center gap-1.5">
+        <div className="grid flex-1 grid-cols-4 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[11px]">
           <button
             type="button"
             onClick={() => onSelectTab('body')}
@@ -89,6 +91,18 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
             <BookMarked className="h-3 w-3" />
             World
           </button>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            title="Hide Side Panel"
+            aria-label="Hide Side Panel"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-400 transition hover:border-amber-500/40 hover:text-zinc-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Backpack,
+  ChevronDown,
   Dices,
   Heart,
   Loader2,
@@ -71,6 +72,10 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     accountId?: string;
   } | null>(null);
   const [judging, setJudging] = useState(false);
+  const [composerMinimized, setComposerMinimized] = useState(false);
+  const [shelfExpanded, setShelfExpanded] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 640 : true
+  );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
 
@@ -366,8 +371,28 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       ? 'Describe what your character tries to do... (auto-rolls dice on risky moves)'
       : 'Speak in character...';
 
+  if (composerMinimized) {
+    return (
+      <div className="pointer-events-none shrink-0 bg-transparent px-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1">
+        <div className="pointer-events-auto mx-auto flex max-w-5xl justify-end">
+          <button
+            type="button"
+            onClick={() => setComposerMinimized(false)}
+            className="inline-flex items-center gap-2 rounded-full border border-amber-500/50 bg-zinc-950/95 px-4 py-2 text-xs font-semibold text-amber-200 shadow-xl backdrop-blur-md transition hover:border-amber-400 hover:bg-zinc-900"
+          >
+            <PenLine className="h-3.5 w-3.5 text-amber-400" />
+            <span>Act / Say</span>
+            {isRoundRobin && isMyTurnInRoundRobin && !aiBusy && (
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="pointer-events-none shrink-0 bg-transparent px-3.5 pb-2.5 pt-1">
+    <div className="pointer-events-none shrink-0 bg-transparent px-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1 sm:px-3.5">
       <div className="pointer-events-auto mx-auto max-w-5xl space-y-1.5">
         {isRoundRobin &&
         !disconnectedGuest &&
@@ -599,8 +624,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               </div>
             )}
 
-            {/* Owned Loadout & Target Bar (Strict Ownership Enforcement) */}
-            {!disconnectedGuest && myProfile && ruleset && (
+            {/* Owned Loadout & Target Bar (Collapsible on mobile to keep typing bar slim) */}
+            {!disconnectedGuest && myProfile && ruleset && shelfExpanded && (
               <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/90 bg-zinc-950/92 px-2.5 py-1.5 text-[11px] shadow-md backdrop-blur-md">
                 <span className="inline-flex items-center gap-1 rounded-md bg-zinc-950/80 px-2 py-0.5 font-mono text-[10px] text-rose-300">
                   <Heart className="h-2.5 w-2.5" />
@@ -839,6 +864,30 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                     Say
                   </button>
                 </div>
+
+                {/* Mobile-friendly Gear Shelf Toggle + Hide Input Box Button */}
+                <button
+                  type="button"
+                  onClick={() => setShelfExpanded((v) => !v)}
+                  title={shelfExpanded ? 'Hide Gear & Loadout bar' : 'Show Gear & Loadout bar'}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                    shelfExpanded
+                      ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Backpack className="h-3 w-3" />
+                  <span className="hidden sm:inline">Gear</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setComposerMinimized(true)}
+                  title="Hide input box for full-screen reading"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-200"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Hide</span>
+                </button>
 
                 {/* Live Travel / Smart Target / Roll Preview Pill */}
                 {resolvedIntentPreview.travelTargetTitle ? (

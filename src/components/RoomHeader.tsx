@@ -113,9 +113,9 @@ export function RoomHeader({
   };
 
   return (
-    <header className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/75 bg-zinc-950/68 px-4 py-2.5 backdrop-blur-md">
+    <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/75 bg-zinc-950/68 px-2.5 py-1.5 backdrop-blur-md sm:gap-3 sm:px-4 sm:py-2.5">
       {/* Left: Clickable Brand Logo (returns to Lobby with warning) + Campaign Title */}
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
         <button
           type="button"
           onClick={() => void handleConfirmLeave()}
@@ -123,15 +123,15 @@ export function RoomHeader({
           title="Return to Landing / Lobby (warns before leaving)"
           aria-label="Return to Lobby"
         >
-          <ClankersRealmLogo size={32} />
+          <ClankersRealmLogo size={28} />
         </button>
         <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="truncate text-base font-bold tracking-tight text-zinc-100">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <h1 className="max-w-[42vw] truncate text-sm font-bold tracking-tight text-zinc-100 sm:max-w-none sm:text-base">
             {world.title}
           </h1>
           <span
-            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+            className={`hidden rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide sm:inline-block ${
               role === 'host'
                 ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
                 : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
@@ -141,7 +141,7 @@ export function RoomHeader({
           </span>
         </div>
 
-        <div className="mt-0.5 flex flex-wrap items-center gap-2.5 text-xs text-zinc-400">
+        <div className="mt-0.5 hidden flex-wrap items-center gap-2.5 text-xs text-zinc-400 sm:flex">
           <code className="rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] text-zinc-300">
             {roomId}
           </code>

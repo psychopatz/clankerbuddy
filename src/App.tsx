@@ -86,7 +86,9 @@ export function App() {
     });
   }, [activeAccount, roomId, role, world, participants, entries.length]);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('party');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('appearance');
@@ -487,13 +489,22 @@ export function App() {
           </main>
 
           {sidebarOpen && (
-            <div className="fixed inset-y-0 right-0 z-30 w-80 max-w-full shadow-2xl md:static md:w-auto md:shadow-none">
-              <WorldSidebar
-                activeTab={sidebarTab}
-                onSelectTab={setSidebarTab}
-                oocCount={oocCount}
+            <>
+              {/* Tap-outside backdrop on phones/narrow tablets to close the drawer cleanly */}
+              <div
+                onClick={() => setSidebarOpen(false)}
+                className="fixed inset-0 z-30 bg-black/60 backdrop-blur-[2px] md:hidden"
+                aria-hidden="true"
               />
-            </div>
+              <div className="fixed inset-y-0 right-0 z-40 w-[88vw] max-w-[24rem] shadow-2xl md:static md:z-auto md:w-auto md:max-w-none md:shadow-none">
+                <WorldSidebar
+                  activeTab={sidebarTab}
+                  onSelectTab={setSidebarTab}
+                  oocCount={oocCount}
+                  onClose={() => setSidebarOpen(false)}
+                />
+              </div>
+            </>
           )}
         </div>
         </>
