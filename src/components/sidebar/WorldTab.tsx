@@ -649,7 +649,7 @@ export function WorldTab() {
                         </button>
                       )}
 
-                      {npc.relationshipStage && (
+                      {npc.relationshipStage && RELATIONSHIP_STAGE_META[npc.relationshipStage] && (
                         <span className="inline-flex items-center gap-0.5 rounded border border-pink-500/35 bg-pink-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-pink-200">
                           {RELATIONSHIP_STAGE_META[npc.relationshipStage].emoji}{' '}
                           {RELATIONSHIP_STAGE_META[npc.relationshipStage].label}

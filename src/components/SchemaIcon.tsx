@@ -2,7 +2,7 @@ import type { UiIconSpec } from '../types/rpg';
 import { sanitizeInlineSvg } from '../services/sim/svgSanitize';
 
 interface SchemaIconProps {
-  icon?: UiIconSpec | null;
+  icon?: UiIconSpec | string | null;
   fallbackPath?: string;
   alt?: string;
   sizePx?: number;
@@ -20,6 +20,21 @@ export function SchemaIcon({
   sizePx = 18,
   className = '',
 }: SchemaIconProps) {
+  if (typeof icon === 'string') {
+    const trimmed = icon.trim();
+    if (!trimmed) return null;
+    return (
+      <span
+        role="img"
+        aria-label={alt || trimmed}
+        style={{ fontSize: `${Math.max(12, Math.round(sizePx * 0.88))}px`, lineHeight: 1 }}
+        className={`inline-flex shrink-0 select-none items-center justify-center ${className}`}
+      >
+        {trimmed}
+      </span>
+    );
+  }
+
   if (icon?.kind === 'emoji') {
     return (
       <span
