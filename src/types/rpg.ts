@@ -818,6 +818,18 @@ export interface PublicRoomBeacon {
   updatedAt: number;
 }
 
+export interface EnemyLootDrop {
+  itemName: string;
+  kind?: GearKind;
+  effect?: GearEffect;
+  tags?: string[];
+  /** 1..100 probability of dropping on defeat. */
+  chancePercent: number;
+  /** Optional currency reward range dropped alongside/instead of items. */
+  moneyMin?: number;
+  moneyMax?: number;
+}
+
 export interface WorldInhabitantDef {
   id: string;
   name: string;
@@ -835,6 +847,14 @@ export interface WorldInhabitantDef {
   signatureMoves?: string[];
   /** Deterministic mechanical payloads on enemy hit (e.g., Zombie Bite -> bite wound + infection +25). */
   attackEffects?: EnemyAttackEffect[];
+  /** Deterministic loot/currency drops rolled when this enemy is defeated. */
+  drops?: EnemyLootDrop[];
+  /** Whether this enemy can continuously respawn in encounters (default true for regular enemies, false for bosses). */
+  respawnable?: boolean;
+  /** Optional world flag required for this enemy to spawn/respawn (e.g., 'outbreak_active'). */
+  requiresFlag?: string;
+  /** Simulated minutes needed for this enemy to traverse 1 map hop when chasing a player (e.g. 10 = sprinter, 25 = shambler). */
+  pursuitSpeedMinutes?: number;
   /** Daily time-of-day routine for living ecosystem simulation. */
   schedule?: NpcScheduleSlot[];
   /** Item names or tags this NPC loves as gifts (+trust / romance). */
@@ -1119,6 +1139,18 @@ export interface RoomEnemy {
   signatureMoves?: string[];
   /** Deterministic mechanical payloads on enemy hit (e.g., bite -> infection). */
   attackEffects?: EnemyAttackEffect[];
+  /** Loot & currency drops rolled onto a RoomCorpse when this enemy is defeated. */
+  drops?: EnemyLootDrop[];
+  /** Whether this enemy can continuously respawn in encounters. */
+  respawnable?: boolean;
+  /** Optional world flag required to spawn/respawn this enemy. */
+  requiresFlag?: string;
+  /** Simulated minutes required to move 1 hop along BFS when chasing a player. */
+  pursuitSpeedMinutes?: number;
+  /** AccountId of the player this enemy is actively pursuing across rooms. */
+  chasingAccountId?: string | null;
+  /** Accumulated simulated minutes toward this enemy's next pursuit hop. */
+  pursuitAccumMinutes?: number;
   /** Telegraphed next move displayed in the JRPG Combat Stage Banner. */
   intent?: EnemyIntent;
   /** Current tactical posture (staggered enemies deal reduced damage and lose heavy windups). */

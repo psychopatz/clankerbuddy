@@ -1358,6 +1358,134 @@ export function movePlayerToRoom(params: {
   };
 }
 
+export interface EnemyPursuitEvent {
+  enemyId: string;
+  enemyName: string;
+  targetAccountId: string;
+  targetName: string;
+  fromNodeId: string;
+  toNodeId: string;
+  toNodeTitle: string;
+  caughtUp: boolean;
+  hopsRemaining: number;
+}
+
+/**
+ * Time-driven BFS enemy pursuit / chase simulator.
+ * Pursuing enemies accumulate elapsed simulated minutes and physically step hop-by-hop
+ * along connected map paths toward their chased player (never teleporting!).
+ */
+export function tickEnemyPursuitOverMinutes(params: {
+  map: CampaignMap | undefined;
+  participants: Record<string, CharacterProfile>;
+  minutes: number;
+}): {
+  map: CampaignMap | undefined;
+  events: EnemyPursuitEvent[];
+} {
+  const { map, participants, minutes } = params;
+  if (!map || minutes <= 0) return { map, events: [] };
+
+  const nodeMap = new Map<string, CampaignMapNode>(
+    map.nodes.map((n) => [n.id, { ...n, enemies: [...(n.enemies ?? [])] }])
+  );
+  const events: EnemyPursuitEvent[] = [];
+  let changed = false;
+
+  // Snapshot all active pursuing enemies across all nodes before moving
+  const pursuers: { nodeId: string; enemy: RoomEnemy }[] = [];
+  for (const node of nodeMap.values()) {
+    for (const enemy of node.enemies ?? []) {
+      if (!enemy.defeated && enemy.chasingAccountId) {
+        pursuers.push({ nodeId: node.id, enemy });
+      }
+    }
+  }
+
+  for (const { nodeId: startNodeId, enemy } of pursuers) {
+    const targetPlayer = enemy.chasingAccountId ? participants[enemy.chasingAccountId] : undefined;
+    if (!targetPlayer || targetPlayer.body?.deceased) {
+      // Stop chasing if target is gone or deceased
+      const curNode = nodeMap.get(startNodeId);
+      if (curNode) {
+        curNode.enemies = (curNode.enemies ?? []).map((e) =>
+          e.id === enemy.id ? { ...e, chasingAccountId: null, pursuitAccumMinutes: 0 } : e
+        );
+        changed = true;
+      }
+      continue;
+    }
+
+    const targetNodeId = getPlayerNodeId(map, targetPlayer);
+    if (targetNodeId === startNodeId) continue;
+
+    const stepMinutes = Math.max(5, enemy.pursuitSpeedMinutes ?? 20);
+    let accum = (enemy.pursuitAccumMinutes ?? 0) + minutes;
+    let curNodeId = startNodeId;
+    let movedAny = false;
+
+    while (accum >= stepMinutes && curNodeId !== targetNodeId) {
+      const route = findShortestRoomPath(map, curNodeId, targetNodeId);
+      if (!route || route.length < 2) break;
+      const nextNodeId = route[1];
+      accum -= stepMinutes;
+      curNodeId = nextNodeId;
+      movedAny = true;
+      if (curNodeId === targetNodeId) {
+        accum = 0;
+        break;
+      }
+    }
+
+    const originNode = nodeMap.get(startNodeId);
+    const destNode = nodeMap.get(curNodeId);
+    if (!originNode || !destNode) continue;
+
+    const updatedEnemy: RoomEnemy = {
+      ...enemy,
+      pursuitAccumMinutes: Math.round(accum),
+    };
+
+    if (movedAny && curNodeId !== startNodeId) {
+      originNode.enemies = (originNode.enemies ?? []).filter((e) => e.id !== enemy.id);
+      destNode.enemies = [...(destNode.enemies ?? []), updatedEnemy];
+      destNode.cleared = false;
+      changed = true;
+
+      const remainingRoute =
+        curNodeId === targetNodeId ? [curNodeId] : findShortestRoomPath(map, curNodeId, targetNodeId);
+      const hopsRemaining = remainingRoute ? Math.max(0, remainingRoute.length - 1) : 1;
+
+      events.push({
+        enemyId: enemy.id,
+        enemyName: enemy.name,
+        targetAccountId: targetPlayer.accountId,
+        targetName: targetPlayer.name,
+        fromNodeId: startNodeId,
+        toNodeId: curNodeId,
+        toNodeTitle: destNode.title,
+        caughtUp: curNodeId === targetNodeId,
+        hopsRemaining,
+      });
+    } else if (updatedEnemy.pursuitAccumMinutes !== enemy.pursuitAccumMinutes) {
+      originNode.enemies = (originNode.enemies ?? []).map((e) =>
+        e.id === enemy.id ? updatedEnemy : e
+      );
+      changed = true;
+    }
+  }
+
+  if (!changed) return { map, events: [] };
+
+  return {
+    map: {
+      ...map,
+      nodes: map.nodes.map((n) => nodeMap.get(n.id) ?? n),
+    },
+    events,
+  };
+}
+
 /**
  * Drops a deceased character's persistent corpse & carried gear (including planted puzzle keys!)
  * into the exact room where they died so death never soft-locks the run.

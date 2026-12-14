@@ -1237,6 +1237,73 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
         .slice(0, 8)
     : undefined;
 
+  const rawDrops = Array.isArray(raw.drops)
+    ? raw.drops
+    : Array.isArray((raw as Record<string, unknown>).lootTable)
+      ? ((raw as Record<string, unknown>).lootTable as unknown[])
+      : [];
+  const drops: WorldInhabitantDef['drops'] =
+    rawDrops.length > 0
+      ? rawDrops
+          .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+          .map((d) => {
+            const itemName = String(d.itemName ?? d.name ?? d.item ?? '').trim().slice(0, 48);
+            const chance = clamp(
+              Math.round(Number(d.chancePercent ?? d.chance ?? 50) || 50),
+              1,
+              100
+            );
+            const moneyMin = Number.isFinite(Number(d.moneyMin))
+              ? Math.max(0, Math.round(Number(d.moneyMin)))
+              : undefined;
+            const moneyMax = Number.isFinite(Number(d.moneyMax))
+              ? Math.max(moneyMin ?? 0, Math.round(Number(d.moneyMax)))
+              : undefined;
+            const tags = Array.isArray(d.tags)
+              ? d.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean).slice(0, 6)
+              : undefined;
+            return {
+              itemName,
+              ...(typeof d.kind === 'string' &&
+              ['tool', 'weapon', 'consumable', 'key', 'food', 'water', 'medical', 'clothing', 'material', 'light'].includes(d.kind)
+                ? { kind: d.kind as 'tool' | 'weapon' | 'consumable' | 'key' | 'food' | 'water' | 'medical' | 'clothing' | 'material' | 'light' }
+                : {}),
+              ...(typeof d.effect === 'string' &&
+              ['heal', 'boost', 'calm_threat', 'progress', 'damage', 'utility'].includes(d.effect)
+                ? { effect: d.effect as 'heal' | 'boost' | 'calm_threat' | 'progress' | 'damage' | 'utility' }
+                : {}),
+              ...(tags && tags.length > 0 ? { tags } : {}),
+              chancePercent: chance,
+              ...(moneyMin !== undefined ? { moneyMin } : {}),
+              ...(moneyMax !== undefined ? { moneyMax } : {}),
+            };
+          })
+          .filter((d) => Boolean(d.itemName || (d.moneyMax ?? 0) > 0))
+          .slice(0, 5)
+      : undefined;
+
+  const respawnable =
+    typeof raw.respawnable === 'boolean'
+      ? raw.respawnable
+      : faction === 'boss'
+        ? false
+        : faction === 'enemy'
+          ? true
+          : undefined;
+  const requiresFlag =
+    typeof raw.requiresFlag === 'string' && raw.requiresFlag.trim()
+      ? slugifyMeterId(raw.requiresFlag)
+      : undefined;
+  const rawPursuit = Number(raw.pursuitSpeedMinutes);
+  const pursuitSpeedMinutes =
+    Number.isFinite(rawPursuit) && rawPursuit > 0
+      ? clamp(Math.round(rawPursuit), 5, 120)
+      : faction === 'enemy' || faction === 'boss'
+        ? /\b(sprint|fast|hound|wolf|predator|raider|runner)\b/i.test(`${name} ${role}`)
+          ? 12
+          : 24
+        : undefined;
+
   return {
     id,
     name,
@@ -1249,6 +1316,10 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     ...(threatLevel !== undefined ? { threatLevel } : {}),
     ...(signatureMoves && signatureMoves.length > 0 ? { signatureMoves } : {}),
     ...(attackEffects && attackEffects.length > 0 ? { attackEffects } : {}),
+    ...(drops && drops.length > 0 ? { drops } : {}),
+    ...(respawnable !== undefined ? { respawnable } : {}),
+    ...(requiresFlag ? { requiresFlag } : {}),
+    ...(pursuitSpeedMinutes !== undefined ? { pursuitSpeedMinutes } : {}),
     ...(schedule && schedule.length > 0 ? { schedule } : {}),
     ...(likes && likes.length > 0 ? { likes } : {}),
     ...(dislikes && dislikes.length > 0 ? { dislikes } : {}),

@@ -4,7 +4,9 @@ import type {
   CombatEncounter,
   DiceRoll,
   EnemyIntent,
+  GearItem,
   MechanicalDelta,
+  RoomCorpse,
   RoomEnemy,
   WorldConfig,
   WoundArchetype,
@@ -162,8 +164,9 @@ export function resolveCombatTurn(params: {
   coopBonus?: number;
   weaponBonus?: number;
   itemName?: string;
+  rng?: () => number;
 }): CombatTurnResult {
-  const { actor, actionKind, roll, coopBonus = 0, weaponBonus = 0, itemName } = params;
+  const { actor, actionKind, roll, coopBonus = 0, weaponBonus = 0, itemName, rng = Math.random } = params;
   const combat = params.world.combat;
   const nodeId = combat?.nodeId || actor.currentNodeId || params.world.campaignMap?.activeNodeId || 'node-start';
   let nextActor: CharacterProfile = { ...actor };
@@ -327,8 +330,33 @@ export function resolveCombatTurn(params: {
   }
 
   if (fled) {
+    // Surviving enemies latch onto the fleeing player so they can pursue across rooms over time!
+    const mapWithPursuit = params.world.campaignMap
+      ? {
+          ...params.world.campaignMap,
+          nodes: params.world.campaignMap.nodes.map((n) => {
+            if (n.id !== nodeId) return n;
+            return {
+              ...n,
+              enemies: (n.enemies ?? []).map((e) =>
+                e.defeated
+                  ? e
+                  : {
+                      ...e,
+                      chasingAccountId: actor.accountId,
+                      pursuitAccumMinutes: 0,
+                      pursuitSpeedMinutes: e.pursuitSpeedMinutes ?? 20,
+                    }
+              ),
+            };
+          }),
+        }
+      : undefined;
     return {
-      world: exitCombat(params.world, 'fled'),
+      world: exitCombat(
+        mapWithPursuit ? { ...params.world, campaignMap: mapWithPursuit } : params.world,
+        'fled'
+      ),
       actor: nextActor,
       delta: {
         actorAccountId: actor.accountId,
@@ -343,6 +371,8 @@ export function resolveCombatTurn(params: {
 
   const nextRound = combat.round + 1;
   let allDefeated = true;
+  const droppedLootItems: GearItem[] = [];
+  let droppedMoney = 0;
 
   const updatedMap = params.world.campaignMap
     ? {
@@ -356,11 +386,40 @@ export function resolveCombatTurn(params: {
               const defeated = nextVit <= 0;
               if (!defeated) allDefeated = false;
               const nextStance = staggerEnemy ? 'staggered' : 'aggressive';
+              if (defeated) {
+                const inhDef = params.world.schema?.inhabitants?.find(
+                  (ih) =>
+                    (e.inhabitantId && ih.id === e.inhabitantId) ||
+                    ih.name.toLowerCase() === e.name.toLowerCase()
+                );
+                const drops = e.drops?.length ? e.drops : inhDef?.drops ?? [];
+                for (let di = 0; di < drops.length; di += 1) {
+                  const drop = drops[di];
+                  if (rng() * 100 <= drop.chancePercent) {
+                    if (drop.itemName) {
+                      droppedLootItems.push({
+                        id: `drop-${e.id}-${di}-${Date.now()}`,
+                        name: drop.itemName,
+                        kind: drop.kind ?? 'tool',
+                        effect: drop.effect ?? 'utility',
+                        tags: drop.tags ?? ['loot', 'salvage'],
+                        weightKg: 0.4,
+                      });
+                    }
+                    if (drop.moneyMax && drop.moneyMax > 0) {
+                      const lo = Math.max(0, drop.moneyMin ?? 0);
+                      const hi = Math.max(lo, drop.moneyMax);
+                      droppedMoney += lo + Math.floor(rng() * (hi - lo + 1));
+                    }
+                  }
+                }
+              }
               const updatedEnemy: RoomEnemy = {
                 ...e,
                 vitality: nextVit,
                 defeated,
                 stance: nextStance,
+                ...(defeated ? { chasingAccountId: null } : {}),
               };
               return {
                 ...updatedEnemy,
@@ -373,9 +432,22 @@ export function resolveCombatTurn(params: {
               intent: rollNextEnemyIntent(e, nextRound),
             };
           });
+
+          const nextCorpses: RoomCorpse[] = [...(n.corpses ?? [])];
+          if (droppedLootItems.length > 0) {
+            nextCorpses.push({
+              id: `corpse-enemy-${primaryEnemy.id}-${Date.now()}`,
+              characterName: `${primaryEnemy.name} (Remains)`,
+              diedAtMinute: params.world.clock?.totalMinutes ?? 0,
+              cause: `Defeated by ${actor.name}`,
+              loot: droppedLootItems,
+            });
+          }
+
           return {
             ...n,
             enemies: nextEnemies,
+            ...(nextCorpses.length > (n.corpses?.length ?? 0) ? { corpses: nextCorpses } : {}),
             ...(allDefeated ? { cleared: true } : {}),
           };
         }),
@@ -387,6 +459,18 @@ export function resolveCombatTurn(params: {
     ...(updatedMap ? { campaignMap: updatedMap } : {}),
   };
 
+  if (droppedMoney > 0) {
+    nextActor = {
+      ...nextActor,
+      wallet: (nextActor.wallet ?? params.world.schema?.currency?.startingBalance ?? 40) + droppedMoney,
+    };
+  }
+  const dropParts: string[] = [
+    ...droppedLootItems.map((it) => it.name),
+    ...(droppedMoney > 0 ? [`+${droppedMoney} ${params.world.schema?.currency?.symbol || 'G'}`] : []),
+  ];
+  const dropNote = dropParts.length > 0 ? ` [Dropped: ${dropParts.join(', ')}]` : '';
+
   if (allDefeated) {
     nextWorld = exitCombat(nextWorld, 'victory');
     return {
@@ -395,7 +479,7 @@ export function resolveCombatTurn(params: {
       delta: {
         actorAccountId: actor.accountId,
         actorName: actor.name,
-        summary: `${summary} VICTORY — ${primaryEnemy.name} defeated!`,
+        summary: `${summary} VICTORY — ${primaryEnemy.name} defeated!${dropNote}`,
       },
       victory: true,
       fled: false,

@@ -253,6 +253,7 @@ import {
   movePlayerToRoom,
   regenWorldGraphOverMinutes,
   scavengeCurrentRoom,
+  tickEnemyPursuitOverMinutes,
   unlockRoomExit,
 } from '../services/sim/worldGraph';
 import {
@@ -2173,6 +2174,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
     let finalActor = ticked.profile;
     let finalMap = regenWorldGraphOverMinutes(moved.map, moved.minutesSpent);
 
+    // Time-driven BFS enemy pursuit: enemies chasing players step closer based on elapsed minutes!
+    const pursuitTick = tickEnemyPursuitOverMinutes({
+      map: finalMap,
+      participants: { ...state.participants, [finalActor.accountId]: finalActor },
+      minutes: moved.minutesSpent,
+    });
+    if (pursuitTick.map) {
+      finalMap = pursuitTick.map;
+    }
+
     const deathCheck = handleCharacterDeathIfNeeded(
       actor,
       finalActor,
@@ -2297,6 +2308,45 @@ export const useRpgStore = create<RpgState>((set, get) => {
         description: moved.haltedReason,
         durationMs: 4500,
       });
+    }
+
+    if (pursuitTick.events.length > 0) {
+      for (const pev of pursuitTick.events) {
+        const cleanPNode = cleanRoomTitleForDisplay(pev.toNodeTitle);
+        if (pev.caughtUp) {
+          get().pushToast({
+            variant: 'error',
+            title: `${pev.enemyName} Caught Up!`,
+            description: `Tracked ${pev.targetName} into ${cleanPNode}!`,
+            durationMs: 5200,
+          });
+          commitEntryAsHost({
+            id: createId(),
+            seq: get().lastSeq + 1,
+            kind: 'system',
+            authorPeerId: 'gm',
+            authorName: 'Pursuit',
+            content: `${pev.enemyName} tracked ${pev.targetName} down and burst into ${cleanPNode}!`,
+            timestamp: Date.now(),
+            roundNumber:
+              nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+            cardMeta: {
+              cardType: 'event',
+              eventKind: 'ambush',
+              emoji: '⚠️',
+              headline: `CAUGHT UP — ${pev.enemyName}`,
+              destination: cleanPNode,
+            },
+          });
+        } else {
+          get().pushToast({
+            variant: 'warning',
+            title: `Pursuit: ${pev.enemyName}`,
+            description: `Moved into ${cleanPNode} (${pev.hopsRemaining} room${pev.hopsRemaining === 1 ? '' : 's'} away from ${pev.targetName}).`,
+            durationMs: 4200,
+          });
+        }
+      }
     }
 
     // Emit compact World Event cards for autonomous NPC schedule relocations
@@ -3006,6 +3056,26 @@ export const useRpgStore = create<RpgState>((set, get) => {
           );
           simActor = deathCheck.actor;
           updatedMap = deathCheck.map;
+
+          const turnPursuit = tickEnemyPursuitOverMinutes({
+            map: updatedMap,
+            participants: { ...get().participants, [simActor.accountId]: simActor },
+            minutes: totalMinutesSpent,
+          });
+          if (turnPursuit.map) {
+            updatedMap = turnPursuit.map;
+          }
+          for (const pev of turnPursuit.events) {
+            const cleanPNode = cleanRoomTitleForDisplay(pev.toNodeTitle);
+            get().pushToast({
+              variant: pev.caughtUp ? 'error' : 'warning',
+              title: pev.caughtUp ? `${pev.enemyName} Caught Up!` : `Pursuit: ${pev.enemyName}`,
+              description: pev.caughtUp
+                ? `Tracked ${pev.targetName} into ${cleanPNode}!`
+                : `Moved into ${cleanPNode} (${pev.hopsRemaining} room${pev.hopsRemaining === 1 ? '' : 's'} away).`,
+              durationMs: 4800,
+            });
+          }
         }
 
         let nextWorld: WorldConfig = {
