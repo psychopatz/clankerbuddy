@@ -339,6 +339,6 @@ describe('buildRpgPrompt', () => {
     expect(built.prompt).toContain('Gus Dalton');
     expect(built.prompt).toContain('WORLD CUES: Dusk fell and shadows lengthened');
     expect(built.prompt).toContain('BEAT [EVENT]:');
-    expect(built.prompt).toContain('Use grounded 2nd-person ("you")');
+    expect(built.prompt).toContain('strict 3rd-person by character name');
   });
 });

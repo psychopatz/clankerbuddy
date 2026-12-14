@@ -246,6 +246,10 @@ import {
   ensurePhysiologyNeeds,
 } from '../services/sim/physiology';
 import { ingestFoodIntoStomach } from '../services/sim/metabolism';
+import {
+  applyNpcSocialReaction,
+  extractFallbackNpcSpeech,
+} from '../services/sim/socialFeelings';
 import { applyRuleSpawnedEnemies, evaluateWorldRules } from '../services/sim/rules';
 import {
   awardSkillXp,
@@ -2870,11 +2874,46 @@ export const useRpgStore = create<RpgState>((set, get) => {
         : null;
 
     const effectiveActorForTurn = compiledIntent ? compiledIntent.actor : sender;
-    const effectiveWorldForTurn = compiledIntent ? compiledIntent.world : state.world;
+    let effectiveWorldForTurn = compiledIntent ? compiledIntent.world : state.world;
     const effectiveTargetForTurn =
       targetActor && compiledIntent?.updatedPeers[targetActor.accountId]
         ? compiledIntent.updatedPeers[targetActor.accountId]
         : targetActor;
+
+    // Deterministic Pre-LLM Social Feelings Reaction when speaking directly to an NPC
+    const socialDeltas: MechanicalDelta[] = [];
+    if (
+      !isOoc &&
+      params.kind === 'dialogue' &&
+      params.targetLabel &&
+      !params.targetAccountId &&
+      effectiveActorForTurn &&
+      effectiveWorldForTurn.npcs &&
+      effectiveWorldForTurn.npcs.length > 0
+    ) {
+      const socialRes = applyNpcSocialReaction({
+        npcs: effectiveWorldForTurn.npcs,
+        targetNameOrId: params.targetLabel,
+        actor: effectiveActorForTurn,
+        text: clean,
+        clockTotalMinutes: effectiveWorldForTurn.clock?.totalMinutes ?? 0,
+        contentTone: effectiveWorldForTurn.schema?.contentTone,
+      });
+      if (socialRes.matchedNpc && socialRes.sentiment) {
+        effectiveWorldForTurn = { ...effectiveWorldForTurn, npcs: socialRes.npcs };
+        if (socialRes.sentiment.category !== 'neutral') {
+          const dStr =
+            socialRes.sentiment.trustDelta >= 0
+              ? `+${socialRes.sentiment.trustDelta}`
+              : `${socialRes.sentiment.trustDelta}`;
+          socialDeltas.push({
+            actorAccountId: effectiveActorForTurn.accountId,
+            actorName: socialRes.matchedNpc.name,
+            summary: `${socialRes.sentiment.mood.toUpperCase()} toward ${effectiveActorForTurn.name} (Trust ${dStr} → ${socialRes.matchedNpc.stance})`,
+          });
+        }
+      }
+    }
 
     // Deterministic Engine-First Consequence Resolution (HP, Energy, Conditions, Items, Clocks)
     const consequence =
@@ -2892,6 +2931,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         : null;
 
     const combinedDeltas: MechanicalDelta[] = [
+      ...socialDeltas,
       ...(compiledIntent?.deltas ?? []),
       ...(consequence?.deltas ?? []),
     ];
@@ -2940,7 +2980,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       if (consequence && get().world) {
-        const curWorld = compiledIntent?.mutated ? compiledIntent.world : get().world!;
+        const curWorld =
+          compiledIntent?.mutated || effectiveWorldForTurn !== state.world
+            ? effectiveWorldForTurn
+            : get().world!;
         const actTime = parseActionDurationMinutes(clean, params.kind, curWorld.clock);
         const totalMinutesSpent = Math.max(actTime.minutes, compiledIntent?.extraMinutes ?? 0);
         const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
@@ -3910,7 +3953,22 @@ export const useRpgStore = create<RpgState>((set, get) => {
         });
 
     const rawCleanNarrative = sceneEvo.cleanedProse || rawParsed.content;
-    const npcSpeechSplit = extractNpcRepliesFromGmText(rawCleanNarrative);
+    let npcSpeechSplit = extractNpcRepliesFromGmText(rawCleanNarrative);
+    // Auto-Bubble Recovery: if the LLM forgot [NPC_REPLY: Name] during a direct Say turn, extract the NPC's spoken quote cleanly!
+    if (npcSpeechSplit.npcReplies.length === 0) {
+      const latestPlayerTalk = [...get().entries.slice(-4)]
+        .reverse()
+        .find((e) => e.kind === 'dialogue' && e.targetLabel && !e.targetAccountId);
+      if (latestPlayerTalk?.targetLabel) {
+        const recovered = extractFallbackNpcSpeech(rawCleanNarrative, latestPlayerTalk.targetLabel);
+        if (recovered) {
+          npcSpeechSplit = {
+            npcReplies: [{ npcName: latestPlayerTalk.targetLabel, text: recovered.npcLine }],
+            cleanedNarrative: recovered.remainingProse,
+          };
+        }
+      }
+    }
     if (npcSpeechSplit.npcReplies.length > 0) {
       for (const reply of npcSpeechSplit.npcReplies) {
         commitEntryAsHost({

@@ -24,9 +24,11 @@ import {
   inferNodeShelter,
 } from '../sim/worldGraph';
 import {
+  NARRATOR_VOICE_PRESETS,
   isMeterVisibleToPlayer,
   resolveActiveWeatherDef,
 } from '../sim/worldSchema';
+import { getNpcMoodForActor, getNpcTrustForActor } from '../sim/socialFeelings';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -295,6 +297,14 @@ export function buildStaticSystemContext(
   // WorldSchema static definitions (KV-cached at top; 0 tokens for UI icons/SVGs/startup pools)
   const schema = world.schema;
   if (schema) {
+    if (schema.narratorVoice) {
+      const voiceText =
+        schema.narratorVoice.presetId === 'custom' && schema.narratorVoice.customPrompt?.trim()
+          ? schema.narratorVoice.customPrompt.trim()
+          : (NARRATOR_VOICE_PRESETS.find((v) => v.id === schema.narratorVoice?.presetId)?.instruction ??
+            NARRATOR_VOICE_PRESETS[0].instruction);
+      parts.push(`NARRATOR VOICE (MANDATORY): ${voiceText}`);
+    }
     if (schema.gmPersona) {
       parts.push(
         `GM Storyteller: ${schema.gmPersona.name} (${schema.gmPersona.style}) — ${schema.gmPersona.demeanor}`
@@ -659,7 +669,7 @@ export function buildLiveWorldTruthBlock(params: {
       }
 
       // Room-scoped NPCs & Traders ONLY (unvisited NPCs in other rooms cost 0 tokens!)
-      const roomNpcLines = formatRoomNpcsForPrompt(world.npcs, node.id, world.schema?.currency);
+      const roomNpcLines = formatRoomNpcsForPrompt(world.npcs, node.id, world.schema?.currency, roomPlayers);
       for (const npcLine of roomNpcLines) {
         lines.push(npcLine);
       }
@@ -846,19 +856,13 @@ export function buildRpgPrompt({
     .filter(Boolean);
   const perspectiveHint =
     partyNames.length <= 1
-      ? ' Use grounded 2nd-person ("you").'
-      : ` Use grounded 3rd-person by name and react to all active players (${partyNames.join(', ')}) in their respective locations.`;
+      ? ` Use strict 3rd-person by character name (${partyNames[0] || 'the character'}) — NEVER use 2nd-person ("you").`
+      : ` Use strict 3rd-person by name and react to all active players (${partyNames.join(', ')}) in their respective locations.`;
 
   const hasNewWound = recentDeltas.some((d) => /wound|bleed|laceration|embedded|fracture|burn|bite/i.test(d.summary));
   const woundFlavorHint = hasNewWound
     ? ' Fresh wound: include WOUND_DETAIL: PartId | Vivid Name | lodged or none in DIRECTOR:.'
     : '';
-
-  // First-person Say dialogue targeting an NPC -> snappy [NPC_REPLY: <Name>] "..." + 1 short line of body language
-  const latestDialogueEntry = [...entries.slice(lastGmIdx + 1)]
-    .reverse()
-    .find((e) => e.kind === 'dialogue' && e.targetLabel && !e.targetAccountId);
-  const isDirectNpcDialogue = Boolean(latestDialogueEntry?.targetLabel);
 
   const occupiedNodeIds = new Set(
     participants.map((p) => getPlayerNodeId(world.campaignMap, p))
@@ -867,6 +871,35 @@ export function buildRpgPrompt({
   const allOccupiedCleared =
     occupiedNodes.length > 0 && occupiedNodes.every((n) => Boolean(n.cleared));
   const activeNode = occupiedNodes[0] ?? getActiveMapNode(world.campaignMap);
+  const stayInRoomLock = ` STAY IN "${activeNode?.title || world.location}" — NEVER move characters to another room or invent items not in Pack.`;
+
+  // First-person Say dialogue targeting an NPC -> snappy [NPC_REPLY: <Name>] "..." + 1 short 3rd-person body language sentence
+  const latestDialogueEntry = [...entries.slice(lastGmIdx + 1)]
+    .reverse()
+    .find((e) => e.kind === 'dialogue' && e.targetLabel && !e.targetAccountId);
+  const isDirectNpcDialogue = Boolean(latestDialogueEntry?.targetLabel);
+  const targetNpcObj = isDirectNpcDialogue
+    ? (world.npcs ?? []).find(
+        (n) =>
+          n.name.trim().toLowerCase() === latestDialogueEntry!.targetLabel!.trim().toLowerCase() ||
+          n.name.trim().toLowerCase().includes(latestDialogueEntry!.targetLabel!.trim().toLowerCase())
+      )
+    : undefined;
+  const targetNpcMood = targetNpcObj
+    ? getNpcMoodForActor(targetNpcObj, latestDialogueEntry?.authorAccountId)
+    : undefined;
+  const targetNpcTrust = targetNpcObj
+    ? getNpcTrustForActor(targetNpcObj, latestDialogueEntry?.authorAccountId)
+    : undefined;
+  const dialogueLockDetail = isDirectNpcDialogue
+    ? ` EXACT LINE: ${latestDialogueEntry!.authorName} said to ${latestDialogueEntry!.targetLabel}: "${latestDialogueEntry!.content.trim().slice(0, 140)}".${
+        targetNpcObj
+          ? ` SETTLED FEELING: ${targetNpcObj.name} is ${targetNpcMood?.mood.toUpperCase() || 'CALM'} toward ${latestDialogueEntry!.authorName} (Trust ${
+              (targetNpcTrust ?? 0) >= 0 ? `+${targetNpcTrust}` : targetNpcTrust
+            }${targetNpcMood?.reason ? `, ${targetNpcMood.reason}` : ''}).`
+          : ''
+      } They are ALREADY standing face-to-face in "${activeNode?.title || world.location}" — do NOT re-introduce them, move rooms, or invent unowned gear.`
+    : '';
   const turnsInRoom = world.scene?.turnsInRoom ?? 0;
   const hasWorldEventCue = Boolean(
     (world.pendingWorldCues && world.pendingWorldCues.length > 0) ||
@@ -913,18 +946,18 @@ export function buildRpgPrompt({
   // Dynamic Beat Sheet: adapts tone, focus & word budget to what actually happened
   const roundDirective =
     mode === 'continue' && lastGmTail
-      ? `BEAT [CONTINUE]: Seamless continuation from "...${lastGmTail}" without repeating earlier lines.${woundFlavorHint}${correctionLine}${schemaReminder}`
+      ? `BEAT [CONTINUE]: Seamless 3rd-person continuation from "...${lastGmTail}" without repeating earlier lines.${woundFlavorHint}${correctionLine}${schemaReminder}`
       : isDirectNpcDialogue
-        ? `BEAT [DIALOGUE]: ${latestDialogueEntry!.authorName} spoke to "${latestDialogueEntry!.targetLabel}". Start with [NPC_REPLY: ${latestDialogueEntry!.targetLabel}] "<natural in-character spoken reply>" on its own line, then 1 short sentence of body language/ambient detail (~50-75 words total).${perspectiveHint}${correctionLine}${schemaReminder}`
+        ? `BEAT [DIALOGUE]:${dialogueLockDetail} Line 1 MUST be [NPC_REPLY: ${latestDialogueEntry!.targetLabel}] "<direct human spoken reaction to those exact words>" on its own line, then 1 short 3rd-person sentence of facial expression/body language (~50-75 words total).${perspectiveHint}${correctionLine}${schemaReminder}`
         : isRoomArrival
-          ? `BEAT [ARRIVAL]: Stepping into "${activeNode?.title || world.location}" — 1-2 tight paragraphs (~90-130 words) of immediate sightlines, shelter, people/threats, and 1 nearby cue.${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+          ? `BEAT [ARRIVAL]: Characters step into "${activeNode?.title || world.location}" — 1-2 tight 3rd-person paragraphs (~90-130 words) of immediate sightlines, shelter, people/threats, and 1 nearby cue.${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
           : world.combat?.active
-            ? `BEAT [COMBAT]: Punchy blow-by-blow exchange (~80-110 words) honoring settled hits, wounds, and telegraphed enemy intent.${perspectiveHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+            ? `BEAT [COMBAT]: Punchy 3rd-person blow-by-blow exchange (~80-110 words) honoring settled hits, wounds, and telegraphed enemy intent.${stayInRoomLock}${perspectiveHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
             : mode === 'continue'
-              ? `BEAT [SCENE]: Continue directly in-world (1-2 tight paragraphs, ~90-120 words) without acting for any player.${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+              ? `BEAT [SCENE]: Continue directly in-world (1-2 tight 3rd-person paragraphs, ~90-120 words) without acting for any player.${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
               : hasWorldEventCue
-                ? `BEAT [EVENT]: Resolve the player's action and spotlight the active WORLD CUE / scene shift in 1-2 grounded paragraphs (~90-130 words).${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
-                : `BEAT [SCENE]: Resolve the latest action in 1-2 grounded paragraphs (~85-125 words) honoring every settled outcome, ending on a concrete sensory detail or nearby lead.${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`;
+                ? `BEAT [EVENT]: Resolve the action and spotlight the active WORLD CUE / scene shift in 1-2 grounded 3rd-person paragraphs (~90-130 words).${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+                : `BEAT [SCENE]: Resolve the latest action in 1-2 grounded 3rd-person paragraphs (~85-125 words) honoring every settled outcome, ending on a concrete sensory detail or nearby lead.${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`;
 
   const header = `${staticSystemContext}\n\nRecent story:\n`;
   const footer = `\n\n${liveWorldTruth}\n\n[${roundDirective}]\nNarrator:`;

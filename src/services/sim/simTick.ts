@@ -19,6 +19,7 @@ import {
 import { evaluateWorldRules } from './rules';
 import { tickMetabolismOverMinutes } from './metabolism';
 import { ensurePhysiologyNeeds } from './physiology';
+import { coolNpcMoodsOverMinutes } from './socialFeelings';
 import {
   getActiveFacilityCatalog,
   resolveBarricadeSiege,
@@ -131,8 +132,8 @@ export function advanceSimulationTime(
     worldCues.push(phaseCue[nextPhase] || `Time shifted to ${nextPhase}`);
   }
 
-  // 3. Living Ecosystem: NPC daily schedules
-  let nextNpcs = prevWorld.npcs;
+  // 3. Living Ecosystem: NPC daily schedules & gradual mood cooldown
+  let nextNpcs = coolNpcMoodsOverMinutes(prevWorld.npcs, nextClock.totalMinutes);
   let npcMovedSummaries: string[] = [];
   if (nextNpcs && nextNpcs.length > 0 && nextMap) {
     const sched = tickNpcSchedules(nextNpcs, nextMap, nextClock.hour);

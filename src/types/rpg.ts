@@ -1076,6 +1076,11 @@ export interface WorldSchema {
   recurringBills?: WorldRecurringBillDef[];
   /** Scenario-agnostic buildable & upgradeable safehouse/building facilities with declarative modifiers & MacGuffin parts. */
   facilities?: WorldFacilityDef[];
+  /** Dedicated Narrator Voice / Persona slot controlling prose tone & anti-cliché voice (strict 3rd-person). */
+  narratorVoice?: {
+    presetId: 'dry_camera' | 'gritty_realism' | 'slice_of_life' | 'noir_minimal' | 'custom';
+    customPrompt?: string;
+  };
 }
 
 export type FacilityCategory =
@@ -1388,6 +1393,26 @@ export interface NpcStockItem {
   minTrust?: number;
 }
 
+export type NpcMoodKind =
+  | 'calm'
+  | 'warm'
+  | 'flattered'
+  | 'amused'
+  | 'awkward'
+  | 'guarded'
+  | 'offended'
+  | 'furious'
+  | 'afraid'
+  | 'grateful';
+
+export interface NpcMoodState {
+  mood: NpcMoodKind;
+  /** Short grounded reason (e.g. "insulted by Bob", "thanked for bandages"). */
+  reason?: string;
+  /** Simulated world clock totalMinutes when this mood was set (for gradual cooldown). */
+  updatedAtMinute?: number;
+}
+
 export interface CampaignNpc {
   id: string;
   name: string;
@@ -1422,6 +1447,12 @@ export interface CampaignNpc {
   relationshipStage?: NpcRelationshipStage;
   /** Rolling last 3 concrete interactions with players so NPCs remember favors, threats & chats. */
   memory?: string[];
+  /** Live current emotional state (global fallback). */
+  mood?: NpcMoodState;
+  /** Per-player trust map (-100..+100) so Player 1 insulting an NPC does NOT ruin Player 2's standing! */
+  trustByAccount?: Record<string, number>;
+  /** Per-player emotional reaction map so an NPC can be furious at Bob while staying warm toward Alice. */
+  moodByAccount?: Record<string, NpcMoodState>;
 }
 
 export interface CampaignMap {

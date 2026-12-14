@@ -43,6 +43,7 @@ import {
   DEFAULT_FATE_TOKEN,
   ensureCharacterMeters,
   GM_PERSONA_PRESETS,
+  NARRATOR_VOICE_PRESETS,
   guessMeterStyleLocal,
   sanitizeInhabitantDef,
   slugifyMeterId,
@@ -800,6 +801,81 @@ export function WorldMoldStudio({
                   placeholder="Custom GM demeanor & storytelling style..."
                   className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-200 focus:border-amber-500 focus:outline-none"
                 />
+
+                {/* Dedicated Narrator Voice / Persona Slot (Strict 3rd-Person, Anti-Cliché Prose Style) */}
+                <div className="space-y-1.5 border-t border-zinc-800/80 pt-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                      Narrator Voice &amp; Prose Style (Strict 3rd-Person)
+                    </span>
+                    <span className="text-[9px] text-zinc-500">Eliminates nerdy RPG prose</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                    {NARRATOR_VOICE_PRESETS.map((v) => {
+                      const active = (schema.narratorVoice?.presetId ?? 'dry_camera') === v.id;
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...schema,
+                              narratorVoice: {
+                                presetId: v.id,
+                                ...(schema.narratorVoice?.customPrompt
+                                  ? { customPrompt: schema.narratorVoice.customPrompt }
+                                  : {}),
+                              },
+                            })
+                          }
+                          title={v.tagline}
+                          className={`rounded-lg border px-2 py-1 text-left text-[10px] font-semibold transition ${
+                            active
+                              ? 'border-sky-400/70 bg-sky-500/15 text-sky-100'
+                              : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                          }`}
+                        >
+                          <div className="truncate">{v.label}</div>
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...schema,
+                          narratorVoice: {
+                            presetId: 'custom',
+                            customPrompt:
+                              schema.narratorVoice?.customPrompt ||
+                              'Write blunt, grounded 3rd-person modern fiction with zero RPG clichés.',
+                          },
+                        })
+                      }
+                      className={`rounded-lg border px-2 py-1 text-left text-[10px] font-semibold transition ${
+                        schema.narratorVoice?.presetId === 'custom'
+                          ? 'border-violet-400/70 bg-violet-500/15 text-violet-100'
+                          : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      }`}
+                    >
+                      ✏️ Custom
+                    </button>
+                  </div>
+                  {schema.narratorVoice?.presetId === 'custom' && (
+                    <input
+                      type="text"
+                      value={schema.narratorVoice.customPrompt || ''}
+                      onChange={(e) =>
+                        onChange({
+                          ...schema,
+                          narratorVoice: { presetId: 'custom', customPrompt: e.target.value },
+                        })
+                      }
+                      placeholder="Describe exact narrator voice (e.g. 'Blunt Cormac McCarthy realism, short sentences, 3rd-person')..."
+                      className="w-full rounded-lg border border-violet-500/40 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-200 focus:border-violet-400 focus:outline-none"
+                    />
+                  )}
+                </div>
               </div>
 
               {storyTabContent}

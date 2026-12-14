@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react';
 import { buildCampaignStatsSummary } from '../../services/rpg/campaignMap';
+import { getNpcMoodForActor, NPC_MOOD_META } from '../../services/sim/socialFeelings';
 import { ShelterPerceptionBadge } from '../SurvivalPerceptionHud';
 import { SafehousePanel } from './SafehousePanel';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
@@ -477,21 +478,36 @@ export function WorldTab() {
                         </div>
                       )}
                     </div>
-                    <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
-                        !npc.alive
-                          ? 'bg-zinc-800 text-zinc-400'
-                          : npc.stance === 'allied'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : npc.stance === 'hostile'
-                              ? 'bg-rose-500/20 text-rose-300'
-                              : npc.stance === 'wary'
-                                ? 'bg-amber-500/20 text-amber-300'
-                                : 'bg-sky-500/15 text-sky-300'
-                      }`}
-                    >
-                      {npc.alive ? `${npc.stance} ${trust >= 0 ? `+${trust}` : trust}` : 'deceased'}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {npc.alive && (() => {
+                        const moodState = getNpcMoodForActor(npc, myAccountId);
+                        if (moodState.mood === 'calm') return null;
+                        const meta = NPC_MOOD_META[moodState.mood];
+                        return (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${meta.badgeClass}`}
+                            title={moodState.reason || meta.label}
+                          >
+                            {meta.emoji} {meta.label}
+                          </span>
+                        );
+                      })()}
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                          !npc.alive
+                            ? 'bg-zinc-800 text-zinc-400'
+                            : npc.stance === 'allied'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : npc.stance === 'hostile'
+                                ? 'bg-rose-500/20 text-rose-300'
+                                : npc.stance === 'wary'
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-sky-500/15 text-sky-300'
+                        }`}
+                      >
+                        {npc.alive ? `${npc.stance} ${trust >= 0 ? `+${trust}` : trust}` : 'deceased'}
+                      </span>
+                    </div>
                   </div>
 
                   {npc.alive && (

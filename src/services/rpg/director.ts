@@ -739,7 +739,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
   // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / NPC_TRUST: / WOUND_DETAIL: / CRAFT: / TIME_MINS: / METER: / WEATHER:
   const headerlessRx =
-    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
+    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC_FEELING|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
 
   let block = '';
   let cleanedProse = rawProse;
@@ -877,6 +877,19 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
         .slice(0, 3);
       if (outputName.length >= 3 && ingredientNames.length > 0) {
         craftRequests.push({ outputName, ingredientNames });
+      }
+    } else if (key === 'NPC_FEELING') {
+      // NPC_FEELING: NpcName | PlayerName | mood | delta | reason (or 4-part without PlayerName)
+      const parts = val.split('|').map((p) => p.trim());
+      const npcName = trimAtWordBoundary(parts[0] || '', 34);
+      const rawDelta = Number((parts.length >= 4 ? parts[3] : parts[2] || '').replace(/[^0-9+-.]/g, ''));
+      const reason = trimAtWordBoundary((parts.length >= 5 ? parts[4] : parts[3]) || '', 70);
+      if (npcName.length >= 2 && Number.isFinite(rawDelta) && rawDelta !== 0) {
+        npcTrustUpdates.push({
+          name: npcName,
+          delta: Math.max(-15, Math.min(15, Math.round(rawDelta))),
+          ...(reason ? { note: reason } : {}),
+        });
       }
     } else if (key === 'NPC_TRUST') {
       const parts = val.split('|').map((p) => p.trim());

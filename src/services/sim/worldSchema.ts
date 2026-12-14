@@ -63,6 +63,42 @@ export const SCHEMA_CAPS = {
   lootLoreChars: 420,
 } as const;
 
+export const NARRATOR_VOICE_PRESETS: {
+  id: 'dry_camera' | 'gritty_realism' | 'slice_of_life' | 'noir_minimal';
+  label: string;
+  tagline: string;
+  instruction: string;
+}[] = [
+  {
+    id: 'dry_camera',
+    label: 'Dry Film Camera',
+    tagline: 'Objective, punchy cinema — concrete sights, sounds, and body language with zero purple prose.',
+    instruction:
+      'Write like an objective modern film script / camera lens in plain, grounded 3rd-person. Describe only observable actions, facial expressions, posture, and physical details. Never use flowery metaphors ("dust motes dancing", "air tastes of", "heavy silence waiting").',
+  },
+  {
+    id: 'gritty_realism',
+    label: 'Gritty Realism',
+    tagline: 'Taut, physical, unsentimental survival fiction — blunt consequences and human friction.',
+    instruction:
+      'Write taut, unsentimental 3rd-person realism. Keep sentences short, physical, and blunt. Show cold, pain, fear, and human awkwardness directly without melodrama or RPG narrator clichés.',
+  },
+  {
+    id: 'slice_of_life',
+    label: 'Grounded Slice-of-Life',
+    tagline: 'Natural everyday dialogue, subtle social cues, and warm lived-in detail.',
+    instruction:
+      'Write natural, character-driven 3rd-person modern fiction. Focus on realistic conversation, small human mannerisms, everyday atmosphere, and genuine emotional reactions.',
+  },
+  {
+    id: 'noir_minimal',
+    label: 'Noir Minimalist',
+    tagline: 'Spare, sharp, understated prose — terse observations and quiet tension.',
+    instruction:
+      'Write spare, understated 3rd-person noir prose. Short declarative sentences, sharp character tells, zero melodrama, zero tabletop jargon.',
+  },
+];
+
 export const GM_PERSONA_PRESETS: WorldGmPersona[] = [
   {
     id: 'classic',
@@ -676,6 +712,22 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ...(cleanJobs && cleanJobs.length > 0 ? { jobs: cleanJobs } : {}),
     ...(cleanBills && cleanBills.length > 0 ? { recurringBills: cleanBills } : {}),
     ...(cleanFacilities && cleanFacilities.length > 0 ? { facilities: cleanFacilities } : {}),
+    ...(raw.narratorVoice && typeof raw.narratorVoice === 'object'
+      ? {
+          narratorVoice: {
+            presetId:
+              raw.narratorVoice.presetId === 'gritty_realism' ||
+              raw.narratorVoice.presetId === 'slice_of_life' ||
+              raw.narratorVoice.presetId === 'noir_minimal' ||
+              raw.narratorVoice.presetId === 'custom'
+                ? raw.narratorVoice.presetId
+                : 'dry_camera',
+            ...(typeof raw.narratorVoice.customPrompt === 'string' && raw.narratorVoice.customPrompt.trim()
+              ? { customPrompt: raw.narratorVoice.customPrompt.trim().slice(0, 320) }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
 

@@ -940,14 +940,30 @@ export function adjustNpcTrustByName(
 export function formatRoomNpcsForPrompt(
   npcs: CampaignNpc[] | undefined,
   nodeId: string,
-  currency?: ScenarioCurrency
+  currency?: ScenarioCurrency,
+  roomPlayers?: CharacterProfile[]
 ): string[] {
   const here = getNpcsInRoom(npcs, nodeId).filter((n) => n.alive);
   if (here.length === 0) return [];
   const sym = currency?.symbol || '$';
   return here.map((n) => {
     const trust = getNpcTrust(n);
+    const genderTag = n.gender === 'female' ? 'F, ' : n.gender === 'male' ? 'M, ' : n.gender === 'nonbinary' ? 'NB, ' : '';
     const followTag = n.followingAccountId ? ' [FOLLOWER]' : '';
+    const moodTag =
+      n.mood && n.mood.mood !== 'calm'
+        ? `, Mood: ${n.mood.mood.toUpperCase()}${n.mood.reason ? ` (${n.mood.reason})` : ''}`
+        : '';
+    const perPlayerTag =
+      roomPlayers && roomPlayers.length >= 2 && n.trustByAccount
+        ? ` | toward players: ${roomPlayers
+            .map((p) => {
+              const pt = n.trustByAccount?.[p.accountId] ?? trust;
+              const pm = n.moodByAccount?.[p.accountId]?.mood;
+              return `${p.name}=${pt >= 0 ? `+${pt}` : pt}${pm && pm !== 'calm' ? `/${pm}` : ''}`;
+            })
+            .join(', ')}`
+        : '';
     const stockSummary = (n.stock ?? [])
       .filter((s) => s.qty > 0)
       .slice(0, 3)
@@ -955,9 +971,9 @@ export function formatRoomNpcsForPrompt(
       .join(', ');
     const wanted = (n.wantedTags ?? []).slice(0, 3).join('/');
     const memSummary = (n.memory ?? []).slice(-3).join('; ');
-    return `  NPC: ${n.name} (${n.role}${followTag}, ${n.stance.toUpperCase()} ${trust >= 0 ? `+${trust}` : trust}${
+    return `  NPC: ${n.name} (${genderTag}${n.role}${followTag}, ${n.stance.toUpperCase()} ${trust >= 0 ? `+${trust}` : trust}${moodTag}${
       !currency?.barterOnly && n.wallet !== undefined ? `, ${sym}${n.wallet}` : ''
-    })${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
+    })${perPlayerTag}${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
       memSummary ? ` | remembers: ${memSummary}` : ''
     }`;
   });
