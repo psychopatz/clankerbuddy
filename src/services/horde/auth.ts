@@ -1,7 +1,7 @@
 import type { HordeAccountStatus } from '../../types/rpg';
 
 export const HORDE_API_BASE = 'https://aihorde.net/api/v2';
-export const HORDE_CLIENT_AGENT = 'ClankerBuddy:0.4.0:web';
+export const HORDE_CLIENT_AGENT = 'ClankersRealm:0.14.0:web';
 export const HORDE_ANON_KEY = '0000000000';
 export const HORDE_ANON_DISPLAY = '00000';
 

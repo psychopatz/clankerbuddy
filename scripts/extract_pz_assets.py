@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Extracts Project Zomboid native BodyDamage, BodyParts (Thermal/Protection),
-DamageBar, Heart, and 64px Moodle icons into ClankerBuddy's public/assets/pz/
+DamageBar, Heart, and 64px Moodle icons into ClankersRealm's public/assets/pz/
 as a single compact RGBA sprite atlas + JSON coordinate manifest.
 Zero external Python dependencies (uses stdlib struct + zlib only).
 """

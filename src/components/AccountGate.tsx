@@ -16,7 +16,7 @@ import { useRpgStore } from '../store/useRpgStore';
 import type { ParsedInvite } from '../utils/invite';
 import { AvatarBadge } from './AvatarBadge';
 import { AvatarGeneratorControl } from './AvatarGeneratorControl';
-import { ClankerBuddyLogo } from './ClankerBuddyLogo';
+import { ClankersRealmLogo } from './ClankersRealmLogo';
 
 interface AccountGateProps {
   pendingInvite: ParsedInvite | null;
@@ -73,11 +73,11 @@ export function AccountGate({
       <div className="w-full max-w-lg space-y-5">
         <div className="text-center">
           <div className="mb-3 flex justify-center">
-            <ClankerBuddyLogo size={52} />
+            <ClankersRealmLogo size={52} />
           </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
             <Sparkles className="h-3.5 w-3.5" />
-            ClankerBuddy · Local Player Account
+            ClankersRealm · Local Player Account
           </div>
           <h1 className="mt-3 text-2xl font-bold tracking-tight text-zinc-50 sm:text-3xl">
             {accounts.length > 0 && !showCreateForm

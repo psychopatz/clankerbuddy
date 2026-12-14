@@ -1,4 +1,4 @@
-const DB_NAME = 'clankerbuddy-rag-vectors';
+const DB_NAME = 'clankersrealm-rag-vectors';
 const STORE_NAME = 'embeddings';
 const DB_VERSION = 1;
 

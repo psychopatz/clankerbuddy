@@ -43,7 +43,7 @@ import type {
   WorldRuleset,
 } from '../../types/rpg';
 
-const PREFIX = 'clankerbuddy:v1';
+const PREFIX = 'clankersrealm:v1';
 const KEYS = {
   accounts: `${PREFIX}:accounts`,
   activeAccountId: `${PREFIX}:activeAccountId`,
@@ -929,7 +929,7 @@ export function exportRoomToJson(room: RoomRecord): string {
   void _omitPass;
   return JSON.stringify(
     {
-      schema: 'clankerbuddy-room-v1',
+      schema: 'clankersrealm-room-v1',
       exportedAt: new Date().toISOString(),
       room: safeRoom,
     },
@@ -948,7 +948,7 @@ export function parseImportedRoomJson(raw: string): RoomRecord {
     !candidate.world ||
     !Array.isArray(candidate.entries)
   ) {
-    throw new Error('Invalid ClankerBuddy save file.');
+    throw new Error('Invalid ClankersRealm save file.');
   }
 
   return normalizeRoomRecord({

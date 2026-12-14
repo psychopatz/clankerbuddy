@@ -628,9 +628,9 @@ export function buildScoreUpgradePrompt(report: ScenarioDepthReport, worldTitle?
     ...report.pillars.filter((p) => p.status !== 'rich' && p.gaps.length > 0),
     ...report.pillars.filter((p) => p.status === 'rich' && p.score < p.max && p.gaps.length > 0),
   ];
-  const titleLabel = worldTitle?.trim() ? `"${worldTitle.trim()}"` : 'our ClankerBuddy scenario';
+  const titleLabel = worldTitle?.trim() ? `"${worldTitle.trim()}"` : 'our ClankersRealm scenario';
   if (imperfectPillars.length === 0) {
-    return `Our ClankerBuddy scenario ${titleLabel} scored ${report.total}/100 (Rank ${report.grade})!
+    return `Our ClankersRealm scenario ${titleLabel} scored ${report.total}/100 (Rank ${report.grade})!
 First, pitch 2–3 fun, setting-fitting expansion ideas (e.g., a new recurring NPC with a daily schedule & gift tastes, a chasing predator with \`pursuitSpeedMinutes\` + \`drops[]\`, a secret side goal, or a dramatic weather rule).
 Then ask which idea I want — or if I say "add them", output a small additive \`\`\`json\`\`\` patch (\`{ "schema": { ... } }\`) so I can Merge it cleanly without overwriting anything we already built!`;
   }
@@ -640,11 +640,11 @@ Then ask which idea I want — or if I say "add them", output a small additive \
     .slice(0, 10)
     .join('\n');
 
-  return `Great foundation for ${titleLabel}! ClankerBuddy scored it ${report.total}/100 (Rank ${report.grade}).
+  return `Great foundation for ${titleLabel}! ClankersRealm scored it ${report.total}/100 (Rank ${report.grade}).
 Here are the exact pinpoint gaps to fix to reach 100/100:
 ${bullets}
 
-First, suggest 2–3 quick, thematic ideas/hints for how to fill these gaps in ${titleLabel}, and then provide a small **additive** fenced \`\`\`json\`\`\` patch (\`{ "schema": { ... } }\`) I can **Merge** straight into my current World Mold (you only need to include the new/updated fields — ClankerBuddy merges additively by \`id\` without deleting existing NPCs, traits, or rules!).
+First, suggest 2–3 quick, thematic ideas/hints for how to fill these gaps in ${titleLabel}, and then provide a small **additive** fenced \`\`\`json\`\`\` patch (\`{ "schema": { ... } }\`) I can **Merge** straight into my current World Mold (you only need to include the new/updated fields — ClankersRealm merges additively by \`id\` without deleting existing NPCs, traits, or rules!).
 
 Reminders:
 - Overall Health / Base HP (0–100) is already built-in — NEVER add a custom "Health" or "HP" meter.

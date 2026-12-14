@@ -77,17 +77,17 @@ export function SystemTab() {
       lastSeq,
       roundState,
     };
-    downloadBlob(exportRoomToJson(record), 'application/json', `clankerbuddy-${roomId}.json`);
+    downloadBlob(exportRoomToJson(record), 'application/json', `clankersrealm-${roomId}.json`);
   };
 
   const handleExportStoryHtml = () => {
     const html = exportChronicleToHtml({ world, participants, entries });
-    downloadBlob(html, 'text/html;charset=utf-8', `clankerbuddy-${roomId}-storybook.html`);
+    downloadBlob(html, 'text/html;charset=utf-8', `clankersrealm-${roomId}-storybook.html`);
   };
 
   const handleExportStoryMd = () => {
     const md = exportChronicleToMarkdown({ world, participants, entries });
-    downloadBlob(md, 'text/markdown;charset=utf-8', `clankerbuddy-${roomId}-chronicle.md`);
+    downloadBlob(md, 'text/markdown;charset=utf-8', `clankersrealm-${roomId}-chronicle.md`);
   };
 
   const handlePurgeRoomImages = async () => {

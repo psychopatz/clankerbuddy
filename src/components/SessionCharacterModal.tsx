@@ -58,7 +58,7 @@ import type {
 } from '../types/rpg';
 import { AvatarBadge } from './AvatarBadge';
 import { AutoTextarea } from './AutoTextarea';
-import { ClankerBuddyLogo } from './ClankerBuddyLogo';
+import { ClankersRealmLogo } from './ClankersRealmLogo';
 import { DiceTrayCanvas, type DiceTrayPlaybackSpec } from './DiceTrayCanvas';
 import { SchemaIcon } from './SchemaIcon';
 
@@ -563,7 +563,7 @@ export function SessionCharacterModal() {
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/60 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <ClankerBuddyLogo size={32} />
+            <ClankersRealmLogo size={32} />
             <div>
               <h2 className="text-sm font-bold text-zinc-100">
                 Session Character — &ldquo;{world.title}&rdquo;

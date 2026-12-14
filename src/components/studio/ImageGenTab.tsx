@@ -52,7 +52,7 @@ export function ImageGenTab() {
 
           <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3 text-xs text-emerald-200">
             <strong>Parallel Multi-Lane Auto Mode:</strong> When no single model is forced,
-            ClankerBuddy races the 2 fastest compatible Horde lanes concurrently — fastest image
+            ClankersRealm races the 2 fastest compatible Horde lanes concurrently — fastest image
             wins and immediately cancels the slower lane!
           </div>
 

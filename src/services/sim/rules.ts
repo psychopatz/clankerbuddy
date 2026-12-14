@@ -1279,7 +1279,7 @@ export function buildExternalAiPromptKit(params: {
       : '';
 
   if (params.scope === 'rules') {
-    return `You are designing declarative World Logic Blocks for ClankerBuddy RPG.
+    return `You are designing declarative World Logic Blocks for ClankersRealm RPG.
 ${ctxHeader}${seedHeader}${existingMeters}
 First, ask me 2 quick questions about the house rules I want (or generate immediately if I already pasted my idea below).
 When ready, output ONLY valid \`RULE:\` lines (or a fenced \`\`\`json\`\`\` block with {"rules":[...]}).
@@ -1308,7 +1308,7 @@ IDEA: `;
     : `- Q1: World genre, vibe & starting room (e.g. Arctic survival, dark fantasy dungeon, cyberpunk heist, cozy town life-sim, zombie outbreak)`;
 
   const headerInstructions = isGuided
-    ? `You are a friendly, interactive World Co-Designer for ClankerBuddy RPG.
+    ? `You are a friendly, interactive World Co-Designer for ClankersRealm RPG.
 ${ctxHeader}${seedHeader}${existingMeters}
 IMPORTANT INTERACTION WORKFLOW (DO NOT SKIP):
 1. **DO NOT output JSON on your first reply** (unless the user explicitly says "skip questions" or already pasted a complete spec).
@@ -1321,17 +1321,17 @@ IMPORTANT INTERACTION WORKFLOW (DO NOT SKIP):
    - Q4: Map style & region anchor (5–24 rooms, linear Expedition to a Final Goal vs. Open Living Sandbox)
    - Q5: **Goals, Contracts & Living Ecosystem** — What main/side/personal goals should the game track (e.g. survive X days, reach a location, collect/deliver items, hunt a target, keep an NPC alive, befriend/romance/marry an NPC, earn wealth)? Should NPCs have daily schedules & gift tastes, plus repeatable jobs and recurring rent/upkeep bills?
    - Q6: Any signature custom weather, items, recipes, or special house rules?
-3. After the user answers, summarize the world in 5–6 plain-English bullets and ask: *"Want to add or tweak anything (extra modules, goals, NPCs, jobs, or rules), or should I generate your ClankerBuddy JSON now?"*
-4. Once confirmed, output **ONLY** a single fenced \`\`\`json\`\`\` block matching the exact contract below so the user can 1-click paste it into ClankerBuddy!
+3. After the user answers, summarize the world in 5–6 plain-English bullets and ask: *"Want to add or tweak anything (extra modules, goals, NPCs, jobs, or rules), or should I generate your ClankersRealm JSON now?"*
+4. Once confirmed, output **ONLY** a single fenced \`\`\`json\`\`\` block matching the exact contract below so the user can 1-click paste it into ClankersRealm!
 
 SCHEMA RULES TO FOLLOW WHEN GENERATING JSON (AIM FOR 95+/100 DEPTH SCORE):
 - **Populate EVERY Section:** Include \`memoryNotes\` (2–3 concise lorebook bullets), \`gmPersona\`, \`contentTone\`, \`lootLore\`, \`fateToken\`, \`geography\` (with 5+ \`allowedPlaceTypes\`), \`meters\` (2–4 setting-specific meters with \`thresholds\` & \`onZero\`/\`onMax\` — NEVER create a redundant \`Health\` or \`HP\` meter!), \`weathers\` (3–5), \`inhabitants\` (3–6: at least 2 \`"faction": "enemy"\` with \`attackEffects\`, \`drops[]\` (\`{ itemName, chancePercent, moneyMin, moneyMax }\`), \`respawnable\`, optional \`requiresFlag\`, and \`pursuitSpeedMinutes\` (10–30 min/hop for chasing players!) + 1+ \`"friendly"\`/\`"neutral"\` with optional \`schedule[]\` & \`likes[]\`/\`dislikes[]\`), \`occupations\` (3–6 with skill map \`{ firstAid: 2 }\`), \`statProfiles\` (3–4), \`traitPool\` (4+ strengths & 4+ flaws), \`starterItemPool\` (8–12 common/uncommon/rare), \`customItems\` (3–6 with \`meterDeltas\`), \`customRecipes\` (2–4), \`customActions\` (2–5), \`goals\` (2–5 main/side/personal goals using the Goals API below!), optional \`jobs\` & \`recurringBills\` for living-ecosystem worlds, and \`rules\` (3–6 across 2+ triggers!).
 - **Exact Rule Keys:** Use \`trigger\`: \`"on_tick" | "on_turn_end" | "on_enter_room" | "on_wound_inflicted" | "on_combat_round"\`; condition objects use \`"kind"\` (NOT \`"type"\`), action objects use \`"kind"\`, \`"meterId"\`, \`"delta"\`, \`"text"\` (NOT \`"type"\`/\`"meter"\`/\`"amount"\`/\`"message"\`).
-- **Food & Nutrition Balance:** ClankerBuddy uses a DinoSystem-style **Stomach, Hydration, Calories, Protein, and Vitamin C** metabolism system (overeating or spoiled food causes vomiting; low Vitamin C causes scurvy). Whenever \`coreNeeds.hunger\` / \`thirst\` are ON, include balanced food/drink items across \`customItems[]\` / \`starterItemPool[]\` / \`customRecipes[]\` covering **Hydration** (water/broth), **Calories** (rations/grains), **Protein** (jerky/beans/meat/eggs), and **Vitamin C** (citrus/berries/greens/multivitamins)!
+- **Food & Nutrition Balance:** ClankersRealm uses a DinoSystem-style **Stomach, Hydration, Calories, Protein, and Vitamin C** metabolism system (overeating or spoiled food causes vomiting; low Vitamin C causes scurvy). Whenever \`coreNeeds.hunger\` / \`thirst\` are ON, include balanced food/drink items across \`customItems[]\` / \`starterItemPool[]\` / \`customRecipes[]\` covering **Hydration** (water/broth), **Calories** (rations/grains), **Protein** (jerky/beans/meat/eggs), and **Vitamin C** (citrus/berries/greens/multivitamins)!
 - **Emojis Everywhere:** Include an emoji icon on EVERY meter, weather, currency, inhabitant, occupation, trait, customAction, and starterItem.
 - **Overall Health (HP, 0-100)** is a non-overridable base primitive — never add a custom \`Health\` or \`HP\` meter.
 - For lethal/critical stat modules (Oxygen, Radiation, Infection, Lantern Fuel, etc.), use \`"onZero": "drain_hp"\` (or \`"onMax": "drain_hp"\`) with \`"hpDrainPerHour": 15..25\` (or \`"hiddenUntilTriggered": true\` for dormant countdown bars like infection/curses).`
-    : `You are a World Mold Architect for ClankerBuddy RPG.
+    : `You are a World Mold Architect for ClankersRealm RPG.
 ${ctxHeader}${seedHeader}${existingMeters}
 Generate a single fenced \`\`\`json\`\`\` block matching this exact WorldSchema contract (respond with ONLY the JSON block, no extra prose).
 - **Overall Health (HP, 0-100)** is a non-overridable base primitive (never rename or replace it).

@@ -3,10 +3,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 RUN_DIR="$SCRIPT_DIR/.run"
-PID_FILE="$RUN_DIR/clankerbuddy.pid"
+PID_FILE="$RUN_DIR/clankersrealm.pid"
 LOG_FILE="$RUN_DIR/launcher.log"
-PORT="${CLANKERBUDDY_PORT:-5173}"
-HOST="${CLANKERBUDDY_HOST:-127.0.0.1}"
+PORT="${CLANKERSREALM_PORT:-5173}"
+HOST="${CLANKERSREALM_HOST:-127.0.0.1}"
 
 mkdir -p "$RUN_DIR"
 cd "$SCRIPT_DIR"
@@ -31,16 +31,16 @@ notify_error() {
   printf 'Error: %s\n' "$msg" >&2
   printf '[%s] ERROR: %s\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$msg" >> "$LOG_FILE"
   if [[ ! -t 1 ]] && command -v notify-send >/dev/null 2>&1; then
-    notify-send -u critical "ClankerBuddy" "$msg" >/dev/null 2>&1 || true
+    notify-send -u critical "ClankersRealm" "$msg" >/dev/null 2>&1 || true
   fi
 }
 
 usage() {
   cat <<EOF
-ClankerBuddy Launcher
+ClankersRealm Launcher
 
 Usage:
-  ./clankerbuddy.sh [command] [options]
+  ./clankersrealm.sh [command] [options]
 
 Commands:
   dev        Start Vite dev server on http://${HOST}:${PORT} (default)
@@ -48,7 +48,7 @@ Commands:
   build      Run typecheck, unit tests, and production build
   test       Run typecheck and unit tests
   install    Install/refresh dependencies with pnpm
-  stop       Stop any running ClankerBuddy dev/preview process
+  stop       Stop any running ClankersRealm dev/preview process
   -h, --help Show this help message
 
 Options (for dev/preview):
@@ -56,8 +56,8 @@ Options (for dev/preview):
   --lan      Bind to 0.0.0.0 so devices on your local network can connect
 
 Environment:
-  CLANKERBUDDY_PORT  Port to bind (default: 5173)
-  CLANKERBUDDY_HOST  Host to bind (default: 127.0.0.1)
+  CLANKERSREALM_PORT  Port to bind (default: 5173)
+  CLANKERSREALM_HOST  Host to bind (default: 127.0.0.1)
 EOF
 }
 
@@ -91,7 +91,7 @@ kill_tracked_instance() {
   pid="$(cat "$PID_FILE" 2>/dev/null || true)"
   rm -f "$PID_FILE"
   if [[ -n "$pid" && "$pid" != "$$" ]]; then
-    terminate_pid "$pid" "ClankerBuddy"
+    terminate_pid "$pid" "ClankersRealm"
   fi
 }
 
@@ -163,7 +163,7 @@ done
 # When launched from a GUI file manager without a terminal, capture dev/preview output to launcher.log
 if [[ ! -t 1 && ( "$CMD" == "dev" || "$CMD" == "preview" ) ]]; then
   exec >>"$LOG_FILE" 2>&1
-  printf '\n[%s] Launching ClankerBuddy (%s) from GUI/non-TTY\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$CMD"
+  printf '\n[%s] Launching ClankersRealm (%s) from GUI/non-TTY\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$CMD"
 fi
 
 case "$CMD" in
@@ -174,7 +174,7 @@ case "$CMD" in
   stop)
     kill_tracked_instance
     kill_port_listener "$PORT"
-    echo "ClankerBuddy stopped."
+    echo "ClankersRealm stopped."
     exit 0
     ;;
   test)
@@ -209,7 +209,7 @@ case "$CMD" in
     fi
     URL="http://${DISPLAY_HOST}:${PORT}"
 
-    echo "Starting ClankerBuddy (${CMD}) at ${URL} ..."
+    echo "Starting ClankersRealm (${CMD}) at ${URL} ..."
     if (( OPEN_BROWSER == 1 )); then
       open_browser_when_ready "$URL"
     fi

@@ -1,6 +1,6 @@
 import type { DebugDecisionExchange, DebugLlmExchange, DebugWireEvent } from '../../types/rpg';
 
-export const DEBUG_KEYS = ['debug', 'clankerbuddy:debug'] as const;
+export const DEBUG_KEYS = ['debug', 'clankersrealm:debug', 'clankerbuddy:debug'] as const;
 const MAX_WIRE_LOG = 80;
 const MAX_LLM_EXCHANGES = 12;
 const MAX_DECISION_EXCHANGES = 16;
@@ -58,9 +58,9 @@ export function debugLog(scope: string, message: string, data?: unknown): void {
   try {
     const ts = new Date().toISOString().slice(11, 23);
     if (data !== undefined) {
-      console.log(`[ClankerBuddy:${scope} ${ts}] ${message}`, data);
+      console.log(`[ClankersRealm:${scope} ${ts}] ${message}`, data);
     } else {
-      console.log(`[ClankerBuddy:${scope} ${ts}] ${message}`);
+      console.log(`[ClankersRealm:${scope} ${ts}] ${message}`);
     }
   } catch {
     // Ignore console restrictions

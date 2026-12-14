@@ -137,7 +137,7 @@ export function exportChronicleToHtml(params: {
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${escapeHtml(world.title)} — ClankerBuddy Story Book</title>
+<title>${escapeHtml(world.title)} — ClankersRealm Story Book</title>
 <style>
   body { margin: 0; background: #09090b; color: #e4e4e7; font-family: system-ui, -apple-system, sans-serif; line-height: 1.65; }
   main { max-width: 780px; margin: 0 auto; padding: 36px 20px 72px; }
@@ -171,7 +171,7 @@ export function exportChronicleToHtml(params: {
 <main>
   <header>
     <h1>${escapeHtml(world.title)}</h1>
-    <p class="setting">${escapeHtml(world.setting.trim() || 'ClankerBuddy AI RPG Chronicle')}</p>
+    <p class="setting">${escapeHtml(world.setting.trim() || 'ClankersRealm AI RPG Chronicle')}</p>
   </header>
   ${rosterHtml ? `<section class="roster">${rosterHtml}</section>` : ''}
   <section>${bodyHtml}</section>

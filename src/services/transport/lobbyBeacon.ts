@@ -1,7 +1,7 @@
 import { joinRoom, type Room } from 'trystero/nostr';
 import type { PublicRoomBeacon } from '../../types/rpg';
 
-const LOBBY_APP_ID = 'clankerbuddy-public-lobby-v1';
+const LOBBY_APP_ID = 'clankersrealm-public-lobby-v1';
 const LOBBY_ROOM_ID = 'global-directory';
 const NOSTR_RELAYS = [
   'wss://nos.lol',

@@ -6,7 +6,7 @@ import { recordWireEvent } from '../debug/debugMode';
 import type { TransportAdapter, TransportCallbacks, TransportConnectOptions } from './adapter';
 import { ChunkReassembler, encodeForTransport } from './chunker';
 
-const APP_ID = 'clankerbuddy-rpg-v1';
+const APP_ID = 'clankersrealm-rpg-v1';
 
 const STUN_RTC_CONFIG: RTCConfiguration = {
   iceServers: [

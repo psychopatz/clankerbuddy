@@ -251,7 +251,7 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
         </div>
 
         <div className="flex items-center justify-between border-t border-zinc-800 px-5 py-3">
-          <span className="font-mono text-[11px] text-zinc-500">ClankerBuddy {APP_VERSION_LABEL}</span>
+          <span className="font-mono text-[11px] text-zinc-500">ClankersRealm {APP_VERSION_LABEL}</span>
           <button
             type="button"
             onClick={() => void handleRequestClose()}

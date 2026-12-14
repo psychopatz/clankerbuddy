@@ -263,7 +263,7 @@ export function deriveWeatherSeed(
   if (typeof world?.weatherSeed === 'number' && Number.isFinite(world.weatherSeed)) {
     return world.weatherSeed >>> 0;
   }
-  const str = `${world?.title || 'clankerbuddy'}:${world?.location || 'world'}`;
+  const str = `${world?.title || 'clankersrealm'}:${world?.location || 'world'}`;
   let h = 2166136261;
   for (let i = 0; i < str.length; i += 1) {
     h ^= str.charCodeAt(i);

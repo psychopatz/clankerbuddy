@@ -18,7 +18,7 @@ import {
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import { buildInviteUrl } from '../utils/invite';
-import { ClankerBuddyLogo } from './ClankerBuddyLogo';
+import { ClankersRealmLogo } from './ClankersRealmLogo';
 import { ModelQuickPicker } from './ModelQuickPicker';
 import type { SettingsTabId } from './SettingsModal';
 
@@ -123,7 +123,7 @@ export function RoomHeader({
           title="Return to Landing / Lobby (warns before leaving)"
           aria-label="Return to Lobby"
         >
-          <ClankerBuddyLogo size={32} />
+          <ClankersRealmLogo size={32} />
         </button>
         <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">

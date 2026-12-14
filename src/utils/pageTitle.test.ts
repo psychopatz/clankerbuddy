@@ -40,7 +40,7 @@ describe('buildDynamicDocumentTitle', () => {
         aiStatus: { state: 'idle' },
         imageStatus: { state: 'idle' },
       })
-    ).toBe('Choose Profile — ClankerBuddy');
+    ).toBe('Choose Profile — ClankersRealm');
 
     expect(
       buildDynamicDocumentTitle({

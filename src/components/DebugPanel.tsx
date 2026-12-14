@@ -216,7 +216,7 @@ export function DebugPanel() {
       <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-emerald-950/25 px-3.5 py-2">
         <div className="flex items-center gap-2">
           <Bug className="h-4 w-4 text-emerald-400" />
-          <span className="font-semibold text-emerald-200">ClankerBuddy Debug Inspector</span>
+          <span className="font-semibold text-emerald-200">ClankersRealm Debug Inspector</span>
           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
             debug=true
           </span>

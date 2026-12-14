@@ -335,7 +335,7 @@ export function App() {
           <Suspense
             fallback={
               <div className="flex min-h-dvh items-center justify-center text-xs text-zinc-400">
-                Loading ClankerBuddy Lobby...
+                Loading ClankersRealm Lobby...
               </div>
             }
           >

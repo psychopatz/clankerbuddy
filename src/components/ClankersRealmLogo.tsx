@@ -1,11 +1,11 @@
 import { useId } from 'react';
 
-interface ClankerBuddyLogoProps {
+interface ClankersRealmLogoProps {
   size?: number;
   className?: string;
 }
 
-export function ClankerBuddyLogo({ size = 36, className = '' }: ClankerBuddyLogoProps) {
+export function ClankersRealmLogo({ size = 36, className = '' }: ClankersRealmLogoProps) {
   const uid = useId().replace(/:/g, '');
   const bgId = `cb-bg-${uid}`;
   const goldId = `cb-gold-${uid}`;

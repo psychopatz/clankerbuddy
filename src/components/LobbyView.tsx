@@ -36,7 +36,7 @@ import { generateRoomId } from '../utils/invite';
 import { APP_VERSION_LABEL } from '../version';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
-import { ClankerBuddyLogo } from './ClankerBuddyLogo';
+import { ClankersRealmLogo } from './ClankersRealmLogo';
 import { HostSetupPanel } from './lobby/HostSetupPanel';
 import { JoinRoomPanel } from './lobby/JoinRoomPanel';
 import { SavedCampaignsPanel } from './lobby/SavedCampaignsPanel';
@@ -418,10 +418,10 @@ export function LobbyView({
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
           <div className="flex items-center gap-3">
-            <ClankerBuddyLogo size={42} />
+            <ClankersRealmLogo size={42} />
             <div>
               <h1 className="text-xl font-bold tracking-tight text-zinc-50 sm:text-2xl">
-                ClankerBuddy
+                ClankersRealm
               </h1>
               <p className="text-xs text-zinc-400">
                 Serverless P2P Multiplayer AI RPG · Local Saves · Browser ONNX &amp; AI Horde
@@ -1033,7 +1033,7 @@ export function LobbyView({
         {tab === 'saved' && <SavedCampaignsPanel />}
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-3 text-[11px] text-zinc-500">
-          <span>ClankerBuddy {APP_VERSION_LABEL} · Serverless P2P AI Tabletop</span>
+          <span>ClankersRealm {APP_VERSION_LABEL} · Serverless P2P AI Tabletop</span>
           <span>Local-first saves · WebRTC E2EE</span>
         </footer>
       </div>

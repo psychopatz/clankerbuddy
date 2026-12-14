@@ -1,6 +1,6 @@
 import type { RoomRecord } from '../../types/rpg';
 
-const DB_NAME = 'clankerbuddy-media';
+const DB_NAME = 'clankersrealm-media';
 const STORE_NAME = 'images';
 const DB_VERSION = 1;
 export const IDB_MEDIA_PREFIX = 'idb://';

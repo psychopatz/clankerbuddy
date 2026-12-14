@@ -230,7 +230,7 @@ export interface UnifiedAudioSyncParams {
 }
 
 /**
- * Single Unified Web Audio Pipeline for ClankerBuddy:
+ * Single Unified Web Audio Pipeline for ClankersRealm:
  * - One shared `AudioContext` + single user-gesture unlock
  * - Four isolated Gain buses: `sfxBus`, `ambienceBus`, `musicBus`, and `battleBus`
  * - Smooth automatic crossfading between Menu Overture, In-Game Exploration Soundtrack, Room Ambience, and JRPG Battle Music

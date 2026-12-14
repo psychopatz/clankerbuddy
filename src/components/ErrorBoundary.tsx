@@ -23,7 +23,7 @@ function isChunkLoadError(err: Error | null): boolean {
 }
 
 /**
- * Root-level ErrorBoundary so ClankerBuddy NEVER renders a silent blank black screen on
+ * Root-level ErrorBoundary so ClankersRealm NEVER renders a silent blank black screen on
  * stale Vercel lazy-chunk loads or unexpected runtime/schema errors.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
@@ -40,7 +40,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   componentDidCatch(error: Error, info: ErrorInfo): void {
     this.setState({ componentStack: info.componentStack || '' });
     // eslint-disable-next-line no-console
-    console.error('[ClankerBuddy ErrorBoundary]', error, info.componentStack);
+    console.error('[ClankersRealm ErrorBoundary]', error, info.componentStack);
   }
 
   private handleCopy = async () => {
@@ -81,8 +81,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               </h1>
               <p className="mt-1 text-xs leading-relaxed text-zinc-300">
                 {staleChunk
-                  ? 'A newer version of ClankerBuddy was deployed while this tab was open. Reloading will load the latest files cleanly without losing your local saves.'
-                  : 'ClankerBuddy hit an unexpected rendering error. Your local saves are intact — reload or return to the lobby, or copy the error below to report it.'}
+                  ? 'A newer version of ClankersRealm was deployed while this tab was open. Reloading will load the latest files cleanly without losing your local saves.'
+                  : 'ClankersRealm hit an unexpected rendering error. Your local saves are intact — reload or return to the lobby, or copy the error below to report it.'}
               </p>
             </div>
           </div>

@@ -1,6 +1,6 @@
-# ClankerBuddy — Agent Instructions
+# ClankersRealm — Agent Instructions
 
-ClankerBuddy is a serverless P2P multiplayer AI tabletop RPG (React + TypeScript + Vite + Vitest + Three.js + Web Audio + Trystero/Nostr WebRTC).
+ClankersRealm is a serverless P2P multiplayer AI tabletop RPG (React + TypeScript + Vite + Vitest + Three.js + Web Audio + Trystero/Nostr WebRTC).
 
 ## Commands
 - `npm run build` — TypeScript check (`tsc -b`) + production Vite bundle

@@ -18,11 +18,11 @@ function truncateText(text: string, maxLen: number): string {
 
 export function buildDynamicDocumentTitle(input: DynamicTitleInput): string {
   if (!input.hasAccount) {
-    return 'Choose Profile — ClankerBuddy';
+    return 'Choose Profile — ClankersRealm';
   }
 
   if (!input.roomId || !input.world) {
-    return 'ClankerBuddy — Multiplayer AI RPG';
+    return 'ClankersRealm — Multiplayer AI RPG';
   }
 
   const campaign = truncateText(input.world.title || 'Adventure', 30);
@@ -30,11 +30,11 @@ export function buildDynamicDocumentTitle(input: DynamicTitleInput): string {
   const roundTag = isRoundRobin ? `R${input.roundState.roundNumber}` : '';
 
   if (input.aiStatus.state === 'generating' || input.aiStatus.state === 'queued') {
-    return `✦ GM Writing… · ${campaign} — ClankerBuddy`;
+    return `✦ GM Writing… · ${campaign} — ClankersRealm`;
   }
 
   if (input.imageStatus.state === 'generating' || input.imageStatus.state === 'queued') {
-    return `◈ Painting Scene… · ${campaign} — ClankerBuddy`;
+    return `◈ Painting Scene… · ${campaign} — ClankersRealm`;
   }
 
   if (
@@ -43,16 +43,16 @@ export function buildDynamicDocumentTitle(input: DynamicTitleInput): string {
     input.activeAccountId &&
     input.roundState.activeTurnAccountId === input.activeAccountId
   ) {
-    return `⚔ Your Turn (${roundTag}) · ${campaign} — ClankerBuddy`;
+    return `⚔ Your Turn (${roundTag}) · ${campaign} — ClankersRealm`;
   }
 
   const loc = input.world.location.trim();
   if (loc) {
     const shortLoc = truncateText(loc.split('--')[0].split('(')[0], 26);
     if (shortLoc) {
-      return `${roundTag ? `${roundTag} · ` : ''}${shortLoc} · ${campaign} — ClankerBuddy`;
+      return `${roundTag ? `${roundTag} · ` : ''}${shortLoc} · ${campaign} — ClankersRealm`;
     }
   }
 
-  return `${roundTag ? `${roundTag} · ` : ''}${campaign} — ClankerBuddy`;
+  return `${roundTag ? `${roundTag} · ` : ''}${campaign} — ClankersRealm`;
 }

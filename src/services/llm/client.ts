@@ -778,7 +778,7 @@ async function generateViaOpenAiCompat({
   }
   if (base.includes('openrouter.ai') && typeof window !== 'undefined') {
     headers['HTTP-Referer'] = window.location.origin;
-    headers['X-Title'] = 'ClankerBuddy';
+    headers['X-Title'] = 'ClankersRealm';
   }
 
   const payload: Record<string, unknown> = {

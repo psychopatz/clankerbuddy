@@ -1,4 +1,4 @@
-# ClankerBuddy
+# ClankersRealm
 
 Zero-backend, two-player tabletop AI RPG running purely in the browser with `localStorage` persistence, encrypted WebRTC peer-to-peer sync (`trystero/nostr`), and direct **AI Horde v2** integration.
 
@@ -12,18 +12,18 @@ Zero-backend, two-player tabletop AI RPG running purely in the browser with `loc
 ## Quick Start (Local)
 
 ```bash
-./clankerbuddy.sh            # Start dev server on port 5173 and open browser
-./clankerbuddy.sh --no-open  # Start dev server without opening a browser tab
-./clankerbuddy.sh --lan      # Expose dev server on your LAN (0.0.0.0)
-./clankerbuddy.sh preview    # Build and preview the production bundle
-./clankerbuddy.sh test       # Run TypeScript typecheck + Vitest unit tests
-./clankerbuddy.sh build      # Run typecheck, tests, and production build
-./clankerbuddy.sh stop       # Stop any running ClankerBuddy server
+./clankersrealm.sh            # Start dev server on port 5173 and open browser
+./clankersrealm.sh --no-open  # Start dev server without opening a browser tab
+./clankersrealm.sh --lan      # Expose dev server on your LAN (0.0.0.0)
+./clankersrealm.sh preview    # Build and preview the production bundle
+./clankersrealm.sh test       # Run TypeScript typecheck + Vitest unit tests
+./clankersrealm.sh build      # Run typecheck, tests, and production build
+./clankersrealm.sh stop       # Stop any running ClankersRealm server
 ```
 
 ## Deploying to Vercel
 
-1. Import `psychopatz/clankerbuddy` in Vercel (`vercel.com/new`).
+1. Import `psychopatz/clankersrealm` in Vercel (`vercel.com/new`).
 2. Vercel auto-detects **Vite**:
    - **Install Command:** `pnpm install`
    - **Build Command:** `pnpm build`
