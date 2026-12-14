@@ -38,6 +38,29 @@ import { sanitizeGoalDef } from './goals';
 import { sanitizeJobDef, sanitizeRecurringBillDef, sanitizeScheduleSlot } from './ecosystem';
 import { sanitizeHexColor, sanitizeUiIconSpec } from './svgSanitize';
 
+/**
+ * Single source of truth for WorldSchema collection limits.
+ * Shared across sanitizers (`ensureWorldSchema`), external JSON parser (`parseExternalWorldPatch`),
+ * and additive merges (`mergeWorldSchemaPatch`) so caps can NEVER drift or silently truncate merged items.
+ */
+export const SCHEMA_CAPS = {
+  meters: 6,
+  weathers: 8,
+  customItems: 32,
+  customRecipes: 16,
+  rules: 16,
+  inhabitants: 16,
+  occupations: 12,
+  statProfiles: 8,
+  starterItemPool: 24,
+  customActions: 12,
+  goals: 12,
+  jobs: 10,
+  recurringBills: 10,
+  traitsPerSide: 16,
+  lootLoreChars: 420,
+} as const;
+
 export const GM_PERSONA_PRESETS: WorldGmPersona[] = [
   {
     id: 'classic',
@@ -540,7 +563,9 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
   const cleanGmPersona = sanitizeGmPersona(raw.gmPersona);
   const cleanTone = sanitizeContentTone(raw.contentTone);
   const cleanLootLore =
-    typeof raw.lootLore === 'string' && raw.lootLore.trim() ? raw.lootLore.trim().slice(0, 420) : undefined;
+    typeof raw.lootLore === 'string' && raw.lootLore.trim()
+      ? raw.lootLore.trim().slice(0, SCHEMA_CAPS.lootLoreChars)
+      : undefined;
   const cleanFateToken = sanitizeFateToken(raw.fateToken);
   const cleanTraitPool = sanitizeTraitPool(raw.traitPool);
   const cleanStarterItems = sanitizeStarterItemPool(raw.starterItemPool);
@@ -548,43 +573,43 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ? raw.customActions
         .map((a) => sanitizeCustomAction(a))
         .filter((a): a is NonNullable<typeof a> => Boolean(a))
-        .slice(0, 6)
+        .slice(0, SCHEMA_CAPS.customActions)
     : undefined;
   const cleanInhabitants = Array.isArray(raw.inhabitants)
     ? raw.inhabitants
         .map((h) => sanitizeInhabitantDef(h))
         .filter((h): h is NonNullable<typeof h> => Boolean(h))
-        .slice(0, 12)
+        .slice(0, SCHEMA_CAPS.inhabitants)
     : undefined;
   const cleanOccupations = Array.isArray(raw.occupations)
     ? raw.occupations
         .map((o) => sanitizeOccupationDef(o))
         .filter((o): o is NonNullable<typeof o> => Boolean(o))
-        .slice(0, 6)
+        .slice(0, SCHEMA_CAPS.occupations)
     : undefined;
   const cleanStatProfiles = Array.isArray(raw.statProfiles)
     ? raw.statProfiles
         .map((sp) => sanitizeStatProfileDef(sp))
         .filter((sp): sp is NonNullable<typeof sp> => Boolean(sp))
-        .slice(0, 4)
+        .slice(0, SCHEMA_CAPS.statProfiles)
     : undefined;
   const cleanGoals = Array.isArray(raw.goals)
     ? raw.goals
         .map((g) => sanitizeGoalDef(g))
         .filter((g): g is NonNullable<typeof g> => Boolean(g))
-        .slice(0, 12)
+        .slice(0, SCHEMA_CAPS.goals)
     : undefined;
   const cleanJobs = Array.isArray(raw.jobs)
     ? raw.jobs
         .map((j) => sanitizeJobDef(j))
         .filter((j): j is NonNullable<typeof j> => Boolean(j))
-        .slice(0, 8)
+        .slice(0, SCHEMA_CAPS.jobs)
     : undefined;
   const cleanBills = Array.isArray(raw.recurringBills)
     ? raw.recurringBills
         .map((b) => sanitizeRecurringBillDef(b))
         .filter((b): b is NonNullable<typeof b> => Boolean(b))
-        .slice(0, 6)
+        .slice(0, SCHEMA_CAPS.recurringBills)
     : undefined;
 
   return {
@@ -1477,7 +1502,7 @@ export function sanitizeTraitPool(raw?: Partial<WorldTraitPool> | null): WorldTr
         icon: sanitizeUiIconSpec(r.icon) ?? { kind: 'emoji', value: fallbackEmoji },
         ...(typeof r.category === 'string' && r.category.trim() ? { category: r.category.trim().slice(0, 24) } : {}),
       });
-      if (out.length >= 8) break;
+      if (out.length >= SCHEMA_CAPS.traitsPerSide) break;
     }
     return out;
   };
@@ -1513,7 +1538,7 @@ export function sanitizeStarterItemPool(raw: unknown): WorldStarterItemOption[] 
       ...(r.effect ? { effect: r.effect } : {}),
       ...(Array.isArray(r.tags) ? { tags: r.tags.filter((t): t is string => typeof t === 'string').slice(0, 4) } : {}),
     });
-    if (out.length >= 24) break;
+    if (out.length >= SCHEMA_CAPS.starterItemPool) break;
   }
   return out.length > 0 ? out : undefined;
 }

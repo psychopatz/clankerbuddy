@@ -214,7 +214,9 @@ export function rankBeatsByBm25(queryText: string, beats: StoryBeat[]): { beat: 
       score += idf * (num / den);
     }
 
-    if (score > 0) {
+    // Minimum BM25 relevance floor prevents a single stray common word in a multi-word query from pulling noise
+    const minScore = queryTerms.length >= 3 ? 0.9 : 0.35;
+    if (score >= minScore) {
       scored.push({ beat: beats[i], score });
     }
   }
@@ -224,16 +226,17 @@ export function rankBeatsByBm25(queryText: string, beats: StoryBeat[]): { beat: 
 
 /**
  * Fuses dense semantic rankings (ONNX / OpenAI embeddings) and sparse BM25 rankings
- * using Reciprocal Rank Fusion (RRF), returning the top-K recalled memories in
- * chronological order so the GM reads past flashbacks coherently.
+ * using Reciprocal Rank Fusion (RRF), with an optional light boost for beats mentioning
+ * the active room or present NPCs, returning the top-K recalled memories in chronological order.
  */
 export function fuseHybridRankings(params: {
   beats: StoryBeat[];
   denseRanking: { beat: StoryBeat; score: number }[];
   bm25Ranking: { beat: StoryBeat; score: number }[];
   topK: number;
+  boostTerms?: string[];
 }): RecalledMemory[] {
-  const { beats, denseRanking, bm25Ranking, topK } = params;
+  const { beats, denseRanking, bm25Ranking, topK, boostTerms } = params;
   if (beats.length === 0 || topK <= 0) return [];
 
   const rrfK = 45;
@@ -258,6 +261,19 @@ export function fuseHybridRankings(params: {
       score: (prev?.score ?? 0) + contribution,
     });
   });
+
+  // Light entity/location boost so revisiting a room or NPC reliably surfaces its exact past history
+  const cleanBoosts = (boostTerms ?? [])
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 3);
+  if (cleanBoosts.length > 0) {
+    for (const entry of fused.values()) {
+      const hay = entry.beat.text.toLowerCase();
+      if (cleanBoosts.some((term) => hay.includes(term))) {
+        entry.score += 0.012;
+      }
+    }
+  }
 
   const picked = Array.from(fused.values())
     .sort((a, b) => b.score - a.score)

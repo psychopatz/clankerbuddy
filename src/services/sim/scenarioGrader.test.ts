@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultWorldSchema, sanitizeStarterItemPool } from './worldSchema';
+import { SCHEMA_CAPS, createDefaultWorldSchema, ensureWorldSchema, sanitizeStarterItemPool } from './worldSchema';
 import { mergeWorldSchemaPatch } from './rules';
 import { buildScoreUpgradePrompt, evaluateScenarioDepth } from './scenarioGrader';
 
@@ -144,5 +144,19 @@ describe('scenarioGrader (decoupled pinpoint grader)', () => {
     expect(merged.starterItemPool?.length).toBe(16);
     expect(merged.starterItemPool?.some((i) => i.tier === 'uncommon')).toBe(true);
     expect(merged.starterItemPool?.some((i) => i.tier === 'rare')).toBe(true);
+  });
+
+  it('keeps mergeWorldSchemaPatch and ensureWorldSchema caps aligned via SCHEMA_CAPS', () => {
+    const strengths = Array.from({ length: 12 }, (_, i) => ({
+      id: `str_${i}`,
+      name: `Strength ${i}`,
+      description: 'Desc',
+      icon: { kind: 'emoji' as const, value: '✨' },
+    }));
+    const merged = ensureWorldSchema(
+      mergeWorldSchemaPatch(createDefaultWorldSchema(), { traitPool: { strengths, flaws: [] } }, 'merge')
+    );
+    expect(merged.traitPool?.strengths.length).toBe(12);
+    expect(SCHEMA_CAPS.traitsPerSide).toBe(16);
   });
 });

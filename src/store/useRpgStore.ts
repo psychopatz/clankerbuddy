@@ -4486,6 +4486,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     }
 
+    // Build entity/location boost terms (active room + present NPCs) so revisiting a room/NPC recalls its history
+    const activeNode = getActiveMapNode(world.campaignMap);
+    const activeRoomNpcs = (world.npcs ?? [])
+      .filter((n) => n.alive && (!activeNode || (n.currentNodeId || n.homeNodeId) === activeNode.id))
+      .map((n) => n.name);
+    const boostTerms = [activeNode?.title || world.location, ...activeRoomNpcs].filter(Boolean);
+
     // Local retrieval (ONNX Web Worker / OpenAI-compat / BM25)
     const localRes = await retrieveRelevantMemories({
       queryText,
@@ -4493,6 +4500,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       participants: participantList,
       settings: state.ragSettings,
       topK,
+      boostTerms,
     });
     recordPeerJobOutcome(selfAccountId, 'rag', true);
     const hostName = state.participants[selfAccountId]?.name || 'Host';

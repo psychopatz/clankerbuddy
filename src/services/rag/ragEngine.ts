@@ -222,8 +222,9 @@ export async function retrieveRelevantMemories(params: {
   participants: CharacterProfile[];
   settings: RagSettings;
   topK?: number;
+  boostTerms?: string[];
 }): Promise<RagRetrievalResult> {
-  const { queryText, archiveEntries, participants, settings } = params;
+  const { queryText, archiveEntries, participants, settings, boostTerms } = params;
   const topK = params.topK ?? settings.topK ?? 3;
   const beats = buildStoryBeats(archiveEntries, participants);
 
@@ -241,7 +242,7 @@ export async function retrieveRelevantMemories(params: {
   // Pure BM25 mode
   if (settings.provider === 'bm25') {
     return {
-      memories: fuseHybridRankings({ beats, denseRanking: [], bm25Ranking, topK }),
+      memories: fuseHybridRankings({ beats, denseRanking: [], bm25Ranking, topK, boostTerms }),
       method: 'bm25',
       model: 'BM25 Keyword',
       poolSize: beats.length,
@@ -264,7 +265,7 @@ export async function retrieveRelevantMemories(params: {
         });
       }
       return {
-        memories: fuseHybridRankings({ beats, denseRanking: [], bm25Ranking, topK }),
+        memories: fuseHybridRankings({ beats, denseRanking: [], bm25Ranking, topK, boostTerms }),
         method: 'bm25',
         model: `${modelId} (warming up)`,
         poolSize: beats.length,
@@ -274,16 +275,21 @@ export async function retrieveRelevantMemories(params: {
 
   try {
     const queryHash = hashText(`q::${queryText}`);
-    const allHashes = [queryHash, ...beats.map((b) => b.contentHash)];
-    const cached = await getCachedVectors(modelId, allHashes);
+    // Only look up & persist story beat vectors in IndexedDB (ephemeral per-turn queries stay in memory!)
+    const beatHashes = beats.map((b) => b.contentHash);
+    const cached = await getCachedVectors(modelId, beatHashes);
 
-    const missingInputs: { hash: string; text: string }[] = [];
-    if (!cached.has(queryHash)) {
-      missingInputs.push({ hash: queryHash, text: queryText });
-    }
+    // Prioritize top-20 BM25 candidates + 6 most recent beats so cold 100-beat archives never time out
+    const priorityBeatIds = new Set<string>();
+    for (const item of bm25Ranking.slice(0, 20)) priorityBeatIds.add(item.beat.beatId);
+    for (const recentBeat of beats.slice(-6)) priorityBeatIds.add(recentBeat.beatId);
+
+    const missingInputs: { hash: string; text: string; persist: boolean }[] = [
+      { hash: queryHash, text: queryText, persist: false },
+    ];
     for (const beat of beats) {
-      if (!cached.has(beat.contentHash)) {
-        missingInputs.push({ hash: beat.contentHash, text: beat.text });
+      if (!cached.has(beat.contentHash) && priorityBeatIds.has(beat.beatId)) {
+        missingInputs.push({ hash: beat.contentHash, text: beat.text, persist: true });
       }
     }
 
@@ -308,15 +314,19 @@ export async function retrieveRelevantMemories(params: {
       const toStore: { hash: string; vector: Float32Array }[] = [];
       for (let i = 0; i < missingInputs.length && i < embedded.length; i += 1) {
         cached.set(missingInputs[i].hash, embedded[i]);
-        toStore.push({ hash: missingInputs[i].hash, vector: embedded[i] });
+        if (missingInputs[i].persist) {
+          toStore.push({ hash: missingInputs[i].hash, vector: embedded[i] });
+        }
       }
-      await putCachedVectors(modelId, toStore);
+      if (toStore.length > 0) {
+        await putCachedVectors(modelId, toStore);
+      }
     }
 
     const queryVec = cached.get(queryHash);
     if (!queryVec) {
       return {
-        memories: fuseHybridRankings({ beats, denseRanking: [], bm25Ranking, topK }),
+        memories: fuseHybridRankings({ beats, denseRanking: [], bm25Ranking, topK, boostTerms }),
         method: 'bm25',
         model: 'BM25 Fallback',
         poolSize: beats.length,
@@ -334,7 +344,7 @@ export async function retrieveRelevantMemories(params: {
       .sort((a, b) => b.score - a.score);
 
     return {
-      memories: fuseHybridRankings({ beats, denseRanking, bm25Ranking, topK }),
+      memories: fuseHybridRankings({ beats, denseRanking, bm25Ranking, topK, boostTerms }),
       method: settings.provider === 'onnx' ? 'onnx+bm25' : 'openai+bm25',
       model: modelId,
       poolSize: beats.length,
@@ -342,7 +352,7 @@ export async function retrieveRelevantMemories(params: {
   } catch {
     // Graceful degradation to BM25 if embeddings endpoint/worker throws
     return {
-      memories: fuseHybridRankings({ beats, denseRanking: [], bm25Ranking, topK }),
+      memories: fuseHybridRankings({ beats, denseRanking: [], bm25Ranking, topK, boostTerms }),
       method: 'bm25',
       model: 'BM25 Fallback',
       poolSize: beats.length,

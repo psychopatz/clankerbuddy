@@ -27,6 +27,7 @@ import { sanitizeHexColor, sanitizeInlineSvg, sanitizeUiIconSpec } from './svgSa
 import { sanitizeGoalDef } from './goals';
 import { sanitizeJobDef, sanitizeRecurringBillDef } from './ecosystem';
 import {
+  SCHEMA_CAPS,
   adjustCharacterMeter,
   ensureCharacterMeters,
   ensureWorldSchema,
@@ -1917,7 +1918,7 @@ export function parseAndLintSchemaPaste(
   const cleanTone = sanitizeContentTone(rawSchemaObj.contentTone);
   if (cleanTone) schemaPatch.contentTone = cleanTone;
   if (typeof rawSchemaObj.lootLore === 'string' && rawSchemaObj.lootLore.trim()) {
-    schemaPatch.lootLore = rawSchemaObj.lootLore.trim().slice(0, 260);
+    schemaPatch.lootLore = rawSchemaObj.lootLore.trim().slice(0, SCHEMA_CAPS.lootLoreChars);
   }
   const cleanFate = sanitizeFateToken(rawSchemaObj.fateToken as Partial<NonNullable<WorldSchema['fateToken']>>);
   if (cleanFate) schemaPatch.fateToken = cleanFate;
@@ -1929,7 +1930,7 @@ export function parseAndLintSchemaPaste(
     const cleanActs = rawSchemaObj.customActions
       .map((a) => sanitizeCustomAction(a as Partial<NonNullable<WorldSchema['customActions']>[number]>))
       .filter((a): a is NonNullable<typeof a> => Boolean(a))
-      .slice(0, 6);
+      .slice(0, SCHEMA_CAPS.customActions);
     if (cleanActs.length > 0) schemaPatch.customActions = cleanActs;
   }
   if (sanitizedMeters) schemaPatch.meters = sanitizedMeters;
@@ -1944,55 +1945,55 @@ export function parseAndLintSchemaPaste(
         effect: i.effect || 'utility',
         tags: Array.isArray(i.tags) ? i.tags : [slugifyMeterId(i.name)],
       }))
-      .slice(0, 32);
+      .slice(0, SCHEMA_CAPS.customItems);
   }
   if (Array.isArray(rawSchemaObj.customRecipes)) {
     const cleanRecs = rawSchemaObj.customRecipes
       .map((r) => sanitizeCustomRecipe(r as Partial<WorldSchema['customRecipes'][number]>))
       .filter((r): r is NonNullable<typeof r> => Boolean(r))
-      .slice(0, 16);
+      .slice(0, SCHEMA_CAPS.customRecipes);
     if (cleanRecs.length > 0) schemaPatch.customRecipes = cleanRecs;
   }
   if (Array.isArray(rawSchemaObj.inhabitants)) {
     const cleanInh = rawSchemaObj.inhabitants
       .map((h) => sanitizeInhabitantDef(h as Partial<WorldSchema['inhabitants'] extends (infer U)[] | undefined ? U : never>))
       .filter((h): h is NonNullable<typeof h> => Boolean(h))
-      .slice(0, 12);
+      .slice(0, SCHEMA_CAPS.inhabitants);
     if (cleanInh.length > 0) schemaPatch.inhabitants = cleanInh;
   }
   if (Array.isArray(rawSchemaObj.occupations)) {
     const cleanOcc = rawSchemaObj.occupations
       .map((o) => sanitizeOccupationDef(o as Partial<NonNullable<WorldSchema['occupations']>[number]>))
       .filter((o): o is NonNullable<typeof o> => Boolean(o))
-      .slice(0, 6);
+      .slice(0, SCHEMA_CAPS.occupations);
     if (cleanOcc.length > 0) schemaPatch.occupations = cleanOcc;
   }
   if (Array.isArray(rawSchemaObj.statProfiles)) {
     const cleanProf = rawSchemaObj.statProfiles
       .map((sp) => sanitizeStatProfileDef(sp as Partial<NonNullable<WorldSchema['statProfiles']>[number]>))
       .filter((sp): sp is NonNullable<typeof sp> => Boolean(sp))
-      .slice(0, 4);
+      .slice(0, SCHEMA_CAPS.statProfiles);
     if (cleanProf.length > 0) schemaPatch.statProfiles = cleanProf;
   }
   if (Array.isArray(rawSchemaObj.goals)) {
     const cleanGoals = rawSchemaObj.goals
       .map((g) => sanitizeGoalDef(g as Record<string, unknown>))
       .filter((g): g is NonNullable<typeof g> => Boolean(g))
-      .slice(0, 12);
+      .slice(0, SCHEMA_CAPS.goals);
     if (cleanGoals.length > 0) schemaPatch.goals = cleanGoals;
   }
   if (Array.isArray(rawSchemaObj.jobs)) {
     const cleanJobs = rawSchemaObj.jobs
       .map((j) => sanitizeJobDef(j))
       .filter((j): j is NonNullable<typeof j> => Boolean(j))
-      .slice(0, 8);
+      .slice(0, SCHEMA_CAPS.jobs);
     if (cleanJobs.length > 0) schemaPatch.jobs = cleanJobs;
   }
   if (Array.isArray(rawSchemaObj.recurringBills)) {
     const cleanBills = rawSchemaObj.recurringBills
       .map((b) => sanitizeRecurringBillDef(b))
       .filter((b): b is NonNullable<typeof b> => Boolean(b))
-      .slice(0, 6);
+      .slice(0, SCHEMA_CAPS.recurringBills);
     if (cleanBills.length > 0) schemaPatch.recurringBills = cleanBills;
   }
   if (normalizedRules) {
@@ -2000,7 +2001,7 @@ export function parseAndLintSchemaPaste(
     const knownMeters = [...(existingSchema?.meters ?? []), ...(sanitizedMeters ?? [])];
     const autoMeters = autoHealMissingRuleMeters(normalizedRules, knownMeters, repairs);
     if (autoMeters.length > 0) {
-      schemaPatch.meters = [...(schemaPatch.meters ?? []), ...autoMeters].slice(0, 6);
+      schemaPatch.meters = [...(schemaPatch.meters ?? []), ...autoMeters].slice(0, SCHEMA_CAPS.meters);
     }
   }
 
@@ -2095,19 +2096,19 @@ export function mergeWorldSchemaPatch(
     return ensureWorldSchema(patch);
   }
 
-  const mergedMeters = upsertByKey(base.meters, patch.meters, (x) => x.id || x.label, 6);
-  const mergedWeathers = upsertByKey(base.weathers, patch.weathers, (x) => x.id || x.label, 8);
-  const mergedItems = upsertByKey(base.customItems, patch.customItems, (x) => x.name, 32);
-  const mergedRules = upsertByKey(base.rules, patch.rules, (x) => x.name || x.id, 16);
-  const mergedRecipes = upsertByKey(base.customRecipes, patch.customRecipes, (x) => x.id || x.name, 16);
-  const mergedInhabitants = upsertByKey(base.inhabitants, patch.inhabitants, (x) => x.id || x.name, 16);
-  const mergedOccupations = upsertByKey(base.occupations, patch.occupations, (x) => x.id || x.label, 12);
-  const mergedStatProfiles = upsertByKey(base.statProfiles, patch.statProfiles, (x) => x.id || x.label, 8);
-  const mergedStarterPool = upsertByKey(base.starterItemPool, patch.starterItemPool, (x) => x.id || x.name, 24);
-  const mergedActions = upsertByKey(base.customActions, patch.customActions, (x) => x.id || x.label, 12);
-  const mergedGoals = upsertByKey(base.goals, patch.goals, (x) => x.id || x.title, 12);
-  const mergedJobs = upsertByKey(base.jobs, patch.jobs, (x) => x.id || x.title, 10);
-  const mergedBills = upsertByKey(base.recurringBills, patch.recurringBills, (x) => x.id || x.label, 10);
+  const mergedMeters = upsertByKey(base.meters, patch.meters, (x) => x.id || x.label, SCHEMA_CAPS.meters);
+  const mergedWeathers = upsertByKey(base.weathers, patch.weathers, (x) => x.id || x.label, SCHEMA_CAPS.weathers);
+  const mergedItems = upsertByKey(base.customItems, patch.customItems, (x) => x.name, SCHEMA_CAPS.customItems);
+  const mergedRules = upsertByKey(base.rules, patch.rules, (x) => x.name || x.id, SCHEMA_CAPS.rules);
+  const mergedRecipes = upsertByKey(base.customRecipes, patch.customRecipes, (x) => x.id || x.name, SCHEMA_CAPS.customRecipes);
+  const mergedInhabitants = upsertByKey(base.inhabitants, patch.inhabitants, (x) => x.id || x.name, SCHEMA_CAPS.inhabitants);
+  const mergedOccupations = upsertByKey(base.occupations, patch.occupations, (x) => x.id || x.label, SCHEMA_CAPS.occupations);
+  const mergedStatProfiles = upsertByKey(base.statProfiles, patch.statProfiles, (x) => x.id || x.label, SCHEMA_CAPS.statProfiles);
+  const mergedStarterPool = upsertByKey(base.starterItemPool, patch.starterItemPool, (x) => x.id || x.name, SCHEMA_CAPS.starterItemPool);
+  const mergedActions = upsertByKey(base.customActions, patch.customActions, (x) => x.id || x.label, SCHEMA_CAPS.customActions);
+  const mergedGoals = upsertByKey(base.goals, patch.goals, (x) => x.id || x.title, SCHEMA_CAPS.goals);
+  const mergedJobs = upsertByKey(base.jobs, patch.jobs, (x) => x.id || x.title, SCHEMA_CAPS.jobs);
+  const mergedBills = upsertByKey(base.recurringBills, patch.recurringBills, (x) => x.id || x.label, SCHEMA_CAPS.recurringBills);
 
   const mergedTraitPool =
     base.traitPool || patch.traitPool
@@ -2116,13 +2117,13 @@ export function mergeWorldSchemaPatch(
             base.traitPool?.strengths,
             patch.traitPool?.strengths,
             (x) => x.id || x.name,
-            16
+            SCHEMA_CAPS.traitsPerSide
           ),
           flaws: upsertByKey(
             base.traitPool?.flaws,
             patch.traitPool?.flaws,
             (x) => x.id || x.name,
-            16
+            SCHEMA_CAPS.traitsPerSide
           ),
         }
       : undefined;
