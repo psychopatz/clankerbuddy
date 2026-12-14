@@ -160,6 +160,28 @@ export function App() {
     };
   }, []);
 
+  // Compute tension pulse trigger (critical HP, active bleeding, or an enemy actively pursuing the player)
+  const localParticipant = activeAccount ? participants[activeAccount.id] : undefined;
+  const tensionActive = useMemo(() => {
+    if (!roomId || !localParticipant) return false;
+    const hpRatio = localParticipant.maxHp > 0 ? localParticipant.hp / localParticipant.maxHp : 1;
+    if (hpRatio <= 0.3) return true;
+    if (
+      localParticipant.body &&
+      Object.values(localParticipant.body.parts).some((pt) =>
+        pt.wounds.some((w) => w.bleedingRate > 0 && !w.bandaged)
+      )
+    ) {
+      return true;
+    }
+    const pursued = (world?.campaignMap?.nodes ?? []).some((n) =>
+      (n.enemies ?? []).some(
+        (e) => !e.defeated && e.vitality > 0 && e.chasingAccountId === localParticipant.accountId
+      )
+    );
+    return pursued;
+  }, [roomId, localParticipant, world?.campaignMap]);
+
   // Sync unified Web Audio pipeline (SFX, menu/exploration soundtrack, shelter-aware room ambience & JRPG battle music)
   useEffect(() => {
     roomAmbience.sync({
@@ -169,6 +191,7 @@ export function App() {
       nodeKind: activeMapNode?.kind,
       genre: world?.ruleset?.genre,
       shelter: activeMapNode?.shelter,
+      tensionActive,
       inCombat: Boolean(roomId && world?.combat?.active),
       battleEnabled: Boolean(roomId && soundEnabled && (uiSettings.battleMusicEnabled ?? true)),
       battleVolumePct: uiSettings.battleMusicVolume ?? 55,
@@ -189,6 +212,7 @@ export function App() {
     uiSettings.sfxVolume,
     activeMapNode?.kind,
     activeMapNode?.shelter,
+    tensionActive,
     world?.ruleset?.genre,
     world?.combat?.active,
   ]);

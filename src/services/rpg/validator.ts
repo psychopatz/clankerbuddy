@@ -16,8 +16,11 @@ const PROMPT_ECHO_PATTERNS: { pattern: RegExp; label: string }[] = [
   { pattern: /(?:^|\n)\s*RECALLED PAST EVENTS/i, label: 'echoed RECALLED PAST EVENTS header' },
   { pattern: /ANTI-GODMODING RULE\s*:/i, label: 'echoed system rules' },
   { pattern: /\[Attempted Action by\s+/i, label: 'echoed bracketed player action tag' },
+  { pattern: /\[Action by\s+/i, label: 'echoed bracketed player action tag' },
   { pattern: /\[Risky Attempt by\s+/i, label: 'echoed bracketed risky action tag' },
   { pattern: /\[Speech by\s+/i, label: 'echoed bracketed speech tag' },
+  { pattern: /(?:^|\n)\s*NEARBY RADAR\s*\(1 hop/i, label: 'echoed NEARBY RADAR header' },
+  { pattern: /(?:^|\n)\s*BEAT\s*\[(?:SCENE|ARRIVAL|DIALOGUE|COMBAT|EVENT|CONTINUE)\]\s*:/i, label: 'echoed BEAT directive' },
   { pattern: /(?:^|\n)\s*Scene state:\s*\n-\s*Round:/i, label: 'echoed Scene state block' },
   { pattern: /(?:^|\n)\s*Party roster:\s*\n-\s*/i, label: 'echoed Party roster block' },
 ];
@@ -67,6 +70,22 @@ export function trimAtWordBoundary(text: string, maxChars: number): string {
   const lastSpace = slice.lastIndexOf(' ');
   const cut = lastSpace >= Math.floor(maxChars * 0.55) ? slice.slice(0, lastSpace) : slice;
   return cut.replace(/[,;:\-–—("'`“]+$/, '').trim();
+}
+
+/**
+ * Strips common tabletop/D&D narrator slop ("What do you do?", leading "Narrator:"/"GM:" tags)
+ * without altering the actual in-world fiction.
+ */
+export function stripTabletopSlop(text: string): string {
+  let out = text.trim();
+  // Remove leading "GM:" or "Narrator:" speaker prefix
+  out = out.replace(/^(?:GM|Game Master|Narrator)\s*:\s*/i, '');
+  // Remove trailing tabletop prompt clichés at the end of the response
+  out = out.replace(
+    /(?:\s*\n+\s*|\s+)(?:What (?:do|will) you do(?: next)?\??|How do you (?:respond|proceed)\??|Your move(?:, [^.!?\n]+)?[.!?]?)\s*$/i,
+    ''
+  );
+  return out.trim();
 }
 
 /**
@@ -121,7 +140,12 @@ export function validateGmOutput(params: {
     };
   }
 
-  const parsed = parseGmResponseWithChoices(trimmed, participantNames, fallbackContext);
+  const rawParsed = parseGmResponseWithChoices(trimmed, participantNames, fallbackContext);
+  const parsed: ParsedGmResponse = {
+    ...rawParsed,
+    content: stripTabletopSlop(rawParsed.content),
+    choices: rawParsed.choices.filter((c) => !isBrokenChoiceText(c.text)),
+  };
 
   if (PLACEHOLDER_PATTERNS.some((rx) => rx.test(parsed.content))) {
     return {

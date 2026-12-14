@@ -124,7 +124,6 @@ import { extractNpcRepliesFromGmText } from '../services/rpg/targetResolver';
 import { putMediaDataUrl } from '../services/storage/mediaDb';
 import {
   giveGiftToNpc,
-  processRecurringBills,
   tickNpcSchedules,
   workJobShift,
 } from '../services/sim/ecosystem';
@@ -225,9 +224,11 @@ import {
   executeNpcTrade,
   healFollowerNpc,
   moveFollowersWithLeader,
+  recordNpcMemory,
   recruitOrDismissFollower,
   restockNpcsOverMinutes,
 } from '../services/sim/npcs';
+import { advanceSimulationTime } from '../services/sim/simTick';
 import {
   consumeNutritionItem,
   createInitialNeeds,
@@ -1533,14 +1534,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       .map((g) => (g.id === item.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
       .filter((g) => g.uses === undefined || g.uses > 0);
 
-    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
-      state.world.clock,
-      state.world.weather,
-      6,
-      Math.random,
-      state.world.schema,
-      deriveWeatherSeed(state.world)
-    );
     const updated: CharacterProfile = {
       ...actor,
       needs: nextNeeds,
@@ -1548,15 +1541,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
       gear: nextGear,
       inventory: nextGear.map((g) => g.name),
     };
-    const nextWorld: WorldConfig = { ...state.world, clock: nextClock, weather: nextWeather };
+    const sim = advanceSimulationTime({
+      world: state.world,
+      participants: { ...state.participants, [actor.accountId]: updated },
+      minutes: 6,
+    });
+    const nextWorld = sim.world;
+    for (const t of sim.toasts) get().pushToast(t);
 
-    set((s) => ({
+    set({
       world: nextWorld,
-      participants: { ...s.participants, [actor.accountId]: updated },
-    }));
+      participants: sim.participants,
+    });
     persistCurrentRoom();
     broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
-    broadcast({ type: 'PROFILE_UPDATE', profile: updated });
+    broadcast({ type: 'PROFILE_UPDATE', profile: sim.participants[actor.accountId] ?? updated });
 
     commitEntryAsHost({
       id: createId(),
@@ -1988,21 +1987,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return;
     }
 
-    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
-      state.world.clock,
-      state.world.weather,
-      res.minutesSpent,
-      Math.random,
-      state.world.schema,
-      deriveWeatherSeed(state.world)
-    );
-    const nextWorld: WorldConfig = {
-      ...state.world,
-      clock: nextClock,
-      weather: nextWeather,
-      campaignMap: regenWorldGraphOverMinutes(res.map, res.minutesSpent),
-    };
-    set({ world: nextWorld });
+    const sim = advanceSimulationTime({
+      world: { ...state.world, campaignMap: res.map },
+      participants: state.participants,
+      minutes: res.minutesSpent,
+    });
+    const nextWorld = sim.world;
+    for (const t of sim.toasts) get().pushToast(t);
+    set({ world: nextWorld, participants: sim.participants });
     persistCurrentRoom();
     broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
 
@@ -2491,27 +2483,28 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return;
     }
 
-    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
-      state.world.clock,
-      state.world.weather,
-      5,
-      Math.random,
-      state.world.schema,
-      deriveWeatherSeed(state.world)
-    );
+    const sim = advanceSimulationTime({
+      world: { ...state.world, npcs: res.npcs },
+      participants: { ...state.participants, [res.actor.accountId]: res.actor },
+      minutes: 5,
+    });
+    const nextClockTotal = sim.world.clock?.totalMinutes ?? 600;
     const nextWorld: WorldConfig = {
-      ...state.world,
-      clock: nextClock,
-      weather: nextWeather,
-      npcs: restockNpcsOverMinutes(res.npcs, nextClock.totalMinutes),
+      ...sim.world,
+      npcs: recordNpcMemory(
+        restockNpcsOverMinutes(sim.world.npcs, nextClockTotal),
+        npcId,
+        `${actor.name}: ${res.summary.slice(0, 48)}`
+      ),
     };
-    set((s) => ({
+    for (const t of sim.toasts) get().pushToast(t);
+    set({
       world: nextWorld,
-      participants: { ...s.participants, [res.actor.accountId]: res.actor },
-    }));
+      participants: sim.participants,
+    });
     persistCurrentRoom();
     broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
-    broadcast({ type: 'PROFILE_UPDATE', profile: res.actor });
+    broadcast({ type: 'PROFILE_UPDATE', profile: sim.participants[res.actor.accountId] ?? res.actor });
 
     commitEntryAsHost({
       id: createId(),
@@ -3044,7 +3037,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
         let updatedMap = consequence.updatedMap ?? curWorld.campaignMap;
         if (updatedMap) {
-          updatedMap = regenWorldGraphOverMinutes(updatedMap, totalMinutesSpent);
           if (ticked.spawnedEnemies.length > 0 && activeNode) {
             updatedMap = applyRuleSpawnedEnemies(updatedMap, activeNode.id, ticked.spawnedEnemies);
           }
@@ -3056,34 +3048,26 @@ export const useRpgStore = create<RpgState>((set, get) => {
           );
           simActor = deathCheck.actor;
           updatedMap = deathCheck.map;
+        }
 
-          const turnPursuit = tickEnemyPursuitOverMinutes({
-            map: updatedMap,
-            participants: { ...get().participants, [simActor.accountId]: simActor },
-            minutes: totalMinutesSpent,
-          });
-          if (turnPursuit.map) {
-            updatedMap = turnPursuit.map;
-          }
-          for (const pev of turnPursuit.events) {
-            const cleanPNode = cleanRoomTitleForDisplay(pev.toNodeTitle);
-            get().pushToast({
-              variant: pev.caughtUp ? 'error' : 'warning',
-              title: pev.caughtUp ? `${pev.enemyName} Caught Up!` : `Pursuit: ${pev.enemyName}`,
-              description: pev.caughtUp
-                ? `Tracked ${pev.targetName} into ${cleanPNode}!`
-                : `Moved into ${cleanPNode} (${pev.hopsRemaining} room${pev.hopsRemaining === 1 ? '' : 's'} away).`,
-              durationMs: 4800,
-            });
-          }
+        // Unified Master Simulation Tick for turn resolution (clock, weather, graph regen, NPC schedules, bills, pursuit & world cues)
+        const turnSim = advanceSimulationTime({
+          world: {
+            ...curWorld,
+            scene: consequence.updatedScene,
+            ...(updatedMap ? { campaignMap: updatedMap } : {}),
+          },
+          participants: { ...get().participants, [simActor.accountId]: simActor },
+          minutes: totalMinutesSpent,
+        });
+        simActor = turnSim.participants[simActor.accountId] ?? simActor;
+        for (const t of turnSim.toasts) {
+          get().pushToast(t);
         }
 
         let nextWorld: WorldConfig = {
-          ...curWorld,
-          clock: nextClock,
-          weather: finalWeather,
-          scene: consequence.updatedScene,
-          ...(updatedMap ? { campaignMap: updatedMap } : {}),
+          ...turnSim.world,
+          ...(ticked.weatherShiftTo ? { weather: finalWeather } : {}),
         };
 
         // JRPG Tactical Combat Pipeline: auto-enter combat when engaging room hostiles, or resolve active battle turn
@@ -3560,33 +3544,57 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
       }
 
-      // Apply clamped LLM TIME_MINS & WEATHER adjustments if emitted
-      let nextClock = activeWorld.clock;
-      let nextWeather = activeWorld.weather;
-      if (sceneEvo.timeMinutes && sceneEvo.timeMinutes >= 2) {
-        const adv = advanceWorldClock(
-          nextClock,
-          nextWeather,
-          sceneEvo.timeMinutes,
-          Math.random,
-          activeWorld.schema,
-          deriveWeatherSeed(activeWorld)
+      // Record rolling NPC memory when a player spoke directly to an NPC before this reply
+      const recentEntriesBeforeGm = get().entries.slice(-4);
+      const lastDirectTalk = [...recentEntriesBeforeGm]
+        .reverse()
+        .find((e) => e.kind === 'dialogue' && e.targetLabel && !e.targetAccountId);
+      if (lastDirectTalk?.targetLabel && updatedNpcs) {
+        const snippet = lastDirectTalk.content.replace(/\s+/g, ' ').trim().slice(0, 42);
+        updatedNpcs = recordNpcMemory(
+          updatedNpcs,
+          lastDirectTalk.targetLabel,
+          `${lastDirectTalk.authorName} said: "${snippet}"`
         );
-        nextClock = adv.clock;
-        nextWeather = adv.weather;
-        if (nextMap) {
-          nextMap = regenWorldGraphOverMinutes(nextMap, sceneEvo.timeMinutes);
+      }
+
+      // Apply clamped LLM TIME_MINS & WEATHER adjustments via unified advanceSimulationTime
+      let activeWorldDraft: WorldConfig = {
+        ...activeWorld,
+        // Never allow LLM DIRECTOR: LOCATION: to silently teleport/desync away from an active CampaignMap node!
+        ...(!activeWorld.campaignMap && sceneEvo.location ? { location: sceneEvo.location } : {}),
+        ...(sceneEvo.threatLabel ? { sceneThreat: sceneEvo.threatLabel } : {}),
+        scene: nextScene,
+        ...(nextMap ? { campaignMap: nextMap } : {}),
+        ...(updatedNpcs ? { npcs: updatedNpcs } : {}),
+        // Clear pendingWorldCues that were just narrated; any fresh cues from TIME_MINS below will be appended cleanly
+        pendingWorldCues: [],
+      };
+
+      if (sceneEvo.timeMinutes && sceneEvo.timeMinutes >= 2) {
+        const simAdv = advanceSimulationTime({
+          world: activeWorldDraft,
+          participants: get().participants,
+          minutes: Math.min(sceneEvo.timeMinutes, 180),
+        });
+        activeWorldDraft = simAdv.world;
+        if (simAdv.participants !== get().participants) {
+          set({ participants: simAdv.participants });
+        }
+        for (const t of simAdv.toasts) {
+          get().pushToast(t);
         }
       }
-      if (sceneEvo.weatherId && activeWorld.schema) {
+
+      if (sceneEvo.weatherId && activeWorldDraft.schema && activeWorldDraft.weather && activeWorldDraft.clock) {
         const shifted = shiftWeatherToCustomId(
-          nextWeather,
-          nextClock,
-          activeWorld.schema,
+          activeWorldDraft.weather,
+          activeWorldDraft.clock,
+          activeWorldDraft.schema,
           sceneEvo.weatherId
         );
         if (shifted) {
-          nextWeather = shifted;
+          activeWorldDraft = { ...activeWorldDraft, weather: shifted };
           get().pushToast({
             variant: 'info',
             title: `Weather Shifted: ${shifted.customLabel || shifted.kind}`,
@@ -3597,13 +3605,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       // Merge GM-created emergent goals (GOAL_ADD, capped at 6 active GM goals) & milestone flags (GOAL_FLAG)
-      let mergedFlags = [...(activeWorld.worldFlags ?? [])];
+      let mergedFlags = [...(activeWorldDraft.worldFlags ?? [])];
       if (sceneEvo.goalFlags && sceneEvo.goalFlags.length > 0) {
         for (const f of sceneEvo.goalFlags) {
           if (!mergedFlags.includes(f)) mergedFlags.push(f);
         }
       }
-      let mergedGoals = [...(activeWorld.goals ?? activeWorld.schema?.goals ?? [])];
+      let mergedGoals = [...(activeWorldDraft.goals ?? activeWorldDraft.schema?.goals ?? [])];
       if (sceneEvo.goalAdds && sceneEvo.goalAdds.length > 0) {
         const activeGmCount = mergedGoals.filter((g) => g.source === 'gm' && g.status === 'active').length;
         let addedNow = 0;
@@ -3622,63 +3630,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
 
       activeWorld = {
-        ...activeWorld,
-        // Never allow LLM DIRECTOR: LOCATION: to silently teleport/desync away from an active CampaignMap node!
-        ...(!activeWorld.campaignMap && sceneEvo.location ? { location: sceneEvo.location } : {}),
-        ...(sceneEvo.threatLabel ? { sceneThreat: sceneEvo.threatLabel } : {}),
-        ...(nextClock ? { clock: nextClock } : {}),
-        ...(nextWeather ? { weather: nextWeather } : {}),
-        scene: nextScene,
-        ...(nextMap ? { campaignMap: nextMap } : {}),
-        ...(updatedNpcs ? { npcs: updatedNpcs } : {}),
+        ...activeWorldDraft,
         ...(mergedFlags.length > 0 ? { worldFlags: mergedFlags } : {}),
         ...(mergedGoals.length > 0 ? { goals: mergedGoals } : {}),
       };
-
-      // Tick living ecosystem: NPC daily schedules & recurring bills/rent on clock advancement
-      const curClock = activeWorld.clock;
-      if (curClock) {
-        const schedRes = tickNpcSchedules(
-          activeWorld.npcs,
-          activeWorld.campaignMap,
-          curClock.hour
-        );
-        if (schedRes.movedSummaries.length > 0) {
-          activeWorld = { ...activeWorld, npcs: schedRes.npcs };
-        }
-        const liveBills = activeWorld.recurringBills ?? activeWorld.schema?.recurringBills ?? [];
-        if (liveBills.length > 0) {
-          const billRes = processRecurringBills({
-            bills: liveBills,
-            participants: Object.values(get().participants),
-            day: curClock.day,
-            currencyName: activeWorld.schema?.currency?.name || 'Gold',
-          });
-          if (billRes.toasts.length > 0) {
-            for (const f of billRes.addedFlags) {
-              if (!mergedFlags.includes(f)) mergedFlags.push(f);
-            }
-            const nextPMap = { ...get().participants };
-            for (const p of billRes.participants) {
-              nextPMap[p.accountId] = p;
-            }
-            set({ participants: nextPMap });
-            activeWorld = {
-              ...activeWorld,
-              recurringBills: billRes.bills,
-              ...(mergedFlags.length > 0 ? { worldFlags: mergedFlags } : {}),
-            };
-            for (const t of billRes.toasts) {
-              get().pushToast({
-                variant: t.variant,
-                title: t.title,
-                description: t.description,
-                durationMs: 4800,
-              });
-            }
-          }
-        }
-      }
 
       // Deterministically evaluate all active/locked goals against live world, clock, NPC & inventory state
       if (mergedGoals.length > 0) {
@@ -8303,31 +8258,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const clock = state.world.clock ?? { totalMinutes: 600, day: 1, hour: 10, minute: 0 };
       const res = workJobShift({ actor, job, clock, schema: state.world.schema });
 
-      const nextParticipants = { ...state.participants, [actor.accountId]: res.updatedActor };
-      const schedRes = tickNpcSchedules(state.world.npcs, state.world.campaignMap, res.updatedClock.hour);
-      let nextWorld: WorldConfig = {
-        ...state.world,
-        clock: res.updatedClock,
-        ...(schedRes.movedSummaries.length > 0 ? { npcs: schedRes.npcs } : {}),
-      };
-
-      const liveBills = nextWorld.recurringBills ?? nextWorld.schema?.recurringBills ?? [];
-      if (liveBills.length > 0) {
-        const billRes = processRecurringBills({
-          bills: liveBills,
-          participants: Object.values(nextParticipants),
-          day: res.updatedClock.day,
-          currencyName: nextWorld.schema?.currency?.name || 'Gold',
-        });
-        if (billRes.toasts.length > 0) {
-          for (const p of billRes.participants) {
-            nextParticipants[p.accountId] = p;
-          }
-          nextWorld = { ...nextWorld, recurringBills: billRes.bills };
-          for (const t of billRes.toasts) {
-            get().pushToast({ variant: t.variant, title: t.title, description: t.description, durationMs: 4800 });
-          }
-        }
+      const shiftMinutes = Math.max(1, res.updatedClock.totalMinutes - clock.totalMinutes);
+      const sim = advanceSimulationTime({
+        world: state.world,
+        participants: { ...state.participants, [actor.accountId]: res.updatedActor },
+        minutes: shiftMinutes,
+      });
+      const nextParticipants = sim.participants;
+      let nextWorld: WorldConfig = sim.world;
+      for (const t of sim.toasts) {
+        get().pushToast(t);
       }
 
       const curGoals = nextWorld.goals ?? nextWorld.schema?.goals ?? [];

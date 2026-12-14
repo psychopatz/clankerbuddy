@@ -1274,6 +1274,8 @@ export interface CampaignNpc {
   likes?: string[];
   dislikes?: string[];
   relationshipStage?: NpcRelationshipStage;
+  /** Rolling last 3 concrete interactions with players so NPCs remember favors, threats & chats. */
+  memory?: string[];
 }
 
 export interface CampaignMap {
@@ -1512,6 +1514,8 @@ export interface WorldConfig {
   defeatedTargets?: Record<string, number>;
   /** Storyteller pacing counter tracking quiet turns since the last major event. */
   turnsSinceLastEvent?: number;
+  /** Compact offscreen world transitions queued since the last narration (max 3, auto-cleared after narration). */
+  pendingWorldCues?: string[];
   activeModelLabel?: string;
 }
 

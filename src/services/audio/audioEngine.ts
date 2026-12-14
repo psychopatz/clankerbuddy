@@ -122,8 +122,9 @@ function resolveAmbienceProfile(
 ): AmbienceProfile {
   const core = toCoreGenreKey(genre || 'survival');
   // Shelter-aware acoustic damping: indoor rooms muffle exterior wind/rain cleanly
+  // Acoustic shelter muffling: indoor rooms low-pass muffle wind/rain distinctly vs crisp outdoor air
   const shelterFreqMult =
-    shelter === 'indoor_sealed' ? 0.65 : shelter === 'covered_open' ? 0.88 : 1.08;
+    shelter === 'indoor_sealed' ? 0.52 : shelter === 'covered_open' ? 0.84 : 1.12;
 
   if (nodeKind === 'camp') {
     return {
@@ -224,6 +225,8 @@ export interface UnifiedAudioSyncParams {
   nodeKind?: MapNodeKind;
   genre?: WorldGenre;
   shelter?: RoomShelterKind;
+  /** Subtle low-frequency tension pulse when HP is critical, bleeding, or a pursuer is closing in. */
+  tensionActive?: boolean;
 }
 
 /**
@@ -731,11 +734,21 @@ class UnifiedAudioEngine {
       if (this.noiseGain) this.noiseGain.gain.setTargetAtTime(profile.noiseGain, now, 0.5);
       if (this.droneOsc) {
         this.droneOsc.type = profile.droneType;
-        this.droneOsc.frequency.setTargetAtTime(profile.droneFreq, now, 0.6);
+        const droneFreq = params.tensionActive ? profile.droneFreq * 0.78 : profile.droneFreq;
+        this.droneOsc.frequency.setTargetAtTime(droneFreq, now, 0.6);
       }
-      if (this.droneGain) this.droneGain.gain.setTargetAtTime(profile.droneGain, now, 0.5);
-      if (this.lfoOsc) this.lfoOsc.frequency.setTargetAtTime(profile.lfoRate, now, 0.5);
-      if (this.lfoGain) this.lfoGain.gain.setTargetAtTime(profile.lfoDepth, now, 0.5);
+      if (this.droneGain) {
+        const dGain = params.tensionActive ? Math.min(0.26, profile.droneGain * 1.45) : profile.droneGain;
+        this.droneGain.gain.setTargetAtTime(dGain, now, 0.5);
+      }
+      if (this.lfoOsc) {
+        const lfoRate = params.tensionActive ? Math.max(0.85, profile.lfoRate * 2.4) : profile.lfoRate;
+        this.lfoOsc.frequency.setTargetAtTime(lfoRate, now, 0.5);
+      }
+      if (this.lfoGain) {
+        const lfoDepth = params.tensionActive ? profile.lfoDepth * 1.4 : profile.lfoDepth;
+        this.lfoGain.gain.setTargetAtTime(lfoDepth, now, 0.5);
+      }
 
       this.ambienceBus.gain.cancelScheduledValues(now);
       this.ambienceBus.gain.setTargetAtTime(ambGain, now, 0.35);

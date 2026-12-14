@@ -13,6 +13,7 @@ export const roomAmbience = {
     nodeKind?: MapNodeKind;
     genre?: WorldGenre;
     shelter?: RoomShelterKind;
+    tensionActive?: boolean;
     inCombat?: boolean;
     battleEnabled?: boolean;
     battleVolumePct?: number;
@@ -42,6 +43,7 @@ export const roomAmbience = {
       nodeKind: params.nodeKind,
       genre: params.genre,
       shelter: params.shelter,
+      tensionActive: Boolean(params.tensionActive),
     });
   },
   stop(): void {

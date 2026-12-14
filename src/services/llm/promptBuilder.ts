@@ -100,19 +100,16 @@ export function resolveEntrySpeaker(entry: StoryEntry, speakerMap: Map<string, s
 }
 
 function formatRollPromptTag(roll: NonNullable<StoryEntry['roll']>): string {
-  const bandText = roll.band.toUpperCase();
-  const diceNotation = roll.diceId || `${roll.dice.length}d${roll.sides || 6}`;
-  const cat = roll.category ? ` (${roll.category})` : '';
-  const faces = roll.dice.join('+');
-  const callNote =
-    roll.calledNumber !== undefined
-      ? roll.callMatch === 'exact'
-        ? ` | EXACT CALL ${roll.calledNumber}`
-        : roll.callMatch === 'close'
-          ? ` | Close Call ${roll.calledNumber}`
-          : ` | Called ${roll.calledNumber}`
-      : '';
-  return `${diceNotation} Roll${cat}: ${roll.total} (${faces}) = ${bandText} (${roll.label}${callNote})`;
+  const cat = roll.category ? `${roll.category}, ` : '';
+  const bandPhrase =
+    roll.band === 'miss'
+      ? 'failed — tangible setback'
+      : roll.band === 'mixed'
+        ? 'partial success — succeeds at a cost'
+        : roll.band === 'crit'
+          ? 'breakthrough — decisive advantage'
+          : 'clean success';
+  return `Outcome: ${cat}${bandPhrase}`;
 }
 
 export function formatEntryForPrompt(
@@ -126,14 +123,14 @@ export function formatEntryForPrompt(
   switch (entry.kind) {
     case 'gm': {
       if (!body) return '';
-      if (compressOlderGm && body.length > 260) {
+      if (compressOlderGm && body.length > 180) {
         const sentences = body.split(/(?<=[.!?])\s+/);
         body =
           sentences.length > 2
-            ? `${sentences[0]} [...] ${sentences[sentences.length - 1]}`.slice(0, 260)
-            : body.slice(0, 250) + '…';
+            ? `${sentences[0]} [...] ${sentences[sentences.length - 1]}`.slice(0, 180)
+            : body.slice(0, 175) + '…';
       }
-      return `GM: ${body}`;
+      return `Narrator: ${body}`;
     }
     case 'dialogue': {
       if (!body) return '';
@@ -147,14 +144,14 @@ export function formatEntryForPrompt(
     case 'action': {
       if (!body) return '';
       if (entry.roll) {
-        return `[Risky Attempt by ${speaker} | ${formatRollPromptTag(entry.roll)}]: "${body}"`;
+        return `[Action by ${speaker} | ${formatRollPromptTag(entry.roll)}]: "${body}"`;
       }
-      return `[Attempted Action by ${speaker}]: "${body}"`;
+      return `[Action by ${speaker}]: "${body}"`;
     }
     case 'pass':
       return `[${speaker} holds position and watches cautiously]`;
     case 'system':
-      return body ? `[Scene Event: ${body}]` : '';
+      return body ? `[World Event: ${body}]` : '';
     case 'ooc':
       return '';
   }
@@ -316,20 +313,17 @@ export function buildStaticSystemContext(
     if (schema.geography.regionAnchor) {
       const geoBits = [
         `Region: ${schema.geography.regionAnchor}`,
-        schema.geography.allowedPlaceTypes.length > 0
-          ? `Allowed places: ${schema.geography.allowedPlaceTypes.join(', ')}`
-          : '',
         schema.geography.forbiddenMotifs.length > 0
-          ? `Forbidden: ${schema.geography.forbiddenMotifs.join(', ')}`
+          ? `Forbidden: ${schema.geography.forbiddenMotifs.slice(0, 8).join(', ')}`
           : '',
       ].filter(Boolean);
-      parts.push(`Geography Boundary: ${geoBits.join(' | ')}`);
+      parts.push(`Geography: ${geoBits.join(' | ')}`);
     }
     if (schema.meters.length > 0) {
-      const meterDefs = schema.meters
-        .map((m) => `${m.id} ("${m.label}", ${m.min}-${m.max}: ${m.description})`)
-        .join('; ');
-      parts.push(`Scenario Meters: ${meterDefs}`);
+      const meterIds = schema.meters
+        .map((m) => `${m.id}(${m.label})`)
+        .join(', ');
+      parts.push(`Scenario Meters: ${meterIds}`);
     }
     if (schema.afflictions.toneHint) {
       parts.push(`Injury/Affliction Tone: ${schema.afflictions.toneHint}`);
@@ -368,10 +362,140 @@ export function buildStaticSystemContext(
 
   parts.push(
     '',
-    'Rules: Bracketed player entries are attempted actions only. Characters may ONLY use the items, worn gear, skills, and discovered features listed in LIVE WORLD TRUTH — never invent unowned weapons, magic, or undiscovered exits. Honor every settled mechanical outcome, address every occupied room and active player by name, and never repeat headers or meta notes.'
+    'Rules: Bracketed player lines are attempted actions only. Use ONLY items, gear, skills, NPCs, and exits in LIVE WORLD TRUTH. Honor every settled outcome, address every occupied location, and never echo headers, dice math, or "What do you do?".'
   );
 
   return parts.join('\n');
+}
+
+/**
+ * 1-Hop Peripheral Radar (max 3 concise lines, 0 tokens when empty):
+ * Surfaces adjacent scheduled NPCs, approaching pursuers, and nearby noise without spoiling unvisited rooms.
+ */
+function buildPeripheralRadarLines(
+  world: WorldConfig,
+  occupiedNodeIds: Set<string>
+): string[] {
+  const map = world.campaignMap;
+  if (!map || map.nodes.length === 0 || occupiedNodeIds.size === 0) return [];
+
+  const nodeById = new Map(map.nodes.map((n) => [n.id, n]));
+  const adjacentInfo = new Map<string, { label: string; visited: boolean }>();
+
+  for (const occId of occupiedNodeIds) {
+    const visibleExits = getPlayerVisibleExits(map, occId);
+    for (const ex of visibleExits) {
+      if (occupiedNodeIds.has(ex.targetNode.id)) continue;
+      const fog = getFogSafeNodeDisplay(ex.targetNode, ex);
+      adjacentInfo.set(ex.targetNode.id, {
+        label: fog.revealed ? ex.targetNode.title : `past ${fog.title}`,
+        visited: fog.revealed,
+      });
+    }
+    const occNode = nodeById.get(occId);
+    for (const nextId of occNode?.nextNodeIds ?? []) {
+      if (occupiedNodeIds.has(nextId) || adjacentInfo.has(nextId)) continue;
+      const target = nodeById.get(nextId);
+      if (target) {
+        adjacentInfo.set(nextId, {
+          label: target.visited ? target.title : 'an adjacent passage',
+          visited: Boolean(target.visited),
+        });
+      }
+    }
+    // Reverse edges so pursuers coming from behind are detected
+    for (const candidate of map.nodes) {
+      if (occupiedNodeIds.has(candidate.id) || adjacentInfo.has(candidate.id)) continue;
+      if ((candidate.nextNodeIds ?? []).includes(occId)) {
+        adjacentInfo.set(candidate.id, {
+          label: candidate.visited ? candidate.title : 'a passage behind',
+          visited: Boolean(candidate.visited),
+        });
+      }
+    }
+  }
+
+  if (adjacentInfo.size === 0) return [];
+
+  const radar: string[] = [];
+
+  // 1. Approaching pursuers 1 hop away (highest priority)
+  for (const [adjId, info] of adjacentInfo.entries()) {
+    const adjNode = nodeById.get(adjId);
+    if (!adjNode) continue;
+    const pursuers = (adjNode.enemies ?? []).filter(
+      (e) => !e.defeated && e.vitality > 0 && Boolean(e.chasingAccountId)
+    );
+    for (const p of pursuers) {
+      const eta = Math.max(1, Math.round((p.pursuitSpeedMinutes ?? 12) - (p.pursuitAccumMinutes ?? 0)));
+      radar.push(`Closing in (1 hop, ~${eta}m): ${p.name} from ${info.label}`);
+      if (radar.length >= 3) return radar;
+    }
+  }
+
+  // 2. Nearby living NPCs 1 hop away
+  const npcs = world.npcs ?? [];
+  for (const npc of npcs) {
+    if (!npc.alive || npc.followingAccountId) continue;
+    const npcNodeId = npc.currentNodeId || npc.homeNodeId;
+    if (!npcNodeId || !adjacentInfo.has(npcNodeId)) continue;
+    const info = adjacentInfo.get(npcNodeId)!;
+    const activity = npc.schedule?.find((s) => {
+      const h = world.clock?.hour ?? 10;
+      return s.startHour <= s.endHour
+        ? h >= s.startHour && h < s.endHour
+        : h >= s.startHour || h < s.endHour;
+    })?.activity;
+    radar.push(
+      `Nearby NPC (1 hop): ${npc.name} (${npc.role}) at ${info.label}${activity ? ` — ${activity}` : ''}`
+    );
+    if (radar.length >= 3) return radar;
+  }
+
+  // 3. Adjacent noisy/active disturbance
+  for (const [adjId, info] of adjacentInfo.entries()) {
+    if (radar.length >= 3) break;
+    const adjNode = nodeById.get(adjId);
+    if (adjNode && (adjNode.noiseLevel ?? 0) >= 35) {
+      radar.push(`Adjacent noise (${adjNode.noiseLevel}%): commotion from ${info.label}`);
+    }
+  }
+
+  return radar.slice(0, 3);
+}
+
+/**
+ * Compact 1-line physical sensory anchor for severe conditions (0 tokens when healthy).
+ */
+function buildSensoryAnchors(participants: CharacterProfile[], world: WorldConfig): string | null {
+  const cues: string[] = [];
+  for (const p of participants) {
+    if (p.body) {
+      const bleeding = Object.values(p.body.parts).some((pt) => pt.wounds.some((w) => w.bleedingRate > 0 && !w.bandaged));
+      if (bleeding) cues.push(`${p.name}: open wound bleeding`);
+      const severe = Object.values(p.body.parts).some((pt) => pt.wounds.some((w) => w.severity >= 2));
+      if (severe && !bleeding) cues.push(`${p.name}: aching injury slows movement`);
+    }
+    if (typeof p.bodyTempC === 'number') {
+      if (p.bodyTempC <= 35.6) cues.push(`${p.name}: shivering from cold`);
+      else if (p.bodyTempC >= 38.4) cues.push(`${p.name}: feverish heat`);
+    }
+    if (p.needs) {
+      if (p.needs.wetness >= 60) cues.push(`${p.name}: soaked clothes clinging`);
+      if (p.needs.fatigue >= 75) cues.push(`${p.name}: heavy exhaustion`);
+      else if (p.needs.thirst >= 75) cues.push(`${p.name}: parched throat`);
+      else if (p.needs.hunger >= 75) cues.push(`${p.name}: hollow hunger`);
+    }
+    const dyingLight = (p.gear ?? []).find(
+      (g) => g.kind === 'light' && g.equipped && typeof g.lightMinutes === 'number' && g.lightMinutes <= 20
+    );
+    if (dyingLight) cues.push(`${dyingLight.name} flickering dim`);
+  }
+  if (world.weather?.kind === 'storm') {
+    cues.push('distant thunder rattles glass');
+  }
+  if (cues.length === 0) return null;
+  return `SENSORY: ${cues.slice(0, 4).join('; ')}`;
 }
 
 /**
@@ -557,6 +681,29 @@ export function buildLiveWorldTruthBlock(params: {
     }
   }
 
+  // 1-Hop Peripheral Radar (adjacent NPCs, approaching pursuers, nearby noise — 0 tokens when empty)
+  if (map && map.nodes.length > 0 && participants.length > 0) {
+    const occupiedSet = new Set(participants.map((p) => getPlayerNodeId(map, p)));
+    const radarLines = buildPeripheralRadarLines(world, occupiedSet);
+    if (radarLines.length > 0) {
+      lines.push('NEARBY RADAR (1 hop away — weave naturally as sights/sounds, never spoil unvisited rooms):');
+      for (const r of radarLines) {
+        lines.push(`- ${r}`);
+      }
+    }
+  }
+
+  // Offscreen living-world transitions queued since last narration
+  if (world.pendingWorldCues && world.pendingWorldCues.length > 0) {
+    lines.push(`WORLD CUES: ${world.pendingWorldCues.slice(-3).join(' | ')}`);
+  }
+
+  // Physical sensory anchors for active severe conditions (0 tokens when healthy)
+  const sensoryLine = buildSensoryAnchors(participants, world);
+  if (sensoryLine) {
+    lines.push(sensoryLine);
+  }
+
   if (participants.length > 0) {
     lines.push(
       `Party roster (${participants.length} human player${participants.length === 1 ? '' : 's'}):`
@@ -686,23 +833,21 @@ export function buildRpgPrompt({
         p.name.trim()
     )
     .filter(Boolean);
-  const multiActorNote =
-    partyNames.length > 1
-      ? ` React to all active players (${partyNames.join(', ')}) in their respective rooms.`
-      : '';
+  const perspectiveHint =
+    partyNames.length <= 1
+      ? ' Use grounded 2nd-person ("you").'
+      : ` Use grounded 3rd-person by name and react to all active players (${partyNames.join(', ')}) in their respective locations.`;
 
   const hasNewWound = recentDeltas.some((d) => /wound|bleed|laceration|embedded|fracture|burn|bite/i.test(d.summary));
   const woundFlavorHint = hasNewWound
-    ? ' A fresh wound landed this turn — include WOUND_DETAIL: PartId | Vivid Clinical Name | lodged object or none inside DIRECTOR:.'
+    ? ' Fresh wound: include WOUND_DETAIL: PartId | Vivid Name | lodged or none in DIRECTOR:.'
     : '';
 
-  // First-person Say dialogue targeting an NPC -> emit dedicated [NPC_REPLY: <Name>] "..." + brief passive scene prose
+  // First-person Say dialogue targeting an NPC -> snappy [NPC_REPLY: <Name>] "..." + 1 short line of body language
   const latestDialogueEntry = [...entries.slice(lastGmIdx + 1)]
     .reverse()
     .find((e) => e.kind === 'dialogue' && e.targetLabel && !e.targetAccountId);
-  const directedSpeechHint = latestDialogueEntry?.targetLabel
-    ? ` ${latestDialogueEntry.authorName} spoke directly to "${latestDialogueEntry.targetLabel}" — start your response with [NPC_REPLY: ${latestDialogueEntry.targetLabel}] "<their direct first-person spoken reply>" on its own line, then write 1 brief passive paragraph of body language and ambient scene.`
-    : '';
+  const isDirectNpcDialogue = Boolean(latestDialogueEntry?.targetLabel);
 
   const occupiedNodeIds = new Set(
     participants.map((p) => getPlayerNodeId(world.campaignMap, p))
@@ -712,11 +857,15 @@ export function buildRpgPrompt({
     occupiedNodes.length > 0 && occupiedNodes.every((n) => Boolean(n.cleared));
   const activeNode = occupiedNodes[0] ?? getActiveMapNode(world.campaignMap);
   const turnsInRoom = world.scene?.turnsInRoom ?? 0;
+  const hasWorldEventCue = Boolean(
+    (world.pendingWorldCues && world.pendingWorldCues.length > 0) ||
+    recentDeltas.some((d) => Boolean(d.sceneEvent))
+  );
   const pacingHint = allOccupiedCleared
-    ? ' Current room is CLEARED — spotlight the discovered exits forward, resting, or scouting; do NOT stall on the cleared objective.'
+    ? ' Area is cleared — highlight discovered exits, nearby leads, or rest.'
     : turnsInRoom >= 2
-      ? ` The party has spent ${turnsInRoom} turns in "${activeNode?.title || world.location}" — escalate concrete environmental consequences (shelter, darkness, noise, or enemy movement) without lecturing.`
-      : ' Keep physical continuity tight (shelter/roof, light, injuries, and ONLY owned items).';
+      ? ` ${turnsInRoom} turns here — advance pressure (noise, weather, time, or nearby movement).`
+      : '';
 
   const hasCustomMeters = Boolean(world.schema?.meters && world.schema.meters.length > 0);
   const hasCustomWeathers = Boolean(world.schema?.weathers && world.schema.weathers.length > 0);
@@ -730,10 +879,10 @@ export function buildRpgPrompt({
     .filter(Boolean)
     .join(', ');
 
-  // Slim per-turn format anchor (full schema lives once in the KV-cached static system prompt!)
-  const schemaReminder = ` End with CHOICES: (2 grounded moves using ONLY owned gear + 1 "[SAFE] Open-ended:" hook) and optional DIRECTOR: only if state changed${
-    extraDirectorTags ? ` (${extraDirectorTags}, ROOM_FACT:)` : ' (ROOM_FACT:)'
-  }.`;
+  // Slim per-turn format anchor (full rules live once in Tier 1 KV-cached system prompt)
+  const schemaReminder = ` End with CHOICES: (2 grounded leads + 1 [SAFE] Open-ended hook)${
+    extraDirectorTags ? ` and DIRECTOR: only if state changed (${extraDirectorTags}, ROOM_FACT:).` : ' and DIRECTOR: only if state changed.'
+  }`;
 
   const latestInChar = entries
     .filter((e) => e.kind !== 'ooc' && e.content.trim().length > 0)
@@ -747,22 +896,27 @@ export function buildRpgPrompt({
       : null;
 
   const correctionLine = correctionNote?.trim()
-    ? ` CORRECTION (CRITICAL): ${correctionNote.trim()}`
+    ? ` CORRECTION: ${correctionNote.trim()}`
     : '';
 
+  // Dynamic Beat Sheet: adapts tone, focus & word budget to what actually happened
   const roundDirective =
     mode === 'continue' && lastGmTail
-      ? `The previous GM narration cut off at: "...${lastGmTail}". Continue seamlessly from those exact words WITHOUT repeating earlier sentences.${woundFlavorHint}${correctionLine}${schemaReminder}`
-      : isRoomArrival
-        ? `ROOM ARRIVAL: Describe the party stepping into "${activeNode?.title || world.location}" for the first time in 2 concise, vivid paragraphs grounded in its exact shelter, lighting, and active threats.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
-        : mode === 'continue'
-          ? `Continue narrating the scene directly in-world as GM in 2 concise paragraphs without acting for any player.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
-          : world.gameMode === 'round_robin' && roundState
-            ? `Resolve Round ${roundState.roundNumber} in 2 concise, vivid in-world paragraphs honoring every settled fact and dice roll result, then set up the immediate physical situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${pacingHint}${woundFlavorHint}${directedSpeechHint}${correctionLine}${schemaReminder}`
-            : `Respond directly in-world in 2 concise, vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${pacingHint}${woundFlavorHint}${directedSpeechHint}${correctionLine}${schemaReminder}`;
+      ? `BEAT [CONTINUE]: Seamless continuation from "...${lastGmTail}" without repeating earlier lines.${woundFlavorHint}${correctionLine}${schemaReminder}`
+      : isDirectNpcDialogue
+        ? `BEAT [DIALOGUE]: ${latestDialogueEntry!.authorName} spoke to "${latestDialogueEntry!.targetLabel}". Start with [NPC_REPLY: ${latestDialogueEntry!.targetLabel}] "<natural in-character spoken reply>" on its own line, then 1 short sentence of body language/ambient detail (~50-75 words total).${perspectiveHint}${correctionLine}${schemaReminder}`
+        : isRoomArrival
+          ? `BEAT [ARRIVAL]: Stepping into "${activeNode?.title || world.location}" — 1-2 tight paragraphs (~90-130 words) of immediate sightlines, shelter, people/threats, and 1 nearby cue.${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+          : world.combat?.active
+            ? `BEAT [COMBAT]: Punchy blow-by-blow exchange (~80-110 words) honoring settled hits, wounds, and telegraphed enemy intent.${perspectiveHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+            : mode === 'continue'
+              ? `BEAT [SCENE]: Continue directly in-world (1-2 tight paragraphs, ~90-120 words) without acting for any player.${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+              : hasWorldEventCue
+                ? `BEAT [EVENT]: Resolve the player's action and spotlight the active WORLD CUE / scene shift in 1-2 grounded paragraphs (~90-130 words).${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+                : `BEAT [SCENE]: Resolve the latest action in 1-2 grounded paragraphs (~85-125 words) honoring every settled outcome, ending on a concrete sensory detail or nearby lead.${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`;
 
   const header = `${staticSystemContext}\n\nRecent story:\n`;
-  const footer = `\n\n${liveWorldTruth}\n\n[${roundDirective}]\nGM:`;
+  const footer = `\n\n${liveWorldTruth}\n\n[${roundDirective}]\nNarrator:`;
 
   // Compact mode keeps context small (~1250 tokens) so <7B Fast Mode & small local ONNX stay focused
   const effectiveContextCap = compactMode

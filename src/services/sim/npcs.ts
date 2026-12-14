@@ -866,6 +866,41 @@ export function restockNpcsOverMinutes(
  * Applies Engine-Law-clamped `NPC_TRUST: Name | +/-N | note` mutations from DIRECTOR:.
  * Automatically dismisses a follower if their trust drops below 0.
  */
+export function appendNpcMemoryEntry(
+  memory: string[] | undefined,
+  entry: string,
+  cap = 3
+): string[] {
+  const clean = entry.replace(/\s+/g, ' ').trim().slice(0, 64);
+  if (!clean) return memory ?? [];
+  const next = [...(memory ?? [])].filter(
+    (m) => m.toLowerCase() !== clean.toLowerCase()
+  );
+  next.push(clean);
+  return next.slice(-cap);
+}
+
+export function recordNpcMemory(
+  npcs: CampaignNpc[] | undefined,
+  npcNameOrId: string,
+  entry: string
+): CampaignNpc[] {
+  if (!npcs || npcs.length === 0 || !npcNameOrId.trim() || !entry.trim()) {
+    return npcs ?? [];
+  }
+  const key = npcNameOrId.trim().toLowerCase();
+  return npcs.map((n) => {
+    if (
+      n.id.toLowerCase() === key ||
+      n.name.trim().toLowerCase() === key ||
+      n.name.trim().toLowerCase().includes(key)
+    ) {
+      return { ...n, memory: appendNpcMemoryEntry(n.memory, entry, 3) };
+    }
+    return n;
+  });
+}
+
 export function adjustNpcTrustByName(
   npcs: CampaignNpc[] | undefined,
   npcName: string,
@@ -889,7 +924,7 @@ export function adjustNpcTrustByName(
       trust: nextTrust,
       stance: trustToStance(nextTrust),
       ...(lostFollower ? { followingAccountId: null } : {}),
-      ...(note ? { note } : {}),
+      ...(note ? { note, memory: appendNpcMemoryEntry(prev.memory, note, 3) } : {}),
       ...(activeNodeId ? { lastSeenNodeId: activeNodeId } : {}),
     };
     return list;
@@ -919,8 +954,11 @@ export function formatRoomNpcsForPrompt(
       .map((s) => `${s.item.name}(${currency?.barterOnly ? 'barter' : `${sym}${s.basePrice}`})`)
       .join(', ');
     const wanted = (n.wantedTags ?? []).slice(0, 3).join('/');
+    const memSummary = (n.memory ?? []).slice(-3).join('; ');
     return `  NPC: ${n.name} (${n.role}${followTag}, ${n.stance.toUpperCase()} ${trust >= 0 ? `+${trust}` : trust}${
       !currency?.barterOnly && n.wallet !== undefined ? `, ${sym}${n.wallet}` : ''
-    })${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}`;
+    })${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
+      memSummary ? ` | remembers: ${memSummary}` : ''
+    }`;
   });
 }

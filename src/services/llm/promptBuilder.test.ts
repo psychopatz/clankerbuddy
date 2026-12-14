@@ -164,12 +164,13 @@ describe('buildRpgPrompt', () => {
     expect(built.prompt).toContain('Party roster (3 human players):');
     expect(built.prompt).toContain('Location: Helix Tower Loading Bay');
     expect(built.prompt).toContain('HP 4/6 | Bruised | Pack: Medkit');
-    expect(built.prompt).toContain('2d6 Roll: 5 (2+3) = MISS');
+    expect(built.prompt).toContain('Outcome: failed — tangible setback');
+    expect(built.prompt).not.toContain('2d6 Roll: 5 (2+3) = MISS');
     expect(built.prompt).toContain('Kael (@psychopatz)');
     expect(built.prompt).toContain('[Speech by Mira]: "Keep it quiet, two guards just walked past."');
     expect(built.prompt).toContain('[Kael (@sam) holds position and watches cautiously]');
-    expect(built.prompt).toContain('Resolve Round 2 in 2 concise, vivid in-world paragraphs');
-    expect(built.prompt).toContain('React to all active players (Kael (@psychopatz), Mira, Kael (@sam))');
+    expect(built.prompt).toContain('BEAT [SCENE]:');
+    expect(built.prompt).toContain('react to all active players (Kael (@psychopatz), Mira, Kael (@sam))');
     expect(built.prompt).not.toContain('brb grabbing water lol');
     expect(built.includedEntries).toBe(4);
 
@@ -181,7 +182,7 @@ describe('buildRpgPrompt', () => {
       content: 'The loading bay door slides open.',
     });
     expect(built.messages[2].role).toBe('user');
-    expect(built.messages[2].content).toContain('2d6 Roll: 5 (2+3) = MISS');
+    expect(built.messages[2].content).toContain('Outcome: failed — tangible setback');
     expect(built.messages[2].content).toContain('LIVE WORLD TRUTH:');
   });
 
@@ -292,5 +293,52 @@ describe('buildRpgPrompt', () => {
     // Unsearched exits from node-start stay strictly hidden from the LLM!
     expect(built.prompt).toContain('do NOT reveal hidden exits');
     expect(built.prompt).not.toContain('Known exits: Flooded Underpass');
+    // Sensory anchor fires for bleeding/injured/cold characters
+    expect(built.prompt).toContain('SENSORY:');
+  });
+
+  it('surfaces 1-hop peripheral radar, world cues, and solo 2nd-person dialogue beats cleanly', () => {
+    const map = ensureWorldGraph(
+      buildProceduralCampaignMap({
+        title: 'Blackridge Outbreak',
+        setting: 'Rural zombie survival.',
+        location: 'Safe House',
+        sceneThreat: 'Infected',
+        memoryNotes: '',
+      })
+    );
+    const adjId = map.nodes.find((n) => n.id !== 'node-start')!.id;
+    const worldWithRadar: WorldConfig = {
+      ...sampleWorld,
+      campaignMap: map,
+      clock: createInitialClock(10, 0),
+      pendingWorldCues: ['Dusk fell and shadows lengthened'],
+      npcs: [
+        {
+          id: 'npc-gus',
+          name: 'Gus Dalton',
+          role: 'Trader',
+          stance: 'neutral',
+          alive: true,
+          currentNodeId: adjId,
+          memory: ['Bob traded canned beans'],
+        },
+      ],
+    };
+
+    const built = buildRpgPrompt({
+      world: worldWithRadar,
+      participants: [{ ...participants[0], currentNodeId: 'node-start' }],
+      entries: [],
+      mode: 'respond',
+      maxContextLength: 4096,
+      maxLength: 300,
+    });
+
+    expect(built.prompt).toContain('NEARBY RADAR');
+    expect(built.prompt).toContain('Gus Dalton');
+    expect(built.prompt).toContain('WORLD CUES: Dusk fell and shadows lengthened');
+    expect(built.prompt).toContain('BEAT [EVENT]:');
+    expect(built.prompt).toContain('Use grounded 2nd-person ("you")');
   });
 });

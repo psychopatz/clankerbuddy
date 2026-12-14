@@ -1,0 +1,234 @@
+import type {
+  CharacterProfile,
+  WorldConfig,
+} from '../../types/rpg';
+import {
+  advanceWorldClock,
+  createInitialClock,
+  deriveWeatherSeed,
+  getDaylightPhase,
+} from './clock';
+import {
+  processRecurringBills,
+  tickNpcSchedules,
+} from './ecosystem';
+import {
+  collectWorldTransitionToasts,
+  type WorldTransitionToast,
+} from './eventDirector';
+import {
+  regenWorldGraphOverMinutes,
+  tickEnemyPursuitOverMinutes,
+  type EnemyPursuitEvent,
+} from './worldGraph';
+
+export interface AdvanceSimulationTimeInput {
+  world: WorldConfig;
+  participants: Record<string, CharacterProfile>;
+  minutes: number;
+  rng?: () => number;
+  /** Skip enemy pursuit movement (e.g. during an active in-room combat exchange). */
+  skipPursuit?: boolean;
+}
+
+export interface AdvanceSimulationTimeResult {
+  world: WorldConfig;
+  participants: Record<string, CharacterProfile>;
+  pursuitEvents: EnemyPursuitEvent[];
+  npcMovedSummaries: string[];
+  worldCues: string[];
+  toasts: WorldTransitionToast[];
+  interruptedByAmbush: boolean;
+}
+
+function appendUniqueCues(existing: string[] | undefined, additions: string[], cap = 3): string[] {
+  const out = [...(existing ?? [])];
+  for (const raw of additions) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    if (!out.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      out.push(clean);
+    }
+  }
+  return out.slice(-cap);
+}
+
+/**
+ * Single Unified Master Simulation Tick:
+ * Advances clock + deterministic seeded weather, world-graph resource regen/noise decay,
+ * NPC daily schedules, recurring bills on day rollover, and time-driven enemy BFS pursuit
+ * in one atomic, Host-authoritative step so resting, crafting, travelling, and turn resolution
+ * can never desync or freeze the world.
+ */
+export function advanceSimulationTime(
+  input: AdvanceSimulationTimeInput
+): AdvanceSimulationTimeResult {
+  const { world: prevWorld, participants: prevParticipants, minutes, rng = Math.random, skipPursuit = false } = input;
+  const safeMinutes = Math.max(0, Math.round(minutes));
+  if (safeMinutes <= 0) {
+    return {
+      world: prevWorld,
+      participants: prevParticipants,
+      pursuitEvents: [],
+      npcMovedSummaries: [],
+      worldCues: [],
+      toasts: [],
+      interruptedByAmbush: false,
+    };
+  }
+
+  const prevClock = prevWorld.clock ?? createInitialClock();
+  const prevPhase = getDaylightPhase(prevClock);
+  const seed = deriveWeatherSeed(prevWorld);
+
+  // 1. Clock & deterministic seeded weather
+  const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+    prevClock,
+    prevWorld.weather,
+    safeMinutes,
+    rng,
+    prevWorld.schema,
+    seed
+  );
+
+  // 2. World graph regen & noise decay
+  let nextMap = prevWorld.campaignMap
+    ? regenWorldGraphOverMinutes(prevWorld.campaignMap, safeMinutes)
+    : prevWorld.campaignMap;
+
+  const worldCues: string[] = [];
+  const toasts: WorldTransitionToast[] = [];
+  let nextParticipants: Record<string, CharacterProfile> = prevParticipants;
+  let nextFlags = [...(prevWorld.worldFlags ?? [])];
+
+  // Weather & daylight cues for the narrator's BEAT sheet
+  const prevW = prevWorld.weather;
+  if (
+    prevW &&
+    (prevW.kind !== nextWeather.kind || (prevW.customId || '') !== (nextWeather.customId || ''))
+  ) {
+    const label = nextWeather.customLabel || nextWeather.kind;
+    worldCues.push(`Weather shifted to ${label} (${Math.round(nextWeather.ambientTempC)}°C outside)`);
+  }
+  const nextPhase = getDaylightPhase(nextClock);
+  if (nextClock.day > prevClock.day) {
+    worldCues.push(`Day ${nextClock.day} began`);
+  } else if (nextPhase !== prevPhase) {
+    const phaseCue: Record<string, string> = {
+      dawn: 'First light of dawn broke',
+      day: 'Full daylight settled in',
+      dusk: 'Dusk fell and shadows lengthened',
+      night: 'Nightfall dropped; unlit areas turned pitch dark',
+    };
+    worldCues.push(phaseCue[nextPhase] || `Time shifted to ${nextPhase}`);
+  }
+
+  // 3. Living Ecosystem: NPC daily schedules
+  let nextNpcs = prevWorld.npcs;
+  let npcMovedSummaries: string[] = [];
+  if (nextNpcs && nextNpcs.length > 0 && nextMap) {
+    const sched = tickNpcSchedules(nextNpcs, nextMap, nextClock.hour);
+    nextNpcs = sched.npcs;
+    npcMovedSummaries = sched.movedSummaries;
+    for (const moved of sched.movedSummaries.slice(0, 2)) {
+      worldCues.push(moved);
+    }
+  }
+
+  // 4. Recurring Bills / Rent on day rollover
+  let nextBills = prevWorld.recurringBills ?? prevWorld.schema?.recurringBills;
+  if (nextClock.day > prevClock.day && nextBills && nextBills.length > 0) {
+    const billRes = processRecurringBills({
+      bills: nextBills,
+      participants: Object.values(nextParticipants),
+      day: nextClock.day,
+      currencyName: prevWorld.schema?.currency?.name || 'Gold',
+    });
+    nextBills = billRes.bills;
+    if (billRes.participants.length > 0) {
+      const updatedMap: Record<string, CharacterProfile> = { ...nextParticipants };
+      for (const p of billRes.participants) {
+        updatedMap[p.accountId] = p;
+      }
+      nextParticipants = updatedMap;
+    }
+    for (const f of billRes.addedFlags) {
+      if (!nextFlags.includes(f)) nextFlags.push(f);
+    }
+    for (const bt of billRes.toasts) {
+      toasts.push({
+        variant: bt.variant,
+        title: bt.title,
+        description: bt.description,
+        durationMs: 4200,
+      });
+      worldCues.push(`${bt.title}: ${bt.description}`);
+    }
+  }
+
+  // 5. Time-driven Enemy BFS Pursuit
+  let pursuitEvents: EnemyPursuitEvent[] = [];
+  let interruptedByAmbush = false;
+  if (!skipPursuit && nextMap) {
+    const pTick = tickEnemyPursuitOverMinutes({
+      map: nextMap,
+      participants: nextParticipants,
+      minutes: safeMinutes,
+    });
+    nextMap = pTick.map;
+    pursuitEvents = pTick.events;
+    for (const ev of pursuitEvents) {
+      if (ev.caughtUp) {
+        interruptedByAmbush = true;
+        worldCues.push(`${ev.enemyName} caught up to ${ev.targetName} at ${ev.toNodeTitle}!`);
+        toasts.push({
+          variant: 'error',
+          title: `Pursuer Caught Up: ${ev.enemyName}`,
+          description: `${ev.enemyName} tracked ${ev.targetName} into ${ev.toNodeTitle}!`,
+          durationMs: 4500,
+        });
+      } else {
+        worldCues.push(
+          `${ev.enemyName} moved closer (${ev.hopsRemaining} room${ev.hopsRemaining === 1 ? '' : 's'} away)`
+        );
+      }
+    }
+  }
+
+  // 6. Assemble next WorldConfig & collect standard transition toasts
+  const nextWorldDraft: WorldConfig = {
+    ...prevWorld,
+    clock: nextClock,
+    weather: nextWeather,
+    weatherSeed: seed,
+    ...(nextMap ? { campaignMap: nextMap } : {}),
+    ...(nextNpcs ? { npcs: nextNpcs } : {}),
+    ...(nextBills ? { recurringBills: nextBills } : {}),
+    ...(nextFlags.length > 0 ? { worldFlags: nextFlags } : {}),
+  };
+
+  const transitionToasts = collectWorldTransitionToasts({
+    prevWorld,
+    nextWorld: nextWorldDraft,
+  });
+  for (const t of transitionToasts) {
+    if (!toasts.some((x) => x.title === t.title)) {
+      toasts.push(t);
+    }
+  }
+
+  const nextWorld: WorldConfig = {
+    ...nextWorldDraft,
+    pendingWorldCues: appendUniqueCues(prevWorld.pendingWorldCues, worldCues, 3),
+  };
+
+  return {
+    world: nextWorld,
+    participants: nextParticipants,
+    pursuitEvents,
+    npcMovedSummaries,
+    worldCues,
+    toasts: toasts.slice(0, 4),
+    interruptedByAmbush,
+  };
+}
