@@ -159,4 +159,19 @@ describe('scenarioGrader (decoupled pinpoint grader)', () => {
     expect(merged.traitPool?.strengths.length).toBe(12);
     expect(SCHEMA_CAPS.traitsPerSide).toBe(16);
   });
+
+  it('warns when hunger/thirst is enabled but the scenario lacks Vitamin C, Protein, or Hydration sources', () => {
+    const unbalanced = createDefaultWorldSchema({
+      coreNeeds: { hunger: true, thirst: true, fatigue: true, boredom: true, temperature: true, lethalMode: true },
+      customItems: [
+        { id: 'c1', name: 'Crackers', kind: 'food', effect: 'utility', tags: ['carb'] },
+      ],
+    });
+    const report = evaluateScenarioDepth(unbalanced);
+    const econGaps = report.pillars.find((p) => p.id === 'economy')?.gaps.join(' ') ?? '';
+    expect(econGaps).toContain('Incomplete food/nutrition balance');
+    expect(econGaps).toContain('Hydration');
+    expect(econGaps).toContain('Protein');
+    expect(econGaps).toContain('Vitamin C');
+  });
 });

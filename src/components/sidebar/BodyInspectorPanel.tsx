@@ -687,15 +687,16 @@ export function BodyInspectorPanel() {
               </div>
             )}
 
-            {/* Optional Modular DinoSystem-style Animated Stomach & Nutrients HUD */}
-            {activeTarget && (
+            {/* Unified DinoSystem-style Animated Stomach, Hydration & Nutrients HUD (replaces legacy Hunger & Thirst) */}
+            {activeTarget && (coreNeeds.hunger || coreNeeds.thirst) && (
               <StomachMetabolismWidget
                 actor={activeTarget}
-                enabled={Boolean(coreNeeds.detailedMetabolism)}
+                enabled={true}
+                showHydration={coreNeeds.thirst}
               />
             )}
 
-            {/* Compact Survival Bars (gated by WorldSchema coreNeeds & deduplicated against customMeters) */}
+            {/* Compact Fatigue & Boredom Bars (gated by WorldSchema coreNeeds & deduplicated against customMeters) */}
             {(() => {
               const customKeys = new Set(
                 (schema?.meters ?? [])
@@ -703,12 +704,6 @@ export function BodyInspectorPanel() {
                   .flatMap((m) => [m.id.toLowerCase(), m.label.toLowerCase()])
               );
               const bars = [
-                ...(coreNeeds.hunger && !customKeys.has('hunger')
-                  ? [{ label: 'Hunger', val: needs.hunger, color: 'bg-amber-400' }]
-                  : []),
-                ...(coreNeeds.thirst && !customKeys.has('thirst')
-                  ? [{ label: 'Thirst', val: needs.thirst, color: 'bg-sky-400' }]
-                  : []),
                 ...(coreNeeds.fatigue && !customKeys.has('fatigue')
                   ? [{ label: 'Fatigue', val: needs.fatigue, color: 'bg-violet-400' }]
                   : []),

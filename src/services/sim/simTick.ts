@@ -191,9 +191,9 @@ export function advanceSimulationTime(
     }
   }
 
-  // 2c. Optional Modular DinoSystem-Style Stomach & Nutrient Digestion Tick
-  if (prevWorld.schema?.coreNeeds?.detailedMetabolism) {
-    const needsPace = prevWorld.schema.odds?.needsPace ?? 1.0;
+  // 2c. Unified DinoSystem-Style Stomach & Nutrient Digestion Tick (active whenever Hunger or Thirst is enabled)
+  if (prevWorld.schema?.coreNeeds?.hunger !== false || prevWorld.schema?.coreNeeds?.thirst !== false) {
+    const needsPace = prevWorld.schema?.odds?.needsPace ?? 1.0;
     const updatedParticipants: Record<string, CharacterProfile> = { ...nextParticipants };
     for (const [accId, p] of Object.entries(nextParticipants)) {
       if (p.body?.deceased) continue;

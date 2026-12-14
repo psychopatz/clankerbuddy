@@ -1,7 +1,9 @@
 import type {
+  NutritionStats,
   RuleCondition,
   WorldSchema,
 } from '../../types/rpg';
+import { classifyFoodNutrientsLocal } from './metabolism';
 
 export type ScenarioScoreGrade = 'S' | 'A' | 'B' | 'C' | 'D';
 
@@ -445,6 +447,62 @@ function auditEconomyPillar(schema: WorldSchema): ScenarioScorePillar {
 
   if (schema.currency?.name && schema.currency?.icon) s += 1;
   else gaps.push('Set currency name and emoji icon');
+
+  // Food-Balance Doctor: when Stomach/Nutrients or Hydration is enabled, verify the scenario includes balanced food & drink sources
+  const needsHunger = schema.coreNeeds?.hunger !== false;
+  const needsThirst = schema.coreNeeds?.thirst !== false;
+  if (needsHunger || needsThirst) {
+    const allConsumables = [
+      ...(schema.customItems ?? []),
+      ...(schema.starterItemPool ?? []).map((st) => ({
+        name: st.name,
+        kind: st.kind ?? ('consumable' as const),
+        tags: st.tags ?? [],
+      })),
+      ...(schema.customRecipes ?? []).map((r) => r.outputItem),
+    ];
+    if (allConsumables.length > 0) {
+      let hasHydration = false;
+      let hasCalories = false;
+      let hasProtein = false;
+      let hasVitaminC = false;
+
+      for (const item of allConsumables) {
+        const hay = `${item.name} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+        const nut: NutritionStats | undefined =
+          'nutrition' in item ? (item.nutrition as NutritionStats | undefined) : undefined;
+        if (
+          item.kind === 'water' ||
+          (nut && nut.thirstDelta < 0) ||
+          /\b(water|drink|juice|tea|coffee|broth|soup|milk|soda|electrolyte|flask|bottle)\b/.test(hay)
+        ) {
+          hasHydration = true;
+        }
+        const prof = classifyFoodNutrientsLocal({
+          name: item.name,
+          kind: item.kind ?? 'consumable',
+          tags: item.tags ?? [],
+          nutrition: nut,
+        });
+        if (prof.calories >= 15) hasCalories = true;
+        if (prof.protein >= 15) hasProtein = true;
+        if (prof.vitaminC >= 15) hasVitaminC = true;
+      }
+
+      const missingNutrients: string[] = [];
+      if (needsThirst && !hasHydration) missingNutrients.push('Hydration (water/drinks)');
+      if (needsHunger && !hasCalories) missingNutrients.push('Calories (grains/rations/meals)');
+      if (needsHunger && !hasProtein) missingNutrients.push('Protein (meat/jerky/beans/eggs)');
+      if (needsHunger && !hasVitaminC) missingNutrients.push('Vitamin C (citrus/berries/greens/multivitamins)');
+
+      if (missingNutrients.length > 0) {
+        s = Math.max(0, s - Math.min(2, missingNutrients.length));
+        gaps.push(
+          `Incomplete food/nutrition balance — missing: ${missingNutrients.join(', ')}. Add balanced food/drink items in customItems[], starterItemPool[], or customRecipes[].`
+        );
+      }
+    }
+  }
 
   const score = Math.min(10, s);
   return {

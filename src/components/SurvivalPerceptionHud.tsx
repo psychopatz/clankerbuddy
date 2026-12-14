@@ -213,20 +213,29 @@ export function ShelterPerceptionBadge({ node, world }: ShelterPerceptionBadgePr
 interface StomachMetabolismWidgetProps {
   actor: CharacterProfile;
   enabled: boolean;
+  showHydration?: boolean;
 }
 
 /**
- * Modular DinoSystem-inspired animated Stomach & Nutrient HUD widget.
- * Renders ONLY when `world.schema.coreNeeds.detailedMetabolism` is enabled (0 clutter when OFF).
+ * Unified DinoSystem-inspired animated Stomach, Hydration & Macronutrient HUD widget.
+ * Replaces the legacy Hunger & Thirst bars whenever `coreNeeds.hunger || coreNeeds.thirst` is enabled.
  */
-export function StomachMetabolismWidget({ actor, enabled }: StomachMetabolismWidgetProps) {
+export function StomachMetabolismWidget({
+  actor,
+  enabled,
+  showHydration = true,
+}: StomachMetabolismWidgetProps) {
   if (!enabled) return null;
   const m = ensureMetabolismState(actor.needs?.metabolism);
   const fillPct = Math.round(m.stomachFill);
+  const hydrationPct = Math.max(0, Math.min(100, Math.round(100 - (actor.needs?.thirst ?? 10))));
   const isNauseous = m.nausea >= 45;
   const fillY = 58 - Math.round((fillPct / 100) * 38);
 
   const macroRows = [
+    ...(showHydration
+      ? [{ label: 'Hydration', value: hydrationPct, color: 'bg-sky-400', warn: hydrationPct < 25 }]
+      : []),
     { label: 'Calories', value: Math.round(m.calories), color: 'bg-amber-400', warn: m.calories < 22 },
     { label: 'Protein', value: Math.round(m.protein), color: 'bg-rose-400', warn: m.protein < 22 },
     { label: 'Vitamin C', value: Math.round(m.vitaminC), color: 'bg-emerald-400', warn: m.vitaminC < 18 },

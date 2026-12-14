@@ -487,7 +487,7 @@ function buildSensoryAnchors(participants: CharacterProfile[], world: WorldConfi
       if (p.needs.fatigue >= 75) cues.push(`${p.name}: heavy exhaustion`);
       else if (p.needs.thirst >= 75) cues.push(`${p.name}: parched throat`);
       else if (p.needs.hunger >= 75) cues.push(`${p.name}: hollow hunger`);
-      if (world.schema?.coreNeeds?.detailedMetabolism) {
+      if (world.schema?.coreNeeds?.hunger !== false || world.schema?.coreNeeds?.thirst !== false) {
         const metaCue = formatMetabolismSensoryCue(p.needs);
         if (metaCue) cues.push(`${p.name}: ${metaCue}`);
       }

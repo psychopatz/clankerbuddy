@@ -1527,8 +1527,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
       nextNeeds = nutRes.needs;
       summaryParts.push(nutRes.summary);
     }
-    // Modular DinoSystem-style Stomach & Nutrient Ingestion (when enabled in WorldSchema)
-    if (state.world.schema?.coreNeeds?.detailedMetabolism && (item.kind === 'food' || item.kind === 'water' || item.nutrition)) {
+    // Unified DinoSystem-style Stomach & Nutrient Ingestion (active whenever Hunger or Thirst is enabled)
+    if (
+      (state.world.schema?.coreNeeds?.hunger !== false || state.world.schema?.coreNeeds?.thirst !== false) &&
+      (item.kind === 'food' || item.kind === 'water' || item.nutrition)
+    ) {
       const ingest = ingestFoodIntoStomach({
         needs: nextNeeds,
         item,

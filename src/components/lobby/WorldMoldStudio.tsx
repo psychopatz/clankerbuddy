@@ -972,12 +972,11 @@ export function WorldMoldStudio({
                 <div className="flex flex-wrap gap-1.5">
                   {(
                     [
-                      ['hunger', 'Hunger'],
-                      ['thirst', 'Thirst'],
+                      ['hunger', 'Stomach & Nutrients'],
+                      ['thirst', 'Hydration'],
                       ['fatigue', 'Fatigue'],
                       ['boredom', 'Boredom'],
                       ['temperature', 'Temp / Wet'],
-                      ['detailedMetabolism', 'Stomach & Nutrients'],
                       ['lethalMode', 'Lethal Permadeath'],
                     ] as const
                   ).map(([key, label]) => {
