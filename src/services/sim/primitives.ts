@@ -1,4 +1,5 @@
 import type {
+  CampaignNpc,
   CharacterPrimitives,
   CharacterProfile,
   CharacterStats,
@@ -155,6 +156,125 @@ export function deriveMaxHpFromVitality(vitality: number): number {
   return 80 + safe * 10;
 }
 
+/** Max Stamina derived from Vitality (Lv 0 = 80, Lv 2 = 100, Lv 5 = 130). */
+export function deriveMaxStaminaFromVitality(vitality: number): number {
+  const safe = Math.max(0, Math.min(5, Math.round(vitality)));
+  return 80 + safe * 10;
+}
+
+export interface StaminaState {
+  current: number;
+  max: number;
+  /** Effective max stamina after Tiredness (Sleep Debt) cap. */
+  effectiveCap: number;
+  pct: number;
+  tiredCapPct: number;
+  state: 'fresh' | 'winded' | 'exhausted';
+}
+
+/**
+ * Unified Stamina Primitive (short-term physical wind, synced 1:1 with `needs.exertion`).
+ * Separate from Tiredness (`needs.fatigue`, long-term sleep debt):
+ * - High Tiredness (>=70% Drowsy / >=90% Collapsing) caps max Stamina recovery at 75% / 50%!
+ */
+export function getActorStaminaState(
+  actor?: Pick<CharacterProfile, 'primitives' | 'stats' | 'needs'> | null
+): StaminaState {
+  const base = getActorBasePrimitives(actor);
+  const max = deriveMaxStaminaFromVitality(base.vitality);
+  const fatigue = Math.max(0, Math.min(100, actor?.needs?.fatigue ?? 10));
+  const tiredCapPct = fatigue >= 90 ? 50 : fatigue >= 70 ? 75 : 100;
+  const effectiveCap = Math.round((max * tiredCapPct) / 100);
+  const exertion = Math.max(0, Math.min(100, actor?.needs?.exertion ?? 5));
+  const rawCurrent = Math.round(((100 - exertion) * max) / 100);
+  const current = Math.max(0, Math.min(effectiveCap, rawCurrent));
+  const pct = Math.max(0, Math.min(100, Math.round((current / Math.max(1, max)) * 100)));
+  const state: StaminaState['state'] =
+    pct <= 5 ? 'exhausted' : pct < 25 ? 'winded' : 'fresh';
+  return { current, max, effectiveCap, pct, tiredCapPct, state };
+}
+
+/**
+ * Spends Stamina on an active physical task (Combat, Travel, Scavenge, Craft, Work).
+ * Mutates `needs.exertion` cleanly so there is zero split state.
+ */
+export function spendActorStamina(
+  actor: CharacterProfile,
+  staminaCost: number
+): { actor: CharacterProfile; spent: number; stamina: StaminaState } {
+  const cost = Math.max(0, Math.round(staminaCost));
+  if (cost <= 0) {
+    return { actor, spent: 0, stamina: getActorStaminaState(actor) };
+  }
+  const base = getActorBasePrimitives(actor);
+  const max = deriveMaxStaminaFromVitality(base.vitality);
+  const exertionDelta = (cost / Math.max(1, max)) * 100;
+  const prevNeeds = actor.needs ?? {
+    hunger: 15,
+    thirst: 15,
+    fatigue: 10,
+    exertion: 5,
+    boredom: 10,
+    stress: 10,
+    pain: 0,
+    wetness: 0,
+    sickness: 0,
+  };
+  const nextExertion = Math.max(0, Math.min(100, Math.round(prevNeeds.exertion + exertionDelta)));
+  const nextActor: CharacterProfile = {
+    ...actor,
+    needs: { ...prevNeeds, exertion: nextExertion },
+    energy: Math.max(0, Math.round(100 - nextExertion)),
+  };
+  return {
+    actor: nextActor,
+    spent: cost,
+    stamina: getActorStaminaState(nextActor),
+  };
+}
+
+/**
+ * Recovers short-term Stamina during Catch Breath / Rest / Wait without erasing Sleep Debt (Tiredness).
+ * Respects the Tiredness ceiling (`tiredCapPct`: 75% when Drowsy, 50% when Collapsing).
+ */
+export function recoverActorStamina(
+  actor: CharacterProfile,
+  staminaGain: number
+): { actor: CharacterProfile; gained: number; stamina: StaminaState } {
+  const gain = Math.max(0, Math.round(staminaGain));
+  const before = getActorStaminaState(actor);
+  if (gain <= 0) return { actor, gained: 0, stamina: before };
+
+  const minExertionFloor = Math.max(0, 100 - before.tiredCapPct);
+  const exertionDrop = (gain / Math.max(1, before.max)) * 100;
+  const prevNeeds = actor.needs ?? {
+    hunger: 15,
+    thirst: 15,
+    fatigue: 10,
+    exertion: 5,
+    boredom: 10,
+    stress: 10,
+    pain: 0,
+    wetness: 0,
+    sickness: 0,
+  };
+  const nextExertion = Math.max(
+    minExertionFloor,
+    Math.min(100, Math.round(prevNeeds.exertion - exertionDrop))
+  );
+  const nextActor: CharacterProfile = {
+    ...actor,
+    needs: { ...prevNeeds, exertion: nextExertion },
+    energy: Math.max(0, Math.round(100 - nextExertion)),
+  };
+  const after = getActorStaminaState(nextActor);
+  return {
+    actor: nextActor,
+    gained: Math.max(0, after.current - before.current),
+    stamina: after,
+  };
+}
+
 export interface PrimitiveModifierNote {
   primitive: PrimitiveId;
   delta: number;
@@ -226,10 +346,16 @@ export function computeEffectivePrimitives(
     }
   }
 
-  // 3. Physiology fatigue & severe stress/pain
+  // 3. Physiology: Stamina (short-term exertion) vs Tiredness (sleep debt) & Pain
   if (actor.needs) {
+    const exertion = actor.needs.exertion ?? 0;
+    if (exertion >= 95) {
+      apply('speed', -2, 'Exhausted (0 Stamina)');
+    } else if (exertion >= 75) {
+      apply('speed', -1, 'Winded (Low Stamina)');
+    }
     if ((actor.needs.fatigue ?? 0) >= 75) {
-      apply('speed', -1, 'Exhausted');
+      apply('perception', -1, 'Drowsy (Tired)');
     }
     if ((actor.needs.pain ?? 0) >= 65) {
       apply('perception', -1, 'Severe Pain');
@@ -427,10 +553,20 @@ export function buildSpeedByAccountMap(
   return out;
 }
 
+export function computeNpcInitiativeSpeed(npc: CampaignNpc): number {
+  if (typeof npc.speed === 'number' && Number.isFinite(npc.speed)) {
+    return Math.max(2, 4 + Math.round(npc.speed) * 2);
+  }
+  const stealth = npc.skills?.stealth ?? 0;
+  const combat = npc.skills?.combat ?? 0;
+  return Math.max(4, 6 + Math.min(4, stealth + Math.floor(combat / 2)));
+}
+
 export interface TurnOrderSlot {
   id: string;
-  kind: 'player' | 'enemy';
+  kind: 'player' | 'ally' | 'enemy';
   name: string;
+  roleHint?: string;
   color: string;
   avatarUrl?: string;
   initiative: number;
@@ -443,8 +579,9 @@ export interface TurnOrderSlot {
 }
 
 /**
- * Produces the sorted Darkest Dungeon Turn-Order Ribbon combining all online players
- * and active (undefeated) enemies in the spotlight room, ordered highest Speed -> lowest.
+ * Produces the sorted Darkest Dungeon Turn-Order Ribbon combining all online players,
+ * allied followers in the active room, and active (undefeated) enemies, ordered highest Speed -> lowest.
+ * Round-1 combat initiator gets +2 Initiative Speed advantage!
  */
 export function buildTurnOrderRibbonSlots(params: {
   participants: Record<string, CharacterProfile>;
@@ -455,6 +592,10 @@ export function buildTurnOrderRibbonSlots(params: {
 }): TurnOrderSlot[] {
   const { participants, onlineAccountIds, myAccountId, world, roundState } = params;
   const slots: TurnOrderSlot[] = [];
+
+  const isRound1Combat = Boolean(world?.combat?.active && world.combat.round <= 1);
+  const playerInitBonus = isRound1Combat && world?.combat?.initiator === 'player' ? 2 : 0;
+  const enemyInitBonus = isRound1Combat && world?.combat?.initiator === 'enemy_ambush' ? 2 : 0;
 
   const orderIds =
     roundState.turnOrder.length > 0
@@ -471,9 +612,12 @@ export function buildTurnOrderRibbonSlots(params: {
       name: p.name,
       color: p.color,
       avatarUrl: p.avatarDataUrl,
-      initiative: spd.initiative,
-      speedDelta: spd.speedDelta,
-      speedNotes: spd.speedNotes,
+      initiative: spd.initiative + playerInitBonus,
+      speedDelta: spd.speedDelta + playerInitBonus,
+      speedNotes: [
+        ...spd.speedNotes,
+        ...(playerInitBonus > 0 ? ['+2 First Strike'] : []),
+      ],
       isActive: roundState.activeTurnAccountId === acctId,
       hasActed: roundState.actedAccountIds.includes(acctId),
       isMe: acctId === myAccountId,
@@ -481,7 +625,7 @@ export function buildTurnOrderRibbonSlots(params: {
     });
   }
 
-  // Include undefeated enemies in the active/local player's room so combat turn order feels like Darkest Dungeon!
+  // Include allied followers & undefeated enemies in the active/local player's room (Darkest Dungeon party-vs-party!)
   const focusPlayer =
     (roundState.activeTurnAccountId && participants[roundState.activeTurnAccountId]) ||
     (myAccountId && participants[myAccountId]) ||
@@ -490,28 +634,51 @@ export function buildTurnOrderRibbonSlots(params: {
     ? getPlayerNodeId(world?.campaignMap, focusPlayer)
     : world?.campaignMap?.activeNodeId;
   const focusNode = world?.campaignMap?.nodes.find((n) => n.id === focusNodeId);
-  const activeEnemies = (focusNode?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
 
+  const alliedFollowers = (world?.npcs ?? []).filter(
+    (n) =>
+      n.alive &&
+      Boolean(n.followingAccountId) &&
+      (n.currentNodeId || n.homeNodeId) === focusNodeId
+  );
+  for (const ally of alliedFollowers) {
+    slots.push({
+      id: `ally:${ally.id}`,
+      kind: 'ally',
+      name: ally.name,
+      roleHint: ally.relationLabel || ally.role,
+      color: '#34d399',
+      initiative: computeNpcInitiativeSpeed(ally) + playerInitBonus,
+      speedDelta: playerInitBonus,
+      speedNotes: playerInitBonus > 0 ? ['+2 First Strike'] : [],
+      isActive: false,
+      hasActed: false,
+      hpLabel: `${ally.health ?? 100}/100 HP`,
+    });
+  }
+
+  const activeEnemies = (focusNode?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
   for (const enemy of activeEnemies) {
     slots.push({
       id: `enemy:${enemy.id}`,
       kind: 'enemy',
       name: enemy.name,
       color: '#f43f5e',
-      initiative: computeEnemyInitiativeSpeed(enemy),
-      speedDelta: 0,
-      speedNotes: [],
+      initiative: computeEnemyInitiativeSpeed(enemy) + enemyInitBonus,
+      speedDelta: enemyInitBonus,
+      speedNotes: enemyInitBonus > 0 ? ['+2 Ambush Surprise'] : [],
       isActive: false,
       hasActed: false,
       hpLabel: `Vit ${enemy.vitality}/${enemy.maxVitality}`,
     });
   }
 
-  // Highest initiative first; players win ties over enemies; stable tie-break by turnOrder index
+  // Highest initiative first; players -> allies -> enemies on ties; stable tie-break by turnOrder index
+  const kindRank = { player: 0, ally: 1, enemy: 2 } as const;
   const orderIdx = new Map(orderIds.map((id, idx) => [id, idx]));
   slots.sort((a, b) => {
     if (b.initiative !== a.initiative) return b.initiative - a.initiative;
-    if (a.kind !== b.kind) return a.kind === 'player' ? -1 : 1;
+    if (a.kind !== b.kind) return kindRank[a.kind] - kindRank[b.kind];
     return (orderIdx.get(a.id) ?? 99) - (orderIdx.get(b.id) ?? 99);
   });
 

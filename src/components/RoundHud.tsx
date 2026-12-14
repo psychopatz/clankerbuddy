@@ -447,16 +447,20 @@ export function RoundHud() {
                     className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition ${
                       slot.kind === 'enemy'
                         ? 'border-rose-500/45 bg-rose-950/45 text-rose-200'
-                        : slot.isActive
-                          ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100'
-                          : slot.hasActed
-                            ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300 opacity-75'
-                            : 'border-zinc-800 bg-zinc-950/80 text-zinc-300'
+                        : slot.kind === 'ally'
+                          ? 'border-emerald-500/45 bg-emerald-950/40 text-emerald-200'
+                          : slot.isActive
+                            ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100'
+                            : slot.hasActed
+                              ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300 opacity-75'
+                              : 'border-zinc-800 bg-zinc-950/80 text-zinc-300'
                     }`}
                   >
                     <span className="font-mono text-[9px] text-zinc-500">{idx + 1}.</span>
                     {slot.kind === 'enemy' ? (
                       <Swords className="h-3 w-3 text-rose-400" />
+                    ) : slot.kind === 'ally' ? (
+                      <span className="text-[10px]" title={slot.roleHint || 'Allied Follower'}>🛡️</span>
                     ) : (
                       <AvatarBadge
                         name={slot.name}

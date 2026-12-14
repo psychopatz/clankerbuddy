@@ -534,6 +534,28 @@ export function parseAndLintSchemaPaste(
       };
     }
   }
+  if (rawSchemaObj.narratorVoice && typeof rawSchemaObj.narratorVoice === 'object') {
+    const nv = rawSchemaObj.narratorVoice as Record<string, unknown>;
+    const presetRaw = typeof nv.presetId === 'string' ? nv.presetId.trim().toLowerCase() : '';
+    const customPrompt =
+      typeof nv.customPrompt === 'string' && nv.customPrompt.trim()
+        ? nv.customPrompt.trim().slice(0, 500)
+        : undefined;
+    const presetId =
+      presetRaw === 'gritty_realism' ||
+      presetRaw === 'slice_of_life' ||
+      presetRaw === 'noir_minimal' ||
+      presetRaw === 'dry_camera' ||
+      presetRaw === 'custom'
+        ? presetRaw
+        : customPrompt
+          ? 'custom'
+          : 'dry_camera';
+    schemaPatch.narratorVoice = {
+      presetId,
+      ...(customPrompt ? { customPrompt } : {}),
+    };
+  }
   const cleanTraits = sanitizeTraitPool(rawSchemaObj.traitPool as Partial<NonNullable<WorldSchema['traitPool']>>);
   if (cleanTraits) schemaPatch.traitPool = cleanTraits;
   const cleanStarters = sanitizeStarterItemPool(rawSchemaObj.starterItemPool);
@@ -812,6 +834,7 @@ export function mergeWorldSchemaPatch(
     ...(patch.lootLore ? { lootLore: patch.lootLore } : {}),
     ...(patch.fateToken ? { fateToken: { ...base.fateToken, ...patch.fateToken } } : {}),
     ...(patch.forecastAccess ? { forecastAccess: patch.forecastAccess } : base.forecastAccess ? { forecastAccess: base.forecastAccess } : {}),
+    ...(patch.narratorVoice ? { narratorVoice: patch.narratorVoice } : base.narratorVoice ? { narratorVoice: base.narratorVoice } : {}),
     ...(mergedTraitPool ? { traitPool: mergedTraitPool } : {}),
     ...(mergedStarterPool.length > 0 ? { starterItemPool: mergedStarterPool } : {}),
     ...(mergedActions.length > 0 ? { customActions: mergedActions } : {}),

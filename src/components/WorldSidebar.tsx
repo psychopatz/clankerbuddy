@@ -1,12 +1,11 @@
-import { BookMarked, Brain, MessageCircle, User, Users } from 'lucide-react';
+import { BookMarked, MessageCircle, User, Users } from 'lucide-react';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { BodyInspectorPanel } from './sidebar/BodyInspectorPanel';
 import { OocTab } from './sidebar/OocTab';
 import { PartyTab } from './sidebar/PartyTab';
-import { SystemTab } from './sidebar/SystemTab';
 import { WorldTab } from './sidebar/WorldTab';
 
-export type SidebarTab = 'body' | 'party' | 'ooc' | 'world' | 'system';
+export type SidebarTab = 'body' | 'party' | 'ooc' | 'world';
 
 interface WorldSidebarProps {
   activeTab: SidebarTab;
@@ -33,7 +32,7 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
   return (
     <aside className="flex h-full w-full flex-col border-l border-zinc-800/75 bg-zinc-950/68 backdrop-blur-md md:w-[22rem] lg:w-[25rem] xl:w-[27rem]">
       <div className="shrink-0 border-b border-zinc-800/70 bg-zinc-900/35 p-2">
-        <div className="grid grid-cols-5 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
+        <div className="grid grid-cols-4 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[11px]">
           <button
             type="button"
             onClick={() => onSelectTab('body')}
@@ -90,18 +89,6 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
             <BookMarked className="h-3 w-3" />
             World
           </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab('system')}
-            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
-              activeTab === 'system'
-                ? 'bg-violet-500/20 text-violet-200'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Brain className="h-3 w-3" />
-            Sys
-          </button>
         </div>
       </div>
 
@@ -115,10 +102,8 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
             <BodyInspectorPanel />
           ) : activeTab === 'party' ? (
             <PartyTab />
-          ) : activeTab === 'world' ? (
-            <WorldTab />
           ) : (
-            <SystemTab />
+            <WorldTab />
           )}
         </div>
       )}

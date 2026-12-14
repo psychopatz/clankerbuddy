@@ -269,7 +269,9 @@ import {
   deriveMaxHpFromVitality,
   derivePrimitivesFromLegacyStats,
   matchCustomSkillForAction,
+  recoverActorStamina,
   resolveSkillAndPrimitiveSynergy,
+  spendActorStamina,
 } from '../services/sim/primitives';
 import {
   awardSkillXp,
@@ -590,6 +592,8 @@ interface RpgState {
   requestNpcServiceAction: (npcId: string, serviceKind: NpcRoomServiceKind) => void;
   /** Spends the active scenario's forecastAccess.meterCost (e.g. Clairvoyance Mana) if affordable. */
   spendForecastMeterCostAction: () => boolean;
+  /** Short 15-30m breather that recovers Stamina (up to Tiredness cap) without clearing sleep debt. */
+  catchBreathAction: (minutes?: number) => void;
   workJobShiftAction: (jobId: string) => void;
   claimSafehouseAction: (nodeId: string) => void;
   repairSafehouseAction: (nodeId: string, target: 'condition' | 'barricade', paymentMode: 'materials' | 'money') => void;
@@ -3134,8 +3138,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
           });
         }
 
-        // Learn-by-doing Skill XP on rolled actions
+        // Learn-by-doing Skill XP + Stamina spend on active rolled turns
         if (roll && !isPass) {
+          const staminaCost = curWorld.combat?.active ? 16 : 10;
+          simActor = spendActorStamina(simActor, staminaCost).actor;
           const skillId = mapCategoryToSkill(roll.category);
           const xpGain = roll.band === 'crit' ? 28 : roll.band === 'hit' ? 18 : roll.band === 'mixed' ? 14 : 8;
           const xpRes = awardSkillXp(
@@ -7021,7 +7027,27 @@ export const useRpgStore = create<RpgState>((set, get) => {
           ? [...state.onlineAccountIds, accountId]
           : state.onlineAccountIds;
 
+      // Bind any `startsWithPlayer` starting companions (seeded with '__host__') to the host's real accountId
+      let boundWorld = state.world;
+      if (state.role === 'host' && boundWorld?.npcs?.some((n) => n.followingAccountId === '__host__')) {
+        boundWorld = {
+          ...boundWorld,
+          npcs: boundWorld.npcs.map((n) =>
+            n.followingAccountId === '__host__'
+              ? {
+                  ...n,
+                  followingAccountId: accountId,
+                  metByAccount: { ...(n.metByAccount ?? {}), [accountId]: true },
+                  nameKnownByAccount: { ...(n.nameKnownByAccount ?? {}), [accountId]: true },
+                  trustByAccount: { ...(n.trustByAccount ?? {}), [accountId]: n.trust ?? 50 },
+                }
+              : n
+          ),
+        };
+      }
+
       set((s) => ({
+        ...(boundWorld !== state.world ? { world: boundWorld } : {}),
         participants: {
           ...s.participants,
           [accountId]: profile,
@@ -7031,6 +7057,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       if (state.role === 'host') {
         persistCurrentRoom();
+        if (boundWorld && boundWorld !== state.world) {
+          broadcast({ type: 'WORLD_UPDATE', world: boundWorld });
+        }
         broadcast({ type: 'PROFILE_UPDATE', profile });
         syncHostPresenceAndQueue(false);
         if (wishSummary) {
@@ -8893,6 +8922,39 @@ export const useRpgStore = create<RpgState>((set, get) => {
       get().pushToast({ variant: 'success', title: 'Materials Stashed 📦', description: res.summary, durationMs: 3200 });
     },
 
+    catchBreathAction: (minutes = 20) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world || !actor) return;
+      const mins = Math.max(10, Math.min(60, Math.round(minutes)));
+      const staminaGain = Math.round(mins * 2.2); // ~44 Stamina per 20m breather
+      const rec = recoverActorStamina(actor, staminaGain);
+      const sim = advanceSimulationTime({
+        world: state.world,
+        participants: { ...state.participants, [actor.accountId]: rec.actor },
+        minutes: mins,
+      });
+      const finalActor = sim.participants[actor.accountId] ?? rec.actor;
+      set({
+        world: sim.world,
+        participants: { ...sim.participants, [actor.accountId]: finalActor },
+      });
+      broadcast({ type: 'WORLD_UPDATE', world: sim.world });
+      broadcast({ type: 'PROFILE_UPDATE', profile: finalActor });
+      persistCurrentRoom();
+      const capHint =
+        rec.stamina.tiredCapPct < 100
+          ? ` (capped at ${rec.stamina.tiredCapPct}% by Tiredness — sleep to lift cap)`
+          : '';
+      get().pushToast({
+        variant: 'success',
+        title: `Caught Breath (${mins}m)`,
+        description: `⚡ Stamina ${rec.stamina.current}/${rec.stamina.max}${capHint}.`,
+        durationMs: 3200,
+      });
+    },
+
     sleepInSafehouseAction: (hours) => {
       const state = get();
       const myAccId = state.activeAccountId || state.selfPeerId;
@@ -8916,14 +8978,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
         const mods = computeRoomFacilityModifiers(curNode, catalog);
         const recoveryMult = 1 + mods.restRecoveryBonus;
 
-        // Recover fatigue + light HP while resting
+        // Recover Tiredness (sleep debt), full Stamina (exertion -> 0), + light HP while sleeping
         const prevNeeds = ensurePhysiologyNeeds(curActor.needs);
-        const nextFatigue = Math.max(0, Math.round(prevNeeds.fatigue - 12 * recoveryMult));
+        const nextFatigue = Math.max(0, Math.round(prevNeeds.fatigue - 14 * recoveryMult));
+        const nextExertion = Math.max(0, Math.round(prevNeeds.exertion - 50 * recoveryMult));
         const nextHp = Math.min(curActor.maxHp, Math.round(curActor.hp + 3 * recoveryMult));
         let updatedActor: CharacterProfile = {
           ...curActor,
           hp: nextHp,
-          needs: { ...prevNeeds, fatigue: nextFatigue },
+          energy: Math.max(0, Math.round(100 - nextExertion)),
+          needs: { ...prevNeeds, fatigue: nextFatigue, exertion: nextExertion },
         };
 
         // Run custom on_sleep Mod-Script rules

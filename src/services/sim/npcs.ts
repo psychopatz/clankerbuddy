@@ -249,7 +249,8 @@ export function seedWorldNpcs(
     WorldConfig,
     'title' | 'setting' | 'location' | 'sceneThreat' | 'ruleset' | 'schema' | 'clock'
   >,
-  map: CampaignMap
+  map: CampaignMap,
+  hostAccountId?: string
 ): CampaignNpc[] {
   if (!map || map.nodes.length === 0) return [];
   const coreGenre = toCoreGenreKey(resolveWorldRuleset(world).genre);
@@ -265,6 +266,101 @@ export function seedWorldNpcs(
     map.nodes.find((n) => n.layer === 1 && n.kind === 'loot') ??
     map.nodes.find((n) => n.layer === 1) ??
     startNode;
+
+  // Prefer scenario-authored friendly/neutral inhabitants (including starting companions like Wife/Partner/Bodyguard!)
+  const schemaFriendlies = (schema?.inhabitants ?? []).filter(
+    (inh) => inh.faction === 'friendly' || inh.faction === 'neutral'
+  );
+  if (schemaFriendlies.length > 0) {
+    const nonBossNodes = map.nodes.filter((n) => n.kind !== 'boss');
+    const placementNodes = nonBossNodes.length > 0 ? nonBossNodes : map.nodes;
+
+    return schemaFriendlies.map((inh, idx) => {
+      const startsWith = Boolean(inh.startsWithPlayer);
+      const homeNode = startsWith
+        ? startNode
+        : placementNodes[(idx + 1) % placementNodes.length] ?? startNode;
+      const rel = inh.initialRelationship;
+      const baseTrust =
+        rel === 'spouse'
+          ? 85
+          : rel === 'partner'
+            ? 75
+            : rel === 'friend'
+              ? 55
+              : rel === 'acquaintance'
+                ? 30
+                : inh.faction === 'friendly'
+                  ? 22
+                  : 10;
+      const stage =
+        rel === 'spouse'
+          ? 'married'
+          : rel === 'partner'
+            ? 'partner'
+            : rel === 'friend'
+              ? 'friend'
+              : rel === 'acquaintance'
+                ? 'acquaintance'
+                : 'stranger';
+      const isMedic = /med|doc|nurse|heal|surg/i.test(`${inh.role} ${inh.description}`);
+      const isTrader = /trad|pawn|shop|merch|vendor|quarter/i.test(`${inh.role} ${inh.description}`);
+      const stockArchetype = isMedic ? 'medic' : isTrader ? 'quartermaster' : 'scout';
+
+      return {
+        id: inh.id || `npc-schema-${idx}`,
+        name: inh.name,
+        role: inh.relationLabel || inh.role || (inh.faction === 'friendly' ? 'Companion' : 'Survivor'),
+        relationLabel: inh.relationLabel,
+        personality: inh.description,
+        stance: inh.faction === 'friendly' || startsWith ? 'allied' : 'neutral',
+        trust: baseTrust,
+        relationshipStage: stage,
+        alive: true,
+        homeNodeId: homeNode.id,
+        currentNodeId: homeNode.id,
+        lastSeenNodeId: homeNode.id,
+        isTrader: isTrader || isMedic,
+        wallet: isTrader ? 120 : 60,
+        maxWallet: isTrader ? 120 : 60,
+        wantedTags: inh.likes && inh.likes.length > 0 ? inh.likes : ['food', 'water', 'medical'],
+        stock: isTrader || isMedic ? buildDefaultTraderStock(stockArchetype, schema) : [],
+        lastRestockMinute: nowMin,
+        followingAccountId: startsWith ? (hostAccountId || '__host__') : null,
+        recruitCost: startsWith ? 0 : 30,
+        health: 100,
+        bleeding: false,
+        pack: [],
+        speed: inh.speed,
+        schedule: inh.schedule,
+        likes: inh.likes,
+        dislikes: inh.dislikes,
+        traits: inh.traits,
+        flaw: inh.flaw,
+        skills: inh.skills,
+        capabilities: inh.capabilities,
+        personalityProfile: inh.personalityProfile,
+        ...(startsWith && hostAccountId
+          ? {
+              metByAccount: { [hostAccountId]: true },
+              nameKnownByAccount: { [hostAccountId]: true },
+              secretsKnownByAccount: rel === 'spouse' || rel === 'partner' ? { [hostAccountId]: true } : undefined,
+              trustByAccount: { [hostAccountId]: baseTrust },
+              relByAccount: {
+                [hostAccountId]: {
+                  trust: baseTrust,
+                  warmth: rel === 'spouse' ? 90 : rel === 'partner' ? 82 : 60,
+                  respect: rel === 'spouse' ? 80 : 65,
+                  tension: 0,
+                  phase: rel === 'spouse' || rel === 'partner' ? 'close_bond' : 'open_rapport',
+                  interactionCount: 5,
+                },
+              },
+            }
+          : {}),
+      };
+    });
+  }
 
   const rosters: Record<
     string,

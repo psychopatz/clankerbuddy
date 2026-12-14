@@ -146,7 +146,9 @@ function auditMetersPillar(schema: WorldSchema): ScenarioScorePillar {
   const gaps: string[] = [];
   const meters = schema.meters ?? [];
   const redundantHp = meters.some((m) =>
-    ['hp', 'health', 'overall_health', 'base_hp', 'hit_points'].includes(m.id.toLowerCase())
+    ['hp', 'health', 'overall_health', 'base_hp', 'hit_points', 'stamina', 'exertion'].includes(
+      m.id.toLowerCase()
+    )
   );
 
   if (meters.length >= 2) s += 5;

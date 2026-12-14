@@ -60,7 +60,11 @@ export function getActiveRoomEnemies(world: WorldConfig, nodeId: string): RoomEn
 /**
  * Enters JRPG tactical combat mode for `nodeId` if there is at least one undefeated enemy.
  */
-export function enterCombat(world: WorldConfig, nodeId: string): {
+export function enterCombat(
+  world: WorldConfig,
+  nodeId: string,
+  initiator: 'player' | 'enemy_ambush' | 'mutual' = 'mutual'
+): {
   world: WorldConfig;
   entered: boolean;
 } {
@@ -94,14 +98,22 @@ export function enterCombat(world: WorldConfig, nodeId: string): {
       }
     : undefined;
 
+  const openerNote =
+    initiator === 'player'
+      ? `First Strike! Party engages ${activeEnemies.map((e) => e.name).join(', ')} (+2 Round-1 Initiative).`
+      : initiator === 'enemy_ambush'
+        ? `AMBUSH! ${activeEnemies.map((e) => e.name).join(', ')} strike first (+2 Round-1 Initiative).`
+        : `Encounter engaged against ${activeEnemies.map((e) => e.name).join(', ')}!`;
+
   const combat: CombatEncounter = {
     active: true,
     nodeId,
     round: 1,
+    initiator,
     enemyIds: activeEnemies.map((e) => e.id),
     guardingAccountIds: [],
     momentumByAccount: {},
-    lastExchangeSummary: `Encounter engaged against ${activeEnemies.map((e) => e.name).join(', ')}!`,
+    lastExchangeSummary: openerNote,
     startedAt: Date.now(),
   };
 
@@ -487,16 +499,42 @@ export function resolveCombatTurn(params: {
     };
   }
 
-  nextWorld = {
-    ...nextWorld,
-    combat: {
-      ...combat,
-      round: nextRound,
-      guardingAccountIds: Array.from(nextGuarding),
-      momentumByAccount: nextMomentumMap,
-      lastExchangeSummary: summary,
+  // Execute automatic Party Follower Combat Turns (medics heal wounded allies; fighters strike active enemies!)
+  const followerTurn = runFollowerCombatTurns({
+    world: {
+      ...nextWorld,
+      combat: {
+        ...combat,
+        round: nextRound,
+        guardingAccountIds: Array.from(nextGuarding),
+        momentumByAccount: nextMomentumMap,
+        lastExchangeSummary: summary,
+      },
     },
-  };
+    nodeId,
+    actor: nextActor,
+  });
+  nextWorld = followerTurn.world;
+  nextActor = followerTurn.actor;
+  const fullSummary =
+    followerTurn.notes.length > 0
+      ? `${summary} ${followerTurn.notes.join(' ')}`
+      : summary;
+
+  if (followerTurn.victory) {
+    return {
+      world: nextWorld,
+      actor: nextActor,
+      delta: {
+        actorAccountId: actor.accountId,
+        actorName: actor.name,
+        summary: `${fullSummary} VICTORY!`,
+      },
+      victory: true,
+      fled: false,
+      sfxKind: 'combat_victory',
+    };
+  }
 
   return {
     world: nextWorld,
@@ -504,7 +542,7 @@ export function resolveCombatTurn(params: {
     delta: {
       actorAccountId: actor.accountId,
       actorName: actor.name,
-      summary,
+      summary: fullSummary,
     },
     victory: false,
     fled: false,
@@ -512,4 +550,137 @@ export function resolveCombatTurn(params: {
     ...(inflictedWoundType ? { inflictedWoundType } : {}),
     ...(flagsAdded.length > 0 ? { flagsAdded } : {}),
   };
+}
+
+/**
+ * Executes automatic allied follower turns inside the active combat room (Darkest Dungeon party-vs-party):
+ * - Medic followers heal injured party members (+10 HP)
+ * - Combat/other followers strike the weakest active enemy (-1 Vitality)
+ */
+export function runFollowerCombatTurns(params: {
+  world: WorldConfig;
+  nodeId: string;
+  actor: CharacterProfile;
+}): {
+  world: WorldConfig;
+  actor: CharacterProfile;
+  notes: string[];
+  victory: boolean;
+} {
+  const { nodeId } = params;
+  let nextWorld = params.world;
+  let nextActor = params.actor;
+  const notes: string[] = [];
+
+  const followers = (nextWorld.npcs ?? []).filter(
+    (n) =>
+      n.alive &&
+      Boolean(n.followingAccountId) &&
+      (n.currentNodeId || n.homeNodeId) === nodeId
+  );
+  if (followers.length === 0) {
+    return { world: nextWorld, actor: nextActor, notes, victory: false };
+  }
+
+  let map = nextWorld.campaignMap;
+  for (const ally of followers) {
+    const node = map?.nodes.find((n) => n.id === nodeId);
+    const activeEnemies = (node?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
+    if (activeEnemies.length === 0) break;
+
+    const isMedic =
+      (ally.skills?.firstAid ?? 0) >= 2 ||
+      (ally.capabilities ?? []).some((c) => /med|heal|surg|triage|first aid/i.test(c));
+
+    if (isMedic && nextActor.hp > 0 && nextActor.hp < Math.round(nextActor.maxHp * 0.75)) {
+      const healed = Math.min(10, nextActor.maxHp - nextActor.hp);
+      nextActor = { ...nextActor, hp: nextActor.hp + healed };
+      notes.push(`${ally.name} patches up ${nextActor.name} (+${healed} HP).`);
+      continue;
+    }
+
+    // Strike the active enemy with lowest vitality
+    const target = [...activeEnemies].sort((a, b) => a.vitality - b.vitality)[0];
+    const nextVit = Math.max(0, target.vitality - 1);
+    const defeatedNow = nextVit <= 0;
+    if (map) {
+      map = {
+        ...map,
+        nodes: map.nodes.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                enemies: (n.enemies ?? []).map((e) =>
+                  e.id === target.id
+                    ? { ...e, vitality: nextVit, ...(defeatedNow ? { defeated: true } : {}) }
+                    : e
+                ),
+              }
+            : n
+        ),
+      };
+    }
+    notes.push(
+      defeatedNow
+        ? `${ally.name} finishes off ${target.name}!`
+        : `${ally.name} flanks ${target.name} (-1 Vitality).`
+    );
+  }
+
+  nextWorld = { ...nextWorld, ...(map ? { campaignMap: map } : {}) };
+  const remaining = getActiveRoomEnemies(nextWorld, nodeId);
+  if (remaining.length === 0) {
+    nextWorld = exitCombat(nextWorld, 'victory');
+    return { world: nextWorld, actor: nextActor, notes, victory: true };
+  }
+  return { world: nextWorld, actor: nextActor, notes, victory: false };
+}
+
+/**
+ * Escalates a neutral/hostile room NPC into an active RoomEnemy when a player initiates battle against them.
+ */
+export function escalateNpcToCombatant(params: {
+  world: WorldConfig;
+  nodeId: string;
+  npcId: string;
+}): { world: WorldConfig; escalated: boolean; enemyName?: string } {
+  const npc = (params.world.npcs ?? []).find((n) => n.id === params.npcId && n.alive);
+  if (!npc || !params.world.campaignMap) {
+    return { world: params.world, escalated: false };
+  }
+  const enemyId = `npc-hostile-${npc.id}`;
+  const combatSkill = npc.skills?.combat ?? 1;
+  const threatLevel: 1 | 2 | 3 = combatSkill >= 3 ? 3 : combatSkill >= 2 ? 2 : 1;
+  const newEnemy: RoomEnemy = {
+    id: enemyId,
+    name: npc.name,
+    threatLevel,
+    speed: npc.speed ?? Math.max(2, Math.min(5, 2 + (npc.skills?.stealth ?? 1))),
+    vitality: Math.max(2, Math.min(5, Math.round((npc.health ?? 90) / 30))),
+    maxVitality: Math.max(2, Math.min(5, Math.round((npc.health ?? 90) / 30))),
+    defeated: false,
+    signatureMoves: ['Desperate Strike · Heavy', 'Defensive Counter · Quick'],
+  };
+  const nextMap = {
+    ...params.world.campaignMap,
+    nodes: params.world.campaignMap.nodes.map((n) =>
+      n.id === params.nodeId
+        ? {
+            ...n,
+            enemies: [...(n.enemies ?? []).filter((e) => e.id !== enemyId), newEnemy],
+          }
+        : n
+    ),
+  };
+  const nextNpcs = (params.world.npcs ?? []).map((n) =>
+    n.id === npc.id
+      ? { ...n, followingAccountId: null, trust: -80 }
+      : n
+  );
+  const entered = enterCombat(
+    { ...params.world, campaignMap: nextMap, npcs: nextNpcs },
+    params.nodeId,
+    'player'
+  );
+  return { world: entered.world, escalated: true, enemyName: npc.name };
 }

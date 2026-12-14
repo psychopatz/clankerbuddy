@@ -948,6 +948,12 @@ export interface WorldInhabitantDef {
   capabilities?: string[];
   /** Optional initiative Speed rating (1..5; drives Darkest Dungeon turn-order placement). */
   speed?: number;
+  /** If true, spawns directly in the starting room already met & following the player from Turn 1. */
+  startsWithPlayer?: boolean;
+  /** Optional starting bond tier when spawning (e.g. "spouse" = Wife/Husband, "partner", "friend"). */
+  initialRelationship?: 'stranger' | 'acquaintance' | 'friend' | 'partner' | 'spouse';
+  /** Custom relationship title displayed on the companion card (e.g., "Wife", "Bodyguard", "Squadmate"). */
+  relationLabel?: string;
   /** Structured voice, moral boundary & personal drive for grounded LLM roleplay. */
   personalityProfile?: NpcPersonalityProfile;
 }
@@ -1379,6 +1385,8 @@ export interface CombatEncounter {
   active: boolean;
   nodeId: string;
   round: number;
+  /** Who triggered the battle — grants Round-1 Initiative Speed advantage (+2) to the initiator! */
+  initiator?: 'player' | 'enemy_ambush' | 'mutual';
   enemyIds: string[];
   /** Account IDs currently bracing/guarding this combat round. */
   guardingAccountIds: string[];
@@ -1561,6 +1569,10 @@ export interface CampaignNpc {
   capabilities?: string[];
   /** Structured voice, moral line & personal motivation. */
   personalityProfile?: NpcPersonalityProfile;
+  /** Optional initiative Speed rating (1..5) for Darkest Dungeon Turn-Order Ribbon. */
+  speed?: number;
+  /** Custom relationship label (e.g. "Wife", "Bodyguard", "Childhood Friend"). */
+  relationLabel?: string;
   /** World-clock totalMinutes timestamp until which this NPC's major service (surgery/repair) is on cooldown. */
   serviceCooldownUntilMinute?: number;
 }

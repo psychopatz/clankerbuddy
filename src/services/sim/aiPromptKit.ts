@@ -87,7 +87,9 @@ SCHEMA RULES TO FOLLOW WHEN GENERATING JSON (AIM FOR 95+/100 DEPTH SCORE):
 - **Exact Rule Keys:** Use \`trigger\`: \`"on_tick" | "on_turn_end" | "on_enter_room" | "on_wound_inflicted" | "on_combat_round"\`; condition objects use \`"kind"\` (NOT \`"type"\`), action objects use \`"kind"\`, \`"meterId"\`, \`"delta"\`, \`"text"\` (NOT \`"type"\`/\`"meter"\`/\`"amount"\`/\`"message"\`).
 - **Food & Nutrition Balance:** ClankersRealm uses a DinoSystem-style **Stomach, Hydration, Calories, Protein, and Vitamin C** metabolism system (overeating or spoiled food causes vomiting; low Vitamin C causes scurvy). Whenever \`coreNeeds.hunger\` / \`thirst\` are ON, include balanced food/drink items across \`customItems[]\` / \`starterItemPool[]\` / \`customRecipes[]\` covering **Hydration** (water/broth), **Calories** (rations/grains), **Protein** (jerky/beans/meat/eggs), and **Vitamin C** (citrus/berries/greens/multivitamins)!
 - **Emojis Everywhere:** Include an emoji icon on EVERY meter, weather, currency, inhabitant, occupation, trait, customAction, and starterItem.
-- **Overall Health (HP, 0-100)** is a non-overridable base primitive — never add a custom \`Health\` or \`HP\` meter.
+- **Overall Health (HP, 0-100) & Stamina (0-100)** are non-overridable built-in primitives — NEVER add a custom \`Health\`, \`HP\`, or \`Stamina\` meter.
+- **Narrator Voice & Persona (\`narratorVoice\`)**: You can inject a custom narrator persona right in the JSON via \`"narratorVoice": { "presetId": "custom", "customPrompt": "..." }\` (up to 500 chars) alongside \`"contentTone": "mature_18" | "gritty" | "grounded" | "cozy"\` to tailor prose style (e.g., sensual 18+ romantic/erotic adventure, grim survival, noir thriller).
+- **Starting Companions**: On any friendly \`inhabitants[]\` entry, set \`"startsWithPlayer": true\`, \`"initialRelationship": "spouse" | "partner" | "friend"\`, and \`"relationLabel": "Wife" | "Bodyguard" | "Partner"\` to spawn them directly in the starting room already bonded, following, and fighting alongside the player from Turn 1!
 - For lethal/critical stat modules (Oxygen, Radiation, Infection, Lantern Fuel, etc.), use \`"onZero": "drain_hp"\` (or \`"onMax": "drain_hp"\`) with \`"hpDrainPerHour": 15..25\` (or \`"hiddenUntilTriggered": true\` for dormant countdown bars like infection/curses).`
     : `You are a World Mold Architect for ClankersRealm RPG.
 ${ctxHeader}${seedHeader}${existingMeters}
@@ -116,6 +118,10 @@ Schema structure (include any or all keys):
   "schema": {
     "schemaVersion": 1,
     "contentTone": "grounded",
+    "narratorVoice": {
+      "presetId": "custom",
+      "customPrompt": "Write vivid, grounded 3rd-person prose tailored to this scenario's tone (for mature_18 romance/erotica or gritty horror, match the requested intimacy, sensory detail, and emotional tension directly without robotic disclaimers)."
+    },
     "gmPersona": {
       "id": "chronicler",
       "name": "The Chronicler",

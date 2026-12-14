@@ -1498,9 +1498,81 @@ export function WorldMoldStudio({
                                 <span className="font-mono text-[9px] text-zinc-500">id: {inh.id}</span>
                               </div>
                               {inh.role && (
-                                <div className="truncate text-[10px] text-zinc-400">{inh.role}</div>
+                                <div className="truncate text-[10px] text-zinc-400">
+                                  {inh.relationLabel ? `${inh.relationLabel} · ` : ''}
+                                  {inh.role}
+                                </div>
                               )}
                             </div>
+                            {(inh.faction === 'friendly' || inh.faction === 'neutral') && (
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-emerald-500/35 bg-emerald-950/30 px-2 py-0.5 text-emerald-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(inh.startsWithPlayer)}
+                                    onChange={(e) =>
+                                      onChange({
+                                        ...schema,
+                                        inhabitants: (schema.inhabitants ?? []).map((x) =>
+                                          x.id === inh.id
+                                            ? { ...x, startsWithPlayer: e.target.checked }
+                                            : x
+                                        ),
+                                      })
+                                    }
+                                    className="accent-emerald-500"
+                                  />
+                                  Starts With You
+                                </label>
+                                {inh.startsWithPlayer && (
+                                  <>
+                                    <select
+                                      value={inh.initialRelationship || 'friend'}
+                                      onChange={(e) =>
+                                        onChange({
+                                          ...schema,
+                                          inhabitants: (schema.inhabitants ?? []).map((x) =>
+                                            x.id === inh.id
+                                              ? {
+                                                  ...x,
+                                                  initialRelationship: e.target.value as
+                                                    | 'stranger'
+                                                    | 'acquaintance'
+                                                    | 'friend'
+                                                    | 'partner'
+                                                    | 'spouse',
+                                                }
+                                              : x
+                                          ),
+                                        })
+                                      }
+                                      className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-zinc-200"
+                                    >
+                                      <option value="acquaintance">Acquaintance</option>
+                                      <option value="friend">Friend</option>
+                                      <option value="partner">Partner</option>
+                                      <option value="spouse">Spouse</option>
+                                    </select>
+                                    <input
+                                      type="text"
+                                      value={inh.relationLabel || ''}
+                                      onChange={(e) =>
+                                        onChange({
+                                          ...schema,
+                                          inhabitants: (schema.inhabitants ?? []).map((x) =>
+                                            x.id === inh.id
+                                              ? { ...x, relationLabel: e.target.value.slice(0, 32) }
+                                              : x
+                                          ),
+                                        })
+                                      }
+                                      placeholder="Label (e.g. Wife)"
+                                      className="w-24 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-zinc-200"
+                                    />
+                                  </>
+                                )}
+                              </div>
+                            )}
                             <button
                               type="button"
                               disabled={spriteBusyId !== null}

@@ -735,7 +735,7 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
                 ? raw.narratorVoice.presetId
                 : 'dry_camera',
             ...(typeof raw.narratorVoice.customPrompt === 'string' && raw.narratorVoice.customPrompt.trim()
-              ? { customPrompt: raw.narratorVoice.customPrompt.trim().slice(0, 320) }
+              ? { customPrompt: raw.narratorVoice.customPrompt.trim().slice(0, 500) }
               : {}),
           },
         }
@@ -1497,6 +1497,16 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     typeof raw.speed === 'number' && Number.isFinite(raw.speed)
       ? clamp(Math.round(raw.speed), 1, 5)
       : undefined;
+  const startsWithPlayer = raw.startsWithPlayer === true ? true : undefined;
+  const rawRel = typeof raw.initialRelationship === 'string' ? raw.initialRelationship.trim().toLowerCase() : '';
+  const initialRelationship =
+    rawRel === 'spouse' || rawRel === 'partner' || rawRel === 'friend' || rawRel === 'acquaintance' || rawRel === 'stranger'
+      ? rawRel
+      : undefined;
+  const relationLabel =
+    typeof raw.relationLabel === 'string' && raw.relationLabel.trim()
+      ? raw.relationLabel.trim().slice(0, 32)
+      : undefined;
 
   return {
     id,
@@ -1509,6 +1519,9 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     ...(vitality !== undefined ? { vitality } : {}),
     ...(threatLevel !== undefined ? { threatLevel } : {}),
     ...(speed !== undefined ? { speed } : {}),
+    ...(startsWithPlayer ? { startsWithPlayer } : {}),
+    ...(initialRelationship ? { initialRelationship } : {}),
+    ...(relationLabel ? { relationLabel } : {}),
     ...(signatureMoves && signatureMoves.length > 0 ? { signatureMoves } : {}),
     ...(attackEffects && attackEffects.length > 0 ? { attackEffects } : {}),
     ...(drops && drops.length > 0 ? { drops } : {}),

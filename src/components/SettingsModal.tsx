@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Brain, Cpu, Gauge, Image as ImageIcon, Info, Palette, Settings, ShieldCheck, X } from 'lucide-react';
+import { Brain, Cpu, Gauge, HardDrive, Image as ImageIcon, Info, Palette, Settings, ShieldCheck, X } from 'lucide-react';
 import {
   deleteCachedOnnxModel,
   listCachedOnnxModels,
@@ -14,8 +14,9 @@ import { DecisionTab } from './settings/DecisionTab';
 import { ImageGenTab } from './studio/ImageGenTab';
 import { RagSharingTab } from './studio/RagSharingTab';
 import { TextLlmTab } from './studio/TextLlmTab';
+import { SystemTab } from './sidebar/SystemTab';
 
-export type SettingsTabId = 'appearance' | 'text' | 'image' | 'decision' | 'rag' | 'about';
+export type SettingsTabId = 'appearance' | 'text' | 'image' | 'decision' | 'rag' | 'system' | 'about';
 
 interface SettingsModalProps {
   open: boolean;
@@ -222,6 +223,18 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
           </button>
           <button
             type="button"
+            onClick={() => setSection('system')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              section === 'system'
+                ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40'
+                : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100'
+            }`}
+          >
+            <HardDrive className="h-3.5 w-3.5" />
+            System &amp; Storage
+          </button>
+          <button
+            type="button"
             onClick={() => setSection('about')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
               section === 'about'
@@ -254,6 +267,8 @@ export function SettingsModal({ open, onClose, initialTab = 'appearance' }: Sett
               cachedModels={cachedModels}
               onDeleteCachedModel={handleDeleteCachedModel}
             />
+          ) : section === 'system' ? (
+            <SystemTab />
           ) : (
             <div className="space-y-4">
               <div className="flex flex-col items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center">

@@ -33,6 +33,7 @@ import { StomachMetabolismWidget } from '../SurvivalPerceptionHud';
 import { computeReactiveUiOverrides } from '../../services/sim/rules';
 import {
   computeEffectivePrimitives,
+  getActorStaminaState,
   PRIMITIVE_CATALOG,
   PRIMITIVE_ORDER,
 } from '../../services/sim/primitives';
@@ -168,6 +169,7 @@ export function BodyInspectorPanel() {
   const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
   const tearClothingAction = useRpgStore((s) => s.tearClothingAction);
   const craftRecipeAction = useRpgStore((s) => s.craftRecipeAction);
+  const catchBreathAction = useRpgStore((s) => s.catchBreathAction);
   const workJobShiftAction = useRpgStore((s) => s.workJobShiftAction);
   const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
   const aiStatus = useRpgStore((s) => s.aiStatus);
@@ -577,7 +579,162 @@ export function BodyInspectorPanel() {
         </div>
       )}
 
-      {/* Interactive PZ 17-Part Silhouette + Crisp DOM Vertical Bar/Heart + Dynamic Meters */}
+      {/* Top-Anchored Full-Width Primitive Survival Strip (Vitals only — zero squishing or cross-tab bleeding!) */}
+      {mode === 'vitals' && (() => {
+        const stamina = getActorStaminaState(activeTarget);
+        return (
+          <div className="space-y-2.5 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
+            {/* Row 1: Overall Health + Fate Tokens + Stamina (with 1-click Catch Breath) */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 p-2">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    {terms.primaryBarLabel}
+                  </span>
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/40 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200"
+                    title={`${schema?.fateToken?.name || DEFAULT_FATE_TOKEN.name}: spend 1 to reroll a bad 3D dice outcome`}
+                  >
+                    <SchemaIcon icon={schema?.fateToken?.icon ?? DEFAULT_FATE_TOKEN.icon!} sizePx={11} />
+                    {activeTarget.fateTokens ?? schema?.fateToken?.startingCount ?? 3}
+                  </span>
+                </div>
+                <div
+                  className="mt-0.5 text-sm font-bold"
+                  style={{ color: body.deceased ? '#fb7185' : primaryBarColor }}
+                >
+                  {body.deceased
+                    ? terms.terminalLabel
+                    : body.incapacitated
+                      ? `${terms.incapacitatedLabel} (${barFillPct}%)`
+                      : `${barFillPct}% · ${activeTarget.condition}`}
+                </div>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, barFillPct))}%`,
+                      backgroundColor: primaryBarColor,
+                    }}
+                  />
+                </div>
+                {body.bleedingRate > 0 && (
+                  <div className="mt-1 text-[10px] font-semibold text-rose-300">
+                    Active Bleeding: -{Math.round(body.bleedingRate)}/hr
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 p-2">
+                <div className="flex items-center justify-between gap-1">
+                  <span
+                    className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90"
+                    title="Short-term exertion pool spent by combat, travel, scavenging & crafting. Restored by Catch Breath / Wait."
+                  >
+                    ⚡ Stamina
+                  </span>
+                  {activeTarget.accountId === myAccountId && stamina.current < stamina.effectiveCap && !body.deceased && (
+                    <button
+                      type="button"
+                      onClick={() => catchBreathAction(20)}
+                      title="Rest 20 minutes to recover Stamina (does not clear sleep debt)"
+                      className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                    >
+                      Rest 20m
+                    </button>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-baseline justify-between">
+                  <span
+                    className={`font-mono text-sm font-bold ${
+                      stamina.state === 'exhausted'
+                        ? 'text-rose-400'
+                        : stamina.state === 'winded'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }`}
+                  >
+                    {stamina.current}/{stamina.max}
+                  </span>
+                  <span className="text-[9px] text-zinc-400">
+                    {stamina.state === 'exhausted'
+                      ? 'Exhausted (-2 SPD)'
+                      : stamina.state === 'winded'
+                        ? 'Winded (-1 SPD)'
+                        : stamina.tiredCapPct < 100
+                          ? `Cap ${stamina.tiredCapPct}% (Tired)`
+                          : 'Fresh'}
+                  </span>
+                </div>
+                <div className="relative mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      stamina.state === 'exhausted'
+                        ? 'bg-rose-500'
+                        : stamina.state === 'winded'
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-400'
+                    }`}
+                    style={{ width: `${Math.max(2, stamina.pct)}%` }}
+                  />
+                  {stamina.tiredCapPct < 100 && (
+                    <div
+                      className="absolute inset-y-0 right-0 bg-violet-950/80 border-l border-violet-400/70"
+                      style={{ width: `${100 - stamina.tiredCapPct}%` }}
+                      title={`Sleep debt caps Stamina at ${stamina.tiredCapPct}% — sleep to restore full capacity`}
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Full-width Stomach & Nutrients Widget (Hydration, Calories, Protein, Vitamin C) */}
+            {(coreNeeds.hunger || coreNeeds.thirst) && (
+              <StomachMetabolismWidget
+                actor={activeTarget}
+                enabled={true}
+                showHydration={coreNeeds.thirst}
+              />
+            )}
+
+            {/* Row 3: Tiredness (Sleep Debt) & Boredom */}
+            {(coreNeeds.fatigue || coreNeeds.boredom) && (
+              <div className="grid grid-cols-2 gap-2 text-[10px]">
+                {coreNeeds.fatigue && (
+                  <div className="space-y-0.5" title="Circadian sleep debt — cleared only by Sleep (high tiredness caps max Stamina)">
+                    <div className="flex justify-between text-zinc-400">
+                      <span>😴 Tiredness</span>
+                      <span className="font-mono text-zinc-300">{Math.round(needs.fatigue)}%</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className={`h-full ${needs.fatigue >= 70 ? 'bg-rose-500' : 'bg-violet-400'}`}
+                        style={{ width: `${Math.max(3, Math.round(needs.fatigue))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+                {coreNeeds.boredom && (
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-zinc-400">
+                      <span>Boredom</span>
+                      <span className="font-mono text-zinc-300">{Math.round(needs.boredom)}%</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className={`h-full ${needs.boredom >= 75 ? 'bg-rose-500' : 'bg-zinc-400'}`}
+                        style={{ width: `${Math.max(3, Math.round(needs.boredom))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Interactive PZ 17-Part Silhouette + Strictly Tab-Scoped Readout (Zero Cross-Tab Bleeding) */}
       {mode !== 'craft' && mode !== 'life' && (
       <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
         <div className="flex items-start gap-2.5">
@@ -595,7 +752,7 @@ export function BodyInspectorPanel() {
               className="h-[228px] w-[93px] cursor-crosshair select-none"
               title="Hover any body part to inspect wounds/temp; click to pin & treat"
             />
-            {/* Crisp DOM Vertical Primary Bar + Reactive Heart (supports emoji & custom SVG) */}
+            {/* Crisp DOM Vertical Primary Bar + Reactive Heart (Wounds tab only) */}
             {mode === 'vitals' && vitalsOverlay === 'wounds' && (
               <div
                 className="flex h-[222px] w-6 flex-col items-center justify-between py-1"
@@ -626,140 +783,188 @@ export function BodyInspectorPanel() {
             )}
           </div>
 
-          {/* Right-hand clinical / custom meters / thermal readout */}
+          {/* Strictly Tab-Scoped Right Readout: renders ONLY what belongs to Wounds / Temp / Insulation / Wetness / Gear */}
           <div className="min-w-0 flex-1 space-y-2">
-            <div>
-              <div className="flex items-center justify-between gap-1">
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                  {terms.primaryBarLabel}
+            {mode === 'gear' ? (
+              <div className="space-y-1.5 text-[11px]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
+                  Equipped Armor &amp; Load
                 </div>
-                <span
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/40 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200"
-                  title={`${schema?.fateToken?.name || DEFAULT_FATE_TOKEN.name}: spend 1 to reroll a bad 3D dice outcome`}
-                >
-                  <SchemaIcon icon={schema?.fateToken?.icon ?? DEFAULT_FATE_TOKEN.icon!} sizePx={11} />
-                  {activeTarget.fateTokens ?? schema?.fateToken?.startingCount ?? 3}
-                </span>
-              </div>
-              <div
-                className="text-sm font-bold"
-                style={{ color: body.deceased ? '#fb7185' : primaryBarColor }}
-              >
-                {body.deceased
-                  ? terms.terminalLabel
-                  : body.incapacitated
-                    ? `${terms.incapacitatedLabel} (${barFillPct}%)`
-                    : `${barFillPct}% · ${activeTarget.condition}`}
-              </div>
-              {body.bleedingRate > 0 && (
-                <div className="mt-0.5 text-[10px] font-semibold text-rose-300">
-                  Active Bleeding: -{Math.round(body.bleedingRate)}/hr
-                </div>
-              )}
-            </div>
-
-            {/* Dynamic Scenario-Defined Color-Coded Meters (dormant hiddenUntilTriggered bars stay hidden until activated) */}
-            {schema &&
-              schema.meters.some((m) =>
-                isMeterVisibleToPlayer(m, customMeterVals[m.id], world?.worldFlags)
-              ) && (
-                <div className="space-y-1.5 border-t border-zinc-800/80 pt-2 text-[10px]">
-                  {schema.meters
-                    .filter((m) =>
-                      isMeterVisibleToPlayer(m, customMeterVals[m.id], world?.worldFlags)
-                    )
-                    .map((m) => {
-                  const val = customMeterVals[m.id] ?? m.initial;
-                  const pct = Math.max(
-                    0,
-                    Math.min(100, Math.round(((val - m.min) / Math.max(1, m.max - m.min)) * 100))
-                  );
-                  const thr = getActiveMeterThreshold(m, val);
-                  return (
-                    <div key={m.id} className="space-y-0.5" title={m.description}>
-                      <div className="flex items-center justify-between gap-1 text-zinc-300">
-                        <span className="inline-flex min-w-0 items-center gap-1 truncate font-medium">
-                          {m.icon && <SchemaIcon icon={m.icon} alt={m.label} sizePx={12} />}
-                          <span className="truncate">{m.label}</span>
-                        </span>
-                        <span className="shrink-0 font-mono text-[9px] text-zinc-300">
-                          {Math.round(val)}/{m.max}
-                          {thr ? ` · ${thr.label}` : ''}
-                        </span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{ width: `${Math.max(2, pct)}%`, backgroundColor: m.colorHex }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Unified DinoSystem-style Animated Stomach, Hydration & Nutrients HUD (replaces legacy Hunger & Thirst) */}
-            {activeTarget && (coreNeeds.hunger || coreNeeds.thirst) && (
-              <StomachMetabolismWidget
-                actor={activeTarget}
-                enabled={true}
-                showHydration={coreNeeds.thirst}
-              />
-            )}
-
-            {/* Compact Fatigue & Boredom Bars (gated by WorldSchema coreNeeds & deduplicated against customMeters) */}
-            {(() => {
-              const customKeys = new Set(
-                (schema?.meters ?? [])
-                  .filter((m) => isMeterVisibleToPlayer(m, customMeterVals[m.id], world?.worldFlags))
-                  .flatMap((m) => [m.id.toLowerCase(), m.label.toLowerCase()])
-              );
-              const bars = [
-                ...(coreNeeds.fatigue && !customKeys.has('fatigue')
-                  ? [{ label: 'Fatigue', val: needs.fatigue, color: 'bg-violet-400' }]
-                  : []),
-                ...(coreNeeds.boredom && !customKeys.has('boredom')
-                  ? [{ label: 'Boredom', val: needs.boredom, color: 'bg-zinc-400' }]
-                  : []),
-              ];
-              if (bars.length === 0) return null;
-              return (
-                <div className="space-y-1 border-t border-zinc-800/80 pt-2 text-[10px]">
-                  {bars.map((bar) => (
-                    <div key={bar.label} className="space-y-0.5">
-                      <div className="flex justify-between text-zinc-400">
-                        <span>{bar.label}</span>
-                        <span className="font-mono text-zinc-300">{Math.round(bar.val)}%</span>
-                      </div>
-                      <div className="h-1 overflow-hidden rounded-full bg-zinc-800">
-                        <div
-                          className={`h-full ${bar.val >= 75 ? 'bg-rose-500' : bar.color}`}
-                          style={{ width: `${Math.max(3, Math.round(bar.val))}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()}
-
-            {coreNeeds.temperature && (
-              <div className="flex flex-wrap gap-1.5 border-t border-zinc-800/80 pt-1.5 font-mono text-[10px] text-zinc-400">
-                <span className="inline-flex items-center gap-0.5 text-sky-300">
-                  <Thermometer className="h-3 w-3" />
-                  {coreTemp.toFixed(1)}°C
-                </span>
-                <span className="inline-flex items-center gap-0.5 text-zinc-400">
-                  <Flame className="h-3 w-3 text-amber-400/70" />
-                  Air {ambientTemp.toFixed(0)}°C
-                </span>
-                {needs.wetness > 10 && (
-                  <span className="inline-flex items-center gap-0.5 text-sky-400">
-                    <Droplets className="h-3 w-3" />
-                    {Math.round(needs.wetness)}%
+                <div className="text-xs text-zinc-300">
+                  Carry Weight:{' '}
+                  <span className="font-mono font-bold text-zinc-100">
+                    {carryKg.toFixed(1)} / {capKg.toFixed(1)} kg
                   </span>
+                </div>
+                <div className="space-y-1 pt-1">
+                  {actorGear.filter((g) => g.equipped && g.clothing).length === 0 ? (
+                    <div className="text-[10px] text-zinc-500">No protective clothing equipped.</div>
+                  ) : (
+                    actorGear
+                      .filter((g) => g.equipped && g.clothing)
+                      .map((g) => (
+                        <div
+                          key={g.id}
+                          className="flex items-center justify-between rounded border border-zinc-800/80 bg-zinc-950/75 px-2 py-1 text-[10px]"
+                        >
+                          <span className="truncate font-medium text-zinc-200">{g.name}</span>
+                          <span className="shrink-0 font-mono text-zinc-400">
+                            Prot {g.clothing?.protection ?? 0}% · Ins {g.clothing?.insulation ?? 0}%
+                          </span>
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+            ) : vitalsOverlay === 'wounds' ? (
+              <div className="space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-rose-300/90">
+                  Trauma &amp; Scenario Meters
+                </div>
+                {body.openWoundCount === 0 && body.bandagedWoundCount === 0 ? (
+                  <div className="rounded-lg border border-emerald-500/25 bg-emerald-950/20 px-2.5 py-1.5 text-[11px] text-emerald-300">
+                    No active limb wounds.
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-rose-500/35 bg-rose-950/25 px-2.5 py-1.5 text-[11px] text-rose-200">
+                    {body.openWoundCount} open · {body.bandagedWoundCount} bandaged
+                    {body.bleedingRate > 0 ? ` · Bleeding -${Math.round(body.bleedingRate)}/hr` : ''}
+                  </div>
                 )}
+
+                {schema &&
+                  schema.meters.some((m) =>
+                    isMeterVisibleToPlayer(m, customMeterVals[m.id], world?.worldFlags)
+                  ) && (
+                    <div className="space-y-1.5 border-t border-zinc-800/80 pt-2 text-[10px]">
+                      {schema.meters
+                        .filter((m) =>
+                          isMeterVisibleToPlayer(m, customMeterVals[m.id], world?.worldFlags)
+                        )
+                        .map((m) => {
+                          const val = customMeterVals[m.id] ?? m.initial;
+                          const pct = Math.max(
+                            0,
+                            Math.min(100, Math.round(((val - m.min) / Math.max(1, m.max - m.min)) * 100))
+                          );
+                          const thr = getActiveMeterThreshold(m, val);
+                          return (
+                            <div key={m.id} className="space-y-0.5" title={m.description}>
+                              <div className="flex items-center justify-between gap-1 text-zinc-300">
+                                <span className="inline-flex min-w-0 items-center gap-1 truncate font-medium">
+                                  {m.icon && <SchemaIcon icon={m.icon} alt={m.label} sizePx={12} />}
+                                  <span className="truncate">{m.label}</span>
+                                </span>
+                                <span className="shrink-0 font-mono text-[9px] text-zinc-300">
+                                  {Math.round(val)}/{m.max}
+                                  {thr ? ` · ${thr.label}` : ''}
+                                </span>
+                              </div>
+                              <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                                <div
+                                  className="h-full rounded-full transition-all duration-300"
+                                  style={{ width: `${Math.max(2, pct)}%`, backgroundColor: m.colorHex }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+              </div>
+            ) : vitalsOverlay === 'temp' ? (
+              <div className="space-y-2 text-[11px]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-300/90">
+                  Thermal Status
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/80 p-2">
+                    <div className="text-[9px] uppercase text-zinc-500">Core Body</div>
+                    <div className="mt-0.5 flex items-center gap-1 font-mono text-sm font-bold text-sky-300">
+                      <Thermometer className="h-3.5 w-3.5" />
+                      {coreTemp.toFixed(1)}°C
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/80 p-2">
+                    <div className="text-[9px] uppercase text-zinc-500">Ambient Air</div>
+                    <div className="mt-0.5 flex items-center gap-1 font-mono text-sm font-bold text-amber-300">
+                      <Flame className="h-3.5 w-3.5" />
+                      {ambientTemp.toFixed(0)}°C
+                    </div>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1.5 text-[10px] text-zinc-300">
+                  {coreTemp < 35.5
+                    ? 'Hypothermic — seek indoor shelter, fire, or dry insulation immediately.'
+                    : coreTemp < 36.4
+                      ? 'Chilly — layer warm clothing or stay near a heat source.'
+                      : coreTemp > 38.2
+                        ? 'Overheating — remove heavy layers and drink water.'
+                        : 'Thermal balance normal (target 37.0°C).'}
+                </div>
+              </div>
+            ) : vitalsOverlay === 'insulation' ? (
+              <div className="space-y-2 text-[11px]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
+                  Insulation &amp; Protection
+                </div>
+                {actorGear.filter((g) => g.equipped && g.clothing).length === 0 ? (
+                  <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-2 text-[10px] text-zinc-400">
+                    No insulated garments worn. Equip jackets, boots, or armor in the Gear tab.
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {actorGear
+                      .filter((g) => g.equipped && g.clothing)
+                      .map((g) => (
+                        <div
+                          key={g.id}
+                          className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2 py-1.5 text-[10px]"
+                        >
+                          <div className="flex items-center justify-between font-medium text-zinc-200">
+                            <span className="truncate">{g.name}</span>
+                            <span className="font-mono text-amber-300">
+                              Ins {g.clothing?.insulation ?? 0}%
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex justify-between text-[9px] text-zinc-500">
+                            <span>Waterproof {g.clothing?.waterproof ?? 0}%</span>
+                            <span>Protection {g.clothing?.protection ?? 0}%</span>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2 text-[11px]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300/90">
+                  Wetness &amp; Exposure
+                </div>
+                <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/80 p-2">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 text-cyan-300">
+                      <Droplets className="h-3.5 w-3.5" />
+                      Overall Wetness
+                    </span>
+                    <span className="font-mono font-bold text-zinc-100">
+                      {Math.round(needs.wetness)}%
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      className="h-full rounded-full bg-cyan-400 transition-all"
+                      style={{ width: `${Math.max(2, Math.round(needs.wetness))}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1.5 text-[10px] text-zinc-300">
+                  {needs.wetness >= 60
+                    ? 'Soaked — rapid body heat loss in cold wind. Dry off indoors or near heat.'
+                    : needs.wetness >= 25
+                      ? 'Damp — mild chill penalty outdoors.'
+                      : 'Dry and sheltered.'}
+                </div>
               </div>
             )}
           </div>
