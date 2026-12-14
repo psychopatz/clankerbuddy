@@ -31,7 +31,10 @@ import {
 import { ensurePhysiologyNeeds } from '../../services/sim/physiology';
 import { computeReactiveUiOverrides } from '../../services/sim/rules';
 import { ensureCharacterSkills, SKILL_CATALOG, SKILL_ORDER } from '../../services/sim/skills';
-import { getPlayerNode } from '../../services/sim/worldGraph';
+import { cleanRoomTitleForDisplay } from '../../services/rpg/storybook';
+import { deriveRelationshipStage, RELATIONSHIP_STAGE_META } from '../../services/sim/ecosystem';
+import { getNpcTrust } from '../../services/sim/npcs';
+import { findShortestRoomPath, getPlayerNode } from '../../services/sim/worldGraph';
 import {
   DEFAULT_CORE_NEEDS,
   DEFAULT_FATE_TOKEN,
@@ -153,6 +156,7 @@ export function BodyInspectorPanel() {
   const tearClothingAction = useRpgStore((s) => s.tearClothingAction);
   const craftRecipeAction = useRpgStore((s) => s.craftRecipeAction);
   const workJobShiftAction = useRpgStore((s) => s.workJobShiftAction);
+  const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const respawnNewSurvivorAction = useRpgStore((s) => s.respawnNewSurvivorAction);
 
@@ -1130,6 +1134,81 @@ export function BodyInspectorPanel() {
                     })}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* People & Relationships Directory (Last Known Location, Trust, Gift Clues & Walk-To) */}
+            {(world?.npcs?.length ?? 0) > 0 && (
+              <div className="space-y-2 rounded-xl border border-pink-500/25 bg-zinc-900/70 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-pink-200">
+                    🤝 People &amp; Relationships
+                  </div>
+                  <span className="font-mono text-[10px] text-zinc-400">
+                    {world!.npcs!.length} locals
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {world!.npcs!.map((npc) => {
+                    const trust = getNpcTrust(npc);
+                    const stage = deriveRelationshipStage(trust, npc.relationshipStage);
+                    const stageMeta = RELATIONSHIP_STAGE_META[stage];
+                    const npcNode = world?.campaignMap?.nodes.find(
+                      (n) => n.id === npc.currentNodeId
+                    );
+                    const myNodeNow = getPlayerNode(world?.campaignMap, myProfile);
+                    const inSameRoom = Boolean(
+                      myNodeNow && npc.currentNodeId && myNodeNow.id === npc.currentNodeId
+                    );
+                    const walkPath =
+                      !inSameRoom && world?.campaignMap && myNodeNow && npcNode?.visited
+                        ? findShortestRoomPath(world.campaignMap, myNodeNow.id, npcNode.id)
+                        : null;
+                    return (
+                      <div
+                        key={npc.id}
+                        className="space-y-1 rounded-lg border border-zinc-800 bg-zinc-950/75 px-2.5 py-2"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="truncate font-semibold text-zinc-100">
+                            {npc.name}{' '}
+                            <span className="font-normal text-zinc-400">· {npc.role}</span>
+                          </span>
+                          <span className="shrink-0 rounded-full border border-pink-500/35 bg-pink-950/35 px-1.5 py-0.5 text-[9px] font-semibold text-pink-200">
+                            {stageMeta.emoji} {stageMeta.label} ({trust})
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-zinc-400">
+                          <span className="truncate">
+                            📍{' '}
+                            {npcNode
+                              ? cleanRoomTitleForDisplay(npcNode.title)
+                              : 'Unknown location'}
+                          </span>
+                          {inSameRoom ? (
+                            <span className="font-mono text-[9px] font-semibold text-emerald-300">
+                              Here now
+                            </span>
+                          ) : walkPath && walkPath.length >= 2 ? (
+                            <button
+                              type="button"
+                              disabled={aiBusy || isDead}
+                              onClick={() => travelToMapNode(npcNode!.id)}
+                              className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                            >
+                              👣 Walk ({walkPath.length - 1}h)
+                            </button>
+                          ) : null}
+                        </div>
+                        {npc.likes && npc.likes.length > 0 && (
+                          <div className="text-[9px] text-pink-200/75">
+                            🎁 Likes: {npc.likes.slice(0, 3).join(', ')}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

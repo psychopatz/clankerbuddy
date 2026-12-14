@@ -2207,6 +2207,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
       pendingTransition: false,
     };
 
+    const npcSchedTick = state.world.npcs
+      ? tickNpcSchedules(
+          restockNpcsOverMinutes(
+            moveFollowersWithLeader(state.world.npcs, actor.accountId, moved.enteredNode.id),
+            nextClock.totalMinutes
+          ),
+          finalMap,
+          nextClock.hour
+        )
+      : null;
+
     let nextWorld: WorldConfig = {
       ...state.world,
       location: moved.enteredNode.title,
@@ -2216,14 +2227,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       scene: nextSceneForRoom,
       campaignMap: finalMap,
       combat: null,
-      ...(state.world.npcs
-        ? {
-            npcs: restockNpcsOverMinutes(
-              moveFollowersWithLeader(state.world.npcs, actor.accountId, moved.enteredNode.id),
-              nextClock.totalMinutes
-            ),
-          }
-        : {}),
+      ...(npcSchedTick ? { npcs: npcSchedTick.npcs } : {}),
     };
 
     const combatEntry = enterCombat(nextWorld, moved.enteredNode.id);
@@ -2255,6 +2259,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const weatherLabel = nextWorld.weather
       ? `${nextWorld.weather.customLabel || nextWorld.weather.kind} ${Math.round(nextWorld.weather.ambientTempC)}°C`
       : undefined;
+    const hopsCount = moved.pathTitles ? Math.max(1, moved.pathTitles.length - 1) : 1;
+    const routeSummary =
+      moved.pathTitles && moved.pathTitles.length > 2
+        ? `Route (${hopsCount} hops): ${moved.pathTitles.map((t) => cleanRoomTitleForDisplay(t)).join(' → ')}.`
+        : '';
     const travelHeadline = `${actor.name} ${travelInfo.verb} to ${cleanDest}`;
 
     commitEntryAsHost({
@@ -2264,7 +2273,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
       authorPeerId: actor.peerId || 'gm',
       authorAccountId: actor.accountId,
       authorName: actor.name,
-      content: moved.enteredNode.summary || `${travelHeadline} (+${moved.minutesSpent} min).`,
+      content: [moved.haltedReason, routeSummary, moved.enteredNode.summary]
+        .filter(Boolean)
+        .join(' ') || `${travelHeadline} (+${moved.minutesSpent} min).`,
       timestamp: Date.now(),
       roundNumber:
         nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
@@ -2279,6 +2290,37 @@ export const useRpgStore = create<RpgState>((set, get) => {
         ...(weatherLabel ? { weatherLabel } : {}),
       },
     });
+
+    if (moved.haltedReason) {
+      get().pushToast({
+        variant: 'warning',
+        title: 'Route Interrupted',
+        description: moved.haltedReason,
+        durationMs: 4500,
+      });
+    }
+
+    // Emit compact World Event cards for autonomous NPC schedule relocations
+    if (npcSchedTick && npcSchedTick.movedSummaries.length > 0) {
+      commitEntryAsHost({
+        id: createId(),
+        seq: get().lastSeq + 1,
+        kind: 'system',
+        authorPeerId: 'gm',
+        authorName: 'World Pulse',
+        content: npcSchedTick.movedSummaries.slice(0, 3).join(' · '),
+        timestamp: Date.now(),
+        roundNumber:
+          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+        cardMeta: {
+          cardType: 'event',
+          eventKind: 'npc',
+          emoji: '🤝',
+          headline: 'Locals on the Move',
+          destination: cleanDest,
+        },
+      });
+    }
 
     if (
       moved.enteredNode.kind === 'monster' ||

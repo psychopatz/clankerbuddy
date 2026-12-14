@@ -60,6 +60,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const triggerGm = useRpgStore((s) => s.triggerGm);
   const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
   const voteForMapNode = useRpgStore((s) => s.voteForMapNode);
+  const inspectRoomAction = useRpgStore((s) => s.inspectRoomAction);
+  const scavengeRoomAction = useRpgStore((s) => s.scavengeRoomAction);
   const setTyping = useRpgStore((s) => s.setTyping);
 
   const [kind, setKind] = useState<IcKind>('action');
@@ -863,6 +865,63 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 <span>{capabilityPreview.warning}</span>
               </div>
             )}
+
+            {/* In-Room Contextual Quick Action Chips (NPCs here, Uninspected Objects, Scavenge) */}
+            {!icLocked && world && (() => {
+              const curNodeId = myProfile?.currentNodeId || world.campaignMap?.activeNodeId;
+              const curNode = world.campaignMap?.nodes.find((n) => n.id === curNodeId);
+              const roomNpcs = (world.npcs ?? []).filter((n) => n.currentNodeId === curNodeId);
+              const uninspected = (curNode?.features ?? []).filter((f) => !f.inspected).slice(0, 2);
+              const canScavenge = Boolean(
+                curNode &&
+                  (curNode.scavengeResource ?? 50) > 5 &&
+                  !world.combat?.active
+              );
+              if (roomNpcs.length === 0 && uninspected.length === 0 && !canScavenge) return null;
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-[11px]">
+                  {roomNpcs.slice(0, 3).map((npc) => (
+                    <button
+                      key={`qnpc-${npc.id}`}
+                      type="button"
+                      onClick={() => {
+                        setKind('dialogue');
+                        setSelectedTarget({ label: npc.name });
+                        textareaRef.current?.focus();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/40 px-2.5 py-0.5 font-medium text-sky-200 transition hover:border-sky-400 hover:bg-sky-900/50"
+                      title={`Speak directly to ${npc.name} (${npc.role})`}
+                    >
+                      <span>💬</span>
+                      <span>Talk to {npc.name}</span>
+                    </button>
+                  ))}
+                  {uninspected.map((feat) => (
+                    <button
+                      key={`qfeat-${feat.id}`}
+                      type="button"
+                      onClick={() => inspectRoomAction(feat.id)}
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-950/35 px-2.5 py-0.5 font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
+                      title={`Inspect ${feat.name} in this area`}
+                    >
+                      <span>🔎</span>
+                      <span>Inspect {feat.name}</span>
+                    </button>
+                  ))}
+                  {canScavenge && (
+                    <button
+                      type="button"
+                      onClick={() => scavengeRoomAction()}
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
+                      title="Search this area for supplies"
+                    >
+                      <span>📦</span>
+                      <span>Scavenge Area</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Live @ Command & Entity Autocomplete Popup */}
             {atSuggestions.length > 0 && (
