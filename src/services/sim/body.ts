@@ -9,6 +9,7 @@ import type {
   MedicalActionKind,
   WoundArchetype,
 } from '../../types/rpg';
+import { computeVitalityBodyModifiers } from './primitives';
 
 export interface BodyPartDefinition {
   id: BodyPartId;
@@ -332,18 +333,45 @@ export function ensureBodyState(body: BodyState | undefined | null): BodyState {
 }
 
 /**
- * Recomputes aggregate overallHealth (0..100), bleedingRate, open/bandaged counts,
- * and Incapacitated / Deceased state directly from the 17 anatomical parts.
+ * Project Zomboid–style anatomical criticality weights:
+ * Vital organs (Head, Neck, Torso) carry far more weight toward overall body integrity than extremities.
+ */
+const PART_CRITICALITY_WEIGHT: Record<BodyPartId, number> = {
+  Head: 2.4,
+  Neck: 2.2,
+  Torso_Upper: 2.0,
+  Torso_Lower: 1.6,
+  Groin: 1.3,
+  UpperArm_L: 1.0,
+  UpperArm_R: 1.0,
+  ForeArm_L: 0.9,
+  ForeArm_R: 0.9,
+  Hand_L: 0.6,
+  Hand_R: 0.6,
+  UpperLeg_L: 1.1,
+  UpperLeg_R: 1.1,
+  LowerLeg_L: 0.95,
+  LowerLeg_R: 0.95,
+  Foot_L: 0.6,
+  Foot_R: 0.6,
+};
+
+/**
+ * Recomputes aggregate overallHealth (0..100%), bleedingRate, open/bandaged counts,
+ * and Incapacitated / Deceased state directly from the 17 anatomical parts (weighted PZ model).
  */
 export function syncBodySummary(body: BodyState): BodyState {
-  let sumHealth = 0;
+  let weightedSum = 0;
+  let totalWeight = 0;
   let bleedingRate = 0;
   let openWoundCount = 0;
   let bandagedWoundCount = 0;
 
   for (const partId of BODY_PART_ORDER) {
     const part = body.parts[partId];
-    sumHealth += clamp(part.health, 0, 100);
+    const wgt = PART_CRITICALITY_WEIGHT[partId] ?? 1.0;
+    weightedSum += clamp(part.health, 0, 100) * wgt;
+    totalWeight += wgt;
     for (const w of part.wounds) {
       if (w.bandaged) {
         bandagedWoundCount += 1;
@@ -360,8 +388,12 @@ export function syncBodySummary(body: BodyState): BodyState {
     }
   }
 
-  const overallHealth = Math.round((sumHealth / (BODY_PART_ORDER.length * 100)) * 1000) / 10;
-  const deceased = body.deceased || overallHealth <= 0;
+  const vitalFatal =
+    (body.parts.Head?.health ?? 100) <= 0 || (body.parts.Neck?.health ?? 100) <= 0;
+  const overallHealth = vitalFatal
+    ? 0
+    : Math.round((weightedSum / Math.max(1, totalWeight)) * 10) / 10;
+  const deceased = body.deceased || vitalFatal || overallHealth <= 0;
   const incapacitated = deceased || overallHealth <= 22;
 
   return {
@@ -523,6 +555,8 @@ export function inflictWound(params: {
   contamination?: string | null;
   clothingProtection?: number;
   clothingItemName?: string;
+  /** Optional Vitality primitive (0..5) scaling trauma resistance, bleeding rate, and heal time. */
+  vitalityLevel?: number;
   currentMinute?: number;
   rng?: () => number;
 }): InflictWoundResult {
@@ -556,9 +590,13 @@ export function inflictWound(params: {
 
   const tpl = ARCHETYPE_DEFAULTS[effectiveType];
   const sevScale = 0.65 + effectiveSeverity * 0.35;
+  const vitMods =
+    typeof params.vitalityLevel === 'number'
+      ? computeVitalityBodyModifiers(params.vitalityLevel)
+      : { damageTakenScale: 1, bleedRateScale: 1, healSpeedScale: 1 };
   const part = next.parts[params.partId];
 
-  const instantDamage = Math.round(tpl.instantPartDamage * sevScale);
+  const instantDamage = Math.max(1, Math.round(tpl.instantPartDamage * sevScale * vitMods.damageTakenScale));
   part.health = clamp(part.health - instantDamage, 0, 100);
 
   const wound: BodyWound = {
@@ -572,7 +610,9 @@ export function inflictWound(params: {
     contamination:
       params.contamination !== undefined ? params.contamination : tpl.defaultContamination ?? null,
     severity: effectiveSeverity,
-    bleedingRate: Number((tpl.bleedPerHour * sevScale * partDef.bleedMultiplier).toFixed(1)),
+    bleedingRate: Number(
+      (tpl.bleedPerHour * sevScale * partDef.bleedMultiplier * vitMods.bleedRateScale).toFixed(1)
+    ),
     painLevel: clamp(Math.round(tpl.pain * sevScale), 5, 85),
     infectionLevel: tpl.defaultContamination || params.contamination ? 12 : 0,
     bandaged: false,
@@ -581,7 +621,7 @@ export function inflictWound(params: {
     disinfected: false,
     stitched: false,
     splinted: false,
-    hoursToHeal: Math.round(tpl.hoursToHeal * sevScale),
+    hoursToHeal: Math.max(2, Math.round((tpl.hoursToHeal * sevScale) / vitMods.healSpeedScale)),
     createdAtMinute: params.currentMinute ?? 0,
   };
 

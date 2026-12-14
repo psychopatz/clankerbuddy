@@ -266,7 +266,6 @@ import {
   buildSpeedByAccountMap,
   clampCharacterPrimitives,
   deriveLegacyStatsFromPrimitives,
-  deriveMaxHpFromVitality,
   derivePrimitivesFromLegacyStats,
   matchCustomSkillForAction,
   recoverActorStamina,
@@ -6972,12 +6971,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const cleanName = name.trim() || acct?.handle || 'Adventurer';
       const cleanPersona = persona.trim();
       const safePrimitives = primitives
-        ? clampCharacterPrimitives(primitives, 7)
+        ? clampCharacterPrimitives(primitives, 16)
         : derivePrimitivesFromLegacyStats(clampCharacterStats(stats));
       const safeStats = primitives
         ? deriveLegacyStatsFromPrimitives(safePrimitives)
         : clampCharacterStats(stats);
-      const vitMaxHp = deriveMaxHpFromVitality(safePrimitives.vitality);
       const existing = state.participants[accountId];
       const freshBody = createHealthyBody();
       const freshNeeds = createInitialNeeds();
@@ -6996,8 +6994,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         role: state.role,
         color: acct?.color || existing?.color || PLAYER_COLORS[0],
         avatarDataUrl: acct?.avatarDataUrl ?? existing?.avatarDataUrl,
-        hp: vitMaxHp,
-        maxHp: vitMaxHp,
+        // PZ-style 0..100% body integrity derived from the 17 anatomical parts (never flat fantasy HP)
+        hp: Math.round(freshBody.overallHealth),
+        maxHp: 100,
         energy: 100,
         maxEnergy: 100,
         condition: 'Healthy',

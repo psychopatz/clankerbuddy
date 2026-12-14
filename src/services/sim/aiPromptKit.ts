@@ -131,6 +131,11 @@ Schema structure (include any or all keys):
     },
     "lootLore": "Scarce, location-appropriate supplies only — kitchens hold food, clinics hold medicine, workshops hold tools.",
     "fateToken": { "name": "Fate Token", "icon": { "kind": "emoji", "value": "🍀" }, "startingCount": 3, "maxCount": 5 },
+    "characterCreation": {
+      "startingPrimitivePoints": 4,
+      "maxPrimitiveAtStart": 4,
+      "allowPrimitiveGamble": true
+    },
     "forecastAccess": {
       "label": "Genre-appropriate forecast device/spell (e.g. Emergency Weather Radio, Clairvoyance, Orbital Met-Sat)",
       "horizonHours": 24,

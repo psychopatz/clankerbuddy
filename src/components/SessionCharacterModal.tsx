@@ -36,13 +36,16 @@ import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import { computeGreedStakesPreview, parseWishList, resolveWishLoadout } from '../services/rpg/wishRoll';
 import { getGenreOccupationLabel, OCCUPATION_PRESETS, SKILL_CATALOG } from '../services/sim/skills';
 import {
-  DEFAULT_PRIMITIVES,
+  clampCharacterPrimitives,
+  computeVitalityBodyModifiers,
   deriveLegacyStatsFromPrimitives,
-  deriveMaxHpFromVitality,
   derivePrimitivesFromLegacyStats,
   PRIMITIVE_CATALOG,
   PRIMITIVE_CREATION_BUDGET,
   PRIMITIVE_ORDER,
+  resolvePrimitivePointGamble,
+  ZERO_PRIMITIVES,
+  type PrimitiveGambleOutcome,
 } from '../services/sim/primitives';
 import {
   DEFAULT_FATE_TOKEN,
@@ -154,8 +157,17 @@ export function SessionCharacterModal() {
     return STAT_PRESETS;
   }, [world?.schema?.statProfiles]);
 
-  // 4 Universal Primitives (Vitality, Speed, Charisma, Perception) — legacy stats derived automatically
-  const [primitives, setPrimitives] = useState<CharacterPrimitives>(DEFAULT_PRIMITIVES);
+  // 4 Universal Primitives — start strictly UNALLOCATED (0/0/0/0) with scenario-packaged free points
+  const [primitives, setPrimitives] = useState<CharacterPrimitives>(ZERO_PRIMITIVES);
+  const [gambleStake, setGambleStake] = useState<1 | 2 | 3 | null>(null);
+  const [gambleCall, setGambleCall] = useState<number | null>(null);
+  const [gamblePlayback, setGamblePlayback] = useState<DiceTrayPlaybackSpec | null>(null);
+  const [gambleResult, setGambleResult] = useState<PrimitiveGambleOutcome | null>(null);
+  const [gambleSettled, setGambleSettled] = useState(false);
+  const gambleSweetSpot = useMemo<DiceSweetSpot>(
+    () => createSweetSpot(generateRollSeed() ^ 0x51a7),
+    []
+  );
   const stats = useMemo<CharacterStats>(
     () => deriveLegacyStatsFromPrimitives(primitives),
     [primitives]
@@ -231,12 +243,12 @@ export function SessionCharacterModal() {
     setCharName('');
     setPersona('');
     setSelectedCustomOccId(world.schema?.occupations?.[0]?.id ?? null);
-    const firstProfile = world.schema?.statProfiles?.[0];
-    setPrimitives(
-      firstProfile
-        ? derivePrimitivesFromLegacyStats(clampCharacterStats(firstProfile.stats))
-        : DEFAULT_PRIMITIVES
-    );
+    setPrimitives(ZERO_PRIMITIVES);
+    setGambleStake(null);
+    setGambleCall(null);
+    setGamblePlayback(null);
+    setGambleResult(null);
+    setGambleSettled(false);
     setStrengthInput('');
     setFlawInput('');
     setWishText('');
@@ -307,23 +319,76 @@ export function SessionCharacterModal() {
     [wishMode, selectedStarterIds.length, parsedWishes.length, activeSpec.count]
   );
 
+  const basePrimitiveBudget =
+    world?.schema?.characterCreation?.startingPrimitivePoints ?? PRIMITIVE_CREATION_BUDGET;
+  const maxPrimitiveAtStart = world?.schema?.characterCreation?.maxPrimitiveAtStart ?? 4;
+  const allowPrimitiveGamble = world?.schema?.characterCreation?.allowPrimitiveGamble !== false;
+  const effectivePrimitiveBudget = Math.max(
+    1,
+    basePrimitiveBudget + (gambleResult ? gambleResult.pointsDelta : 0)
+  );
+
   const primitiveSum =
     primitives.vitality + primitives.speed + primitives.charisma + primitives.perception;
-  const remainingPts = PRIMITIVE_CREATION_BUDGET - primitiveSum;
+  const remainingPts = Math.max(0, effectivePrimitiveBudget - primitiveSum);
   const derivedPools = useMemo(() => deriveCharacterPools(stats), [stats]);
-  const derivedMaxHp = deriveMaxHpFromVitality(primitives.vitality);
+  const vitMods = useMemo(
+    () => computeVitalityBodyModifiers(primitives.vitality),
+    [primitives.vitality]
+  );
   const derivedInitSpeed = 4 + primitives.speed * 2;
 
   const handleAdjustPrimitive = (key: PrimitiveId, delta: number) => {
     if (outcome) return;
     setPrimitives((prev) => {
       const nextVal = prev[key] + delta;
-      if (nextVal < 0 || nextVal > 3) return prev;
+      if (nextVal < 0 || nextVal > maxPrimitiveAtStart) return prev;
       const nextSum = prev.vitality + prev.speed + prev.charisma + prev.perception + delta;
-      if (delta > 0 && nextSum > PRIMITIVE_CREATION_BUDGET) return prev;
+      if (delta > 0 && nextSum > effectivePrimitiveBudget) return prev;
       return { ...prev, [key]: nextVal };
     });
   };
+
+  const handleThrowPrimitiveGamble = useCallback(
+    (vector: DiceThrowVector) => {
+      if (!gambleStake || gambleResult || gambleCall === null) return;
+      const diceCount = (gambleStake + 1) as 2 | 3 | 4;
+      const seed = generateRollSeed();
+      const phys = simulateDiceToRest({
+        diceCount,
+        sides: 6,
+        seed,
+        throwVector: vector,
+        sweetSpot: gambleSweetSpot,
+      });
+      const roll = evaluateDiceOutcome({
+        dice: phys.faces,
+        diceId: diceIdForCount(diceCount),
+        sides: 6,
+        category: `Primitive Gamble (+${gambleStake} pts)`,
+        calledNumber: gambleCall,
+        modifiers: phys.precisionHit ? [{ label: 'Precision Toss', value: 1 }] : [],
+        precisionBonus: phys.precisionHit,
+      });
+      const res = resolvePrimitivePointGamble({ stake: gambleStake, roll, seed });
+      setGambleResult(res);
+      setGambleSettled(false);
+      const nextBudget = Math.max(1, basePrimitiveBudget + res.pointsDelta);
+      setPrimitives((prev) => clampCharacterPrimitives(prev, nextBudget));
+      setGamblePlayback({
+        id: `prim-gamble-${seed}`,
+        sides: 6,
+        diceCount,
+        targetFaces: phys.faces,
+        seed,
+        sweetSpot: gambleSweetSpot,
+        throwVector: vector,
+        accentColor: '#f59e0b',
+        highlightCrit: roll.band === 'crit',
+      });
+    },
+    [gambleStake, gambleResult, gambleCall, gambleSweetSpot, basePrimitiveBudget]
+  );
 
   const handleQuickFillCharacter = () => {
     if (outcome) return;
@@ -569,6 +634,11 @@ export function SessionCharacterModal() {
     const occDisplayLabel = activeCustomOcc ? activeCustomOcc.label : occPreset.label;
     const occFallbackTagline = activeCustomOcc?.tagline || occPreset.tagline;
 
+    const combinedAfflictions = [
+      ...(gambleResult?.entryAffliction ? [gambleResult.entryAffliction] : []),
+      ...(outcome.entryAffliction ? [outcome.entryAffliction] : []),
+    ];
+
     completeSessionCharacter({
       name: cleanName,
       gender,
@@ -576,7 +646,7 @@ export function SessionCharacterModal() {
       persona: persona.trim() || occFallbackTagline,
       stats: finalStats,
       primitives: outcome.grantedPrimitives ?? primitives,
-      ...(outcome.entryAffliction ? { entryAfflictions: [outcome.entryAffliction] } : {}),
+      ...(combinedAfflictions.length > 0 ? { entryAfflictions: combinedAfflictions } : {}),
       traits: finalTraits,
       gear: mergedGear,
       abilities: outcome.grantedAbilities,
@@ -820,7 +890,7 @@ export function SessionCharacterModal() {
             />
           </div>
 
-          {/* 2. Universal Primitives Allocation (Vitality, Speed, Charisma, Perception) */}
+          {/* 2. Universal Primitives Allocation (Scenario-Packaged Free Points + Optional 3D Dice Gamble) */}
           <div className="space-y-2.5 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -832,12 +902,15 @@ export function SessionCharacterModal() {
                       : 'bg-amber-500/20 text-amber-300'
                   }`}
                 >
-                  {remainingPts} pt{remainingPts === 1 ? '' : 's'} left (cap {PRIMITIVE_CREATION_BUDGET})
+                  {remainingPts} free pt{remainingPts === 1 ? '' : 's'} (pool {effectivePrimitiveBudget})
                 </span>
               </div>
               <div className="flex items-center gap-2 font-mono text-[11px]">
-                <span className="text-rose-300" title="Max HP derived from Vitality (80 + VIT×10)">
-                  ❤️ HP {derivedMaxHp}
+                <span
+                  className="text-rose-300"
+                  title="Project Zomboid 17-part anatomical body integrity (Vitality scales trauma resistance & bleed control)"
+                >
+                  ❤️ Body 100% ({Math.round(vitMods.damageTakenScale * 100)}% dmg)
                 </span>
                 <span className="text-zinc-600">·</span>
                 <span className="text-amber-300" title="Darkest Dungeon Turn-Order Initiative Speed (4 + SPD×2)">
@@ -850,18 +923,64 @@ export function SessionCharacterModal() {
               </div>
             </div>
 
-            {wishMode === 'refinement' && !outcome && (
-              <div className="flex flex-wrap gap-1">
-                {activeStatProfiles.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setStats({ ...p.stats })}
-                    className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-400 hover:border-amber-500/40 hover:text-amber-200"
+            {/* Optional 1-Shot 3D Dice Gamble to grow Free Primitive Points */}
+            {allowPrimitiveGamble && wishMode === 'refinement' && !outcome && (
+              <div className="space-y-2 rounded-lg border border-amber-500/25 bg-amber-950/15 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-200">
+                    🎲 Gamble for Bonus Primitive Points (Optional · 1 Shot)
+                  </span>
+                  {!gambleResult && (
+                    <div className="flex flex-wrap gap-1">
+                      {([1, 2, 3] as const).map((stk) => (
+                        <button
+                          key={stk}
+                          type="button"
+                          onClick={() => {
+                            setGambleStake((prev) => (prev === stk ? null : stk));
+                            setGambleCall(null);
+                          }}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition ${
+                            gambleStake === stk
+                              ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                              : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-amber-500/40'
+                          }`}
+                        >
+                          +{stk} pt ({stk + 1} Dice)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {gambleStake && !gambleResult && (
+                  <UnifiedDiceRoller
+                    diceCount={(gambleStake + 1) as 2 | 3 | 4}
+                    calledNumber={gambleCall}
+                    onSelectCalledNumber={setGambleCall}
+                    sweetSpot={gambleSweetSpot}
+                    accentColor="#f59e0b"
+                    soundEnabled={soundEnabled}
+                    playback={gamblePlayback}
+                    onThrow={handleThrowPrimitiveGamble}
+                    onSettled={() => setGambleSettled(true)}
+                    hideControls={Boolean(gambleResult)}
+                    hintText={`Gamble +${gambleStake} pt (${gambleStake + 1} Dice): Crit +${gambleStake + 1} · Hit +${gambleStake} · Mixed +1${gambleStake >= 2 ? ' + Affliction' : ''} · Miss ${gambleStake === 3 ? '-2' : '-1'}${gambleStake >= 2 ? ' + Affliction' : ''}`}
+                  />
+                )}
+
+                {gambleResult && (
+                  <div
+                    className={`rounded border px-2.5 py-1.5 text-[11px] font-medium ${
+                      gambleResult.pointsDelta > 0
+                        ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                        : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+                    }`}
                   >
-                    {p.label}
-                  </button>
-                ))}
+                    {gambleResult.summary}
+                    {!gambleSettled && ' (rolling...)'}
+                  </div>
+                )}
               </div>
             )}
 
@@ -871,7 +990,7 @@ export function SessionCharacterModal() {
                 const val = primitives[pid];
                 const canDec = !outcome && wishMode === 'refinement' && val > 0;
                 const canInc =
-                  !outcome && wishMode === 'refinement' && val < 3 && remainingPts > 0;
+                  !outcome && wishMode === 'refinement' && val < maxPrimitiveAtStart && remainingPts > 0;
                 return (
                   <div
                     key={pid}
@@ -884,7 +1003,7 @@ export function SessionCharacterModal() {
                       </div>
                       <div className="text-[9px] text-zinc-500">
                         {pid === 'vitality'
-                          ? `HP ${deriveMaxHpFromVitality(val)}`
+                          ? `${Math.round(computeVitalityBodyModifiers(val).damageTakenScale * 100)}% trauma`
                           : pid === 'speed'
                             ? `Init ⚡${4 + val * 2}`
                             : pid === 'charisma'
@@ -903,7 +1022,7 @@ export function SessionCharacterModal() {
                       </button>
                       <span
                         className={`min-w-[24px] text-center font-mono text-sm font-extrabold ${
-                          val >= 3 ? 'text-emerald-300' : val === 0 ? 'text-rose-400' : 'text-zinc-200'
+                          val >= 3 ? 'text-emerald-300' : val === 0 ? 'text-zinc-400' : 'text-zinc-100'
                         }`}
                       >
                         {val}

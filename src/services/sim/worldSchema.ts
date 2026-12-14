@@ -724,6 +724,29 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ...(cleanBills && cleanBills.length > 0 ? { recurringBills: cleanBills } : {}),
     ...(cleanFacilities && cleanFacilities.length > 0 ? { facilities: cleanFacilities } : {}),
     ...(cleanSkills && cleanSkills.length > 0 ? { skills: cleanSkills } : {}),
+    ...(raw.characterCreation && typeof raw.characterCreation === 'object'
+      ? {
+          characterCreation: {
+            startingPrimitivePoints: clamp(
+              Math.round(Number(raw.characterCreation.startingPrimitivePoints ?? 4)) || 4,
+              2,
+              12
+            ),
+            ...(typeof raw.characterCreation.maxPrimitiveAtStart === 'number'
+              ? {
+                  maxPrimitiveAtStart: clamp(
+                    Math.round(raw.characterCreation.maxPrimitiveAtStart),
+                    3,
+                    5
+                  ),
+                }
+              : {}),
+            ...(typeof raw.characterCreation.allowPrimitiveGamble === 'boolean'
+              ? { allowPrimitiveGamble: raw.characterCreation.allowPrimitiveGamble }
+              : {}),
+          },
+        }
+      : {}),
     ...(raw.narratorVoice && typeof raw.narratorVoice === 'object'
       ? {
           narratorVoice: {

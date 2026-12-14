@@ -294,7 +294,7 @@ export function resolveWishLoadout(params: {
   // Startup Greed Stakes tie-in with Universal Primitives & Entry Afflictions:
   // - Exact / Critical Hit: awards +1 bonus primitive point (can exceed starting 6-pt cap to 7!)
   // - High-Greed Bust (Miss with 4+ wished items): inflicts a minor Entry Affliction (-1 Speed / Charisma / Perception)
-  const basePrimitives = clampCharacterPrimitives(params.allocatedPrimitives ?? DEFAULT_PRIMITIVES);
+  const basePrimitives = clampCharacterPrimitives(params.allocatedPrimitives ?? DEFAULT_PRIMITIVES, 16);
   let bonusPrimitive: PrimitiveId | undefined;
   let entryAffliction: EntryAffliction | undefined;
   const grantedPrimitives: CharacterPrimitives = { ...basePrimitives };

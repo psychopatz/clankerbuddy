@@ -1137,6 +1137,17 @@ export interface WorldSchema {
   forecastAccess?: WorldForecastAccessConfig;
   /** Scenario-authored custom skills tailored to the setting, linked to universal primitives. */
   skills?: CustomSkillDef[];
+  /** Scenario-packaged character creation rules (free primitive points, cap, and dice gambling). */
+  characterCreation?: WorldCharacterCreationConfig;
+}
+
+export interface WorldCharacterCreationConfig {
+  /** Base unallocated primitive points granted by this scenario (default 4, range 2..12). */
+  startingPrimitivePoints: number;
+  /** Maximum value any single primitive can start at during creation (default 4, range 3..5). */
+  maxPrimitiveAtStart?: number;
+  /** Whether players can take a 1-shot 3D Dice Gamble to increase their primitive point pool (default true). */
+  allowPrimitiveGamble?: boolean;
 }
 
 export interface WorldForecastAccessConfig {

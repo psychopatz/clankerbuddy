@@ -556,6 +556,21 @@ export function parseAndLintSchemaPaste(
       ...(customPrompt ? { customPrompt } : {}),
     };
   }
+  if (rawSchemaObj.characterCreation && typeof rawSchemaObj.characterCreation === 'object') {
+    const cc = rawSchemaObj.characterCreation as Record<string, unknown>;
+    const pts = Math.max(2, Math.min(12, Math.round(Number(cc.startingPrimitivePoints ?? 4)) || 4));
+    const maxAtStart =
+      typeof cc.maxPrimitiveAtStart === 'number' && Number.isFinite(cc.maxPrimitiveAtStart)
+        ? Math.max(3, Math.min(5, Math.round(cc.maxPrimitiveAtStart)))
+        : undefined;
+    schemaPatch.characterCreation = {
+      startingPrimitivePoints: pts,
+      ...(maxAtStart !== undefined ? { maxPrimitiveAtStart: maxAtStart } : {}),
+      ...(typeof cc.allowPrimitiveGamble === 'boolean'
+        ? { allowPrimitiveGamble: cc.allowPrimitiveGamble }
+        : {}),
+    };
+  }
   const cleanTraits = sanitizeTraitPool(rawSchemaObj.traitPool as Partial<NonNullable<WorldSchema['traitPool']>>);
   if (cleanTraits) schemaPatch.traitPool = cleanTraits;
   const cleanStarters = sanitizeStarterItemPool(rawSchemaObj.starterItemPool);
@@ -835,6 +850,11 @@ export function mergeWorldSchemaPatch(
     ...(patch.fateToken ? { fateToken: { ...base.fateToken, ...patch.fateToken } } : {}),
     ...(patch.forecastAccess ? { forecastAccess: patch.forecastAccess } : base.forecastAccess ? { forecastAccess: base.forecastAccess } : {}),
     ...(patch.narratorVoice ? { narratorVoice: patch.narratorVoice } : base.narratorVoice ? { narratorVoice: base.narratorVoice } : {}),
+    ...(patch.characterCreation
+      ? { characterCreation: { ...(base.characterCreation ?? { startingPrimitivePoints: 4 }), ...patch.characterCreation } }
+      : base.characterCreation
+        ? { characterCreation: base.characterCreation }
+        : {}),
     ...(mergedTraitPool ? { traitPool: mergedTraitPool } : {}),
     ...(mergedStarterPool.length > 0 ? { starterItemPool: mergedStarterPool } : {}),
     ...(mergedActions.length > 0 ? { customActions: mergedActions } : {}),

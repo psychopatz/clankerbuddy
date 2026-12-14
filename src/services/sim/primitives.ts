@@ -4,6 +4,8 @@ import type {
   CharacterProfile,
   CharacterStats,
   CustomSkillDef,
+  DiceRoll,
+  EntryAffliction,
   PrimitiveId,
   RollModifierItem,
   RoomEnemy,
@@ -32,7 +34,7 @@ export const PRIMITIVE_CATALOG: Record<PrimitiveId, PrimitiveMeta> = {
     label: 'Vitality',
     shortLabel: 'VIT',
     emoji: '❤️',
-    description: 'Max Health (80 + VIT×10), carry tolerance, and resistance to bleeding & exhaustion.',
+    description: 'PZ anatomical resilience: limb trauma resistance, slower bleeding, faster healing, and Stamina capacity.',
     accentClass: 'text-rose-300',
   },
   speed: {
@@ -61,13 +63,110 @@ export const PRIMITIVE_CATALOG: Record<PrimitiveId, PrimitiveMeta> = {
   },
 };
 
-export const PRIMITIVE_CREATION_BUDGET = 6;
+export const PRIMITIVE_CREATION_BUDGET = 4;
+export const ZERO_PRIMITIVES: CharacterPrimitives = {
+  vitality: 0,
+  speed: 0,
+  charisma: 0,
+  perception: 0,
+};
 export const DEFAULT_PRIMITIVES: CharacterPrimitives = {
   vitality: 2,
   speed: 2,
   charisma: 1,
   perception: 1,
 };
+
+export interface VitalityBodyModifiers {
+  /** Incoming limb damage multiplier (VIT 0 = 1.10x fragile, VIT 2 = 0.94x, VIT 5 = 0.70x tough). */
+  damageTakenScale: number;
+  /** Bleeding rate multiplier (VIT 0 = 1.05x, VIT 5 = 0.55x). */
+  bleedRateScale: number;
+  /** Natural wound healing speed multiplier (VIT 0 = 1.0x, VIT 5 = 1.6x). */
+  healSpeedScale: number;
+}
+
+export function computeVitalityBodyModifiers(vitality: number): VitalityBodyModifiers {
+  const safe = Math.max(0, Math.min(5, Math.round(vitality)));
+  return {
+    damageTakenScale: Number(Math.max(0.65, 1.1 - safe * 0.08).toFixed(2)),
+    bleedRateScale: Number(Math.max(0.55, 1.05 - safe * 0.1).toFixed(2)),
+    healSpeedScale: Number((1 + safe * 0.12).toFixed(2)),
+  };
+}
+
+export interface PrimitiveGambleOutcome {
+  stake: 1 | 2 | 3;
+  diceCount: 2 | 3 | 4;
+  pointsDelta: number;
+  entryAffliction?: EntryAffliction;
+  summary: string;
+}
+
+/**
+ * Resolves the optional 1-shot 3D Dice Gamble to grow a character's unallocated Primitive Point pool.
+ * - Stake +1 (2 Dice): Crit +2, Hit +1, Mixed +1, Miss -1
+ * - Stake +2 (3 Dice): Crit +3, Hit +2, Mixed +1 + Affliction, Miss -1 + Affliction
+ * - Stake +3 (4 Dice): Crit +4, Hit +3, Mixed +1 + Affliction, Miss -2 + Affliction
+ */
+export function resolvePrimitivePointGamble(params: {
+  stake: 1 | 2 | 3;
+  roll: DiceRoll;
+  seed: number;
+}): PrimitiveGambleOutcome {
+  const { stake, roll, seed } = params;
+  const diceCount = (stake + 1) as 2 | 3 | 4;
+  const band = roll.band;
+
+  const gambleAfflictions: EntryAffliction[] = [
+    {
+      id: 'aff-gamble-strain',
+      label: 'Pulled Hamstring',
+      description: 'Overpushed during early survival (-1 Speed until rested).',
+      primitivePenalties: { speed: -1 },
+    },
+    {
+      id: 'aff-gamble-nerves',
+      label: 'Frayed Nerves',
+      description: 'Shaken by a rough start (-1 Charisma until calmed).',
+      primitivePenalties: { charisma: -1 },
+    },
+    {
+      id: 'aff-gamble-migraine',
+      label: 'Splitting Migraine',
+      description: 'Blurred focus from stress (-1 Perception until rested).',
+      primitivePenalties: { perception: -1 },
+    },
+  ];
+  const pickAffliction = () => gambleAfflictions[Math.abs(seed) % gambleAfflictions.length];
+
+  let pointsDelta = 0;
+  let entryAffliction: EntryAffliction | undefined;
+
+  if (band === 'crit') {
+    pointsDelta = stake + 1;
+  } else if (band === 'hit') {
+    pointsDelta = stake;
+  } else if (band === 'mixed') {
+    pointsDelta = 1;
+    if (stake >= 2) entryAffliction = pickAffliction();
+  } else {
+    pointsDelta = stake === 3 ? -2 : -1;
+    if (stake >= 2) entryAffliction = pickAffliction();
+  }
+
+  const deltaLabel = pointsDelta >= 0 ? `+${pointsDelta}` : `${pointsDelta}`;
+  const summary =
+    band === 'crit'
+      ? `Jackpot (${roll.label})! Gained ${deltaLabel} bonus primitive points.`
+      : band === 'hit'
+        ? `Clean win (${roll.label})! Gained ${deltaLabel} bonus primitive point${Math.abs(pointsDelta) === 1 ? '' : 's'}.`
+        : band === 'mixed'
+          ? `Mixed Gamble (${roll.label}): ${deltaLabel} pt${entryAffliction ? `, but caught ${entryAffliction.label}` : ''}.`
+          : `Gamble Busted (${roll.label}): ${deltaLabel} pt${Math.abs(pointsDelta) === 1 ? '' : 's'}${entryAffliction ? ` + ${entryAffliction.label}` : ''}.`;
+
+  return { stake, diceCount, pointsDelta, entryAffliction, summary };
+}
 
 /** Maps each core built-in SkillId to its governing universal Primitive for cross-synergy. */
 export const CORE_SKILL_PRIMITIVE: Record<SkillId, PrimitiveId> = {

@@ -1778,6 +1778,77 @@ export function WorldMoldStudio({
           {subTab === 'kits' && (
             <div className="space-y-3 text-xs">
               <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-200">
+                    Character Creation &amp; Free Primitive Points
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={schema.characterCreation?.allowPrimitiveGamble !== false}
+                      onChange={(e) =>
+                        onChange({
+                          ...schema,
+                          characterCreation: {
+                            startingPrimitivePoints: schema.characterCreation?.startingPrimitivePoints ?? 4,
+                            maxPrimitiveAtStart: schema.characterCreation?.maxPrimitiveAtStart ?? 4,
+                            allowPrimitiveGamble: e.target.checked,
+                          },
+                        })
+                      }
+                      className="accent-amber-500"
+                    />
+                    Allow 3D Dice Gamble (+1/+2/+3 pts)
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1 text-[10px] text-zinc-400">
+                    <span>
+                      Base Free Primitive Points ({schema.characterCreation?.startingPrimitivePoints ?? 4})
+                    </span>
+                    <input
+                      type="range"
+                      min={2}
+                      max={12}
+                      value={schema.characterCreation?.startingPrimitivePoints ?? 4}
+                      onChange={(e) =>
+                        onChange({
+                          ...schema,
+                          characterCreation: {
+                            startingPrimitivePoints: Number(e.target.value),
+                            maxPrimitiveAtStart: schema.characterCreation?.maxPrimitiveAtStart ?? 4,
+                            allowPrimitiveGamble: schema.characterCreation?.allowPrimitiveGamble !== false,
+                          },
+                        })
+                      }
+                      className="w-full accent-emerald-500"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[10px] text-zinc-400">
+                    <span>
+                      Max Per Primitive at Start ({schema.characterCreation?.maxPrimitiveAtStart ?? 4})
+                    </span>
+                    <input
+                      type="range"
+                      min={3}
+                      max={5}
+                      value={schema.characterCreation?.maxPrimitiveAtStart ?? 4}
+                      onChange={(e) =>
+                        onChange({
+                          ...schema,
+                          characterCreation: {
+                            startingPrimitivePoints: schema.characterCreation?.startingPrimitivePoints ?? 4,
+                            maxPrimitiveAtStart: Number(e.target.value),
+                            allowPrimitiveGamble: schema.characterCreation?.allowPrimitiveGamble !== false,
+                          },
+                        })
+                      }
+                      className="w-full accent-amber-500"
+                    />
+                  </label>
+                </div>
+              </div>
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
                   Trait Pool ({schema.traitPool?.strengths?.length ?? 0} Strengths · {schema.traitPool?.flaws?.length ?? 0} Flaws)
                 </div>
