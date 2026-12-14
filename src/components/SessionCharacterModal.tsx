@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { PLAYER_COLORS } from '../data/presets';
 import { playSoundEffect } from '../services/audio/sfx';
-import { generateCharacterBioFromIdea } from '../services/llm/autoFill';
+import { generateCharacterBioFromIdea } from '../services/llm/characterBio';
 import {
   auditCharacterSetupLocal,
   auditCharacterSetupWithAi,

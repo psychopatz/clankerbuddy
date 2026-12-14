@@ -901,7 +901,7 @@ export function WorldMoldStudio({
                 {schema.rules.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-zinc-800 p-3 text-center text-[11px] text-zinc-500">
                     No logic blocks yet. Use the Visual Rule Composer below, pick a template, or
-                    paste AI-generated rules from the 3rd-Party AI tab above.
+                    paste AI-generated rules from the AI Scenario Builder above.
                   </div>
                 ) : (
                   schema.rules.map((r) => (

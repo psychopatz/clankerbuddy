@@ -1,24 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
-  Dices,
   ExternalLink,
   FolderOpen,
-  Loader2,
-  RefreshCw,
   Settings,
   Sparkles,
   Upload,
   UserCog,
   Users,
-  Wand2,
   X,
 } from 'lucide-react';
 import { DEFAULT_GM_INSTRUCTIONS, WORLD_PRESETS, type WorldPreset } from '../data/presets';
-import { generateScenarioFromIdea, pickRandomScenarioIdea } from '../services/llm/autoFill';
 import {
   buildExternalAiPromptKit,
   mergeWorldSchemaPatch,
@@ -32,13 +27,12 @@ import {
 } from '../services/storage/localStore';
 import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import type { AiJobStatus, DicePresetId, GameMode, GmTriggerMode, WorldSchema } from '../types/rpg';
+import type { DicePresetId, GameMode, GmTriggerMode, WorldSchema } from '../types/rpg';
 import { generatePassphrase, generateRoomId } from '../utils/invite';
 import { APP_VERSION_LABEL } from '../version';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
 import { ClankerBuddyLogo } from './ClankerBuddyLogo';
-import { JobProgressCard } from './JobProgressCard';
 import { HostSetupPanel } from './lobby/HostSetupPanel';
 import { JoinRoomPanel } from './lobby/JoinRoomPanel';
 import { SavedCampaignsPanel } from './lobby/SavedCampaignsPanel';
@@ -63,7 +57,6 @@ export function LobbyView({
   onWorkStateChange,
 }: LobbyViewProps) {
   const activeAccount = useRpgStore(getActiveAccount);
-  const llmSettings = useRpgStore((s) => s.llmSettings);
   const savedRoomsCount = useRpgStore((s) => Object.keys(s.savedRooms).length);
   const transportError = useRpgStore((s) => s.transportError);
   const clearTransportError = useRpgStore((s) => s.clearTransportError);
@@ -81,8 +74,7 @@ export function LobbyView({
   const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
   const [showAdvancedStory, setShowAdvancedStory] = useState(false);
 
-  // AI Scenario Architect & Custom Presets
-  const [builderTab, setBuilderTab] = useState<'builtin' | 'external'>('builtin');
+  // AI Scenario Builder (External AI Co-Designer) & Custom Presets
   const [kitStartFresh, setKitStartFresh] = useState(true);
   const [externalPasteInput, setExternalPasteInput] = useState('');
   const [externalPasteFeedback, setExternalPasteFeedback] = useState<{
@@ -95,14 +87,10 @@ export function LobbyView({
 
   const [customPresets, setCustomPresets] = useState<WorldPreset[]>(() => loadCustomPresets());
   const [scenarioIdea, setScenarioIdea] = useState('');
-  const [scenarioGenStatus, setScenarioGenStatus] = useState<AiJobStatus>({ state: 'idle' });
-  const [scenarioGenCount, setScenarioGenCount] = useState(0);
   const [aiOpeningChoices, setAiOpeningChoices] = useState<{
     concrete: [string, string];
     openEndedHint: string;
   } | null>(null);
-  const scenarioAbortRef = useRef<AbortController | null>(null);
-  const ideaInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const allPresets = [...customPresets, ...WORLD_PRESETS];
 
@@ -121,37 +109,24 @@ export function LobbyView({
   const [hostRoomId, setHostRoomId] = useState(() => generateRoomId());
   const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
 
-  const scenarioBusy =
-    scenarioGenStatus.state === 'queued' || scenarioGenStatus.state === 'generating';
-
   useEffect(() => {
-    onWorkStateChange?.(scenarioBusy || isCampaignDirty);
+    onWorkStateChange?.(isCampaignDirty);
     return () => onWorkStateChange?.(false);
-  }, [scenarioBusy, isCampaignDirty, onWorkStateChange]);
-
-  const handleCancelScenarioGen = () => {
-    scenarioAbortRef.current?.abort();
-    scenarioAbortRef.current = null;
-    setScenarioGenStatus({ state: 'idle' });
-  };
+  }, [isCampaignDirty, onWorkStateChange]);
 
   const applyPreset = async (presetId: string, skipConfirm = false) => {
     const preset = allPresets.find((p) => p.id === presetId);
     if (!preset) return;
-    if (!skipConfirm && preset.id !== selectedPresetId && (isCampaignDirty || scenarioBusy)) {
+    if (!skipConfirm && preset.id !== selectedPresetId && isCampaignDirty) {
       const ok = await confirmAction({
-        title: scenarioBusy
-          ? 'Cancel Generation & Switch Preset?'
-          : 'Overwrite Edited Campaign Details?',
-        message: scenarioBusy
-          ? 'The AI Scenario Builder is still generating. Switching presets now will cancel it and replace all campaign fields below.'
-          : 'You have unsaved manual edits in Campaign Details. Switching to another preset will overwrite them.',
+        title: 'Overwrite Edited Campaign Details?',
+        message:
+          'You have unsaved manual edits in Campaign Details. Switching to another preset will overwrite them.',
         confirmLabel: 'Switch Preset',
         cancelLabel: 'Keep Current',
         tone: 'warning',
       });
       if (!ok) return;
-      if (scenarioBusy) handleCancelScenarioGen();
     }
     setSelectedPresetId(preset.id);
     setIsCampaignDirty(false);
@@ -171,34 +146,20 @@ export function LobbyView({
 
   const handleSwitchLobbyTab = async (nextTab: LobbyTab) => {
     if (nextTab === tab) return;
-    if (scenarioBusy) {
-      const ok = await confirmAction({
-        title: 'Scenario Generation Running',
-        message:
-          'Switching tabs right now will cancel the in-progress AI Scenario Builder job. Switch tabs anyway?',
-        confirmLabel: 'Cancel & Switch',
-        cancelLabel: 'Stay Here',
-        tone: 'warning',
-      });
-      if (!ok) return;
-      handleCancelScenarioGen();
-    }
     setTab(nextTab);
   };
 
   const handleSwitchProfile = async () => {
-    if (scenarioBusy || isCampaignDirty) {
+    if (isCampaignDirty) {
       const ok = await confirmAction({
         title: 'Switch Local Player Profile?',
-        message: scenarioBusy
-          ? 'Switching profiles now will cancel the active AI Scenario Builder job and leave this form.'
-          : 'You have unsaved manual edits in Campaign Details. Switching profiles will discard those draft edits.',
+        message:
+          'You have unsaved manual edits in Campaign Details. Switching profiles will discard those draft edits.',
         confirmLabel: 'Switch Profile',
         cancelLabel: 'Stay Here',
         tone: 'warning',
       });
       if (!ok) return;
-      if (scenarioBusy) handleCancelScenarioGen();
     }
     signOutLocalAccount();
   };
@@ -301,15 +262,6 @@ export function LobbyView({
     setExternalPasteInput('');
   };
 
-  const handleSurpriseIdea = () => {
-    if (scenarioBusy) return;
-    const seed = pickRandomScenarioIdea(scenarioIdea);
-    setScenarioIdea(seed);
-    setScenarioGenCount(0);
-    setScenarioGenStatus({ state: 'idle' });
-    window.setTimeout(() => ideaInputRef.current?.focus(), 0);
-  };
-
   const handleDeleteCustomPreset = async (presetId: string) => {
     const target = customPresets.find((p) => p.id === presetId);
     const ok = await confirmAction({
@@ -324,88 +276,6 @@ export function LobbyView({
     setCustomPresets(updated);
     if (selectedPresetId === presetId) {
       void applyPreset(WORLD_PRESETS[0].id, true);
-    }
-  };
-
-  const handleAutoFillScenario = async (overrideIdea?: string) => {
-    if (scenarioBusy) return;
-    const effectiveIdea =
-      (overrideIdea ?? scenarioIdea).trim() || pickRandomScenarioIdea(scenarioIdea);
-    if (!scenarioIdea.trim() || overrideIdea) {
-      setScenarioIdea(effectiveIdea);
-    }
-
-    const ctrl = new AbortController();
-    scenarioAbortRef.current = ctrl;
-    const nextTake = scenarioGenCount + 1;
-
-    try {
-      const generated = await generateScenarioFromIdea({
-        idea: effectiveIdea,
-        settings: llmSettings,
-        variationSeed: nextTake,
-        signal: ctrl.signal,
-        onStatus: setScenarioGenStatus,
-      });
-
-      const slug =
-        generated.title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-+|-+$/g, '')
-          .slice(0, 32) || 'scenario';
-      const newPreset: WorldPreset = {
-        id: `custom-${slug}-${Date.now().toString(36)}`,
-        label: generated.title,
-        tagline: generated.sceneThreat || effectiveIdea,
-        isCustom: true,
-        idea: effectiveIdea,
-        createdAt: Date.now(),
-        world: {
-          title: generated.title,
-          location: generated.location,
-          sceneThreat: generated.sceneThreat,
-          setting: generated.setting,
-          openingScene: generated.openingScene,
-          gmInstructions: gmInstructions.trim() || DEFAULT_GM_INSTRUCTIONS,
-          memoryNotes: generated.memoryNotes,
-          ruleset: generated.ruleset,
-          schema: ensureWorldSchema(generated.schema),
-        },
-        openingChoices: generated.openingChoices,
-      };
-
-      const savedList = upsertCustomPreset(newPreset);
-      setCustomPresets(savedList);
-      setSelectedPresetId(newPreset.id);
-      setIsCampaignDirty(false);
-      setTitle(generated.title);
-      setLocation(generated.location);
-      setSceneThreat(generated.sceneThreat);
-      setSetting(generated.setting);
-      setOpeningScene(generated.openingScene);
-      setMemoryNotes(generated.memoryNotes);
-      setWorldSchema(ensureWorldSchema(newPreset.world.schema));
-      setAiOpeningChoices(generated.openingChoices);
-      setScenarioGenCount(nextTake);
-      setScenarioGenStatus({ state: 'idle' });
-      pushToast({
-        variant: 'success',
-        title: `Saved "${generated.title}" to Quick Presets`,
-        description: `Generated via ${generated.model}. Edit any field or click Regenerate.`,
-      });
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setScenarioGenStatus({ state: 'idle' });
-      } else {
-        const msg = err instanceof Error ? err.message : 'Could not auto-fill scenario.';
-        setScenarioGenStatus({ state: 'error', error: msg });
-        pushToast({ variant: 'error', title: 'Scenario auto-fill failed', description: msg });
-      }
-    } finally {
-      if (scenarioAbortRef.current === ctrl) {
-        scenarioAbortRef.current = null;
-      }
     }
   };
 
@@ -601,236 +471,133 @@ export function LobbyView({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="flex items-center gap-1.5 text-sm font-semibold text-amber-200">
-                      <Wand2 className="h-4 w-4 text-amber-400" />
+                      <Sparkles className="h-4 w-4 text-amber-400" />
                       AI Scenario Builder
                     </h2>
                     <p className="mt-0.5 text-xs text-zinc-400">
-                      {builderTab === 'builtin'
-                        ? 'Describe any premise in one line and let your built-in AI generate the full world, modules, cast & opening.'
-                        : 'Co-design a full world interactively in ChatGPT, Claude, or Gemini — then paste the final JSON back here.'}
+                      Co-design a complete world interactively in ChatGPT, Claude, or Gemini — then
+                      paste the final JSON back here.
                     </p>
                   </div>
-                  <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950/90 p-0.5 text-[11px]">
+                  <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
                     <button
                       type="button"
-                      onClick={() => setBuilderTab('builtin')}
-                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
-                        builderTab === 'builtin'
-                          ? 'bg-amber-500 text-zinc-950'
+                      onClick={() => setKitStartFresh(true)}
+                      className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                        kitStartFresh
+                          ? 'bg-amber-500/20 text-amber-200'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      <Wand2 className="h-3 w-3" />
-                      Built-in AI
+                      New World From Scratch
                     </button>
                     <button
                       type="button"
-                      onClick={() => setBuilderTab('external')}
-                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
-                        builderTab === 'external'
-                          ? 'bg-violet-500 text-zinc-950'
+                      onClick={() => setKitStartFresh(false)}
+                      className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                        !kitStartFresh
+                          ? 'bg-violet-500/20 text-violet-200'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      <Sparkles className="h-3 w-3" />
-                      3rd-Party AI
+                      Refine Current World
                     </button>
                   </div>
                 </div>
 
-                {builderTab === 'builtin' ? (
-                  <>
-                    <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-start">
-                      <AutoTextarea
-                        ref={ideaInputRef}
-                        minRows={1}
-                        maxHeightPx={180}
-                        value={scenarioIdea}
-                        disabled={scenarioBusy}
-                        onChange={(e) => {
-                          setScenarioIdea(e.target.value);
-                          if (scenarioGenCount > 0) setScenarioGenCount(0);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            void handleAutoFillScenario();
-                          }
-                        }}
-                        placeholder="e.g., Sky pirates robbing a floating brass casino during a storm... (Enter to generate, Shift+Enter for newline)"
-                        className="min-h-[42px] flex-1 rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-3.5 py-2.5 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
-                      />
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={scenarioBusy}
-                          onClick={handleSurpriseIdea}
-                          className="inline-flex h-[42px] items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-xs font-medium text-zinc-200 transition hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-40"
-                          title="Fill the box with a random scenario idea so you can tweak it before clicking Auto-Fill"
-                        >
-                          <Dices className="h-3.5 w-3.5 text-amber-400" />
-                          Surprise Me
-                        </button>
-                        {scenarioBusy ? (
-                          <button
-                            type="button"
-                            onClick={handleCancelScenarioGen}
-                            className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
-                          >
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            {typeof scenarioGenStatus.progress === 'number'
-                              ? `Loading ${scenarioGenStatus.progress}%`
-                              : scenarioGenStatus.queuePosition !== undefined
-                                ? `Queue #${scenarioGenStatus.queuePosition}`
-                                : 'Working...'}
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void handleAutoFillScenario()}
-                            className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400"
-                          >
-                            {scenarioGenCount > 0 ? (
-                              <>
-                                <RefreshCw className="h-3.5 w-3.5" />
-                                Regenerate
-                              </>
-                            ) : (
-                              <>
-                                <Wand2 className="h-3.5 w-3.5" />
-                                Auto-Fill
-                              </>
-                            )}
-                          </button>
-                        )}
+                <input
+                  type="text"
+                  value={scenarioIdea}
+                  onChange={(e) => setScenarioIdea(e.target.value)}
+                  placeholder="Optional premise seed (e.g., 1993 Muldraugh zombie outbreak, sky pirates heist)..."
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950/90 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
+                />
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleLaunchExternalAi('chatgpt')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                    title="Auto-fills ChatGPT's input box via ?q= and copies the full prompt as backup"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    ChatGPT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLaunchExternalAi('claude')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                    title="Auto-fills Claude's input box via ?q= and copies the full prompt as backup"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Claude
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLaunchExternalAi('gemini')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25"
+                    title="Copies the full Co-Designer prompt and opens Gemini — just press Ctrl+V"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Gemini (Copy + Open)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLaunchExternalAi('copy')}
+                    className="ml-auto inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-400 hover:text-zinc-100"
+                  >
+                    {copiedKitBadge ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    {copiedKitBadge ? 'Copied!' : 'Copy Full Prompt'}
+                  </button>
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={externalPasteInput}
+                  onChange={(e) => setExternalPasteInput(e.target.value)}
+                  placeholder="Paste the final JSON block (or RULE: lines) from ChatGPT, Claude, or Gemini here..."
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!externalPasteInput.trim()}
+                    onClick={() => handleImportExternalRecipe('replace')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    Apply New World
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!externalPasteInput.trim()}
+                    onClick={() => handleImportExternalRecipe('merge')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                  >
+                    Merge Into Current Mold
+                  </button>
+                </div>
+
+                {externalPasteFeedback && (
+                  <div
+                    className={`space-y-1 rounded-lg border p-2.5 text-[11px] ${
+                      externalPasteFeedback.ok
+                        ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                        : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
+                    }`}
+                  >
+                    <div className="font-semibold">{externalPasteFeedback.message}</div>
+                    {externalPasteFeedback.repairs.map((r, i) => (
+                      <div key={`ext-rep-${i}`} className="text-[10px] text-amber-200">
+                        Auto-repair: {r}
                       </div>
-                    </div>
-
-                    <JobProgressCard
-                      status={scenarioGenStatus}
-                      titlePrefix="AI Scenario Builder"
-                      onCancel={handleCancelScenarioGen}
-                      onRetry={() => void handleAutoFillScenario()}
-                      compact
-                    />
-                  </>
-                ) : (
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => setKitStartFresh(true)}
-                          className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                            kitStartFresh
-                              ? 'bg-amber-500/20 text-amber-200'
-                              : 'text-zinc-400 hover:text-zinc-200'
-                          }`}
-                        >
-                          New World From Scratch
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setKitStartFresh(false)}
-                          className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                            !kitStartFresh
-                              ? 'bg-violet-500/20 text-violet-200'
-                              : 'text-zinc-400 hover:text-zinc-200'
-                          }`}
-                        >
-                          Refine Current World
-                        </button>
+                    ))}
+                    {externalPasteFeedback.warnings.map((w, i) => (
+                      <div key={`ext-warn-${i}`} className="text-[10px] text-zinc-300">
+                        Note: {w}
                       </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleLaunchExternalAi('chatgpt')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
-                        title="Auto-fills ChatGPT's input box via ?q= and copies the full prompt as backup"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        ChatGPT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleLaunchExternalAi('claude')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
-                        title="Auto-fills Claude's input box via ?q= and copies the full prompt as backup"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        Claude
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleLaunchExternalAi('gemini')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25"
-                        title="Copies the full Co-Designer prompt and opens Gemini — just press Ctrl+V"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        Gemini (Copy + Open)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleLaunchExternalAi('copy')}
-                        className="ml-auto inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-400 hover:text-zinc-100"
-                      >
-                        {copiedKitBadge ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                        {copiedKitBadge ? 'Copied!' : 'Copy Full Prompt'}
-                      </button>
-                    </div>
-
-                    <textarea
-                      rows={4}
-                      value={externalPasteInput}
-                      onChange={(e) => setExternalPasteInput(e.target.value)}
-                      placeholder="Paste the final JSON block (or RULE: lines) from ChatGPT, Claude, or Gemini here..."
-                      className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none"
-                    />
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={!externalPasteInput.trim()}
-                        onClick={() => handleImportExternalRecipe('replace')}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        Apply New World
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!externalPasteInput.trim()}
-                        onClick={() => handleImportExternalRecipe('merge')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
-                      >
-                        Merge Into Current Mold
-                      </button>
-                    </div>
-
-                    {externalPasteFeedback && (
-                      <div
-                        className={`space-y-1 rounded-lg border p-2.5 text-[11px] ${
-                          externalPasteFeedback.ok
-                            ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
-                            : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
-                        }`}
-                      >
-                        <div className="font-semibold">{externalPasteFeedback.message}</div>
-                        {externalPasteFeedback.repairs.map((r, i) => (
-                          <div key={`ext-rep-${i}`} className="text-[10px] text-amber-200">
-                            Auto-repair: {r}
-                          </div>
-                        ))}
-                        {externalPasteFeedback.warnings.map((w, i) => (
-                          <div key={`ext-warn-${i}`} className="text-[10px] text-zinc-300">
-                            Note: {w}
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    ))}
                   </div>
                 )}
               </section>
