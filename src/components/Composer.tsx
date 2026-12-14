@@ -642,7 +642,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
             {/* Special Round Beat Banner (Loot Round, Bonus Round, Breather, Ambush, Climax) */}
             {!disconnectedGuest && activeScenePhase !== 'standard' && world?.scene?.phaseNote && (
               <div
-                className={`flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] ${
+                className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
                   activeScenePhase === 'loot_round'
                     ? 'border-amber-500/40 bg-amber-950/35 text-amber-200'
                     : activeScenePhase === 'bonus_round'
@@ -654,11 +654,13 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                           : 'border-rose-500/40 bg-rose-950/35 text-rose-200'
                 }`}
               >
-                <Sparkles className="h-3 w-3 shrink-0" />
-                <span className="font-mono text-[10px] font-bold uppercase">
+                <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
+                <span className="shrink-0 font-mono text-[10px] font-bold uppercase">
                   {activeScenePhase.replace('_', ' ')}:
                 </span>
-                <span className="truncate">{world.scene.phaseNote}</span>
+                <span className="min-w-0 whitespace-normal break-words">
+                  {world.scene.phaseNote}
+                </span>
               </div>
             )}
 

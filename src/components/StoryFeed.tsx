@@ -21,10 +21,12 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { ACTION_BEAT_STYLE } from '../services/rpg/storybook';
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import type { CharacterProfile, DiceRoll, MechanicalDelta, Role, StoryEntry } from '../types/rpg';
 import { AvatarBadge } from './AvatarBadge';
+import { ActionBeatBanner, TravelStoryCard, WorldEventStoryCard } from './StorybookCards';
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -275,6 +277,41 @@ const StoryEntryCard = memo(function StoryEntryCard({
   const accentColor = authorProfile?.color || '#38bdf8';
   const handleLabel = entry.authorHandle || authorProfile?.handle;
 
+  if (entry.cardMeta?.cardType === 'travel') {
+    return (
+      <div className="space-y-3">
+        {showRoundDivider && (
+          <div className="flex items-center gap-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-zinc-500">
+            <div className="h-px flex-1 bg-zinc-800" />
+            <span>Round {entry.roundNumber}</span>
+            <div className="h-px flex-1 bg-zinc-800" />
+          </div>
+        )}
+        <TravelStoryCard entry={entry} imageBusy={imageBusy} onIllustrate={onIllustrate} />
+      </div>
+    );
+  }
+
+  if (entry.cardMeta?.cardType === 'event') {
+    return (
+      <div className="space-y-3">
+        {showRoundDivider && (
+          <div className="flex items-center gap-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-zinc-500">
+            <div className="h-px flex-1 bg-zinc-800" />
+            <span>Round {entry.roundNumber}</span>
+            <div className="h-px flex-1 bg-zinc-800" />
+          </div>
+        )}
+        <WorldEventStoryCard entry={entry} imageBusy={imageBusy} onIllustrate={onIllustrate} />
+      </div>
+    );
+  }
+
+  const actionBeatStyle =
+    entry.cardMeta?.cardType === 'action_beat'
+      ? ACTION_BEAT_STYLE[entry.cardMeta.actionCategory || 'action']
+      : null;
+
   return (
     <div className="space-y-3">
       {showRoundDivider && (
@@ -286,16 +323,18 @@ const StoryEntryCard = memo(function StoryEntryCard({
       )}
 
       <article
-        className={`cb-animate-card group relative rounded-2xl border px-5 py-4 shadow-sm backdrop-blur-xs transition ${
+        className={`cb-story-card cb-animate-card group relative rounded-2xl border px-5 py-4 shadow-sm backdrop-blur-xs transition ${
           isGm
             ? 'border-amber-500/30 border-l-2 border-l-amber-400/75 bg-gradient-to-b from-amber-950/30 via-zinc-900/85 to-zinc-900/80'
             : isSystemImage
               ? 'border-emerald-500/25 bg-zinc-900/85'
-              : isPass
-                ? 'border-zinc-800/70 bg-zinc-900/55'
-                : isRisky
-                  ? 'border-rose-500/30 bg-zinc-900/88'
-                  : 'border-zinc-800/90 bg-zinc-900/85'
+              : actionBeatStyle
+                ? actionBeatStyle.borderCls
+                : isPass
+                  ? 'border-zinc-800/70 bg-zinc-900/55'
+                  : isRisky
+                    ? 'border-rose-500/30 bg-zinc-900/88'
+                    : 'border-zinc-800/90 bg-zinc-900/85'
         }`}
       >
         <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -472,6 +511,10 @@ const StoryEntryCard = memo(function StoryEntryCard({
           </div>
         )}
 
+        {entry.cardMeta?.cardType === 'action_beat' && !isEditing && (
+          <ActionBeatBanner entry={entry} imageBusy={imageBusy} onIllustrate={onIllustrate} />
+        )}
+
         {isGm && !isEditing && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-amber-500/15 pt-2.5">
             {!imageBusy && (
@@ -531,6 +574,8 @@ export function StoryFeed() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(40);
+  const [feedFilter, setFeedFilter] = useState<'all' | 'story' | 'travel' | 'events' | 'actions'>('all');
   const [lightboxImage, setLightboxImage] = useState<{ src: string; caption?: string } | null>(
     null
   );
@@ -686,47 +731,103 @@ export function StoryFeed() {
         className="h-full overflow-y-auto px-4 py-5"
       >
         <div className="mx-auto flex max-w-3xl flex-col gap-3.5">
+        {storyEntries.length >= 4 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-1.5 text-[10px]">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ['all', '📖 All'],
+                  ['story', '✨ Story'],
+                  ['travel', '👣 Travel'],
+                  ['events', '🌍 Events'],
+                  ['actions', '⚡ Actions'],
+                ] as const
+              ).map(([fid, label]) => (
+                <button
+                  key={fid}
+                  type="button"
+                  onClick={() => setFeedFilter(fid)}
+                  className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                    feedFilter === fid
+                      ? 'bg-amber-500/20 text-amber-200'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono text-zinc-500">{storyEntries.length} beats</span>
+          </div>
+        )}
+
         {storyEntries.length === 0 && (
           <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-400">
             The chronicle is blank. Take your first turn below to begin the adventure.
           </div>
         )}
 
-        {storyEntries.map((entry, idx) => {
-          const prevEntry = idx > 0 ? storyEntries[idx - 1] : null;
-          const showRoundDivider =
-            entry.roundNumber !== undefined &&
-            entry.roundNumber !== prevEntry?.roundNumber &&
-            !(idx === 0 && entry.kind === 'gm');
-
-          const authorProfile = entry.authorAccountId
-            ? participants[entry.authorAccountId]
-            : Object.values(participants).find((p) => p.peerId === entry.authorPeerId);
-
+        {(() => {
+          const filtered =
+            feedFilter === 'all'
+              ? storyEntries
+              : storyEntries.filter((e) => {
+                  if (feedFilter === 'story') return e.kind === 'gm' || e.kind === 'dialogue';
+                  if (feedFilter === 'travel') return e.cardMeta?.cardType === 'travel';
+                  if (feedFilter === 'events') return e.cardMeta?.cardType === 'event';
+                  return e.cardMeta?.cardType === 'action_beat' || e.kind === 'action';
+                });
+          const hiddenCount = Math.max(0, filtered.length - visibleLimit);
+          const windowed = hiddenCount > 0 ? filtered.slice(-visibleLimit) : filtered;
           return (
-            <StoryEntryCard
-              key={entry.id}
-              entry={entry}
-              showRoundDivider={showRoundDivider}
-              authorProfile={authorProfile}
-              role={role}
-              isLatestGm={entry.kind === 'gm' && entry.id === lastEntryId}
-              aiBusy={aiBusy}
-              imageBusy={imageBusy}
-              isEditing={editingId === entry.id}
-              editDraft={editingId === entry.id ? editDraft : ''}
-              onEditDraftChange={setEditDraft}
-              onStartEdit={handleStartEdit}
-              onCancelEdit={handleCancelEdit}
-              onCommitEdit={handleCommitEdit}
-              onRewind={handleRewind}
-              onIllustrate={handleIllustrate}
-              onRegenerate={handleRegenerate}
-              onContinue={handleContinue}
-              onOpenLightbox={handleOpenLightbox}
-            />
+            <>
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((n) => n + 40)}
+                  className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900/85 px-3.5 py-1.5 text-[11px] font-semibold text-zinc-300 transition hover:border-amber-400/60 hover:text-amber-200"
+                >
+                  Load 40 Earlier Entries ({hiddenCount} archived for performance)
+                </button>
+              )}
+              {windowed.map((entry, idx) => {
+                const prevEntry = idx > 0 ? windowed[idx - 1] : null;
+                const showRoundDivider =
+                  entry.roundNumber !== undefined &&
+                  entry.roundNumber !== prevEntry?.roundNumber &&
+                  !(idx === 0 && entry.kind === 'gm');
+
+                const authorProfile = entry.authorAccountId
+                  ? participants[entry.authorAccountId]
+                  : Object.values(participants).find((p) => p.peerId === entry.authorPeerId);
+
+                return (
+                  <StoryEntryCard
+                    key={entry.id}
+                    entry={entry}
+                    showRoundDivider={showRoundDivider}
+                    authorProfile={authorProfile}
+                    role={role}
+                    isLatestGm={entry.kind === 'gm' && entry.id === lastEntryId}
+                    aiBusy={aiBusy}
+                    imageBusy={imageBusy}
+                    isEditing={editingId === entry.id}
+                    editDraft={editingId === entry.id ? editDraft : ''}
+                    onEditDraftChange={setEditDraft}
+                    onStartEdit={handleStartEdit}
+                    onCancelEdit={handleCancelEdit}
+                    onCommitEdit={handleCommitEdit}
+                    onRewind={handleRewind}
+                    onIllustrate={handleIllustrate}
+                    onRegenerate={handleRegenerate}
+                    onContinue={handleContinue}
+                    onOpenLightbox={handleOpenLightbox}
+                  />
+                );
+              })}
+            </>
           );
-        })}
+        })()}
 
         <div ref={bottomRef} />
       </div>

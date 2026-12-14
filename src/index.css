@@ -247,3 +247,43 @@
   border-radius: 0.25rem;
   font-size: 0.85em;
 }
+
+/* Storybook Feed: zero-cost off-screen layout/paint for 500+ turn campaigns */
+.cb-story-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+/* Pure CSS alternating walking footprint animation (zero JS overhead) */
+@keyframes cb-footprint-step {
+  0%, 100% {
+    opacity: 0.22;
+    transform: scale(0.92);
+  }
+  35%, 65% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+.cb-fp-1 { animation: cb-footprint-step 2.2s ease-in-out 0s 3 forwards; }
+.cb-fp-2 { animation: cb-footprint-step 2.2s ease-in-out 0.35s 3 forwards; }
+.cb-fp-3 { animation: cb-footprint-step 2.2s ease-in-out 0.7s 3 forwards; }
+.cb-fp-4 { animation: cb-footprint-step 2.2s ease-in-out 1.05s 3 forwards; }
+
+@keyframes cb-dash-glide {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+.cb-track-glide {
+  stroke-dasharray: 6 6;
+  animation: cb-dash-glide 1.2s linear 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-fp-1, .cb-fp-2, .cb-fp-3, .cb-fp-4, .cb-track-glide {
+    animation: none !important;
+    opacity: 0.85 !important;
+  }
+}

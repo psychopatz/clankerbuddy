@@ -116,6 +116,13 @@ import {
 } from '../services/storage/localStore';
 import { evaluateWorldGoals } from '../services/sim/goals';
 import {
+  buildStorybookImagePrompt,
+  classifyActionBeat,
+  cleanRoomTitleForDisplay,
+  inferTravelMode,
+} from '../services/rpg/storybook';
+import { putMediaDataUrl } from '../services/storage/mediaDb';
+import {
   giveGiftToNpc,
   processRecurringBills,
   tickNpcSchedules,
@@ -1058,20 +1065,56 @@ export const useRpgStore = create<RpgState>((set, get) => {
   };
 
   const commitEntryAsHost = (entry: StoryEntry) => {
+    const curState = get();
+    const enrichedEntry: StoryEntry =
+      entry.kind === 'action' && !entry.cardMeta
+        ? {
+            ...entry,
+            cardMeta: classifyActionBeat({
+              text: entry.content,
+              decisionCategory: entry.roll?.category,
+              inCombat: Boolean(curState.world?.combat?.active),
+              usedItemName: entry.usedItemName,
+              targetLabel: entry.targetLabel,
+              worldTone: curState.world?.schema?.contentTone,
+            }),
+          }
+        : entry;
+
     set((s) => {
       const nextTyping = { ...s.typingPeers };
-      if (entry.authorAccountId) delete nextTyping[entry.authorAccountId];
-      if (entry.authorPeerId) delete nextTyping[entry.authorPeerId];
+      if (enrichedEntry.authorAccountId) delete nextTyping[enrichedEntry.authorAccountId];
+      if (enrichedEntry.authorPeerId) delete nextTyping[enrichedEntry.authorPeerId];
+      const combined = [...s.entries, enrichedEntry];
+      // Memory safeguard: keep at most 10 live base64 images in RAM; offload older ones to IndexedDB
+      let hydratedImages = 0;
+      const memorySafeEntries = combined.map((e, idx) => {
+        const fromEndIdx = combined.length - 1 - idx;
+        if (!e.imageDataUrl) return e;
+        // Count from the end in a second pass below
+        void fromEndIdx;
+        return e;
+      });
+      for (let i = memorySafeEntries.length - 1; i >= 0; i -= 1) {
+        const e = memorySafeEntries[i];
+        if (e.imageDataUrl) {
+          hydratedImages += 1;
+          if (hydratedImages > 10) {
+            const mediaKey = e.imageMediaKey || putMediaDataUrl(e.imageDataUrl);
+            memorySafeEntries[i] = { ...e, imageMediaKey: mediaKey, imageDataUrl: undefined };
+          }
+        }
+      }
       return {
-        entries: [...s.entries, entry],
-        lastSeq: Math.max(s.lastSeq, entry.seq),
+        entries: memorySafeEntries,
+        lastSeq: Math.max(s.lastSeq, enrichedEntry.seq),
         typingPeers: nextTyping,
       };
     });
     persistCurrentRoom();
-    broadcast({ type: 'ENTRY_COMMIT', entry });
-    notifyOocMessageIfFromOther(entry);
-    notifyMechanicalDeltas(entry);
+    broadcast({ type: 'ENTRY_COMMIT', entry: enrichedEntry });
+    notifyOocMessageIfFromOther(enrichedEntry);
+    notifyMechanicalDeltas(enrichedEntry);
   };
 
   /** Host-authoritative multiplayer branch voting (auto-travels on majority or Host tie-break). */
@@ -2204,22 +2247,66 @@ export const useRpgStore = create<RpgState>((set, get) => {
     broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
     broadcast({ type: 'PROFILE_UPDATE', profile: finalActor });
 
+    const travelInfo = inferTravelMode({ actor: finalActor });
+    const cleanDest = cleanRoomTitleForDisplay(moved.enteredNode.title);
+    const weatherLabel = nextWorld.weather
+      ? `${nextWorld.weather.customLabel || nextWorld.weather.kind} ${Math.round(nextWorld.weather.ambientTempC)}°C`
+      : undefined;
+    const travelHeadline = `${actor.name} ${travelInfo.verb} to ${cleanDest}`;
+
     commitEntryAsHost({
       id: createId(),
       seq: get().lastSeq + 1,
       kind: 'system',
       authorPeerId: actor.peerId || 'gm',
       authorAccountId: actor.accountId,
-      authorName: 'World Map',
-      content: `${actor.name} moved to ${moved.enteredNode.title} (+${moved.minutesSpent}m) — ${moved.enteredNode.summary}`,
+      authorName: actor.name,
+      content: moved.enteredNode.summary || `${travelHeadline} (+${moved.minutesSpent} min).`,
       timestamp: Date.now(),
       roundNumber:
         nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+      cardMeta: {
+        cardType: 'travel',
+        emoji: travelInfo.emoji,
+        headline: travelHeadline,
+        travelMode: travelInfo.mode,
+        travelVerb: travelInfo.verb,
+        destination: cleanDest,
+        travelMinutes: moved.minutesSpent,
+        ...(weatherLabel ? { weatherLabel } : {}),
+      },
     });
+
+    if (
+      moved.enteredNode.kind === 'monster' ||
+      moved.enteredNode.kind === 'boss' ||
+      moved.enteredNode.kind === 'incident'
+    ) {
+      const isHostile = moved.enteredNode.kind === 'monster' || moved.enteredNode.kind === 'boss';
+      commitEntryAsHost({
+        id: createId(),
+        seq: get().lastSeq + 1,
+        kind: 'system',
+        authorPeerId: 'gm',
+        authorName: 'World Event',
+        content: `${moved.enteredNode.threatLabel || moved.enteredNode.summary || `Entering ${cleanDest}`}`,
+        timestamp: Date.now(),
+        roundNumber:
+          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+        cardMeta: {
+          cardType: 'event',
+          eventKind: isHostile ? 'ambush' : 'discovery',
+          emoji: isHostile ? '⚠️' : '🧭',
+          headline: `${isHostile ? 'AMBUSH' : 'EVENT'} — ${cleanDest}`,
+          destination: cleanDest,
+          ...(weatherLabel ? { weatherLabel } : {}),
+        },
+      });
+    }
 
     get().pushToast({
       variant: 'info',
-      title: `${actor.name} -> ${moved.enteredNode.title}`,
+      title: `${travelInfo.emoji} ${travelHeadline}`,
       description: `${moved.enteredNode.indoor ? 'Indoors' : 'Outdoors'} · +${moved.minutesSpent} min`,
       durationMs: 3600,
     });
@@ -8048,6 +8135,25 @@ export const useRpgStore = create<RpgState>((set, get) => {
         description: res.summary,
         durationMs: 4500,
       });
+      if (state.role === 'host') {
+        commitEntryAsHost({
+          id: createId(),
+          seq: get().lastSeq + 1,
+          kind: 'action',
+          authorPeerId: actor.peerId || 'gm',
+          authorAccountId: actor.accountId,
+          authorName: actor.name,
+          content: res.summary,
+          timestamp: Date.now(),
+          roundNumber: nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+          cardMeta: {
+            cardType: 'action_beat',
+            actionCategory: res.reaction === 'proposal' ? 'intimate' : 'gift',
+            emoji: res.reaction === 'proposal' ? '💍' : '🎁',
+            targetName: npc.name,
+          },
+        });
+      }
     },
 
     workJobShiftAction: (jobId) => {
@@ -8111,6 +8217,25 @@ export const useRpgStore = create<RpgState>((set, get) => {
         description: res.summary,
         durationMs: 4200,
       });
+      if (state.role === 'host') {
+        commitEntryAsHost({
+          id: createId(),
+          seq: get().lastSeq + 1,
+          kind: 'action',
+          authorPeerId: actor.peerId || 'gm',
+          authorAccountId: actor.accountId,
+          authorName: actor.name,
+          content: res.summary,
+          timestamp: Date.now(),
+          roundNumber: nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+          cardMeta: {
+            cardType: 'action_beat',
+            actionCategory: 'work',
+            emoji: job.icon?.kind === 'emoji' ? job.icon.value : '💼',
+            targetName: job.title,
+          },
+        });
+      }
     },
 
     healNpcAction: (npcId) => {
@@ -8395,8 +8520,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const entry = state.entries.find((e) => e.id === entryId);
       if (!entry) return;
 
-      const renderPrompt = buildSceneImagePrompt(state.world, entry.content);
-      const displayPrompt = entry.content.replace(/\s+/g, ' ').slice(0, 140);
+      const renderPrompt = entry.cardMeta
+        ? buildStorybookImagePrompt(entry, state.world)
+        : buildSceneImagePrompt(state.world, entry.content);
+      const displayPrompt = (entry.cardMeta?.headline || entry.content).replace(/\s+/g, ' ').slice(0, 140);
 
       if (state.role === 'guest') {
         broadcast(

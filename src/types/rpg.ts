@@ -1361,6 +1361,51 @@ export interface CharacterProfile {
   abilities: CharacterAbility[];
 }
 
+export type StorybookCardType = 'travel' | 'event' | 'action_beat';
+
+export type TravelMode =
+  | 'walk'
+  | 'limp'
+  | 'crawl'
+  | 'run'
+  | 'sneak'
+  | 'bike'
+  | 'motorcycle'
+  | 'car'
+  | 'horse'
+  | 'boat'
+  | 'fly';
+
+export type ActionBeatCategory =
+  | 'combat'
+  | 'intimate'
+  | 'medical'
+  | 'craft'
+  | 'gift'
+  | 'work'
+  | 'stealth'
+  | 'social'
+  | 'action';
+
+export interface StorybookCardMeta {
+  cardType: StorybookCardType;
+  emoji?: string;
+  /** Short card headline (e.g. "AMBUSH — Residential Neighborhood" or "Bob walks to Sunlit Bakery"). */
+  headline?: string;
+  /** Travel-specific metadata. */
+  travelMode?: TravelMode;
+  travelVerb?: string;
+  origin?: string;
+  destination?: string;
+  travelMinutes?: number;
+  weatherLabel?: string;
+  /** World-event metadata. */
+  eventKind?: 'ambush' | 'weather' | 'goal' | 'bill' | 'day' | 'npc' | 'hazard' | 'discovery';
+  /** Unified action/combat/intimate beat metadata. */
+  actionCategory?: ActionBeatCategory;
+  targetName?: string;
+}
+
 export interface StoryEntry {
   id: string;
   seq: number;
@@ -1383,6 +1428,10 @@ export interface StoryEntry {
   targetAccountId?: string;
   deltas?: MechanicalDelta[];
   choices?: SuggestedChoice[];
+  /** Unified Storybook bubble metadata (Travel, World Event, or Action/Combat/Intimate Beat). */
+  cardMeta?: StorybookCardMeta;
+  /** IndexedDB media key when imageDataUrl has been offloaded from RAM for long-session performance. */
+  imageMediaKey?: string;
   imageDataUrl?: string;
   imagePrompt?: string;
   imageModel?: string;
