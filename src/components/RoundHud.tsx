@@ -80,7 +80,7 @@ export function RoundHud() {
 
   return (
     <div className="shrink-0 border-b border-zinc-800/75 bg-zinc-950/55 px-3.5 py-1.5 backdrop-blur-md">
-      <div className="mx-auto flex max-w-4xl flex-col gap-1.5">
+      <div className="mx-auto flex max-w-5xl flex-col gap-1.5">
         {/* Compact Row 1: Round + World Clock + Weather + Location + Inline Clocks */}
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
           <div className="flex min-w-0 flex-1 items-center gap-2">

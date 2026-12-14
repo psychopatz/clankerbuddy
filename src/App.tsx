@@ -4,7 +4,6 @@ import { AccountGate } from './components/AccountGate';
 import { AdventureBackdrop } from './components/AdventureBackdrop';
 import { Composer } from './components/Composer';
 import { ConfirmDialog } from './components/ConfirmDialog';
-import { GmStatusBanner } from './components/GmStatusBanner';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
 import type { SettingsTabId } from './components/SettingsModal';
@@ -180,7 +179,7 @@ export function App() {
 
   // Advertise public host rooms in the serverless Nostr Lobby Browser (never broadcasts passphrases)
   useEffect(() => {
-    if (role === 'host' && roomId && world?.publicListing && !world.roomLocked) {
+    if (role === 'host' && roomId && world && world.publicListing !== false) {
       publishPublicRoomBeacon({
         roomId,
         title: world.title || 'Untitled Adventure',
@@ -198,7 +197,6 @@ export function App() {
     role,
     roomId,
     world?.publicListing,
-    world?.roomLocked,
     world?.title,
     world?.schema?.contentTone,
     world?.schema?.geography?.mapMode,
@@ -390,7 +388,6 @@ export function App() {
           <main className="flex min-w-0 flex-1 flex-col">
             <CombatStageBanner />
             <StoryFeed />
-            <GmStatusBanner />
             <WritingIndicatorBar />
             <Composer
               onOpenOoc={() => {

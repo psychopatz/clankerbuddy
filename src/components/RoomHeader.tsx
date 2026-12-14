@@ -163,7 +163,7 @@ export function RoomHeader({
           <span className="inline-flex items-center gap-1.5 text-[11px]">
             <span
               className={`h-2 w-2 rounded-full ${
-                connectedPeerIds.length > 0
+                connectedPeerIds.length > 0 || role === 'host'
                   ? 'bg-emerald-400'
                   : role === 'guest' && !synced
                     ? 'animate-pulse bg-amber-400'
@@ -171,13 +171,11 @@ export function RoomHeader({
               }`}
             />
             <Users className="h-3 w-3" />
-            {connectedPeerIds.length > 0
-              ? `${onlineCount} online`
-              : role === 'host'
-                ? 'Waiting for players'
-                : synced
-                  ? 'Host offline'
-                  : 'Connecting...'}
+            {role === 'host' || connectedPeerIds.length > 0
+              ? `${onlineCount} online${role === 'host' && world.publicListing !== false ? ' · Public' : ''}`
+              : synced
+                ? 'Host offline'
+                : 'Connecting...'}
           </span>
 
           <span

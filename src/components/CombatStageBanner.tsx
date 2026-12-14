@@ -25,7 +25,7 @@ export function CombatStageBanner() {
 
   return (
     <div className="cb-animate-card shrink-0 border-b border-rose-500/35 bg-gradient-to-r from-rose-950/90 via-zinc-950/95 to-amber-950/85 px-3.5 py-2.5 shadow-lg backdrop-blur-md">
-      <div className="mx-auto max-w-3xl space-y-2">
+      <div className="mx-auto max-w-5xl space-y-2">
         {/* Top Combat Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex items-center gap-2">

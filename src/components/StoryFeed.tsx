@@ -730,7 +730,7 @@ export function StoryFeed() {
         onScroll={handleScroll}
         className="h-full overflow-y-auto px-4 py-5"
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-3.5">
+        <div className="mx-auto flex max-w-5xl flex-col gap-3.5">
         {storyEntries.length >= 4 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-1.5 text-[10px]">
             <div className="flex flex-wrap items-center gap-1">

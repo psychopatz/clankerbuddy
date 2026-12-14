@@ -117,7 +117,7 @@ export function LobbyView({
   );
   const [hostRoomId, setHostRoomId] = useState(() => generateRoomId());
   const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
-  const [publicListing, setPublicListing] = useState(false);
+  const [publicListing, setPublicListing] = useState(true);
 
   useEffect(() => {
     onWorkStateChange?.(isCampaignDirty);

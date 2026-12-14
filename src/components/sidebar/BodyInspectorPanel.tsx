@@ -3,12 +3,14 @@ import {
   Activity,
   Award,
   Bandage,
+  Briefcase,
   Droplets,
   Flame,
   Hammer,
   Package,
   Scissors,
   Shield,
+  Target,
   Thermometer,
   Utensils,
 } from 'lucide-react';
@@ -41,7 +43,6 @@ import {
 } from '../../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../../store/useRpgStore';
 import type { BodyPartId, GearItem, MedicalActionKind } from '../../types/rpg';
-import { MoodleStrip } from '../MoodleStrip';
 import { SchemaIcon } from '../SchemaIcon';
 
 interface PzAtlasManifest {
@@ -64,8 +65,8 @@ function hexToRgbTuple(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-type InspectorMode = 'health' | 'thermal' | 'gear' | 'craft';
-type ThermalSubMode = 'temp' | 'insulation' | 'wetness';
+type InspectorMode = 'vitals' | 'gear' | 'craft' | 'life';
+type VitalsOverlayMode = 'wounds' | 'temp' | 'insulation' | 'wetness';
 
 function tempToRgb(tempC: number): [number, number, number] {
   if (tempC <= 34.0) return [37, 99, 235]; // Hypothermia deep blue
@@ -151,14 +152,16 @@ export function BodyInspectorPanel() {
   const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
   const tearClothingAction = useRpgStore((s) => s.tearClothingAction);
   const craftRecipeAction = useRpgStore((s) => s.craftRecipeAction);
+  const workJobShiftAction = useRpgStore((s) => s.workJobShiftAction);
+  const aiStatus = useRpgStore((s) => s.aiStatus);
   const respawnNewSurvivorAction = useRpgStore((s) => s.respawnNewSurvivorAction);
 
   const myAccountId = activeAccount?.id || selfPeerId;
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
 
   const [targetAccountId, setTargetAccountId] = useState<string>('');
-  const [mode, setMode] = useState<InspectorMode>('health');
-  const [thermalSub, setThermalSub] = useState<ThermalSubMode>('temp');
+  const [mode, setMode] = useState<InspectorMode>('vitals');
+  const [vitalsOverlay, setVitalsOverlay] = useState<VitalsOverlayMode>('wounds');
   const [hoveredPart, setHoveredPart] = useState<BodyPartId | null>(null);
   const [selectedPart, setSelectedPart] = useState<BodyPartId | null>(null);
   const [atlasImg, setAtlasImg] = useState<HTMLImageElement | null>(() => cachedAtlasImg);
@@ -241,7 +244,7 @@ export function BodyInspectorPanel() {
       ctx.restore();
     };
 
-    if (mode === 'health') {
+    if (mode === 'vitals' && vitalsOverlay === 'wounds') {
       // 1. Base male/female silhouette (optionally tinted by WorldSchema uiTheme.silhouetteTintHex)
       const tintHex = world?.schema?.uiTheme?.silhouetteTintHex;
       if (tintHex) {
@@ -286,10 +289,10 @@ export function BodyInspectorPanel() {
         const bpsKey = `bps_${sex}_${def.bpsSuffix}`;
 
         let rgb: [number, number, number];
-        if (mode === 'thermal') {
-          if (thermalSub === 'temp') {
+        if (mode === 'vitals') {
+          if (vitalsOverlay === 'temp') {
             rgb = tempToRgb(part.tempC);
-          } else if (thermalSub === 'insulation') {
+          } else if (vitalsOverlay === 'insulation') {
             rgb = pctToRgb(getPartThermalGear(targetGear, partId).insulation, 'insulation');
           } else {
             rgb = pctToRgb(part.wetness, 'wetness');
@@ -307,7 +310,7 @@ export function BodyInspectorPanel() {
 
       drawSprite(`bps_${sex}_outlines`, 0, 0, 0.95);
     }
-  }, [atlasImg, body, mode, thermalSub, sex, targetGear, hoveredPart, selectedPart, world?.schema?.uiTheme?.silhouetteTintHex]);
+  }, [atlasImg, body, mode, vitalsOverlay, sex, targetGear, hoveredPart, selectedPart, world?.schema?.uiTheme?.silhouetteTintHex]);
 
   // Hit-test pointer against exact PZ trimmed `bps_<sex>_*` bounding boxes + z-order
   const resolvePointerPart = (e: React.MouseEvent<HTMLCanvasElement>): BodyPartId | null => {
@@ -469,31 +472,19 @@ export function BodyInspectorPanel() {
         </div>
       )}
 
-      {/* 4-Mode PZ Body Switcher: Health | Temp | Gear | Craft */}
+      {/* 4-Mode Character Switcher: Vitals | Gear | Craft | Life */}
       <div className="grid grid-cols-4 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
         <button
           type="button"
-          onClick={() => setMode('health')}
+          onClick={() => setMode('vitals')}
           className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
-            mode === 'health'
+            mode === 'vitals'
               ? 'bg-rose-500/25 text-rose-200'
               : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           <Activity className="h-3 w-3" />
-          Health
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('thermal')}
-          className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
-            mode === 'thermal'
-              ? 'bg-sky-500/25 text-sky-200'
-              : 'text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <Thermometer className="h-3 w-3" />
-          Temp
+          Vitals
         </button>
         <button
           type="button"
@@ -519,18 +510,28 @@ export function BodyInspectorPanel() {
           <Hammer className="h-3 w-3" />
           Craft
         </button>
+        <button
+          type="button"
+          onClick={() => setMode('life')}
+          className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
+            mode === 'life'
+              ? 'bg-sky-500/25 text-sky-200'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Briefcase className="h-3 w-3" />
+          Life
+        </button>
       </div>
 
-      {/* Live PZ Moodles & Custom Meter Thresholds */}
-      <MoodleStrip profile={activeTarget} schema={schema} compact />
-
-      {/* Thermal sub-view switcher */}
-      {mode === 'thermal' && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-2.5 py-1.5 text-[10px]">
-          <div className="flex gap-1">
+      {/* Unified Silhouette Overlay Selector inside Vitals (eliminates duplicate Health vs Temp tabs) */}
+      {mode === 'vitals' && (
+        <div className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-2 py-1 text-[10px]">
+          <div className="flex flex-wrap gap-1">
             {(
               [
-                ['temp', 'Thermal °C'],
+                ['wounds', 'Wounds'],
+                ['temp', 'Temp °C'],
                 ['insulation', 'Insulation'],
                 ['wetness', 'Wetness'],
               ] as const
@@ -538,10 +539,12 @@ export function BodyInspectorPanel() {
               <button
                 key={k}
                 type="button"
-                onClick={() => setThermalSub(k)}
-                className={`rounded px-2 py-0.5 font-semibold ${
-                  thermalSub === k
-                    ? 'bg-sky-500/25 text-sky-200'
+                onClick={() => setVitalsOverlay(k)}
+                className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                  vitalsOverlay === k
+                    ? k === 'wounds'
+                      ? 'bg-rose-500/25 text-rose-200'
+                      : 'bg-sky-500/25 text-sky-200'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -549,14 +552,16 @@ export function BodyInspectorPanel() {
               </button>
             ))}
           </div>
-          <span className="font-mono text-zinc-300">
-            Core {coreTemp.toFixed(1)}°C
-          </span>
+          {coreNeeds.temperature && (
+            <span className="shrink-0 font-mono text-zinc-300">
+              {coreTemp.toFixed(1)}°C
+            </span>
+          )}
         </div>
       )}
 
       {/* Interactive PZ 17-Part Silhouette + Crisp DOM Vertical Bar/Heart + Dynamic Meters */}
-      {mode !== 'craft' && (
+      {mode !== 'craft' && mode !== 'life' && (
       <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
         <div className="flex items-start gap-2.5">
           <div className="relative flex shrink-0 items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/90 p-1.5">
@@ -574,7 +579,7 @@ export function BodyInspectorPanel() {
               title="Hover any body part to inspect wounds/temp; click to pin & treat"
             />
             {/* Crisp DOM Vertical Primary Bar + Reactive Heart (supports emoji & custom SVG) */}
-            {mode === 'health' && (
+            {mode === 'vitals' && vitalsOverlay === 'wounds' && (
               <div
                 className="flex h-[222px] w-6 flex-col items-center justify-between py-1"
                 title={`${terms.primaryBarLabel}: ${barFillPct}%`}
@@ -677,30 +682,47 @@ export function BodyInspectorPanel() {
               </div>
             )}
 
-            {/* Compact Survival Bars (gated by WorldSchema coreNeeds toggles) */}
-            {(coreNeeds.hunger || coreNeeds.thirst || coreNeeds.fatigue || coreNeeds.boredom) && (
-              <div className="space-y-1 border-t border-zinc-800/80 pt-2 text-[10px]">
-                {[
-                  ...(coreNeeds.hunger ? [{ label: 'Hunger', val: needs.hunger, color: 'bg-amber-400' }] : []),
-                  ...(coreNeeds.thirst ? [{ label: 'Thirst', val: needs.thirst, color: 'bg-sky-400' }] : []),
-                  ...(coreNeeds.fatigue ? [{ label: 'Fatigue', val: needs.fatigue, color: 'bg-violet-400' }] : []),
-                  ...(coreNeeds.boredom ? [{ label: 'Boredom', val: needs.boredom, color: 'bg-zinc-400' }] : []),
-                ].map((bar) => (
-                  <div key={bar.label} className="space-y-0.5">
-                    <div className="flex justify-between text-zinc-400">
-                      <span>{bar.label}</span>
-                      <span className="font-mono text-zinc-300">{Math.round(bar.val)}%</span>
+            {/* Compact Survival Bars (gated by WorldSchema coreNeeds & deduplicated against customMeters) */}
+            {(() => {
+              const customKeys = new Set(
+                (schema?.meters ?? [])
+                  .filter((m) => isMeterVisibleToPlayer(m, customMeterVals[m.id], world?.worldFlags))
+                  .flatMap((m) => [m.id.toLowerCase(), m.label.toLowerCase()])
+              );
+              const bars = [
+                ...(coreNeeds.hunger && !customKeys.has('hunger')
+                  ? [{ label: 'Hunger', val: needs.hunger, color: 'bg-amber-400' }]
+                  : []),
+                ...(coreNeeds.thirst && !customKeys.has('thirst')
+                  ? [{ label: 'Thirst', val: needs.thirst, color: 'bg-sky-400' }]
+                  : []),
+                ...(coreNeeds.fatigue && !customKeys.has('fatigue')
+                  ? [{ label: 'Fatigue', val: needs.fatigue, color: 'bg-violet-400' }]
+                  : []),
+                ...(coreNeeds.boredom && !customKeys.has('boredom')
+                  ? [{ label: 'Boredom', val: needs.boredom, color: 'bg-zinc-400' }]
+                  : []),
+              ];
+              if (bars.length === 0) return null;
+              return (
+                <div className="space-y-1 border-t border-zinc-800/80 pt-2 text-[10px]">
+                  {bars.map((bar) => (
+                    <div key={bar.label} className="space-y-0.5">
+                      <div className="flex justify-between text-zinc-400">
+                        <span>{bar.label}</span>
+                        <span className="font-mono text-zinc-300">{Math.round(bar.val)}%</span>
+                      </div>
+                      <div className="h-1 overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          className={`h-full ${bar.val >= 75 ? 'bg-rose-500' : bar.color}`}
+                          style={{ width: `${Math.max(3, Math.round(bar.val))}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="h-1 overflow-hidden rounded-full bg-zinc-800">
-                      <div
-                        className={`h-full ${bar.val >= 75 ? 'bg-rose-500' : bar.color}`}
-                        style={{ width: `${Math.max(3, Math.round(bar.val))}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              );
+            })()}
 
             {coreNeeds.temperature && (
               <div className="flex flex-wrap gap-1.5 border-t border-zinc-800/80 pt-1.5 font-mono text-[10px] text-zinc-400">
@@ -981,6 +1003,135 @@ export function BodyInspectorPanel() {
                 </div>
               ))}
             </div>
+          </div>
+        );
+      })()}
+
+      {/* Character Life: Personal/Party Goals & Work / Recurring Bills */}
+      {mode === 'life' && (() => {
+        const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
+        const isDead = Boolean(myProfile?.body?.deceased);
+        const visibleGoals = (world?.goals ?? world?.schema?.goals ?? []).filter(
+          (g) =>
+            g.status !== 'locked' &&
+            (g.kind !== 'hidden' || g.status !== 'active') &&
+            (g.scope !== 'personal' || !g.ownerAccountId || g.ownerAccountId === myAccountId)
+        );
+        const jobs = world?.schema?.jobs ?? [];
+        const bills = world?.recurringBills ?? world?.schema?.recurringBills ?? [];
+        const currSym = world?.schema?.currency?.symbol || 'G';
+
+        return (
+          <div className="space-y-3">
+            {/* Goals & Contracts */}
+            <div className="space-y-2 rounded-xl border border-amber-500/30 bg-zinc-900/70 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-200">
+                  <Target className="h-3.5 w-3.5 text-amber-400" />
+                  Goals &amp; Contracts
+                </div>
+                <span className="font-mono text-[10px] text-zinc-400">
+                  {visibleGoals.filter((g) => g.status === 'active').length} active
+                </span>
+              </div>
+              {visibleGoals.length === 0 ? (
+                <p className="text-[11px] text-zinc-500">
+                  No active contracts yet. Explore or talk to locals to pick up new goals.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {visibleGoals.map((g) => {
+                    const badgeCls =
+                      g.status === 'completed'
+                        ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
+                        : g.status === 'failed'
+                          ? 'border-rose-500/40 bg-rose-950/35 text-rose-200 line-through opacity-75'
+                          : 'border-zinc-800 bg-zinc-950/75 text-zinc-100';
+                    return (
+                      <div key={g.id} className={`rounded-lg border px-2.5 py-1.5 ${badgeCls}`}>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-semibold">
+                            {g.icon?.kind === 'emoji' ? `${g.icon.value} ` : ''}
+                            {g.title}
+                          </span>
+                          <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[9px] uppercase text-zinc-300">
+                            {g.status === 'active' ? g.kind : g.status}
+                          </span>
+                        </div>
+                        {g.progressLabel && (
+                          <div className="mt-0.5 font-mono text-[10px] text-amber-300/90">
+                            {g.progressLabel}
+                            {g.deadlineDay ? ` · by Day ${g.deadlineDay}` : ''}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Work Shifts & Recurring Bills */}
+            {(jobs.length > 0 || bills.length > 0) && (
+              <div className="space-y-2 rounded-xl border border-emerald-500/25 bg-zinc-900/70 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-200">
+                    <Briefcase className="h-3.5 w-3.5 text-emerald-400" />
+                    Work &amp; Recurring Bills
+                  </div>
+                  <span className="font-mono text-[10px] text-amber-300">
+                    Wallet: {activeTarget.wallet ?? world?.schema?.currency?.startingBalance ?? 40} {currSym}
+                  </span>
+                </div>
+                {jobs.length > 0 && (
+                  <div className="space-y-1">
+                    {jobs.map((job) => (
+                      <div
+                        key={job.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/75 px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-zinc-100">
+                            {job.icon?.kind === 'emoji' ? `${job.icon.value} ` : '💼 '}
+                            {job.title}
+                          </div>
+                          <div className="font-mono text-[10px] text-zinc-400">
+                            +{job.payPerShift} {currSym} · {job.hoursSpent}h shift
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={aiBusy || isDead}
+                          onClick={() => workJobShiftAction(job.id)}
+                          className="shrink-0 rounded-md border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                        >
+                          Work Shift
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {bills.length > 0 && (
+                  <div className="space-y-1 border-t border-zinc-800/80 pt-1.5">
+                    {bills.map((b) => {
+                      const nextDue = (b.lastPaidDay ?? 1) + b.everyNDays;
+                      return (
+                        <div
+                          key={b.id}
+                          className="flex items-center justify-between text-[10px] text-amber-200/90"
+                        >
+                          <span>
+                            {b.icon?.kind === 'emoji' ? `${b.icon.value} ` : '🧾 '}
+                            {b.label} ({b.amount} {currSym})
+                          </span>
+                          <span className="font-mono text-zinc-400">Due Day {nextDue}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         );
       })()}

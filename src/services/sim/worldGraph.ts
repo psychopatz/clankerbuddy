@@ -98,11 +98,11 @@ export function buildPassageLeadLabel(
   idx: number
 ): string {
   const pool = PASSAGE_LEADS[coreGenre] ?? PASSAGE_LEADS.survival;
-  let hash = idx * 7;
+  let hash = 17;
   for (let i = 0; i < nodeId.length; i += 1) {
     hash = (hash * 31 + nodeId.charCodeAt(i)) >>> 0;
   }
-  return pool[hash % pool.length];
+  return pool[(hash + idx) % pool.length];
 }
 
 /**

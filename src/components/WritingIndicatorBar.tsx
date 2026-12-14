@@ -20,7 +20,7 @@ export function WritingIndicatorBar() {
 
   return (
     <div className="shrink-0 px-4 pb-1.5">
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
+      <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-2">
         {icWriters.length > 0 && (
           <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/35 bg-amber-950/35 px-3 py-1 text-xs text-amber-100 shadow-xs">
             <div className="flex -space-x-1.5">

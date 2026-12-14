@@ -345,7 +345,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
   return (
     <div className="pointer-events-none shrink-0 bg-transparent px-3.5 pb-2.5 pt-1">
-      <div className="pointer-events-auto mx-auto max-w-3xl space-y-1.5">
+      <div className="pointer-events-auto mx-auto max-w-5xl space-y-1.5">
         {isRoundRobin &&
         !disconnectedGuest &&
         (roundState.phase === 'resolving' || !isMyTurnInRoundRobin) ? (

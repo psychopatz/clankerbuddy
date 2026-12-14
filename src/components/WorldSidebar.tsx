@@ -1,4 +1,4 @@
-import { Activity, BookMarked, Brain, MessageCircle, Users } from 'lucide-react';
+import { BookMarked, Brain, MessageCircle, User, Users } from 'lucide-react';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { BodyInspectorPanel } from './sidebar/BodyInspectorPanel';
 import { OocTab } from './sidebar/OocTab';
@@ -31,7 +31,7 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
   );
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-zinc-800/75 bg-zinc-950/68 backdrop-blur-md md:w-80 lg:w-96">
+    <aside className="flex h-full w-full flex-col border-l border-zinc-800/75 bg-zinc-950/68 backdrop-blur-md md:w-[22rem] lg:w-[25rem] xl:w-[27rem]">
       <div className="shrink-0 border-b border-zinc-800/70 bg-zinc-900/35 p-2">
         <div className="grid grid-cols-5 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10px]">
           <button
@@ -43,8 +43,8 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount }: WorldSidebarP
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Activity className="h-3 w-3" />
-            {world.schema?.uiTheme?.bodyTabLabel || 'Body'}
+            <User className="h-3 w-3" />
+            {world.schema?.uiTheme?.bodyTabLabel || 'Character'}
             {hasUrgentWound && (
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
             )}

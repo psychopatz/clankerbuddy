@@ -64,7 +64,6 @@ export function WorldTab() {
   const recruitNpcAction = useRpgStore((s) => s.recruitNpcAction);
   const healNpcAction = useRpgStore((s) => s.healNpcAction);
   const giveGiftToNpcAction = useRpgStore((s) => s.giveGiftToNpcAction);
-  const workJobShiftAction = useRpgStore((s) => s.workJobShiftAction);
   const advanceToNextSector = useRpgStore((s) => s.advanceToNextSector);
   const retreatToCamp = useRpgStore((s) => s.retreatToCamp);
 
@@ -179,114 +178,6 @@ export function WorldTab() {
           >
             Retreat to Shelter &amp; Stabilize
           </button>
-        </div>
-      )}
-
-      {/* Sandbox & Expedition Goals / Contracts */}
-      {((world.goals ?? world.schema?.goals ?? []).filter((g) => g.status !== 'locked')).length > 0 && (
-        <div className="space-y-2 rounded-xl border border-amber-500/30 bg-zinc-900/70 p-3 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-200">
-              <Target className="h-3.5 w-3.5 text-amber-400" />
-              Goals &amp; Contracts
-            </div>
-            <span className="font-mono text-[10px] text-zinc-400">
-              {(world.goals ?? world.schema?.goals ?? []).filter((g) => g.status === 'active').length} active
-            </span>
-          </div>
-          <div className="space-y-1.5">
-            {(world.goals ?? world.schema?.goals ?? [])
-              .filter(
-                (g) =>
-                  g.status !== 'locked' &&
-                  (g.kind !== 'hidden' || g.status !== 'active') &&
-                  (g.scope !== 'personal' || !g.ownerAccountId || g.ownerAccountId === myAccountId)
-              )
-              .map((g) => {
-                const badgeCls =
-                  g.status === 'completed'
-                    ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
-                    : g.status === 'failed'
-                      ? 'border-rose-500/40 bg-rose-950/35 text-rose-200 line-through opacity-75'
-                      : 'border-zinc-800 bg-zinc-950/75 text-zinc-100';
-                return (
-                  <div key={g.id} className={`rounded-lg border px-2.5 py-1.5 ${badgeCls}`}>
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-semibold">
-                        {g.icon?.kind === 'emoji' ? `${g.icon.value} ` : ''}
-                        {g.title}
-                      </span>
-                      <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[9px] uppercase text-zinc-300">
-                        {g.status === 'active' ? g.kind : g.status}
-                      </span>
-                    </div>
-                    {g.progressLabel && (
-                      <div className="mt-0.5 font-mono text-[10px] text-amber-300/90">
-                        {g.progressLabel}
-                        {g.deadlineDay ? ` · by Day ${g.deadlineDay}` : ''}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-          </div>
-        </div>
-      )}
-
-      {/* Living Ecosystem: Jobs & Recurring Bills (Rent / Upkeep) */}
-      {((world.schema?.jobs?.length ?? 0) > 0 ||
-        (world.recurringBills ?? world.schema?.recurringBills ?? []).length > 0) && (
-        <div className="space-y-2 rounded-xl border border-emerald-500/25 bg-zinc-900/70 p-3 text-xs">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">
-            Work &amp; Recurring Bills
-          </div>
-          {(world.schema?.jobs ?? []).length > 0 && (
-            <div className="space-y-1">
-              {(world.schema?.jobs ?? []).map((job) => (
-                <div
-                  key={job.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/75 px-2.5 py-1.5"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-zinc-100">
-                      {job.icon?.kind === 'emoji' ? `${job.icon.value} ` : '💼 '}
-                      {job.title}
-                    </div>
-                    <div className="font-mono text-[10px] text-zinc-400">
-                      +{job.payPerShift} {world.schema?.currency?.symbol || 'G'} · {job.hoursSpent}h shift
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={aiBusy || isDead}
-                    onClick={() => workJobShiftAction(job.id)}
-                    className="shrink-0 rounded-md border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
-                  >
-                    Work Shift
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {(world.recurringBills ?? world.schema?.recurringBills ?? []).length > 0 && (
-            <div className="space-y-1 border-t border-zinc-800/80 pt-1.5">
-              {(world.recurringBills ?? world.schema?.recurringBills ?? []).map((b) => {
-                const nextDue = (b.lastPaidDay ?? 1) + b.everyNDays;
-                return (
-                  <div
-                    key={b.id}
-                    className="flex items-center justify-between text-[10px] text-amber-200/90"
-                  >
-                    <span>
-                      {b.icon?.kind === 'emoji' ? `${b.icon.value} ` : '🧾 '}
-                      {b.label} ({b.amount} {world.schema?.currency?.symbol || 'G'})
-                    </span>
-                    <span className="font-mono text-zinc-400">Due Day {nextDue}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </div>
       )}
 
