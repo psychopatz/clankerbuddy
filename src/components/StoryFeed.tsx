@@ -744,12 +744,12 @@ export function StoryFeed() {
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="h-full overflow-y-auto px-4 py-5"
+        className="h-full overflow-y-auto px-2.5 py-3 sm:px-4 sm:py-5"
       >
-        <div className="mx-auto flex max-w-5xl flex-col gap-3.5">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-3">
         {storyEntries.length >= 4 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-1.5 text-[10px]">
-            <div className="flex flex-wrap items-center gap-1">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5 text-[10px] sm:px-3">
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto">
               {(
                 [
                   ['all', '📖 All'],
@@ -763,7 +763,7 @@ export function StoryFeed() {
                   key={fid}
                   type="button"
                   onClick={() => setFeedFilter(fid)}
-                  className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                  className={`shrink-0 rounded-md px-2 py-0.5 font-semibold transition ${
                     feedFilter === fid
                       ? 'bg-amber-500/20 text-amber-200'
                       : 'text-zinc-400 hover:text-zinc-200'
@@ -773,7 +773,7 @@ export function StoryFeed() {
                 </button>
               ))}
             </div>
-            <span className="font-mono text-zinc-500">{storyEntries.length} beats</span>
+            <span className="shrink-0 font-mono text-zinc-500">{storyEntries.length} beats</span>
           </div>
         )}
 

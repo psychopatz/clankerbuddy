@@ -374,7 +374,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   if (composerMinimized) {
     return (
       <div className="pointer-events-none shrink-0 bg-transparent px-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1">
-        <div className="pointer-events-auto mx-auto flex max-w-5xl justify-end">
+        <div className="pointer-events-auto mx-auto flex max-w-6xl justify-end">
           <button
             type="button"
             onClick={() => setComposerMinimized(false)}
@@ -393,7 +393,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
   return (
     <div className="pointer-events-none shrink-0 bg-transparent px-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1 sm:px-3.5">
-      <div className="pointer-events-auto mx-auto max-w-5xl space-y-1.5">
+      <div className="pointer-events-auto mx-auto max-w-6xl space-y-1.5">
         {isRoundRobin &&
         !disconnectedGuest &&
         (roundState.phase === 'resolving' || !isMyTurnInRoundRobin) ? (

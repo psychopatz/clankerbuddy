@@ -98,11 +98,11 @@ export function RoundHud() {
   const customWeatherDef = resolveActiveWeatherDef(weather, world.schema);
 
   return (
-    <div className="shrink-0 border-b border-zinc-800/75 bg-zinc-950/55 px-3.5 py-1.5 backdrop-blur-md">
-      <div className="mx-auto flex max-w-5xl flex-col gap-1.5">
+    <div className="shrink-0 border-b border-zinc-800/75 bg-zinc-950/55 px-2.5 py-1.5 backdrop-blur-md sm:px-4">
+      <div className="flex w-full flex-col gap-1.5">
         {/* Compact Row 1: Round + World Clock + Weather + Location + Inline Clocks */}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto sm:gap-2">
             {isRoundRobin ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-200">
                 <Swords className="h-3 w-3" />
@@ -416,10 +416,10 @@ export function RoundHud() {
           <button
             type="button"
             onClick={() => setHudExpanded((v) => !v)}
-            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:text-zinc-200 sm:hidden"
-            title={hudExpanded ? 'Collapse HUD details' : 'Expand HUD details'}
+            className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+            title={hudExpanded ? 'Collapse Turn Order & Moodles' : 'Expand Turn Order & Moodles'}
           >
-            {hudExpanded ? '▲ HUD' : '▼ HUD'}
+            {hudExpanded ? '▲' : '▼'}
           </button>
         </div>
 
@@ -436,8 +436,8 @@ export function RoundHud() {
             roundState,
           });
           return (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-1.5">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <div className="flex items-center justify-between gap-2 border-t border-zinc-800/70 pt-1.5">
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
               <span
                 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500"
                 title="Darkest Dungeon Initiative Ribbon — ordered highest Effective Speed first (wounds & fatigue shift placement)"
