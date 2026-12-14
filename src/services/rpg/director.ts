@@ -679,6 +679,7 @@ export interface ParsedSceneEvolution {
   npcUpdates?: ParsedNpcUpdate[];
   npcTrustUpdates?: ParsedNpcTrustUpdate[];
   npcIntroduced?: string[];
+  npcSecretsRevealed?: string[];
   woundDetails?: ParsedWoundDetail[];
   craftRequests?: ParsedCraftRequest[];
   meterChanges?: ParsedMeterChange[];
@@ -740,7 +741,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
   // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / NPC_TRUST: / WOUND_DETAIL: / CRAFT: / TIME_MINS: / METER: / WEATHER:
   const headerlessRx =
-    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC_FEELING|NPC_INTRODUCED|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
+    /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC_FEELING|NPC_INTRODUCED|NPC_SECRET_REVEALED|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
 
   let block = '';
   let cleanedProse = rawProse;
@@ -779,6 +780,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   const npcUpdates: ParsedNpcUpdate[] = [];
   const npcTrustUpdates: ParsedNpcTrustUpdate[] = [];
   const npcIntroduced: string[] = [];
+  const npcSecretsRevealed: string[] = [];
   const woundDetails: ParsedWoundDetail[] = [];
   const craftRequests: ParsedCraftRequest[] = [];
   const meterChanges: ParsedMeterChange[] = [];
@@ -793,7 +795,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
   for (const rawLine of block.split('\n')) {
     const line = rawLine.trim().replace(/^[-*•]\s*/, '');
     const m =
-      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC_FEELING|NPC_INTRODUCED|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
+      /^(?:\*{0,2})(PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC_FEELING|NPC_INTRODUCED|NPC_SECRET_REVEALED|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*(.+)$/i.exec(
         line
       );
     if (!m) continue;
@@ -884,6 +886,11 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
       const introduced = trimAtWordBoundary(val.split('|')[0] || '', 40);
       if (introduced.length >= 2 && !npcIntroduced.includes(introduced)) {
         npcIntroduced.push(introduced);
+      }
+    } else if (key === 'NPC_SECRET_REVEALED') {
+      const revealed = trimAtWordBoundary(val.split('|')[0] || '', 40);
+      if (revealed.length >= 2 && !npcSecretsRevealed.includes(revealed)) {
+        npcSecretsRevealed.push(revealed);
       }
     } else if (key === 'NPC_FEELING') {
       // NPC_FEELING: NpcName | PlayerName | mood | delta | reason (or 4-part without PlayerName)
@@ -1014,6 +1021,7 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
     ...(npcUpdates.length > 0 ? { npcUpdates } : {}),
     ...(npcTrustUpdates.length > 0 ? { npcTrustUpdates } : {}),
     ...(npcIntroduced.length > 0 ? { npcIntroduced } : {}),
+    ...(npcSecretsRevealed.length > 0 ? { npcSecretsRevealed } : {}),
     ...(woundDetails.length > 0 ? { woundDetails } : {}),
     ...(craftRequests.length > 0 ? { craftRequests } : {}),
     ...(meterChanges.length > 0 ? { meterChanges } : {}),

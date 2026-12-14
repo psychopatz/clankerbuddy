@@ -1427,6 +1427,62 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
           : 24
         : undefined;
 
+  const traits = Array.isArray(raw.traits)
+    ? raw.traits
+        .filter((s): s is string => typeof s === 'string' && s.trim().length >= 2)
+        .map((s) => s.trim().slice(0, 32))
+        .slice(0, 4)
+    : undefined;
+  const flaw =
+    typeof raw.flaw === 'string' && raw.flaw.trim().length >= 2
+      ? raw.flaw.trim().slice(0, 36)
+      : undefined;
+  const capabilities = Array.isArray(raw.capabilities)
+    ? raw.capabilities
+        .filter((s): s is string => typeof s === 'string' && s.trim().length >= 2)
+        .map((s) => s.trim().slice(0, 36))
+        .slice(0, 4)
+    : undefined;
+  let skills: Partial<Record<SkillId, number>> | undefined;
+  if (raw.skills && typeof raw.skills === 'object' && !Array.isArray(raw.skills)) {
+    const cleanSkills: Partial<Record<SkillId, number>> = {};
+    const validSkillIds = new Set<SkillId>([
+      'firstAid',
+      'combat',
+      'stealth',
+      'scavenging',
+      'mechanics',
+      'endurance',
+      'perception',
+      'persuasion',
+      'scouting',
+    ]);
+    for (const [k, v] of Object.entries(raw.skills)) {
+      const sk = k.trim() as SkillId;
+      const lvl = Number(v);
+      if (validSkillIds.has(sk) && Number.isFinite(lvl) && lvl >= 1) {
+        cleanSkills[sk] = clamp(Math.round(lvl), 1, 5);
+      }
+    }
+    if (Object.keys(cleanSkills).length > 0) skills = cleanSkills;
+  }
+  let personalityProfile: WorldInhabitantDef['personalityProfile'];
+  if (raw.personalityProfile && typeof raw.personalityProfile === 'object') {
+    const pp = raw.personalityProfile as unknown as Record<string, unknown>;
+    const temperament = typeof pp.temperament === 'string' ? pp.temperament.trim().slice(0, 36) : '';
+    const speechStyle = typeof pp.speechStyle === 'string' ? pp.speechStyle.trim().slice(0, 64) : '';
+    const moralLine = typeof pp.moralLine === 'string' ? pp.moralLine.trim().slice(0, 88) : '';
+    const motivation = typeof pp.motivation === 'string' ? pp.motivation.trim().slice(0, 88) : '';
+    if (temperament || speechStyle || moralLine || motivation) {
+      personalityProfile = {
+        temperament: temperament || 'measured',
+        speechStyle: speechStyle || 'direct and grounded',
+        moralLine: moralLine || 'refuses senseless cruelty',
+        motivation: motivation || 'survive and protect their own',
+      };
+    }
+  }
+
   return {
     id,
     name,
@@ -1446,6 +1502,11 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     ...(schedule && schedule.length > 0 ? { schedule } : {}),
     ...(likes && likes.length > 0 ? { likes } : {}),
     ...(dislikes && dislikes.length > 0 ? { dislikes } : {}),
+    ...(traits && traits.length > 0 ? { traits } : {}),
+    ...(flaw ? { flaw } : {}),
+    ...(skills ? { skills } : {}),
+    ...(capabilities && capabilities.length > 0 ? { capabilities } : {}),
+    ...(personalityProfile ? { personalityProfile } : {}),
   };
 }
 

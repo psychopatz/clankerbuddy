@@ -222,12 +222,15 @@ import {
 import { compileAndExecuteTextIntents } from '../services/sim/intentCompiler';
 import {
   adjustNpcTrustByName,
+  computeFollowerSkillAssist,
+  executeNpcRoomService,
   executeNpcTrade,
   healFollowerNpc,
   moveFollowersWithLeader,
   recordNpcMemory,
   recruitOrDismissFollower,
   restockNpcsOverMinutes,
+  type NpcRoomServiceKind,
 } from '../services/sim/npcs';
 import { advanceSimulationTime } from '../services/sim/simTick';
 import {
@@ -253,6 +256,7 @@ import {
   getNpcDisplayNameForActor,
   markRoomNpcsMet,
   revealNpcNameForActor,
+  revealNpcSecretsForActor,
 } from '../services/sim/socialFeelings';
 import { applyRuleSpawnedEnemies, evaluateWorldRules } from '../services/sim/rules';
 import {
@@ -568,6 +572,8 @@ interface RpgState {
   recruitNpcAction: (npcId: string, dismiss?: boolean) => void;
   healNpcAction: (npcId: string) => void;
   giveGiftToNpcAction: (npcId: string, itemId: string) => void;
+  /** Requests a balanced NPC room service (medical treatment or gear repair) with time/cost/cooldown. */
+  requestNpcServiceAction: (npcId: string, serviceKind: NpcRoomServiceKind) => void;
   /** Spends the active scenario's forecastAccess.meterCost (e.g. Clairvoyance Mana) if affordable. */
   spendForecastMeterCostAction: () => boolean;
   workJobShiftAction: (jobId: string) => void;
@@ -2877,6 +2883,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
         precisionBonus: phys.precisionHit,
         capabilityPenalty: inspection.rollModifier < 0 ? inspection.rollModifier : 0,
       });
+      // Balanced Follower Skill Assist (+1 strict cap for Lv2+ matching skill, or -1 flaw backfire)
+      if (sender && state.world.npcs && state.world.npcs.length > 0) {
+        const assist = computeFollowerSkillAssist({
+          npcs: state.world.npcs,
+          actor: sender,
+          nodeId: getPlayerNodeId(state.world.campaignMap, sender),
+          skillId: mapCategoryToSkill(rollCategory),
+        });
+        if (assist.modifier !== 0) {
+          modifiers.push({
+            label: assist.note || 'Follower Assist',
+            value: assist.modifier,
+          });
+        }
+      }
       roll = evaluateDiceOutcome({
         dice: phys.faces,
         diceId,
@@ -3678,6 +3699,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
         for (const introName of sceneEvo.npcIntroduced) {
           for (const accId of roomAccIds) {
             updatedNpcs = revealNpcNameForActor(updatedNpcs, introName, accId).npcs;
+          }
+        }
+      }
+      if (sceneEvo.npcSecretsRevealed && sceneEvo.npcSecretsRevealed.length > 0 && updatedNpcs) {
+        const roomAccIds = Object.values(get().participants)
+          .filter(
+            (p) =>
+              !currentNodeBefore?.id ||
+              (p.currentNodeId || activeWorld.campaignMap?.activeNodeId) === currentNodeBefore.id
+          )
+          .map((p) => p.accountId);
+        for (const secName of sceneEvo.npcSecretsRevealed) {
+          for (const accId of roomAccIds) {
+            updatedNpcs = revealNpcSecretsForActor(updatedNpcs, secName, accId).npcs;
           }
         }
       }
@@ -8409,6 +8444,83 @@ export const useRpgStore = create<RpgState>((set, get) => {
             emoji: res.reaction === 'proposal' ? '💍' : '🎁',
             targetName: npc.name,
           },
+        });
+      }
+    },
+
+    requestNpcServiceAction: (npcId, serviceKind) => {
+      const state = get();
+      const myAccId = state.activeAccountId || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!state.world || !actor || actor.body?.deceased || !state.world.npcs) return;
+
+      const myNodeId = getPlayerNodeId(state.world.campaignMap, actor);
+      const clockTotal = state.world.clock?.totalMinutes ?? 600;
+      const res = executeNpcRoomService({
+        actor,
+        npcs: state.world.npcs,
+        npcId,
+        serviceKind,
+        playerNodeId: myNodeId,
+        clockTotalMinutes: clockTotal,
+        currency: state.world.schema?.currency,
+      });
+      if (!res.ok) {
+        get().pushToast({
+          variant: 'warning',
+          title: serviceKind === 'medical' ? 'Medical service unavailable' : 'Repair unavailable',
+          description: res.error || 'Cannot perform service right now.',
+          durationMs: 3800,
+        });
+        return;
+      }
+
+      const namedNpcs = revealNpcNameForActor(res.npcs, npcId, actor.accountId).npcs;
+      let worldWithNoise: WorldConfig = { ...state.world, npcs: namedNpcs };
+      if (res.noiseAdded > 0 && worldWithNoise.campaignMap) {
+        worldWithNoise = {
+          ...worldWithNoise,
+          campaignMap: {
+            ...worldWithNoise.campaignMap,
+            nodes: worldWithNoise.campaignMap.nodes.map((n) =>
+              n.id === myNodeId
+                ? { ...n, noiseLevel: Math.min(100, (n.noiseLevel ?? 0) + res.noiseAdded) }
+                : n
+            ),
+          },
+        };
+      }
+
+      const sim = advanceSimulationTime({
+        world: worldWithNoise,
+        participants: { ...state.participants, [res.actor.accountId]: res.actor },
+        minutes: res.minutesSpent,
+      });
+      for (const t of sim.toasts) get().pushToast(t);
+
+      set({ participants: sim.participants, world: sim.world });
+      broadcast({ type: 'PROFILE_UPDATE', profile: sim.participants[res.actor.accountId] });
+      broadcast({ type: 'WORLD_UPDATE', world: sim.world });
+      persistCurrentRoom();
+      get().pushToast({
+        variant: 'success',
+        title: serviceKind === 'medical' ? '🩹 Field Treatment Complete' : '🔧 Gear Repaired',
+        description: res.summary,
+        durationMs: 4200,
+      });
+      if (state.role === 'host') {
+        commitEntryAsHost({
+          id: createId(),
+          seq: get().lastSeq + 1,
+          kind: 'action',
+          authorPeerId: actor.peerId || 'gm',
+          authorAccountId: actor.accountId,
+          authorName: actor.name,
+          content: res.summary,
+          timestamp: Date.now(),
+          elapsedMinutes: res.minutesSpent,
+          roundNumber:
+            sim.world.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
         });
       }
     },

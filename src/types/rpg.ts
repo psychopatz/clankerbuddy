@@ -873,6 +873,13 @@ export interface EnemyLootDrop {
   moneyMax?: number;
 }
 
+export interface NpcPersonalityProfile {
+  temperament: string;
+  speechStyle: string;
+  moralLine: string;
+  motivation: string;
+}
+
 export interface WorldInhabitantDef {
   id: string;
   name: string;
@@ -904,6 +911,16 @@ export interface WorldInhabitantDef {
   likes?: string[];
   /** Item names or tags this NPC dislikes as gifts (-trust). */
   dislikes?: string[];
+  /** Visible strength/behavioral traits (e.g. ["Steady Nerves", "Empathetic"]). */
+  traits?: string[];
+  /** Hidden personal flaw masked by Fog-of-War until rapport/discovery (e.g. "Clumsy", "Suspicious"). */
+  flaw?: string;
+  /** Compact skill levels (1..5) driving follower assist & room services. */
+  skills?: Partial<Record<SkillId, number>>;
+  /** Explicit grounded capabilities (e.g. ["Field Surgery", "Gear Repair"]). */
+  capabilities?: string[];
+  /** Structured voice, moral boundary & personal drive for grounded LLM roleplay. */
+  personalityProfile?: NpcPersonalityProfile;
 }
 
 export type GmStorytellerStyle = 'balanced' | 'chaotic' | 'merciful' | 'brutal';
@@ -1499,6 +1516,20 @@ export interface CampaignNpc {
   metByAccount?: Record<string, boolean>;
   /** Identity reveal: true once this player has asked/learned this NPC's real name (otherwise shown as Stranger). */
   nameKnownByAccount?: Record<string, boolean>;
+  /** Fog-of-war for deeper secrets (flaw, moralLine, motivation) unlocked at open_rapport or via personal conversation. */
+  secretsKnownByAccount?: Record<string, boolean>;
+  /** Visible strength/behavioral traits (e.g. ["Steady Nerves", "Handy"]). */
+  traits?: string[];
+  /** Hidden personal flaw masked until secrets are unlocked (can backfire on follower checks). */
+  flaw?: string;
+  /** Grounded skill levels (1..5) driving capped +1 follower assist and room services. */
+  skills?: Partial<Record<SkillId, number>>;
+  /** Explicit grounded capabilities (e.g. ["Field Surgery", "Gear Repair"]). */
+  capabilities?: string[];
+  /** Structured voice, moral line & personal motivation. */
+  personalityProfile?: NpcPersonalityProfile;
+  /** World-clock totalMinutes timestamp until which this NPC's major service (surgery/repair) is on cooldown. */
+  serviceCooldownUntilMinute?: number;
 }
 
 export interface CampaignMap {

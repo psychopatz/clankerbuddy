@@ -101,6 +101,51 @@ export function isAskingForNpcName(rawText: string): boolean {
   );
 }
 
+export function isAskingPersonalSecrets(rawText: string): boolean {
+  const norm = normalizeSpeechForSentiment(rawText);
+  return /\b(what drives you|why are you here|what are you afraid of|tell me about yourself|your story|your past|what motivates you|what matters to you|what'?s your goal|what is your goal|any weaknesses|what do you care about)\b/.test(
+    norm
+  );
+}
+
+export function isNpcSecretsKnownByActor(npc: CampaignNpc, accountId?: string): boolean {
+  if (!accountId) return true;
+  if (npc.followingAccountId === accountId) return true;
+  if (npc.secretsKnownByAccount?.[accountId]) return true;
+  const rel = getNpcRelationshipForActor(npc, accountId);
+  return rel.phase === 'open_rapport' || rel.phase === 'close_bond';
+}
+
+export function revealNpcSecretsForActor(
+  npcs: CampaignNpc[] | undefined,
+  targetNameOrId: string,
+  accountId: string
+): { npcs: CampaignNpc[]; revealedNpc?: CampaignNpc } {
+  if (!npcs || npcs.length === 0 || !targetNameOrId.trim() || !accountId) {
+    return { npcs: npcs ?? [] };
+  }
+  const key = targetNameOrId.trim().toLowerCase();
+  let revealedNpc: CampaignNpc | undefined;
+  const next = npcs.map((n) => {
+    const disp = getNpcDisplayNameForActor(n, accountId).toLowerCase();
+    const matches =
+      n.id.toLowerCase() === key ||
+      n.name.trim().toLowerCase() === key ||
+      n.name.trim().toLowerCase().includes(key) ||
+      disp === key;
+    if (!matches) return n;
+    if (n.secretsKnownByAccount?.[accountId]) return n;
+    const updated: CampaignNpc = {
+      ...n,
+      metByAccount: { ...(n.metByAccount ?? {}), [accountId]: true },
+      secretsKnownByAccount: { ...(n.secretsKnownByAccount ?? {}), [accountId]: true },
+    };
+    revealedNpc = updated;
+    return updated;
+  });
+  return { npcs: next, revealedNpc };
+}
+
 export function computeConversationPhase(
   axes: { trust: number; warmth: number; respect: number; tension: number },
   hasInteracted: boolean
@@ -345,6 +390,7 @@ export function applyNpcSocialReaction(params: {
   sentiment?: SpeechSentimentResult;
   newTrust?: number;
   nameRevealed?: boolean;
+  secretsRevealed?: boolean;
 } {
   const { npcs, targetNameOrId, actor, text, clockTotalMinutes = 0, contentTone } = params;
   if (!npcs || npcs.length === 0 || !targetNameOrId.trim()) {
@@ -364,12 +410,41 @@ export function applyNpcSocialReaction(params: {
   if (idx < 0) return { npcs };
 
   const prev = npcs[idx];
-  const sentiment = evaluateSpeechSentiment({
+  const baseSentiment = evaluateSpeechSentiment({
     text,
     npc: prev,
     actorAccountId: actor.accountId,
     contentTone,
   });
+
+  // Trait-aware emotional scaling so NPC traits mechanically shape social reactions!
+  const traitHay = [...(prev.traits ?? []), prev.flaw ?? '', prev.personalityProfile?.temperament ?? '']
+    .join(' ')
+    .toLowerCase();
+  const isHotTempered = /\b(hot[- ]?tempered|proud|volatile|irritable|abrasive|fierce)\b/.test(traitHay);
+  const isSuspicious = /\b(suspicious|paranoid|guarded|cynical|distrustful|wary)\b/.test(traitHay);
+  const isEmpathetic = /\b(empathetic|forgiving|kind|warm|gentle|compassionate|soft[- ]?hearted)\b/.test(traitHay);
+
+  let scaledTrustDelta = baseSentiment.trustDelta;
+  let tensionMult = 1;
+  if (baseSentiment.category === 'insult' || baseSentiment.category === 'threat') {
+    if (isHotTempered) {
+      scaledTrustDelta = Math.round(scaledTrustDelta * 1.4);
+      tensionMult = 1.35;
+    }
+  } else if (baseSentiment.category === 'apology' || baseSentiment.category === 'kindness') {
+    if (isEmpathetic) {
+      scaledTrustDelta = Math.round(scaledTrustDelta * 1.4);
+      tensionMult = 1.35;
+    } else if (isSuspicious) {
+      scaledTrustDelta = Math.max(1, Math.round(scaledTrustDelta * 0.75));
+      tensionMult = 0.75;
+    }
+  }
+  const sentiment: SpeechSentimentResult = {
+    ...baseSentiment,
+    trustDelta: scaledTrustDelta,
+  };
 
   const prevRel = getNpcRelationshipForActor(prev, actor.accountId);
   const prevActorTrust = getNpcTrustForActor(prev, actor.accountId);
@@ -426,7 +501,7 @@ export function applyNpcSocialReaction(params: {
 
   const nextWarmth = clamp(prevRel.warmth + warmthDelta, -100, 100);
   const nextRespect = clamp(prevRel.respect + respectDelta, -100, 100);
-  const nextTension = clamp(prevRel.tension + tensionDelta, 0, 100);
+  const nextTension = clamp(prevRel.tension + Math.round(tensionDelta * tensionMult), 0, 100);
   const prevTopics = prevRel.topics ?? [];
   const nextTopics = topicTag
     ? [...prevTopics.filter((t) => t !== topicTag), topicTag].slice(-4)
@@ -446,6 +521,16 @@ export function applyNpcSocialReaction(params: {
   const askedName = isAskingForNpcName(text);
   const wasNameKnown = isNpcNameKnownByActor(prev, actor.accountId);
   const nameRevealed = askedName && !wasNameKnown;
+
+  const wasSecretsKnown = isNpcSecretsKnownByActor(prev, actor.accountId);
+  const unlockSecretsNow =
+    !wasSecretsKnown &&
+    (nextRel.phase === 'open_rapport' ||
+      nextRel.phase === 'close_bond' ||
+      (isAskingPersonalSecrets(text) && nextActorTrust >= 5));
+  const nextSecretsMap: Record<string, boolean> = unlockSecretsNow
+    ? { ...(prev.secretsKnownByAccount ?? {}), [actor.accountId]: true }
+    : prev.secretsKnownByAccount ?? {};
 
   const nextTrustMap: Record<string, number> = {
     ...(prev.trustByAccount ?? {}),
@@ -491,6 +576,7 @@ export function applyNpcSocialReaction(params: {
     relByAccount: nextRelMap,
     metByAccount: nextMetMap,
     ...(Object.keys(nextNameKnownMap).length > 0 ? { nameKnownByAccount: nextNameKnownMap } : {}),
+    ...(Object.keys(nextSecretsMap).length > 0 ? { secretsKnownByAccount: nextSecretsMap } : {}),
     memory: appendNpcMemoryEntry(prev.memory, memLine, 3),
   };
 
@@ -502,6 +588,7 @@ export function applyNpcSocialReaction(params: {
     sentiment,
     newTrust: nextActorTrust,
     nameRevealed,
+    ...(unlockSecretsNow ? { secretsRevealed: true } : {}),
   };
 }
 

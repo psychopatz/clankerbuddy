@@ -3,9 +3,11 @@ import type {
   CampaignNpc,
   CharacterProfile,
   GearItem,
+  NpcPersonalityProfile,
   NpcStance,
   NpcStockItem,
   ScenarioCurrency,
+  SkillId,
   WorldConfig,
   WorldSchema,
 } from '../../types/rpg';
@@ -14,7 +16,9 @@ import { ensureCharacterSkills } from './skills';
 import { estimateItemBaseValue } from './worldSchema';
 import {
   getNpcDisplayNameForActor,
+  getNpcMoodForActor,
   getNpcRelationshipForActor,
+  getNpcTrustForActor,
   isNpcNameKnownByActor,
 } from './socialFeelings';
 
@@ -984,10 +988,463 @@ export function formatRoomNpcsForPrompt(
       .join(', ');
     const wanted = (n.wantedTags ?? []).slice(0, 3).join('/');
     const memSummary = (n.memory ?? []).slice(-3).join('; ');
+    const prof = resolveNpcProfile(n);
+    const topSkills = Object.entries(prof.skills)
+      .filter(([, lv]) => (lv ?? 0) >= 2)
+      .slice(0, 2)
+      .map(([sk, lv]) => `${sk} Lv${lv}`)
+      .join(', ');
+    const voiceTag = ` | Voice: ${prof.personalityProfile.temperament}, ${prof.personalityProfile.speechStyle}`;
+    const traitTag =
+      prof.traits.length > 0 ? ` | Traits: ${prof.traits.slice(0, 2).join(', ')}` : '';
+    const skillTag = topSkills ? ` | Skills: ${topSkills}` : '';
+    const driveTag = ` | Drive: ${prof.personalityProfile.motivation} (Line: ${prof.personalityProfile.moralLine})`;
     return `  NPC: ${displayName}${hiddenNameHint} (${genderTag}${n.role}${followTag}, ${n.stance.toUpperCase()} ${trust >= 0 ? `+${trust}` : trust}${moodTag}${
       !currency?.barterOnly && n.wallet !== undefined ? `, ${sym}${n.wallet}` : ''
-    })${relTag}${perPlayerTag}${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
+    })${relTag}${voiceTag}${traitTag}${skillTag}${driveTag}${perPlayerTag}${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
       memSummary ? ` | remembers: ${memSummary}` : ''
     }`;
   });
+}
+
+export interface ResolvedNpcProfile {
+  traits: string[];
+  flaw: string;
+  skills: Partial<Record<SkillId, number>>;
+  capabilities: string[];
+  personalityProfile: NpcPersonalityProfile;
+}
+
+/**
+ * Resolves explicit scenario-authored NPC depth fields OR derives grounded role-based defaults
+ * so every NPC (authored or procedural) has coherent traits, capabilities, skills, and voice.
+ */
+export function resolveNpcProfile(npc: CampaignNpc): ResolvedNpcProfile {
+  const hay = `${npc.role} ${npc.personality ?? ''}`.toLowerCase();
+  const isMedic = /\b(medic|doctor|nurse|apothecary|healer|surgeon|bio-?tech|herbalist)\b/.test(hay);
+  const isMechanic = /\b(mechanic|quartermaster|tinker|peddler|engineer|smith|hardware|trader|pawn)\b/.test(hay);
+  const isGuard = /\b(guard|deputy|cop|soldier|mercenary|security|hunter|ranger)\b/.test(hay);
+
+  const defaultSkills: Partial<Record<SkillId, number>> = isMedic
+    ? { firstAid: 3, perception: 2 }
+    : isMechanic
+      ? { mechanics: 3, persuasion: 2 }
+      : isGuard
+        ? { combat: 3, endurance: 2 }
+        : { stealth: 2, scouting: 2, scavenging: 2 };
+
+  const defaultCaps = isMedic
+    ? ['Field Surgery', 'Triage']
+    : isMechanic
+      ? ['Gear Repair', 'Barter']
+      : isGuard
+        ? ['Perimeter Watch', 'Close Combat']
+        : ['Scouting', 'Pathfinding'];
+
+  const defaultTraits = isMedic
+    ? ['Steady Nerves', 'Empathetic']
+    : isMechanic
+      ? ['Handy', 'Pragmatic']
+      : isGuard
+        ? ['Observant', 'Resilient']
+        : ['Quiet Feet', 'Resourceful'];
+
+  const defaultFlaw = isMedic
+    ? 'Overworked'
+    : isMechanic
+      ? 'Suspicious'
+      : isGuard
+        ? 'Hot-Tempered'
+        : 'Anxious';
+
+  const defaultPersonality: NpcPersonalityProfile = isMedic
+    ? {
+        temperament: 'calm',
+        speechStyle: 'measured, practical, clinical',
+        moralLine: 'refuses to abandon the wounded',
+        motivation: 'keep their supplies stocked and people alive',
+      }
+    : isMechanic
+      ? {
+          temperament: 'guarded',
+          speechStyle: 'blunt, dry, no-nonsense',
+          moralLine: 'never tolerates thieves or broken deals',
+          motivation: 'hold their post and keep essential gear running',
+        }
+      : isGuard
+        ? {
+            temperament: 'stoic',
+            speechStyle: 'clipped, watchful, direct',
+            moralLine: 'won’t cross innocent bystanders',
+            motivation: 'keep order and watch for incoming threats',
+          }
+        : {
+            temperament: 'wary',
+            speechStyle: 'quick, observant, street-smart',
+            moralLine: 'won’t walk into a suicide trap',
+            motivation: 'find a safe route and trustworthy allies',
+          };
+
+  return {
+    traits: npc.traits && npc.traits.length > 0 ? npc.traits : defaultTraits,
+    flaw: npc.flaw?.trim() || defaultFlaw,
+    skills: npc.skills && Object.keys(npc.skills).length > 0 ? npc.skills : defaultSkills,
+    capabilities:
+      npc.capabilities && npc.capabilities.length > 0 ? npc.capabilities : defaultCaps,
+    personalityProfile: npc.personalityProfile ?? defaultPersonality,
+  };
+}
+
+export interface FollowerSkillAssistResult {
+  /** Balanced strict cap: -1 (flaw backfire), 0 (no assist), or +1 (matching Lv2+ follower). */
+  modifier: -1 | 0 | 1;
+  helperName?: string;
+  note?: string;
+}
+
+/**
+ * Balanced Follower Skill Assist:
+ * - Capped at +1 max across all followers (no stacking).
+ * - Requires follower alive, in same room, health > 30, matching skill >= 2,
+ *   and NOT furious/offended/afraid/high-tension (>= 55).
+ * - Checks flaw backfire (e.g. Clumsy on stealth -> -1).
+ */
+export function computeFollowerSkillAssist(params: {
+  npcs: CampaignNpc[] | undefined;
+  actor: CharacterProfile;
+  nodeId: string;
+  skillId?: SkillId | null;
+}): FollowerSkillAssistResult {
+  const { npcs, actor, nodeId, skillId } = params;
+  if (!npcs || !skillId) return { modifier: 0 };
+
+  const followersHere = npcs.filter(
+    (n) =>
+      n.alive &&
+      n.followingAccountId === actor.accountId &&
+      n.currentNodeId === nodeId &&
+      (n.health ?? 100) > 30
+  );
+  if (followersHere.length === 0) return { modifier: 0 };
+
+  // 1. Check flaw backfire first (e.g. Clumsy follower during stealth)
+  for (const f of followersHere) {
+    const prof = resolveNpcProfile(f);
+    if (skillId === 'stealth' && /\bclumsy\b/i.test(`${prof.flaw} ${prof.traits.join(' ')}`)) {
+      return {
+        modifier: -1,
+        helperName: f.name,
+        note: `${f.name} (Clumsy) made noise (-1)`,
+      };
+    }
+  }
+
+  // 2. Find first willing follower with matching skill Lv 2+
+  for (const f of followersHere) {
+    const mood = getNpcMoodForActor(f, actor.accountId).mood;
+    const rel = getNpcRelationshipForActor(f, actor.accountId);
+    if (mood === 'furious' || mood === 'offended' || mood === 'afraid' || rel.tension >= 55) {
+      continue;
+    }
+    const prof = resolveNpcProfile(f);
+    const lv = prof.skills[skillId] ?? 0;
+    if (lv >= 2) {
+      return {
+        modifier: 1,
+        helperName: f.name,
+        note: `${f.name} assisted (${skillId} Lv${lv}, +1)`,
+      };
+    }
+  }
+
+  return { modifier: 0 };
+}
+
+export type NpcRoomServiceKind = 'medical' | 'repair';
+
+export const NPC_SERVICE_COOLDOWN_MINUTES = 240; // 4 simulated hours
+
+export function getNpcServiceQuote(params: {
+  npc: CampaignNpc;
+  actor: CharacterProfile;
+  serviceKind: NpcRoomServiceKind;
+  clockTotalMinutes: number;
+  currency?: ScenarioCurrency;
+}): {
+  available: boolean;
+  reason?: string;
+  price: number;
+  minutesSpent: number;
+  noiseAdded: number;
+  usesPlayerSupply?: string;
+  cooldownRemainingMin: number;
+} {
+  const { npc, actor, serviceKind, clockTotalMinutes, currency } = params;
+  const prof = resolveNpcProfile(npc);
+  const reqSkill: SkillId = serviceKind === 'medical' ? 'firstAid' : 'mechanics';
+  const minutesSpent = serviceKind === 'medical' ? 25 : 35;
+  const noiseAdded = serviceKind === 'repair' ? 18 : 2;
+  const cooldownRemainingMin = Math.max(
+    0,
+    (npc.serviceCooldownUntilMinute ?? 0) - clockTotalMinutes
+  );
+
+  if (!npc.alive) {
+    return { available: false, reason: 'NPC is deceased.', price: 0, minutesSpent, noiseAdded, cooldownRemainingMin };
+  }
+  if ((prof.skills[reqSkill] ?? 0) < 2) {
+    return {
+      available: false,
+      reason: `Requires ${reqSkill} Lv2+.`,
+      price: 0,
+      minutesSpent,
+      noiseAdded,
+      cooldownRemainingMin,
+    };
+  }
+
+  const trust = getNpcTrustForActor(npc, actor.accountId);
+  const mood = getNpcMoodForActor(npc, actor.accountId).mood;
+  if (trust < -10 || mood === 'furious' || mood === 'offended') {
+    return {
+      available: false,
+      reason: `${npc.name} refuses to help right now (${mood}).`,
+      price: 0,
+      minutesSpent,
+      noiseAdded,
+      cooldownRemainingMin,
+    };
+  }
+  if (cooldownRemainingMin > 0) {
+    const hrs = Math.ceil(cooldownRemainingMin / 60);
+    return {
+      available: false,
+      reason: `Resting/resupplying (${hrs}h cooldown).`,
+      price: 0,
+      minutesSpent,
+      noiseAdded,
+      cooldownRemainingMin,
+    };
+  }
+
+  const isClose = trust >= 45 || npc.followingAccountId === actor.accountId;
+  const supplyItem =
+    serviceKind === 'medical'
+      ? (actor.gear ?? []).find(
+          (g) =>
+            (g.uses === undefined || g.uses > 0) &&
+            (g.kind === 'medical' || g.tags.some((t) => /bandage|disinfect|med/i.test(t)))
+        )
+      : (actor.gear ?? []).find(
+          (g) =>
+            (g.uses === undefined || g.uses > 0) &&
+            g.tags.some((t) => /scrap|material|tape|tool/i.test(t))
+        );
+
+  if (isClose && supplyItem) {
+    return {
+      available: true,
+      price: 0,
+      minutesSpent,
+      noiseAdded,
+      usesPlayerSupply: supplyItem.name,
+      cooldownRemainingMin: 0,
+    };
+  }
+
+  const base = 24;
+  const persuasionLv = ensureCharacterSkills(actor.skills, actor.occupation).persuasion.level;
+  const rawPrice = currency?.barterOnly
+    ? 0
+    : computeNpcTradePrice({ basePrice: base, trust, persuasionLevel: persuasionLv, mode: 'buy' });
+  const price = isClose ? Math.max(0, Math.round(rawPrice * 0.5)) : rawPrice;
+
+  return {
+    available: true,
+    price,
+    minutesSpent,
+    noiseAdded,
+    cooldownRemainingMin: 0,
+  };
+}
+
+/**
+ * Executes a balanced NPC room service (Field Medical Treatment or Gear Repair):
+ * enforces trust/mood gates, 4-hour cooldown, currency or supplied-material payment,
+ * and returns updated actor, NPC, time cost, and noise delta.
+ */
+export function executeNpcRoomService(params: {
+  actor: CharacterProfile;
+  npcs: CampaignNpc[];
+  npcId: string;
+  serviceKind: NpcRoomServiceKind;
+  playerNodeId: string;
+  clockTotalMinutes: number;
+  currency?: ScenarioCurrency;
+}): {
+  ok: boolean;
+  actor: CharacterProfile;
+  npcs: CampaignNpc[];
+  minutesSpent: number;
+  noiseAdded: number;
+  summary: string;
+  error?: string;
+} {
+  const { actor, npcs, npcId, serviceKind, playerNodeId, clockTotalMinutes, currency } = params;
+  const idx = npcs.findIndex((n) => n.id === npcId);
+  if (idx < 0) {
+    return { ok: false, actor, npcs, minutesSpent: 0, noiseAdded: 0, summary: '', error: 'NPC not found.' };
+  }
+  const npc = npcs[idx];
+  if (npc.currentNodeId !== playerNodeId) {
+    return {
+      ok: false,
+      actor,
+      npcs,
+      minutesSpent: 0,
+      noiseAdded: 0,
+      summary: '',
+      error: 'You must be in the same room.',
+    };
+  }
+
+  const quote = getNpcServiceQuote({ npc, actor, serviceKind, clockTotalMinutes, currency });
+  if (!quote.available) {
+    return {
+      ok: false,
+      actor,
+      npcs,
+      minutesSpent: 0,
+      noiseAdded: 0,
+      summary: '',
+      error: quote.reason || 'Service unavailable.',
+    };
+  }
+
+  const wallet = actor.wallet ?? currency?.startingBalance ?? 40;
+  if (quote.price > 0 && wallet < quote.price) {
+    const sym = currency?.symbol || '$';
+    return {
+      ok: false,
+      actor,
+      npcs,
+      minutesSpent: 0,
+      noiseAdded: 0,
+      summary: '',
+      error: `Needs ${sym}${quote.price} (you have ${sym}${wallet}).`,
+    };
+  }
+
+  let nextGear = (actor.gear ?? []).map((g) => ({ ...g }));
+  let nextBody = actor.body;
+  let nextHp = actor.hp;
+  let detailText = '';
+
+  if (serviceKind === 'medical') {
+    let treatedCount = 0;
+    if (nextBody) {
+      const nextParts = { ...nextBody.parts };
+      for (const partId of Object.keys(nextParts) as Array<keyof typeof nextParts>) {
+        const part = nextParts[partId];
+        if (!part.wounds || part.wounds.length === 0) continue;
+        nextParts[partId] = {
+          ...part,
+          health: Math.min(100, part.health + 18),
+          wounds: part.wounds.map((w) => {
+            treatedCount += 1;
+            return {
+              ...w,
+              bandaged: true,
+              bandageDirty: false,
+              bandageHours: 0,
+              disinfected: true,
+              stitched: w.severity >= 3 ? true : w.stitched,
+              splinted: w.baseType === 'fracture' ? true : w.splinted,
+              bleedingRate: 0,
+              infectionLevel: Math.max(0, w.infectionLevel - 25),
+            };
+          }),
+        };
+      }
+      nextBody = {
+        ...nextBody,
+        parts: nextParts,
+        overallHealth: Math.min(100, nextBody.overallHealth + 15),
+        bleedingRate: 0,
+      };
+    }
+    nextHp = Math.min(actor.maxHp, actor.hp + Math.max(12, Math.round(actor.maxHp * 0.18)));
+    detailText =
+      treatedCount > 0
+        ? `treated & dressed ${treatedCount} wound${treatedCount === 1 ? '' : 's'} (+HP)`
+        : 'administered field triage (+HP)';
+  } else {
+    let repairedCount = 0;
+    nextGear = nextGear.map((g) => {
+      if (typeof g.condition === 'number' && g.condition < 95) {
+        repairedCount += 1;
+        return { ...g, condition: 100 };
+      }
+      return g;
+    });
+    if (repairedCount === 0) {
+      return {
+        ok: false,
+        actor,
+        npcs,
+        minutesSpent: 0,
+        noiseAdded: 0,
+        summary: '',
+        error: 'All your gear is already in good condition.',
+      };
+    }
+    detailText = `repaired ${repairedCount} damaged item${repairedCount === 1 ? '' : 's'} to 100%`;
+  }
+
+  // Consume 1 charge of supplied material if free-with-supplies was used
+  if (quote.usesPlayerSupply) {
+    const sIdx = nextGear.findIndex((g) => g.name === quote.usesPlayerSupply);
+    if (sIdx >= 0 && nextGear[sIdx].uses !== undefined) {
+      const rem = Math.max(0, (nextGear[sIdx].uses ?? 1) - 1);
+      if (rem <= 0) nextGear.splice(sIdx, 1);
+      else nextGear[sIdx] = { ...nextGear[sIdx], uses: rem };
+    }
+  }
+
+  const updatedActor: CharacterProfile = {
+    ...actor,
+    hp: nextHp,
+    ...(nextBody ? { body: nextBody } : {}),
+    wallet: Math.max(0, wallet - quote.price),
+    gear: nextGear,
+    inventory: nextGear.map((g) => g.name),
+  };
+
+  const nextNpcs = [...npcs];
+  nextNpcs[idx] = {
+    ...npc,
+    wallet: (npc.wallet ?? 0) + quote.price,
+    serviceCooldownUntilMinute: clockTotalMinutes + NPC_SERVICE_COOLDOWN_MINUTES,
+    memory: appendNpcMemoryEntry(
+      npc.memory,
+      `Provided ${serviceKind} service for ${actor.name}`,
+      3
+    ),
+  };
+
+  const sym = currency?.symbol || '$';
+  const costNote = quote.usesPlayerSupply
+    ? `using ${quote.usesPlayerSupply}`
+    : quote.price > 0
+      ? `for ${sym}${quote.price}`
+      : 'as a favor';
+
+  return {
+    ok: true,
+    actor: updatedActor,
+    npcs: nextNpcs,
+    minutesSpent: quote.minutesSpent,
+    noiseAdded: quote.noiseAdded,
+    summary: `${npc.name} ${detailText} ${costNote} (${quote.minutesSpent}m).`,
+  };
 }

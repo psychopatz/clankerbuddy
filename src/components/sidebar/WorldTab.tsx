@@ -34,6 +34,7 @@ import {
   getNpcMoodForActor,
   getNpcRelationshipForActor,
   isNpcMetByActor,
+  isNpcSecretsKnownByActor,
   NPC_MOOD_META,
 } from '../../services/sim/socialFeelings';
 import { ShelterPerceptionBadge } from '../SurvivalPerceptionHud';
@@ -42,7 +43,13 @@ import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../../services/rpg/ruleset';
 import { getDaylightPhase } from '../../services/sim/clock';
 import { RELATIONSHIP_STAGE_META } from '../../services/sim/ecosystem';
-import { computeNpcTradePrice, getNpcsInRoom, getNpcTrust } from '../../services/sim/npcs';
+import {
+  computeNpcTradePrice,
+  getNpcServiceQuote,
+  getNpcsInRoom,
+  getNpcTrust,
+  resolveNpcProfile,
+} from '../../services/sim/npcs';
 import { ensureCharacterSkills } from '../../services/sim/skills';
 import {
   computeCoopRoomBonus,
@@ -73,6 +80,7 @@ export function WorldTab() {
   const recruitNpcAction = useRpgStore((s) => s.recruitNpcAction);
   const healNpcAction = useRpgStore((s) => s.healNpcAction);
   const giveGiftToNpcAction = useRpgStore((s) => s.giveGiftToNpcAction);
+  const requestNpcServiceAction = useRpgStore((s) => s.requestNpcServiceAction);
   const advanceToNextSector = useRpgStore((s) => s.advanceToNextSector);
   const retreatToCamp = useRpgStore((s) => s.retreatToCamp);
 
@@ -451,6 +459,32 @@ export function WorldTab() {
               const displayName = getNpcDisplayNameForActor(npc, myAccountId);
               const rel = getNpcRelationshipForActor(npc, myAccountId);
               const phaseMeta = CONVERSATION_PHASE_LABELS[rel.phase];
+              const npcProf = resolveNpcProfile(npc);
+              const secretsKnown = isNpcSecretsKnownByActor(npc, myAccountId);
+              const topSkills = Object.entries(npcProf.skills)
+                .filter(([, lv]) => (lv ?? 0) >= 2)
+                .slice(0, 2);
+              const clockTotal = world.clock?.totalMinutes ?? 600;
+              const medQuote =
+                myProfile && (npcProf.skills.firstAid ?? 0) >= 2
+                  ? getNpcServiceQuote({
+                      npc,
+                      actor: myProfile,
+                      serviceKind: 'medical',
+                      clockTotalMinutes: clockTotal,
+                      currency,
+                    })
+                  : null;
+              const repQuote =
+                myProfile && (npcProf.skills.mechanics ?? 0) >= 2
+                  ? getNpcServiceQuote({
+                      npc,
+                      actor: myProfile,
+                      serviceKind: 'repair',
+                      clockTotalMinutes: clockTotal,
+                      currency,
+                    })
+                  : null;
               const isFollower = Boolean(npc.followingAccountId && npc.followingAccountId === myAccountId);
               const tradeOpen = openTradeNpcId === npc.id;
               const stockAvailable = (npc.stock ?? []).filter((s) => s.qty > 0);
@@ -525,8 +559,91 @@ export function WorldTab() {
                     </div>
                   </div>
 
+                  {/* Traits, Capabilities & Fog-of-War Secrets */}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {npcProf.traits.slice(0, 2).map((tr) => (
+                        <span
+                          key={tr}
+                          className="rounded border border-zinc-700/80 bg-zinc-900 px-1.5 py-0.5 text-[9px] text-zinc-300"
+                        >
+                          ✦ {tr}
+                        </span>
+                      ))}
+                      {topSkills.map(([sk, lv]) => (
+                        <span
+                          key={sk}
+                          className="rounded border border-sky-500/30 bg-sky-950/35 px-1.5 py-0.5 font-mono text-[9px] text-sky-200"
+                        >
+                          {sk} Lv{lv}
+                        </span>
+                      ))}
+                    </div>
+                    {secretsKnown ? (
+                      <div className="rounded bg-zinc-900/75 px-2 py-1 text-[9px] leading-relaxed text-zinc-400">
+                        <span className="text-rose-300/90">Flaw: {npcProf.flaw}</span>
+                        {' · '}
+                        <span className="text-amber-200/85">
+                          Drive: {npcProf.personalityProfile.motivation}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-[9px] italic text-zinc-500">
+                        🔒 Flaw &amp; Motivation hidden — build rapport or ask to learn more
+                      </div>
+                    )}
+                  </div>
+
                   {npc.alive && (
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {medQuote && npc.stance !== 'hostile' && (
+                        <button
+                          type="button"
+                          disabled={isDead || !medQuote.available}
+                          title={
+                            medQuote.available
+                              ? `Field treatment (${medQuote.minutesSpent}m)`
+                              : medQuote.reason
+                          }
+                          onClick={() => requestNpcServiceAction(npc.id, 'medical')}
+                          className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/30 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/45 disabled:opacity-40"
+                        >
+                          🩹 Treat{' '}
+                          {!medQuote.available
+                            ? medQuote.cooldownRemainingMin > 0
+                              ? `(${Math.ceil(medQuote.cooldownRemainingMin / 60)}h)`
+                              : '(Locked)'
+                            : medQuote.usesPlayerSupply
+                              ? '(Supply)'
+                              : medQuote.price > 0
+                                ? `(${currSym}${medQuote.price})`
+                                : '(Free)'}
+                        </button>
+                      )}
+                      {repQuote && npc.stance !== 'hostile' && (
+                        <button
+                          type="button"
+                          disabled={isDead || !repQuote.available}
+                          title={
+                            repQuote.available
+                              ? `Repair worn gear (${repQuote.minutesSpent}m, +${repQuote.noiseAdded} noise)`
+                              : repQuote.reason
+                          }
+                          onClick={() => requestNpcServiceAction(npc.id, 'repair')}
+                          className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-950/30 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-900/45 disabled:opacity-40"
+                        >
+                          🔧 Repair{' '}
+                          {!repQuote.available
+                            ? repQuote.cooldownRemainingMin > 0
+                              ? `(${Math.ceil(repQuote.cooldownRemainingMin / 60)}h)`
+                              : '(Locked)'
+                            : repQuote.usesPlayerSupply
+                              ? '(Supply)'
+                              : repQuote.price > 0
+                                ? `(${currSym}${repQuote.price})`
+                                : '(Free)'}
+                        </button>
+                      )}
                       {npc.isTrader && npc.stance !== 'hostile' && (
                         <button
                           type="button"

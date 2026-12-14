@@ -1431,7 +1431,17 @@ Schema structure (include any or all keys):
           { "startHour": 18, "endHour": 24, "locationHint": "Back Quarters", "activity": "Inventorying crates by lantern" }
         ],
         "likes": ["coffee", "fuel", "medical"],
-        "dislikes": ["junk"]
+        "dislikes": ["junk"],
+        "traits": ["Handy", "Pragmatic"],
+        "flaw": "Suspicious",
+        "skills": { "mechanics": 3, "persuasion": 2 },
+        "capabilities": ["Gear Repair", "Barter"],
+        "personalityProfile": {
+          "temperament": "guarded",
+          "speechStyle": "blunt, dry, no-nonsense",
+          "moralLine": "never tolerates thieves",
+          "motivation": "keep the outpost generator running through winter"
+        }
       },
       {
         "id": "apex_stalker",
