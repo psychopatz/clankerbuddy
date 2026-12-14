@@ -2568,9 +2568,11 @@ export function evaluateScenarioDepth(
   const grade: ScenarioScoreGrade =
     total >= 90 ? 'S' : total >= 80 ? 'A' : total >= 65 ? 'B' : total >= 50 ? 'C' : 'D';
 
-  const topGaps = pillars
-    .filter((p) => p.status !== 'rich' && p.gaps.length > 0)
-    .flatMap((p) => p.gaps.map((g) => `[${p.label}] ${g}`))
+  const topGaps = [
+    ...pillars.filter((p) => p.status !== 'rich' && p.gaps.length > 0),
+    ...pillars.filter((p) => p.status === 'rich' && p.score < p.max && p.gaps.length > 0),
+  ]
+    .flatMap((p) => p.gaps.map((g) => `[${p.label} ${p.score}/${p.max}] ${g}`))
     .slice(0, 6);
 
   return {
@@ -2583,24 +2585,32 @@ export function evaluateScenarioDepth(
 }
 
 /**
- * Generates a concise follow-up prompt that the player can paste straight back into
- * ChatGPT / Claude / Gemini to fill ONLY the weak/missing capabilities of their scenario.
+ * Generates a concise, creative follow-up prompt that asks the external LLM to pitch
+ * setting-fitting ideas/hints and output an additive `{ "schema": { ... } }` merge patch
+ * for any remaining gaps (or expansion twists when already at 100/100).
  */
 export function buildScoreUpgradePrompt(report: ScenarioDepthReport, worldTitle?: string): string {
-  const weakPillars = report.pillars.filter((p) => p.status !== 'rich' && p.gaps.length > 0);
+  const imperfectPillars = [
+    ...report.pillars.filter((p) => p.status !== 'rich' && p.gaps.length > 0),
+    ...report.pillars.filter((p) => p.status === 'rich' && p.score < p.max && p.gaps.length > 0),
+  ];
   const titleLabel = worldTitle?.trim() ? `"${worldTitle.trim()}"` : 'our ClankerBuddy scenario';
-  if (weakPillars.length === 0) {
-    return `Our ClankerBuddy scenario ${titleLabel} already scored ${report.total}/100 (Rank ${report.grade})! Feel free to suggest 1–2 extra flavor twists or bonus custom rules as a small JSON patch to merge.`;
+  if (imperfectPillars.length === 0) {
+    return `Our ClankerBuddy scenario ${titleLabel} scored ${report.total}/100 (Rank ${report.grade})!
+First, pitch 2–3 fun, setting-fitting expansion ideas (e.g., a new recurring NPC with a daily schedule & gift tastes, a chasing predator with \`pursuitSpeedMinutes\` + \`drops[]\`, a secret side goal, or a dramatic weather rule).
+Then ask which idea I want — or if I say "add them", output a small additive \`\`\`json\`\`\` patch (\`{ "schema": { ... } }\`) so I can Merge it cleanly without overwriting anything we already built!`;
   }
 
-  const bullets = weakPillars
-    .flatMap((p) => p.gaps.slice(0, 2).map((g) => `- (${p.label}) ${g}`))
+  const bullets = imperfectPillars
+    .flatMap((p) => p.gaps.slice(0, 2).map((g) => `- (${p.label} ${p.score}/${p.max}) ${g}`))
     .slice(0, 8)
     .join('\n');
 
   return `Great foundation for ${titleLabel}! ClankerBuddy scored it ${report.total}/100 (Rank ${report.grade}).
-Please keep everything we already built, and output ONLY a single fenced \`\`\`json\`\`\` patch (using the same \`{ "schema": { ... } }\` ClankerBuddy format so I can Merge it) that upgrades these specific gaps:
+Here are the remaining areas we can polish to reach 100/100:
 ${bullets}
+
+First, suggest 2–3 quick, thematic ideas/hints for how to fill these gaps in ${titleLabel}, and then provide a small **additive** fenced \`\`\`json\`\`\` patch (\`{ "schema": { ... } }\`) I can **Merge** straight into my current World Mold (you only need to include the new/updated fields — ClankerBuddy merges additively by \`id\` without deleting existing NPCs, traits, or rules!).
 
 Reminders:
 - Overall Health / Base HP (0–100) is already built-in — NEVER add a custom "Health" or "HP" meter.

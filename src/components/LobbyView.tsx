@@ -710,50 +710,65 @@ export function LobbyView({
                           })}
                         </div>
 
-                        {externalPasteFeedback.report.topGaps.length > 0 && (
-                          <div className="flex flex-wrap items-start justify-between gap-2 border-t border-zinc-800/80 pt-1.5">
-                            <div className="space-y-0.5 text-[10px] text-amber-200/90">
-                              <div className="font-semibold text-zinc-300">
-                                Areas lacking depth:
+                        <div className="flex flex-wrap items-start justify-between gap-2 border-t border-zinc-800/80 pt-1.5">
+                          <div className="space-y-0.5 text-[10px] text-amber-200/90">
+                            {externalPasteFeedback.report.topGaps.length > 0 ? (
+                              <>
+                                <div className="font-semibold text-zinc-300">
+                                  {externalPasteFeedback.report.total >= 90
+                                    ? 'Polish hints to hit 100/100:'
+                                    : 'Areas lacking depth:'}
+                                </div>
+                                {externalPasteFeedback.report.topGaps.slice(0, 4).map((g, i) => (
+                                  <div key={`paste-gap-${i}`}>• {g}</div>
+                                ))}
+                              </>
+                            ) : (
+                              <div className="text-emerald-200/90">
+                                All pillars maxed! Want fresh NPCs, enemy drops, or plot twists?
                               </div>
-                              {externalPasteFeedback.report.topGaps.slice(0, 4).map((g, i) => (
-                                <div key={`paste-gap-${i}`}>• {g}</div>
-                              ))}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (!externalPasteFeedback.report) return;
-                                playSoundEffect('ui_click', soundEnabled);
-                                const prompt = buildScoreUpgradePrompt(
-                                  externalPasteFeedback.report,
-                                  title
-                                );
-                                try {
-                                  await navigator.clipboard.writeText(prompt);
-                                } catch {
-                                  // ignore clipboard errors
-                                }
-                                setCopiedUpgradeBadge(true);
-                                setTimeout(() => setCopiedUpgradeBadge(false), 1800);
-                                pushToast({
-                                  variant: 'success',
-                                  title: 'Upgrade follow-up prompt copied',
-                                  description:
-                                    'Paste it into your AI chat, then Merge the returned JSON patch right back here.',
-                                });
-                              }}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
-                            >
-                              {copiedUpgradeBadge ? (
-                                <Check className="h-3 w-3 text-emerald-400" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                              {copiedUpgradeBadge ? 'Copied!' : 'Copy Upgrade Prompt'}
-                            </button>
+                            )}
                           </div>
-                        )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!externalPasteFeedback.report) return;
+                              playSoundEffect('ui_click', soundEnabled);
+                              const prompt = buildScoreUpgradePrompt(
+                                externalPasteFeedback.report,
+                                title
+                              );
+                              try {
+                                await navigator.clipboard.writeText(prompt);
+                              } catch {
+                                // ignore clipboard errors
+                              }
+                              setCopiedUpgradeBadge(true);
+                              setTimeout(() => setCopiedUpgradeBadge(false), 1800);
+                              pushToast({
+                                variant: 'success',
+                                title:
+                                  externalPasteFeedback.report.total < 100
+                                    ? 'Polish & ideas prompt copied'
+                                    : 'Expansion ideas prompt copied',
+                                description:
+                                  'Paste it into your AI chat for ideas + an additive Merge patch.',
+                              });
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                          >
+                            {copiedUpgradeBadge ? (
+                              <Check className="h-3 w-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            {copiedUpgradeBadge
+                              ? 'Copied!'
+                              : externalPasteFeedback.report.total < 100
+                                ? 'Copy Polish & Ideas Prompt'
+                                : 'Copy Expansion Ideas Prompt'}
+                          </button>
+                        </div>
                       </div>
                     )}
 
