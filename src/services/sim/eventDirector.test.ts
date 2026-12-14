@@ -83,7 +83,7 @@ describe('Unification Parts A-F: HP Primitive, Guided AI Kit, Event Director, To
     const guided = buildExternalAiPromptKit({ scope: 'full', mode: 'guided', worldTitle: 'Test' });
     expect(guided).toContain('DO NOT output JSON on your first reply');
     expect(guided).toContain('drain_hp');
-    expect(guided).toContain('clean plain Markdown');
+    expect(guided).toContain('strictly ONE question per turn');
 
     const instant = buildExternalAiPromptKit({ scope: 'full', mode: 'instant', worldTitle: 'Test' });
     expect(instant).toContain('ONLY the JSON block');
