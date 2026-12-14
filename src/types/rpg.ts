@@ -706,7 +706,11 @@ export type RuleCondition =
   | { kind: 'has_flag'; flag: string; negate?: boolean }
   | { kind: 'in_combat'; value: boolean }
   | { kind: 'wound_archetype'; archetype: WoundArchetype; negate?: boolean }
-  | { kind: 'action_id'; actionId: string };
+  | { kind: 'action_id'; actionId: string }
+  | { kind: 'room_shelter'; shelter: RoomShelterKind; negate?: boolean }
+  | { kind: 'room_windows_broken'; value: boolean }
+  | { kind: 'room_roof_intact'; value: boolean }
+  | { kind: 'group'; logic: 'ALL' | 'ANY'; negate?: boolean; conditions: RuleCondition[] };
 
 export type RuleAction =
   | { kind: 'adjust_meter'; meterId: string; delta: number; perHour?: boolean }

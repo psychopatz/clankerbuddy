@@ -315,8 +315,9 @@ RULE: Fallout Storm | ON: on_tick | IF: weather.id == nuclear_winter AND NOT roo
       urlCompact: true,
       seedIdea: 'Sky pirates robbing a floating brass casino',
     });
-    expect(compactPrompt.length).toBeLessThan(2400);
+    expect(compactPrompt.length).toBeLessThan(2550);
     expect(compactPrompt).toContain('Sky pirates robbing a floating brass casino');
+    expect(compactPrompt).toContain('clickable choice buttons');
     expect(compactPrompt).toContain('gmPersona');
     expect(compactPrompt).toContain('lootLore');
     expect(compactPrompt).toContain('fateToken');
@@ -384,5 +385,58 @@ Here is your JSON:
     expect(res.flagsAdded).toEqual(['infection']);
     expect(res.toasts?.[0]).toEqual({ text: 'You were bitten!', tone: 'error' });
     expect(res.actor.hp).toBe(90);
+
+    // Nested group rule: Nuclear Winter AND (outdoor OR broken windows) AND NOT wearing gas_mask -> +24/hr radiation (+6 per 15 min)
+    const radMeter = sanitizeMeterDef({ label: 'Radiation', initial: 0, polarity: 'lower_good' })!;
+    const nestedRule = {
+      id: 'rule-nuke-shelter',
+      name: 'Unprotected Fallout Exposure',
+      enabled: true,
+      trigger: 'on_tick' as const,
+      logic: 'ALL' as const,
+      conditions: [
+        { kind: 'weather' as const, weatherId: 'nuclear_winter' },
+        {
+          kind: 'group' as const,
+          logic: 'ANY' as const,
+          conditions: [
+            { kind: 'room_shelter' as const, shelter: 'outdoor' as const },
+            { kind: 'room_windows_broken' as const, value: true },
+          ],
+        },
+        { kind: 'wearing_tag' as const, tag: 'gas_mask', negate: true },
+      ],
+      actions: [{ kind: 'adjust_meter' as const, meterId: 'radiation', delta: 24, perHour: true }],
+    };
+    const radSchema = createDefaultWorldSchema({ meters: [radMeter], rules: [nestedRule] });
+    const nukeWeather = { kind: 'storm' as const, customId: 'nuclear_winter', baseTempC: -15, ambientTempC: -18, wind: 50 };
+
+    // 15 minutes inside a room with broken windows & no mask -> +6 radiation
+    const brokenWinRes = evaluateWorldRules({
+      trigger: 'on_tick',
+      actor: makeSurvivor(),
+      schema: radSchema,
+      room: { id: 'r1', layer: 0, lane: 0, nextNodeIds: [], kind: 'loot', title: 'Pharmacy', summary: '', objectiveLabel: '', threatLabel: '', entities: [], progressMax: 2, visited: true, cleared: false, indoor: true, shelter: 'indoor_sealed', windowsBroken: true },
+      clock: createInitialClock(10, 0),
+      weather: nukeWeather,
+      aloneInRoom: true,
+      isDarkRoom: false,
+      minutesElapsed: 15,
+    });
+    expect(brokenWinRes.actor.customMeters?.radiation).toBe(6);
+
+    // Sealed room with intact windows -> 0 radiation!
+    const safeRes = evaluateWorldRules({
+      trigger: 'on_tick',
+      actor: makeSurvivor(),
+      schema: radSchema,
+      room: { id: 'r2', layer: 0, lane: 0, nextNodeIds: [], kind: 'camp', title: 'Bunker', summary: '', objectiveLabel: '', threatLabel: '', entities: [], progressMax: 2, visited: true, cleared: true, indoor: true, shelter: 'indoor_sealed', windowsBroken: false },
+      clock: createInitialClock(10, 0),
+      weather: nukeWeather,
+      aloneInRoom: true,
+      isDarkRoom: false,
+      minutesElapsed: 15,
+    });
+    expect(safeRes.actor.customMeters?.radiation).toBe(0);
   });
 });

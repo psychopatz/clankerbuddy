@@ -99,7 +99,7 @@ export interface RuleEvalContext {
   rng?: () => number;
 }
 
-export function evaluateRuleCondition(cond: RuleCondition, ctx: RuleEvalContext): boolean {
+export function evaluateRuleCondition(cond: RuleCondition, ctx: RuleEvalContext, depth = 0): boolean {
   const rng = ctx.rng ?? Math.random;
   const meters = ensureCharacterMeters(ctx.actor.customMeters, ctx.schema);
   const body = ensureBodyState(ctx.actor.body);
@@ -175,6 +175,23 @@ export function evaluateRuleCondition(cond: RuleCondition, ctx: RuleEvalContext)
     }
     case 'action_id':
       return (ctx.customActionId || '').toLowerCase() === cond.actionId.toLowerCase();
+    case 'room_shelter': {
+      const actual = ctx.room?.shelter ?? (ctx.room?.indoor === false ? 'outdoor' : 'indoor_sealed');
+      const match = actual === cond.shelter;
+      return cond.negate ? !match : match;
+    }
+    case 'room_windows_broken':
+      return Boolean(ctx.room?.windowsBroken) === cond.value;
+    case 'room_roof_intact':
+      return (ctx.room?.roofIntact ?? ctx.room?.indoor ?? true) === cond.value;
+    case 'group': {
+      if (depth >= 4 || !Array.isArray(cond.conditions) || cond.conditions.length === 0) return true;
+      const matched =
+        cond.logic === 'ANY'
+          ? cond.conditions.some((sub) => evaluateRuleCondition(sub, ctx, depth + 1))
+          : cond.conditions.every((sub) => evaluateRuleCondition(sub, ctx, depth + 1));
+      return cond.negate ? !matched : matched;
+    }
   }
 }
 
@@ -684,6 +701,18 @@ function parseSingleCondition(raw: string): RuleCondition | null {
   if (/^clock\.isNight$/i.test(expr)) return { kind: 'is_night', value: !negate };
   if (/^party\.alone$/i.test(expr)) return { kind: 'party_alone', value: !negate };
   if (/^in_combat$/i.test(expr)) return { kind: 'in_combat', value: !negate };
+  if (/^room\.windows_broken$/i.test(expr)) return { kind: 'room_windows_broken', value: !negate };
+  if (/^room\.roof_intact$/i.test(expr)) return { kind: 'room_roof_intact', value: !negate };
+
+  const shMatch = /^room\.shelter\s*(==|!=)\s*["']?(indoor_sealed|covered_open|outdoor)["']?$/i.exec(expr);
+  if (shMatch) {
+    const isNeq = shMatch[1] === '!=';
+    return {
+      kind: 'room_shelter',
+      shelter: shMatch[2].toLowerCase() as 'indoor_sealed' | 'covered_open' | 'outdoor',
+      negate: negate ? !isNeq : isNeq,
+    };
+  }
 
   // Function predicates: has_item_tag(x), wearing_tag(x), has_flag(x), chance(35%)
   const fnMatch = /^(has_item_tag|wearing_tag|has_flag|chance)\s*\(\s*([^)]+)\s*\)$/i.exec(expr);
@@ -1023,6 +1052,16 @@ export function formatRuleConditionDsl(c: RuleCondition): string {
       return `wound.archetype ${c.negate ? '!=' : '=='} ${c.archetype}`;
     case 'action_id':
       return `action.id == ${c.actionId}`;
+    case 'room_shelter':
+      return `room.shelter ${c.negate ? '!=' : '=='} ${c.shelter}`;
+    case 'room_windows_broken':
+      return c.value ? 'room.windows_broken' : 'NOT room.windows_broken';
+    case 'room_roof_intact':
+      return c.value ? 'room.roof_intact' : 'NOT room.roof_intact';
+    case 'group': {
+      const inner = c.conditions.map(formatRuleConditionDsl).join(c.logic === 'ANY' ? ' OR ' : ' AND ');
+      return `${c.negate ? 'NOT ' : ''}(${inner})`;
+    }
   }
 }
 
@@ -1117,14 +1156,14 @@ export function buildExternalAiPromptKit(params: {
     return `You are a World Co-Designer for ClankerBuddy RPG.
 ${ctxHeader}${seedHeader}${existingMeters}
 STEPS:
-1. Do NOT output JSON yet. Greet me with emojis and ask 5 short questions (genre/tone, GM Storyteller style, stat modules/dormant countdowns, map 5-24 & expedition/sandbox, cast/traits/items/rules).
+1. Do NOT output JSON yet. Greet me with emojis and guide me through 5 short questions (genre/tone, GM Storyteller style, stat modules/dormant countdowns, map 5-24 & expedition/sandbox, cast/traits/items/rules). Use interactive clickable choice buttons/quick-reply widgets if your UI supports them (else crisp emoji A/B/C/D options, 1-2 questions at a time).
 2. Summarize in 4 bullets; ask if ready for JSON.
 3. Output ONLY one \`\`\`json\`\`\` block:
 {title,location,sceneThreat,setting,openingScene,schema:{schemaVersion:1,contentTone:"grounded"|"gritty"|"cozy"|"mature_18",gmPersona:{id,name,icon:{kind:"emoji",value:"⚖️"},style:"balanced"|"chaotic"|"merciful"|"brutal",demeanor},lootLore,fateToken:{name:"Fate Tokens",icon:{kind:"emoji",value:"🍀"},startingCount:3},coreNeeds:{hunger,thirst,fatigue,boredom,temperature,lethalMode},uiTheme:{accentHex,heartIcon},geography:{regionAnchor,allowedPlaceTypes[],forbiddenMotifs[],mapRoomCount,mapMode},currency:{name:"Gold",symbol:"G",startingBalance:40,icon:{kind:"emoji",value:"🪙"}},occupations:[{id,label,tagline,icon,startingSkills,starterGearNames}],statProfiles:[{id,label,stats:{body,mind,craft}}],traitPool:{strengths:[{id,name,description,icon}],flaws:[{id,name,description,icon}]},starterItemPool:[{id,name,icon,tier:"common"|"uncommon"|"rare"}],inhabitants:[{id,name,faction,role,description,icon,vitality,threatLevel,signatureMoves[],attackEffects:[{woundType,meterDeltas,setFlag,chancePercent}]}],customActions:[{id,label,icon,keywords[],skill,difficultyDice,onSuccessMeters,onFailMeters,narrativeHint}],meters:[{id,label,description,colorHex,icon,min:0,max:100,initial,polarity,driftPerHour,onZero:"drain_hp",hpDrainPerHour:15,hiddenUntilTriggered}],weathers:[{id,label,description,accentHex,icon,tempOffsetC,wind,wetnessPerHour,ambienceStyle}],customRecipes:[{id,name,description,minutesSpent,ingredientTags[],outputItem}],rules:[{id,name,enabled:true,trigger,logic:"ALL",conditions[],actions[],narrativeHint}]}}
 
-LAWS: Emoji icons on EVERY meter/weather/currency/inhabitant/occupation/trait/item; 2-4 real rules (triggers: on_tick/on_turn_end/on_combat_start/on_weather_change/on_wound_inflicted; actions: adjust_meter/set_flag/toast/adjust_hp/spawn_enemy). HP 0-100 fixed; occupations<=4 pts & <=3 items; statProfiles sum<=3.
+LAWS: Emoji icons on EVERY meter/weather/currency/inhabitant/occupation/trait/item; 2-4 real rules (nested group ALL/ANY, room_shelter, weather, wearing_tag, day, has_flag, wound_archetype; actions adjust_meter perHour/set_flag/toast/adjust_hp/spawn_enemy). HP 0-100 fixed; occupations<=4 pts & <=3 items; statProfiles sum<=3.
 
-Greet me and ask your 5 questions! (No JSON yet.)`;
+Greet me and start question 1! (No JSON yet.)`;
   }
 
   if (params.scope === 'rules') {
@@ -1155,7 +1194,7 @@ IDEA: `;
 ${ctxHeader}${seedHeader}${existingMeters}
 IMPORTANT INTERACTION WORKFLOW (DO NOT SKIP):
 1. **DO NOT output JSON on your first reply** (unless the user explicitly says "skip questions" or already pasted a complete spec).
-2. First, greet the user warmly and ask **4–5 short, easy, numbered questions** with quick example choices to guide them:
+2. First, greet the user warmly with emojis and guide them through **5 short, easy questions**. **If your chat UI supports interactive clickable choice buttons / quick-reply widgets, use them** (asking 1–2 questions at a time with clickable options + an "Other / Custom" option); otherwise present crisp emoji-labeled A/B/C/D options:
    - Q1: World genre, vibe & starting room (e.g. Arctic survival, dark fantasy dungeon, cyberpunk heist, cozy mystery)
    - Q2: Which Stat Modules to enable? (Explain that **Overall Health / HP is always the fixed base life buffer**, and empty critical modules like Hunger, Thirst, Freezing, Oxygen, Radiation, or Lantern Fuel drain HP over time instead of sudden instant-kill!)
    - Q3: Difficulty & tone (relaxed story vs. gritty survival, magic enabled or grounded?)
