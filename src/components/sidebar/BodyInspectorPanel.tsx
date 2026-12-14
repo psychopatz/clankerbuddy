@@ -32,8 +32,10 @@ import { ensureCharacterSkills, SKILL_CATALOG, SKILL_ORDER } from '../../service
 import { getPlayerNode } from '../../services/sim/worldGraph';
 import {
   DEFAULT_CORE_NEEDS,
+  DEFAULT_FATE_TOKEN,
   ensureCharacterMeters,
   getActiveMeterThreshold,
+  isMeterVisibleToPlayer,
   resolveTerminalLabels,
   resolveTreatmentLabel,
 } from '../../services/sim/worldSchema';
@@ -605,8 +607,17 @@ export function BodyInspectorPanel() {
           {/* Right-hand clinical / custom meters / thermal readout */}
           <div className="min-w-0 flex-1 space-y-2">
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                {terms.primaryBarLabel}
+              <div className="flex items-center justify-between gap-1">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                  {terms.primaryBarLabel}
+                </div>
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/40 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200"
+                  title={`${schema?.fateToken?.name || DEFAULT_FATE_TOKEN.name}: spend 1 to reroll a bad 3D dice outcome`}
+                >
+                  <SchemaIcon icon={schema?.fateToken?.icon ?? DEFAULT_FATE_TOKEN.icon!} sizePx={11} />
+                  {activeTarget.fateTokens ?? schema?.fateToken?.startingCount ?? 3}
+                </span>
               </div>
               <div
                 className="text-sm font-bold"
@@ -625,10 +636,17 @@ export function BodyInspectorPanel() {
               )}
             </div>
 
-            {/* Dynamic Scenario-Defined Color-Coded Meters */}
-            {schema && schema.meters.length > 0 && (
-              <div className="space-y-1.5 border-t border-zinc-800/80 pt-2 text-[10px]">
-                {schema.meters.map((m) => {
+            {/* Dynamic Scenario-Defined Color-Coded Meters (dormant hiddenUntilTriggered bars stay hidden until activated) */}
+            {schema &&
+              schema.meters.some((m) =>
+                isMeterVisibleToPlayer(m, customMeterVals[m.id], world?.worldFlags)
+              ) && (
+                <div className="space-y-1.5 border-t border-zinc-800/80 pt-2 text-[10px]">
+                  {schema.meters
+                    .filter((m) =>
+                      isMeterVisibleToPlayer(m, customMeterVals[m.id], world?.worldFlags)
+                    )
+                    .map((m) => {
                   const val = customMeterVals[m.id] ?? m.initial;
                   const pct = Math.max(
                     0,

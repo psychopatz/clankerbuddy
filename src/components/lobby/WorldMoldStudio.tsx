@@ -37,7 +37,9 @@ import {
 } from '../../services/sim/rules';
 import { sanitizeInlineSvg } from '../../services/sim/svgSanitize';
 import {
+  DEFAULT_FATE_TOKEN,
   ensureCharacterMeters,
+  GM_PERSONA_PRESETS,
   guessMeterStyleLocal,
   sanitizeInhabitantDef,
   slugifyMeterId,
@@ -47,9 +49,11 @@ import type {
   GearItem,
   InhabitantFaction,
   MeterBoundaryBehavior,
+  RuleTriggerKind,
   ScenarioMeterDef,
   ScenarioWeatherDef,
   WorldConfig,
+  WorldContentTone,
   WorldSchema,
 } from '../../types/rpg';
 import { SchemaIcon } from '../SchemaIcon';
@@ -109,6 +113,13 @@ export function WorldMoldStudio({
   const [newItemName, setNewItemName] = useState('');
   const [newItemMeterId, setNewItemMeterId] = useState('');
   const [newItemMeterDelta, setNewItemMeterDelta] = useState('25');
+
+  // Visual Rule Composer state
+  const [visRuleName, setVisRuleName] = useState('');
+  const [visTrigger, setVisTrigger] = useState<RuleTriggerKind>('on_tick');
+  const [visCond, setVisCond] = useState('room.dark');
+  const [visAction, setVisAction] = useState('toast("Something stirs in the dark!", warning)');
+  const [visHint, setVisHint] = useState('');
 
   // Inhabitants / Bestiary state
   const [newInhName, setNewInhName] = useState('');
@@ -553,9 +564,75 @@ export function WorldMoldStudio({
             ))}
           </div>
 
-          {/* TAB 0: UNIFIED STORY & LORE */}
+          {/* TAB 0: UNIFIED STORY & LORE + GM STORYTELLER PERSONA */}
           {isUnified && subTab === 'story' && (
-            <div className="space-y-3">{storyTabContent}</div>
+            <div className="space-y-3">
+              {/* RimWorld-style GM Storyteller & Content Tone */}
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/65 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                    GM Storyteller Persona (Event Pacing &amp; Voice)
+                  </span>
+                  <select
+                    value={schema.contentTone || 'grounded'}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        contentTone: e.target.value as WorldContentTone,
+                      })
+                    }
+                    className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-200"
+                    title="Content tone boundary for GM & custom verbs"
+                  >
+                    <option value="grounded">Tone: Grounded</option>
+                    <option value="gritty">Tone: Gritty Survival</option>
+                    <option value="cozy">Tone: Cozy / Light</option>
+                    <option value="mature_18">Tone: Mature 18+ Sandbox</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {GM_PERSONA_PRESETS.map((p) => {
+                    const active = (schema.gmPersona?.style || 'balanced') === p.style;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => onChange({ ...schema, gmPersona: { ...p } })}
+                        className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                          active
+                            ? 'border-amber-400/70 bg-amber-500/15 text-amber-100'
+                            : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                        }`}
+                        title={p.demeanor}
+                      >
+                        <div className="flex items-center gap-1 text-[11px] font-semibold">
+                          {p.icon && <SchemaIcon icon={p.icon} sizePx={13} />}
+                          <span className="truncate">{p.name}</span>
+                        </div>
+                        <div className="truncate text-[9px] uppercase text-zinc-400">{p.style}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  type="text"
+                  value={schema.gmPersona?.demeanor || GM_PERSONA_PRESETS[0].demeanor}
+                  onChange={(e) =>
+                    onChange({
+                      ...schema,
+                      gmPersona: {
+                        ...(schema.gmPersona ?? GM_PERSONA_PRESETS[0]),
+                        demeanor: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Custom GM demeanor & storytelling style..."
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-200 focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+
+              {storyTabContent}
+            </div>
           )}
 
           {/* TAB 2: CUSTOM METERS, CORE NEEDS & UI THEME */}
@@ -800,6 +877,17 @@ export function WorldMoldStudio({
                         </select>
                       </label>
                     </div>
+                    <label className="inline-flex items-center gap-1.5 text-[10px] text-zinc-400">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(m.hiddenUntilTriggered)}
+                        onChange={(e) =>
+                          updateMeter(m.id, { hiddenUntilTriggered: e.target.checked || undefined })
+                        }
+                        className="accent-violet-500"
+                      />
+                      Dormant until triggered (hidden from HUD/LLM until activated by a rule or attack — e.g. Infection countdown)
+                    </label>
                   </div>
                 ))}
               </div>
@@ -812,8 +900,8 @@ export function WorldMoldStudio({
               <div className="space-y-1.5">
                 {schema.rules.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-zinc-800 p-3 text-center text-[11px] text-zinc-500">
-                    No logic blocks yet. Write a <code className="text-amber-300">RULE:</code> line
-                    below or paste AI-generated rules from the AI Kit tab.
+                    No logic blocks yet. Use the Visual Rule Composer below, pick a template, or
+                    paste AI-generated rules from the 3rd-Party AI tab above.
                   </div>
                 ) : (
                   schema.rules.map((r) => (
@@ -888,6 +976,82 @@ export function WorldMoldStudio({
                     </div>
                   ))
                 )}
+              </div>
+
+              {/* Visual Rule Composer */}
+              <div className="space-y-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-300">
+                  Visual Rule Composer (No Syntax Needed)
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-4">
+                  <input
+                    type="text"
+                    value={visRuleName}
+                    onChange={(e) => setVisRuleName(e.target.value)}
+                    placeholder="Rule Name (e.g. Day 3 Blackout)"
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-100"
+                  />
+                  <select
+                    value={visTrigger}
+                    onChange={(e) => setVisTrigger(e.target.value as RuleTriggerKind)}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-amber-200"
+                  >
+                    <option value="on_tick">ON: Time Tick</option>
+                    <option value="on_turn_end">ON: Turn End</option>
+                    <option value="on_combat_start">ON: Combat Start</option>
+                    <option value="on_combat_round">ON: Combat Round</option>
+                    <option value="on_wound_inflicted">ON: Wound Inflicted</option>
+                    <option value="on_weather_change">ON: Weather Change</option>
+                    <option value="on_scavenge">ON: Scavenge</option>
+                    <option value="on_enter_room">ON: Enter Room</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={visCond}
+                    onChange={(e) => setVisCond(e.target.value)}
+                    placeholder="IF: day >= 3 AND NOT has_flag(blackout)"
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[10px] text-sky-200"
+                  />
+                  <input
+                    type="text"
+                    value={visAction}
+                    onChange={(e) => setVisAction(e.target.value)}
+                    placeholder='DO: set_flag(blackout), toast("Power out!", warning)'
+                    className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[10px] text-rose-200"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={visHint}
+                    onChange={(e) => setVisHint(e.target.value)}
+                    placeholder="Optional GM narrative hint when fired (e.g. Emergency lights flicker out across the block)"
+                    className="min-w-[180px] flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleanName = visRuleName.trim() || `World Law ${schema.rules.length + 1}`;
+                      const line = `RULE: ${cleanName} | ON: ${visTrigger}${visCond.trim() ? ` | IF: ${visCond.trim()}` : ''} | DO: ${visAction.trim()}`;
+                      const parsed = parseWorldRuleDsl(line);
+                      if (parsed.rules.length > 0) {
+                        const withHint = parsed.rules.map((r) =>
+                          visHint.trim() ? { ...r, narrativeHint: visHint.trim().slice(0, 140) } : r
+                        );
+                        onChange(mergeWorldSchemaPatch(schema, { rules: withHint }, 'merge'));
+                        setVisRuleName('');
+                        setVisHint('');
+                        setDryRunResult(`Added visual rule "${cleanName}".`);
+                      } else {
+                        setDryRunResult(parsed.warnings[0] || 'Check IF / DO syntax.');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-violet-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 hover:bg-violet-400"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Add Visual Rule
+                  </button>
+                </div>
               </div>
 
               {/* 1-Click Rule Templates */}
@@ -1463,6 +1627,86 @@ export function WorldMoldStudio({
                     </button>
                   </div>
                 ))}
+              </div>
+
+              {/* Item & Loot Palette (Prevents Emergent Item Drift!) */}
+              <div className="space-y-1.5 border-t border-zinc-800/80 pt-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                  World Item &amp; Loot Palette (Guides Emergent Finds)
+                </div>
+                <textarea
+                  rows={2}
+                  value={schema.lootLore || ''}
+                  onChange={(e) =>
+                    onChange({
+                      ...schema,
+                      lootLore: e.target.value.trim() ? e.target.value : undefined,
+                    })
+                  }
+                  placeholder="Describe the era & materials found here (e.g., 1993 rural Kentucky hardware, canned goods, crowbars, radios. NO sci-fi tech or medieval swords)..."
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+
+              {/* Fate Token Reroll Config */}
+              <div className="grid grid-cols-3 gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Reroll Token Name</label>
+                  <input
+                    type="text"
+                    value={schema.fateToken?.name ?? DEFAULT_FATE_TOKEN.name}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        fateToken: {
+                          ...(schema.fateToken ?? DEFAULT_FATE_TOKEN),
+                          name: e.target.value || DEFAULT_FATE_TOKEN.name,
+                        },
+                      })
+                    }
+                    className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Token Emoji</label>
+                  <input
+                    type="text"
+                    value={
+                      schema.fateToken?.icon?.kind === 'emoji'
+                        ? schema.fateToken.icon.value
+                        : '🍀'
+                    }
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        fateToken: {
+                          ...(schema.fateToken ?? DEFAULT_FATE_TOKEN),
+                          icon: { kind: 'emoji', value: e.target.value.trim().slice(0, 6) || '🍀' },
+                        },
+                      })
+                    }
+                    className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-center text-xs text-zinc-100"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] text-zinc-400">Starting Spare</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5}
+                    value={schema.fateToken?.startingCount ?? 3}
+                    onChange={(e) =>
+                      onChange({
+                        ...schema,
+                        fateToken: {
+                          ...(schema.fateToken ?? DEFAULT_FATE_TOKEN),
+                          startingCount: Math.max(0, Math.min(5, Number(e.target.value) || 0)),
+                        },
+                      })
+                    }
+                    className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-100"
+                  />
+                </div>
               </div>
 
               {/* Custom Scenario Scavenge/Shop Items */}

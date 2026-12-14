@@ -141,30 +141,40 @@ export function evaluateWorldMicroEvent(params: {
 }): MicroEventResult {
   const { world, actor, node, rollBand, turnsInRoom } = params;
   const schema = world.schema;
+  const gmStyle = schema?.gmPersona?.style ?? 'balanced';
   const shelter = node ? inferNodeShelter(node) : 'indoor_sealed';
   const isExposedWeather = shelter === 'outdoor' || (shelter === 'covered_open' && world.weather?.kind === 'storm');
 
-  // Only fire on high-pressure beats (Miss, lingering in room >= 2 turns, or harsh outdoor weather)
-  const shouldTrigger = rollBand === 'miss' || turnsInRoom >= 2 || (isExposedWeather && turnsInRoom >= 1);
+  // RimWorld-style Storyteller pacing:
+  // - 'merciful' (Hearthkeeper): longer breathers (requires miss or >= 3 turns), softer penalties
+  // - 'brutal' (Iron Warden): shorter breathers (triggers even on turn 1 indoors), sharper penalties
+  // - 'chaotic' (Chaos Gremlin): unpredictable variance (can trigger on any turn or grant surprise windfall!)
+  // - 'balanced' (Chronicler): classic steady escalation
+  const minTurns = gmStyle === 'merciful' ? 3 : gmStyle === 'brutal' ? 1 : 2;
+  const shouldTrigger =
+    rollBand === 'miss' ||
+    turnsInRoom >= minTurns ||
+    (isExposedWeather && turnsInRoom >= 1) ||
+    (gmStyle === 'chaotic' && (world.turnsSinceLastEvent ?? 0) >= 1 && Math.random() < 0.38);
   if (!shouldTrigger) {
     return { triggered: false, actor };
   }
 
-  // 1. Custom Stat Module Environmental Event (if scenario has custom modules)
-  if (schema && schema.meters.length > 0) {
+  // 1. Custom Stat Module Environmental Event (skip dormant hiddenUntilTriggered bars!)
+  const activeMeters = (schema?.meters ?? []).filter(
+    (m) => !m.hiddenUntilTriggered || (actor.customMeters?.[m.id] ?? m.initial) !== m.initial
+  );
+  if (schema && activeMeters.length > 0) {
     const customWeather = resolveActiveWeatherDef(world.weather, schema);
     const weatherEffect = isExposedWeather ? customWeather?.meterEffects?.[0] : undefined;
     const targetDef = weatherEffect
-      ? schema.meters.find((m) => m.id === weatherEffect.meterId)
-      : schema.meters.find((m) => m.driftPerHour < 0) ?? schema.meters[0];
+      ? activeMeters.find((m) => m.id === weatherEffect.meterId)
+      : activeMeters.find((m) => m.driftPerHour < 0) ?? activeMeters[0];
 
     if (targetDef) {
-      const stepDelta =
-        targetDef.polarity === 'higher_good'
-          ? -(rollBand === 'miss' ? 10 : 6)
-          : rollBand === 'miss'
-            ? 10
-            : 6;
+      const severityScale = gmStyle === 'brutal' ? 1.35 : gmStyle === 'merciful' ? 0.65 : 1;
+      const baseMag = Math.max(3, Math.round((rollBand === 'miss' ? 10 : 6) * severityScale));
+      const stepDelta = targetDef.polarity === 'higher_good' ? -baseMag : baseMag;
       const res = adjustCharacterMeter({
         meters: ensureCharacterMeters(actor.customMeters, schema),
         schema,

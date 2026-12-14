@@ -7,9 +7,12 @@ import type {
   MechanicalDelta,
   RoomEnemy,
   WorldConfig,
+  WoundArchetype,
 } from '../../types/rpg';
 import type { SoundEffectKind } from '../audio/audioEngine';
+import { ensureBodyState, inflictWound, selectContextualBodyPart } from './body';
 import { appendRoomFact } from './worldGraph';
+import { adjustCharacterMeter, ensureCharacterMeters } from './worldSchema';
 
 const INTENT_POOL: EnemyIntent[] = [
   { label: 'Lunging Strike · Heavy Hit', kind: 'heavy', dangerDice: 3 },
@@ -144,6 +147,8 @@ export interface CombatTurnResult {
   victory: boolean;
   fled: boolean;
   sfxKind: SoundEffectKind;
+  inflictedWoundType?: WoundArchetype;
+  flagsAdded?: string[];
 }
 
 /**
@@ -161,7 +166,9 @@ export function resolveCombatTurn(params: {
   const { actor, actionKind, roll, coopBonus = 0, weaponBonus = 0, itemName } = params;
   const combat = params.world.combat;
   const nodeId = combat?.nodeId || actor.currentNodeId || params.world.campaignMap?.activeNodeId || 'node-start';
-  const nextActor: CharacterProfile = { ...actor };
+  let nextActor: CharacterProfile = { ...actor };
+  let inflictedWoundType: WoundArchetype | undefined;
+  const flagsAdded: string[] = [];
 
   const activeEnemies = getActiveRoomEnemies(params.world, nodeId);
   const primaryEnemy = activeEnemies[0];
@@ -252,6 +259,70 @@ export function resolveCombatTurn(params: {
       nextMomentumMap[actor.accountId] = 0;
       sfxKind = 'dice_miss';
       summary = `${actor.name}'s strike missed ${primaryEnemy.name}!`;
+    }
+  }
+
+  // Apply enemy deterministic `attackEffects` on contested/missed exchanges (e.g., Zombie Bite -> bite wound + infection!)
+  const enemyCounterHit =
+    !fled &&
+    actionKind !== 'guard' &&
+    (band === 'miss' || band === 'mixed') &&
+    primaryEnemy.attackEffects &&
+    primaryEnemy.attackEffects.length > 0 &&
+    primaryEnemy.vitality - enemyDamage > 0;
+
+  if (enemyCounterHit && primaryEnemy.attackEffects) {
+    const intentLower = (primaryEnemy.intent?.label || '').toLowerCase();
+    for (const ef of primaryEnemy.attackEffects) {
+      const moveOk =
+        !ef.moveLabel ||
+        ef.moveLabel === '*' ||
+        intentLower.includes(ef.moveLabel.toLowerCase());
+      if (!moveOk) continue;
+      const prob = ef.chancePercent ?? 100;
+      if (prob < 100 && Math.random() * 100 >= prob) continue;
+
+      const effectNotes: string[] = [];
+      if (ef.woundType) {
+        const partId = selectContextualBodyPart(`${primaryEnemy.name} ${ef.woundType}`);
+        const hit = inflictWound({
+          body: ensureBodyState(nextActor.body),
+          partId,
+          baseType: ef.woundType,
+          severity: band === 'miss' ? 2 : 1,
+          cause: `${primaryEnemy.name} (${primaryEnemy.intent?.label || ef.woundType})`,
+          currentMinute: params.world.clock?.totalMinutes ?? 0,
+        });
+        nextActor = {
+          ...nextActor,
+          body: hit.body,
+          hp: Math.round(hit.body.overallHealth),
+          maxHp: 100,
+        };
+        inflictedWoundType = ef.woundType;
+        effectNotes.push(hit.summary);
+      }
+      if (ef.meterDeltas && params.world.schema) {
+        let curMeters = ensureCharacterMeters(nextActor.customMeters, params.world.schema);
+        for (const [mId, delta] of Object.entries(ef.meterDeltas)) {
+          const res = adjustCharacterMeter({
+            meters: curMeters,
+            schema: params.world.schema,
+            meterId: mId,
+            delta,
+          });
+          curMeters = res.meters;
+          effectNotes.push(`${mId} ${delta >= 0 ? '+' : ''}${delta}`);
+        }
+        nextActor = { ...nextActor, customMeters: curMeters };
+      }
+      if (ef.setFlag) {
+        flagsAdded.push(ef.setFlag);
+      }
+      if (effectNotes.length > 0) {
+        summary = `${summary} [${primaryEnemy.name} counter: ${effectNotes.join(', ')}]`;
+      }
+      break;
     }
   }
 
@@ -354,5 +425,7 @@ export function resolveCombatTurn(params: {
     victory: false,
     fled: false,
     sfxKind,
+    ...(inflictedWoundType ? { inflictedWoundType } : {}),
+    ...(flagsAdded.length > 0 ? { flagsAdded } : {}),
   };
 }

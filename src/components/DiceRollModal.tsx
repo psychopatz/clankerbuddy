@@ -32,6 +32,8 @@ export function DiceRollModal() {
   const submitEntry = useRpgStore((s) => s.submitEntry);
   const closeRollTray = useRpgStore((s) => s.closeRollTray);
   const clearActiveDiceEvent = useRpgStore((s) => s.clearActiveDiceEvent);
+  const spendFateToken = useRpgStore((s) => s.spendFateToken);
+  const openRollTray = useRpgStore((s) => s.openRollTray);
 
   const [diceId, setDiceId] = useState<DicePresetId>('2d6');
   const [diceCount, setDiceCount] = useState<number>(2);
@@ -467,7 +469,41 @@ export function DiceRollModal() {
           )}
 
           {isPlayback && settled && (
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {(() => {
+                const selfProfile = activeAccount ? participants[activeAccount.id] : undefined;
+                const tokensLeft =
+                  selfProfile?.fateTokens ?? world?.schema?.fateToken?.startingCount ?? 3;
+                const tokenName = world?.schema?.fateToken?.name || 'Fate Token';
+                const canReroll =
+                  Boolean(activeDiceEvent) &&
+                  activeDiceEvent?.actorAccountId === activeAccount?.id &&
+                  (roll?.band === 'miss' || roll?.band === 'mixed') &&
+                  tokensLeft > 0;
+                if (!canReroll) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!spendFateToken()) return;
+                      const cat = activeDiceEvent?.roll.category;
+                      const cnt = activeDiceEvent?.roll.dice.length;
+                      clearActiveDiceEvent();
+                      openRollTray({
+                        kind: 'action',
+                        content: `Reroll (${cat || 'Action'})`,
+                        diceId: activeDiceEvent?.diceId || '2d6',
+                        category: cat || 'Action',
+                        diceCount: cnt,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/30"
+                    title={`Spend 1 ${tokenName} to reroll this outcome`}
+                  >
+                    🍀 Spend 1 {tokenName} ({tokensLeft} left) — Reroll
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 onClick={clearActiveDiceEvent}

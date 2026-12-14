@@ -346,6 +346,8 @@ export interface GearItem {
   lightMinutes?: number;
   /** Optional custom meter mutations when this item is consumed/used (e.g., { mana: +40 }). */
   meterDeltas?: Record<string, number>;
+  /** Optional world/status flags cleared when this item is used (e.g., ['infected', 'poisoned']). */
+  clearFlags?: string[];
   /** Baseline trade value in world currency (auto-estimated if omitted). */
   baseValue?: number;
 }
@@ -561,6 +563,8 @@ export interface ScenarioMeterDef {
   hpDrainPerHour?: number;
   /** Reset value used when `peak_reset` fires (defaults to `min`). */
   resetTo?: number;
+  /** When true, bar stays hidden from HUD & LLM until triggered by a rule/attack (e.g., Infection countdown). */
+  hiddenUntilTriggered?: boolean;
 }
 
 export interface ScenarioWeatherDef {
@@ -660,6 +664,7 @@ export interface ScenarioCustomRecipe {
   description: string;
   minutesSpent: number;
   requiresHeat?: boolean;
+  requiredSkill?: SkillId;
   ingredientTags: string[];
   outputItem: GearItem;
 }
@@ -671,7 +676,13 @@ export type RuleTriggerKind =
   | 'on_roll_crit'
   | 'on_enter_room'
   | 'on_scavenge'
-  | 'on_item_used';
+  | 'on_item_used'
+  | 'on_combat_start'
+  | 'on_combat_round'
+  | 'on_weather_change'
+  | 'on_wound_inflicted'
+  | 'on_custom_action'
+  | 'on_craft';
 
 export type RuleComparator = '<' | '<=' | '==' | '!=' | '>=' | '>';
 
@@ -690,7 +701,12 @@ export type RuleCondition =
   | { kind: 'party_alone'; value: boolean }
   | { kind: 'has_item_tag'; tag: string; negate?: boolean }
   | { kind: 'wearing_tag'; tag: string; negate?: boolean }
-  | { kind: 'chance'; percent: number };
+  | { kind: 'chance'; percent: number }
+  | { kind: 'day'; op: RuleComparator; value: number }
+  | { kind: 'has_flag'; flag: string; negate?: boolean }
+  | { kind: 'in_combat'; value: boolean }
+  | { kind: 'wound_archetype'; archetype: WoundArchetype; negate?: boolean }
+  | { kind: 'action_id'; actionId: string };
 
 export type RuleAction =
   | { kind: 'adjust_meter'; meterId: string; delta: number; perHour?: boolean }
@@ -704,7 +720,12 @@ export type RuleAction =
   | { kind: 'adjust_money'; delta: number }
   | { kind: 'set_ui_icon'; target: 'heart'; icon: UiIconSpec }
   | { kind: 'set_accent'; colorHex: string }
-  | { kind: 'log_event'; text: string };
+  | { kind: 'log_event'; text: string }
+  | { kind: 'set_flag'; flag: string }
+  | { kind: 'clear_flag'; flag: string }
+  | { kind: 'toast'; text: string; tone?: 'info' | 'warning' | 'error' | 'success' }
+  | { kind: 'adjust_hp'; delta: number }
+  | { kind: 'grant_item'; itemName: string };
 
 export interface WorldRuleBlock {
   id: string;
@@ -729,6 +750,16 @@ export interface RuleTraceEntry {
 
 export type InhabitantFaction = 'friendly' | 'neutral' | 'enemy' | 'boss';
 
+export interface EnemyAttackEffect {
+  /** Move label substring or '*' for any attack by this enemy. */
+  moveLabel?: string;
+  woundType?: WoundArchetype;
+  meterDeltas?: Record<string, number>;
+  setFlag?: string;
+  /** 1..100 probability on hit (default 100). */
+  chancePercent?: number;
+}
+
 export interface WorldInhabitantDef {
   id: string;
   name: string;
@@ -744,6 +775,62 @@ export interface WorldInhabitantDef {
   threatLevel?: 1 | 2 | 3;
   /** Bespoke telegraphed JRPG combat intents (e.g., "Lunging Frostbite · Heavy"). */
   signatureMoves?: string[];
+  /** Deterministic mechanical payloads on enemy hit (e.g., Zombie Bite -> bite wound + infection +25). */
+  attackEffects?: EnemyAttackEffect[];
+}
+
+export type GmStorytellerStyle = 'balanced' | 'chaotic' | 'merciful' | 'brutal';
+export type WorldContentTone = 'grounded' | 'gritty' | 'cozy' | 'mature_18';
+
+export interface WorldGmPersona {
+  id: string;
+  name: string;
+  icon?: UiIconSpec;
+  style: GmStorytellerStyle;
+  /** 1-line GM voice & demeanor injected into static system context. */
+  demeanor: string;
+}
+
+export interface WorldFateTokenConfig {
+  name: string;
+  icon?: UiIconSpec;
+  startingCount: number;
+  maxCount?: number;
+}
+
+export interface WorldTraitOption {
+  id: string;
+  name: string;
+  description: string;
+  icon?: UiIconSpec;
+  category?: string;
+}
+
+export interface WorldTraitPool {
+  strengths: WorldTraitOption[];
+  flaws: WorldTraitOption[];
+}
+
+export interface WorldStarterItemOption {
+  id: string;
+  name: string;
+  icon?: UiIconSpec;
+  tier: 'common' | 'uncommon' | 'rare';
+  kind?: GearKind;
+  effect?: GearEffect;
+  tags?: string[];
+}
+
+export interface WorldActionVerbDef {
+  id: string;
+  label: string;
+  icon?: UiIconSpec;
+  keywords: string[];
+  skill?: SkillId;
+  difficultyDice?: 1 | 2 | 3 | 4;
+  onSuccessMeters?: Record<string, number>;
+  onFailMeters?: Record<string, number>;
+  narrativeHint?: string;
 }
 
 export interface WorldOccupationDef {
@@ -777,6 +864,20 @@ export interface WorldSchema {
   customItems: GearItem[];
   customRecipes: ScenarioCustomRecipe[];
   rules: WorldRuleBlock[];
+  /** RimWorld-style GM Storyteller persona controlling event pacing & prose voice. */
+  gmPersona?: WorldGmPersona;
+  /** Explicit tone boundary (e.g., grounded, gritty, cozy, mature_18). */
+  contentTone?: WorldContentTone;
+  /** Era & material culture guide for coherent emergent item generation (0 bloat, prevents drift). */
+  lootLore?: string;
+  /** Strategic reroll meta-token config (defaults to 3 🍀 Fate Tokens). */
+  fateToken?: WorldFateTokenConfig;
+  /** Curated scenario trait pool feeding the Greed-to-Dice startup & Pure RNG draft. */
+  traitPool?: WorldTraitPool;
+  /** Curated tiered starter items feeding the Greed-to-Dice startup & Pure RNG draft. */
+  starterItemPool?: WorldStarterItemOption[];
+  /** Scenario-specific custom verbs/capabilities (e.g., Disinfect Bite, Jack In, Channel Ward, Flirt). */
+  customActions?: WorldActionVerbDef[];
   /** Grounded regional cast (Friendlies, Neutrals, Enemies, Bosses) with sprites & moves. */
   inhabitants?: WorldInhabitantDef[];
   /** Gated custom scenario occupations (up to 6, max 4 skill pts each). */
@@ -889,6 +990,8 @@ export interface RoomEnemy {
   spriteDataUrl?: string;
   /** Bespoke telegraphed JRPG combat intents drawn from WorldInhabitantDef. */
   signatureMoves?: string[];
+  /** Deterministic mechanical payloads on enemy hit (e.g., bite -> infection). */
+  attackEffects?: EnemyAttackEffect[];
   /** Telegraphed next move displayed in the JRPG Combat Stage Banner. */
   intent?: EnemyIntent;
   /** Current tactical posture (staggered enemies deal reduced damage and lose heavy windups). */
@@ -1118,6 +1221,8 @@ export interface CharacterProfile {
   skills?: CharacterSkills;
   stats?: CharacterStats;
   traits?: CharacterTrait[];
+  /** Strategic reroll meta-tokens (default 3 🍀 Fate Tokens, rare scavenge find). */
+  fateTokens?: number;
   /** Explicit flag marking that this character has completed session setup (prevents false modal re-triggers on Resume). */
   setupComplete?: boolean;
   /** Display names kept in sync with `gear` for backward compatibility. */
@@ -1180,6 +1285,10 @@ export interface WorldConfig {
   npcs?: CampaignNpc[];
   /** Active JRPG-style tactical combat encounter (synced to all peers). */
   combat?: CombatEncounter | null;
+  /** Host-authoritative world/story milestone flags (e.g., 'power_out', 'bitten', 'helicopter_done'). */
+  worldFlags?: string[];
+  /** Storyteller pacing counter tracking quiet turns since the last major event. */
+  turnsSinceLastEvent?: number;
   activeModelLabel?: string;
 }
 

@@ -1,29 +1,109 @@
 import type {
   CharacterProfile,
   CharacterStats,
+  EnemyAttackEffect,
   GearItem,
+  GmStorytellerStyle,
   InhabitantFaction,
   MedicalActionKind,
   MeterBoundaryBehavior,
+  ScenarioCustomRecipe,
   ScenarioMeterDef,
   ScenarioMeterThreshold,
   ScenarioWeatherDef,
   SkillId,
+  UiIconSpec,
   WeatherKind,
+  WorldActionVerbDef,
   WorldConfig,
+  WorldContentTone,
   WorldCoreNeedsConfig,
+  WorldFateTokenConfig,
   WorldGeography,
+  WorldGmPersona,
   WorldInhabitantDef,
   WorldOccupationDef,
   WorldOddsConfig,
   WorldSchema,
+  WorldStarterItemOption,
   WorldStatProfileDef,
+  WorldTraitOption,
+  WorldTraitPool,
   WorldUiTheme,
   WorldWeather,
   WoundArchetype,
 } from '../../types/rpg';
 import { SKILL_ORDER } from './skills';
 import { sanitizeHexColor, sanitizeUiIconSpec } from './svgSanitize';
+
+export const GM_PERSONA_PRESETS: WorldGmPersona[] = [
+  {
+    id: 'chronicler',
+    name: 'The Chronicler',
+    icon: { kind: 'emoji', value: '⚖️' },
+    style: 'balanced',
+    demeanor: 'Grounded, fair, and atmospheric — escalates tension steadily with breathing room between crises.',
+  },
+  {
+    id: 'chaos-gremlin',
+    name: 'Chaos Gremlin',
+    icon: { kind: 'emoji', value: '🎲' },
+    style: 'chaotic',
+    demeanor: 'Dry, mischievous, and wildly unpredictable — swings between bizarre windfalls and sudden ambushes.',
+  },
+  {
+    id: 'hearthkeeper',
+    name: 'The Hearthkeeper',
+    icon: { kind: 'emoji', value: '🕯️' },
+    style: 'merciful',
+    demeanor: 'Warm, vivid, and character-focused — gives longer breathers, generous finds, and heartfelt NPC moments.',
+  },
+  {
+    id: 'iron-warden',
+    name: 'The Iron Warden',
+    icon: { kind: 'emoji', value: '💀' },
+    style: 'brutal',
+    demeanor: 'Terse, stark, and unforgiving — relentless survival pressure, scarce loot, and sharp consequences.',
+  },
+];
+
+export const DEFAULT_FATE_TOKEN: WorldFateTokenConfig = {
+  name: 'Fate Tokens',
+  icon: { kind: 'emoji', value: '🍀' },
+  startingCount: 3,
+  maxCount: 5,
+};
+
+export function inferMeterEmoji(label: string): UiIconSpec {
+  const l = label.toLowerCase();
+  if (/infect|virus|plague|blight|toxic|poison|venom/.test(l)) return { kind: 'emoji', value: '🦠' };
+  if (/rad|fallout|nuke|gamma/.test(l)) return { kind: 'emoji', value: '☢️' };
+  if (/stress|panic|fear|dread|terror|sanity/.test(l)) return { kind: 'emoji', value: '😰' };
+  if (/pain|ache|agony|trauma|bleed/.test(l)) return { kind: 'emoji', value: '🩹' };
+  if (/morale|hope|spirit|resolve|courage/.test(l)) return { kind: 'emoji', value: '🔥' };
+  if (/mana|arcana|magic|ether|psi/.test(l)) return { kind: 'emoji', value: '🔮' };
+  if (/light|lantern|torch|fuel|battery|power/.test(l)) return { kind: 'emoji', value: '🏮' };
+  if (/oxy|air|breath|o2/.test(l)) return { kind: 'emoji', value: '🫧' };
+  if (/heat|wanted|alert|alarm|trace|suspicion/.test(l)) return { kind: 'emoji', value: '🚨' };
+  if (/cred|fame|rep|rizz|charm|lust|arousal/.test(l)) return { kind: 'emoji', value: '✨' };
+  if (/cold|frost|freeze|warmth|temp/.test(l)) return { kind: 'emoji', value: '❄️' };
+  if (/blood|vamp|hunger/.test(l)) return { kind: 'emoji', value: '🩸' };
+  if (/steam|pressure/.test(l)) return { kind: 'emoji', value: '⚙️' };
+  return { kind: 'emoji', value: '📊' };
+}
+
+export function inferWeatherEmoji(label: string): UiIconSpec {
+  const l = label.toLowerCase();
+  if (/thunder|lightning|tempest/.test(l)) return { kind: 'emoji', value: '⛈️' };
+  if (/blizzard|snow|frost|ice|winter|sleet/.test(l)) return { kind: 'emoji', value: '❄️' };
+  if (/acid|toxic|rad|fallout/.test(l)) return { kind: 'emoji', value: '☢️' };
+  if (/rain|drizzle|shower|monsoon|downpour/.test(l)) return { kind: 'emoji', value: '🌧️' };
+  if (/fog|mist|haze|smog|ash/.test(l)) return { kind: 'emoji', value: '🌫️' };
+  if (/clear|sun|bright|fair|warm|heat/.test(l)) return { kind: 'emoji', value: '☀️' };
+  if (/overcast|cloud|grey|gray|dull/.test(l)) return { kind: 'emoji', value: '☁️' };
+  if (/wind|gale|gust|dust|sand/.test(l)) return { kind: 'emoji', value: '💨' };
+  return { kind: 'emoji', value: '🌤️' };
+}
 
 function clampStatTriple(raw?: Partial<CharacterStats>): CharacterStats {
   const stats: CharacterStats = {
@@ -97,6 +177,24 @@ export function createDefaultWorldSchema(
       ? partial.customRecipes.map((r) => ({ ...r }))
       : [],
     rules: Array.isArray(partial?.rules) ? partial.rules.map((r) => ({ ...r })) : [],
+    ...(partial?.gmPersona ? { gmPersona: { ...partial.gmPersona } } : {}),
+    ...(partial?.contentTone ? { contentTone: partial.contentTone } : {}),
+    ...(partial?.lootLore ? { lootLore: partial.lootLore } : {}),
+    ...(partial?.fateToken ? { fateToken: { ...partial.fateToken } } : {}),
+    ...(partial?.traitPool
+      ? {
+          traitPool: {
+            strengths: partial.traitPool.strengths.map((t) => ({ ...t })),
+            flaws: partial.traitPool.flaws.map((t) => ({ ...t })),
+          },
+        }
+      : {}),
+    ...(Array.isArray(partial?.starterItemPool)
+      ? { starterItemPool: partial.starterItemPool.map((it) => ({ ...it })) }
+      : {}),
+    ...(Array.isArray(partial?.customActions)
+      ? { customActions: partial.customActions.map((a) => ({ ...a, keywords: [...a.keywords] })) }
+      : {}),
     ...(Array.isArray(partial?.inhabitants)
       ? { inhabitants: partial.inhabitants.map((h) => ({ ...h })) }
       : {}),
@@ -170,7 +268,7 @@ export function sanitizeMeterDef(raw: Partial<ScenarioMeterDef>): ScenarioMeterD
         .slice(0, 5)
     : [];
 
-  const icon = sanitizeUiIconSpec(raw.icon);
+  const icon = sanitizeUiIconSpec(raw.icon) ?? inferMeterEmoji(label);
   const onZero = sanitizeBoundary(raw.onZero);
   const onMax = sanitizeBoundary(raw.onMax);
 
@@ -182,7 +280,7 @@ export function sanitizeMeterDef(raw: Partial<ScenarioMeterDef>): ScenarioMeterD
         ? raw.description.trim().slice(0, 120)
         : `Tracks ${label} (${min}–${max}).`,
     colorHex: sanitizeHexColor(raw.colorHex, '#38bdf8'),
-    ...(icon ? { icon } : {}),
+    icon,
     min,
     max,
     initial,
@@ -205,6 +303,7 @@ export function sanitizeMeterDef(raw: Partial<ScenarioMeterDef>): ScenarioMeterD
     ...(typeof raw.resetTo === 'number' && Number.isFinite(raw.resetTo)
       ? { resetTo: clamp(Math.round(raw.resetTo), min, max) }
       : {}),
+    ...(raw.hiddenUntilTriggered ? { hiddenUntilTriggered: true } : {}),
   };
 }
 
@@ -219,7 +318,7 @@ export function sanitizeWeatherDef(raw: Partial<ScenarioWeatherDef>): ScenarioWe
       ? (raw.ambienceStyle as ScenarioWeatherDef['ambienceStyle'])
       : 'wind';
 
-  const icon = sanitizeUiIconSpec(raw.icon);
+  const icon = sanitizeUiIconSpec(raw.icon) ?? inferWeatherEmoji(label);
   const meterEffects = Array.isArray(raw.meterEffects)
     ? raw.meterEffects
         .filter((e) => e && typeof e.meterId === 'string' && Number.isFinite(e.deltaPerHour))
@@ -876,7 +975,12 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
     typeof raw.description === 'string' && raw.description.trim()
       ? raw.description.trim().slice(0, 140)
       : `${name} (${role})`;
-  const icon = sanitizeUiIconSpec(raw.icon);
+  const icon =
+    sanitizeUiIconSpec(raw.icon) ??
+    ({
+      kind: 'emoji',
+      value: faction === 'friendly' ? '🧭' : faction === 'neutral' ? '👤' : faction === 'boss' ? '💀' : '👹',
+    } as UiIconSpec);
   const spriteDataUrl =
     typeof raw.spriteDataUrl === 'string' && raw.spriteDataUrl.startsWith('data:image/')
       ? raw.spriteDataUrl
@@ -904,17 +1008,62 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
         .slice(0, 4)
     : undefined;
 
+  const validWounds = new Set<WoundArchetype>([
+    'scratch',
+    'laceration',
+    'deep_wound',
+    'bite',
+    'fracture',
+    'burn',
+    'embedded',
+    'projectile',
+    'blunt',
+  ]);
+  const attackEffects: EnemyAttackEffect[] | undefined = Array.isArray(raw.attackEffects)
+    ? raw.attackEffects
+        .filter((ef): ef is EnemyAttackEffect => Boolean(ef && typeof ef === 'object'))
+        .map((ef): EnemyAttackEffect => {
+          const cleanDeltas: Record<string, number> = {};
+          if (ef.meterDeltas && typeof ef.meterDeltas === 'object') {
+            for (const [mk, mv] of Object.entries(ef.meterDeltas)) {
+              const sid = slugifyMeterId(mk);
+              if (sid && Number.isFinite(Number(mv)) && Number(mv) !== 0) {
+                cleanDeltas[sid] = clamp(Math.round(Number(mv)), -100, 100);
+              }
+            }
+          }
+          return {
+            ...(typeof ef.moveLabel === 'string' && ef.moveLabel.trim()
+              ? { moveLabel: ef.moveLabel.trim().slice(0, 40) }
+              : {}),
+            ...(typeof ef.woundType === 'string' && validWounds.has(ef.woundType as WoundArchetype)
+              ? { woundType: ef.woundType as WoundArchetype }
+              : {}),
+            ...(Object.keys(cleanDeltas).length > 0 ? { meterDeltas: cleanDeltas } : {}),
+            ...(typeof ef.setFlag === 'string' && ef.setFlag.trim()
+              ? { setFlag: slugifyMeterId(ef.setFlag) }
+              : {}),
+            ...(Number.isFinite(ef.chancePercent)
+              ? { chancePercent: clamp(Math.round(Number(ef.chancePercent)), 1, 100) }
+              : {}),
+          };
+        })
+        .filter((ef) => Boolean(ef.woundType || ef.meterDeltas || ef.setFlag))
+        .slice(0, 4)
+    : undefined;
+
   return {
     id,
     name,
     faction,
     role,
     description,
-    ...(icon ? { icon } : {}),
+    icon,
     ...(spriteDataUrl ? { spriteDataUrl } : {}),
     ...(vitality !== undefined ? { vitality } : {}),
     ...(threatLevel !== undefined ? { threatLevel } : {}),
     ...(signatureMoves && signatureMoves.length > 0 ? { signatureMoves } : {}),
+    ...(attackEffects && attackEffects.length > 0 ? { attackEffects } : {}),
   };
 }
 
@@ -931,7 +1080,7 @@ export function sanitizeOccupationDef(raw: Partial<WorldOccupationDef>): WorldOc
     typeof raw.tagline === 'string' && raw.tagline.trim()
       ? raw.tagline.trim().slice(0, 96)
       : `Trained ${label} adapted to this world.`;
-  const icon = sanitizeUiIconSpec(raw.icon);
+  const icon = sanitizeUiIconSpec(raw.icon) ?? ({ kind: 'emoji', value: '🎒' } as UiIconSpec);
 
   const startingSkills: Partial<Record<SkillId, number>> = {};
   let budgetLeft = 4;
@@ -978,6 +1127,300 @@ export function sanitizeStatProfileDef(raw: Partial<WorldStatProfileDef>): World
   const id = slugifyMeterId(typeof raw.id === 'string' && raw.id.trim() ? raw.id : label) || `prof-${Date.now().toString(36).slice(-4)}`;
   const stats = clampStatTriple(raw.stats);
   return { id, label, stats };
+}
+
+const VALID_GM_STYLES = new Set<GmStorytellerStyle>(['balanced', 'chaotic', 'merciful', 'brutal']);
+const VALID_CONTENT_TONES = new Set<WorldContentTone>(['grounded', 'gritty', 'cozy', 'mature_18']);
+
+export function sanitizeContentTone(raw: unknown): WorldContentTone | undefined {
+  return typeof raw === 'string' && VALID_CONTENT_TONES.has(raw as WorldContentTone)
+    ? (raw as WorldContentTone)
+    : undefined;
+}
+
+export function sanitizeGmPersona(raw?: Partial<WorldGmPersona> | null): WorldGmPersona | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 36) : '';
+  if (!name) return undefined;
+  const style: GmStorytellerStyle =
+    typeof raw.style === 'string' && VALID_GM_STYLES.has(raw.style as GmStorytellerStyle)
+      ? (raw.style as GmStorytellerStyle)
+      : 'balanced';
+  const preset = GM_PERSONA_PRESETS.find((p) => p.style === style) ?? GM_PERSONA_PRESETS[0];
+  return {
+    id: slugifyMeterId(raw.id || name) || preset.id,
+    name,
+    icon: sanitizeUiIconSpec(raw.icon) ?? preset.icon,
+    style,
+    demeanor:
+      typeof raw.demeanor === 'string' && raw.demeanor.trim()
+        ? raw.demeanor.trim().slice(0, 180)
+        : preset.demeanor,
+  };
+}
+
+export function sanitizeFateToken(raw?: Partial<WorldFateTokenConfig> | null): WorldFateTokenConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 28) : DEFAULT_FATE_TOKEN.name;
+  const startingCount = Number.isFinite(raw.startingCount) ? clamp(Math.round(Number(raw.startingCount)), 0, 5) : 3;
+  const maxCount = Number.isFinite(raw.maxCount) ? clamp(Math.round(Number(raw.maxCount)), Math.max(1, startingCount), 8) : 5;
+  return {
+    name,
+    icon: sanitizeUiIconSpec(raw.icon) ?? DEFAULT_FATE_TOKEN.icon,
+    startingCount,
+    maxCount,
+  };
+}
+
+export function sanitizeTraitPool(raw?: Partial<WorldTraitPool> | null): WorldTraitPool | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const cleanList = (arr: unknown, fallbackEmoji: string): WorldTraitOption[] => {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set<string>();
+    const out: WorldTraitOption[] = [];
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Partial<WorldTraitOption>;
+      const name = typeof r.name === 'string' ? r.name.trim().slice(0, 32) : '';
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      out.push({
+        id: slugifyMeterId(r.id || name) || `trait-${out.length + 1}`,
+        name,
+        description: typeof r.description === 'string' && r.description.trim() ? r.description.trim().slice(0, 100) : name,
+        icon: sanitizeUiIconSpec(r.icon) ?? { kind: 'emoji', value: fallbackEmoji },
+        ...(typeof r.category === 'string' && r.category.trim() ? { category: r.category.trim().slice(0, 24) } : {}),
+      });
+      if (out.length >= 8) break;
+    }
+    return out;
+  };
+  const strengths = cleanList(raw.strengths, '✨');
+  const flaws = cleanList(raw.flaws, '⚠️');
+  if (strengths.length === 0 && flaws.length === 0) return undefined;
+  return { strengths, flaws };
+}
+
+export function sanitizeStarterItemPool(raw: unknown): WorldStarterItemOption[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: WorldStarterItemOption[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Partial<WorldStarterItemOption>;
+    const name = typeof r.name === 'string' ? r.name.trim().slice(0, 36) : '';
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    const tier: 'common' | 'uncommon' | 'rare' =
+      r.tier === 'rare' || r.tier === 'uncommon' || r.tier === 'common' ? r.tier : 'common';
+    out.push({
+      id: slugifyMeterId(r.id || name) || `starter-${out.length + 1}`,
+      name,
+      icon: sanitizeUiIconSpec(r.icon) ?? { kind: 'emoji', value: tier === 'rare' ? '💎' : tier === 'uncommon' ? '🧰' : '🎒' },
+      tier,
+      ...(r.kind ? { kind: r.kind } : {}),
+      ...(r.effect ? { effect: r.effect } : {}),
+      ...(Array.isArray(r.tags) ? { tags: r.tags.filter((t): t is string => typeof t === 'string').slice(0, 4) } : {}),
+    });
+    if (out.length >= 14) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function sanitizeCustomAction(raw: Partial<WorldActionVerbDef>): WorldActionVerbDef | null {
+  const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 32) : '';
+  if (!label || label.length < 2) return null;
+  const id = slugifyMeterId(raw.id || label) || `act-${Date.now().toString(36).slice(-4)}`;
+  const keywords = Array.isArray(raw.keywords)
+    ? raw.keywords
+        .filter((k): k is string => typeof k === 'string' && k.trim().length >= 2)
+        .map((k) => k.trim().toLowerCase().slice(0, 24))
+        .slice(0, 6)
+    : [label.toLowerCase()];
+  const cleanMeters = (rec: unknown): Record<string, number> | undefined => {
+    if (!rec || typeof rec !== 'object') return undefined;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(rec as Record<string, unknown>)) {
+      const mid = slugifyMeterId(k);
+      if (mid && Number.isFinite(Number(v)) && Number(v) !== 0) {
+        out[mid] = clamp(Math.round(Number(v)), -100, 100);
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  const onSuccessMeters = cleanMeters(raw.onSuccessMeters);
+  const onFailMeters = cleanMeters(raw.onFailMeters);
+  const diff = Number(raw.difficultyDice);
+  const difficultyDice: 1 | 2 | 3 | 4 = diff === 1 || diff === 3 || diff === 4 ? diff : 2;
+  return {
+    id,
+    label,
+    icon: sanitizeUiIconSpec(raw.icon) ?? { kind: 'emoji', value: '⚡' },
+    keywords: keywords.length > 0 ? keywords : [label.toLowerCase()],
+    ...(raw.skill && VALID_SKILLS.has(raw.skill) ? { skill: raw.skill } : {}),
+    difficultyDice,
+    ...(onSuccessMeters ? { onSuccessMeters } : {}),
+    ...(onFailMeters ? { onFailMeters } : {}),
+    ...(typeof raw.narrativeHint === 'string' && raw.narrativeHint.trim()
+      ? { narrativeHint: raw.narrativeHint.trim().slice(0, 140) }
+      : {}),
+  };
+}
+
+export function sanitizeCustomRecipe(raw: Partial<ScenarioCustomRecipe>): ScenarioCustomRecipe | null {
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 36) : '';
+  if (!name || name.length < 2) return null;
+  const id = slugifyMeterId(raw.id || name) || `rec-${Date.now().toString(36).slice(-4)}`;
+  const ingredientTags = Array.isArray(raw.ingredientTags)
+    ? raw.ingredientTags
+        .filter((t): t is string => typeof t === 'string' && t.trim().length >= 2)
+        .map((t) => t.trim().toLowerCase().slice(0, 24))
+        .slice(0, 4)
+    : ['materials'];
+  const outRaw = raw.outputItem;
+  const outputItem: GearItem = outRaw && typeof outRaw === 'object' && typeof outRaw.name === 'string' && outRaw.name.trim()
+    ? {
+        id: slugifyMeterId(outRaw.id || outRaw.name) || `item-${id}`,
+        name: outRaw.name.trim().slice(0, 36),
+        kind: outRaw.kind || 'consumable',
+        effect: outRaw.effect || 'utility',
+        uses: typeof outRaw.uses === 'number' ? clamp(Math.round(outRaw.uses), 1, 10) : 2,
+        weightKg: typeof outRaw.weightKg === 'number' ? Math.max(0.1, outRaw.weightKg) : 0.4,
+        tags: Array.isArray(outRaw.tags) ? outRaw.tags.slice(0, 5) : [slugifyMeterId(outRaw.name)],
+        ...(outRaw.meterDeltas ? { meterDeltas: outRaw.meterDeltas } : {}),
+        ...(Array.isArray(outRaw.clearFlags) ? { clearFlags: outRaw.clearFlags.map((f) => slugifyMeterId(f)).filter(Boolean) } : {}),
+      }
+    : {
+        id: `item-${id}`,
+        name,
+        kind: 'consumable',
+        effect: 'utility',
+        uses: 2,
+        weightKg: 0.4,
+        tags: [slugifyMeterId(name)],
+      };
+  return {
+    id,
+    name,
+    description: typeof raw.description === 'string' && raw.description.trim() ? raw.description.trim().slice(0, 120) : `Craft ${name}.`,
+    minutesSpent: Number.isFinite(raw.minutesSpent) ? clamp(Math.round(Number(raw.minutesSpent)), 5, 240) : 20,
+    ...(raw.requiresHeat ? { requiresHeat: true } : {}),
+    ...(raw.requiredSkill && VALID_SKILLS.has(raw.requiredSkill) ? { requiredSkill: raw.requiredSkill } : {}),
+    ingredientTags: ingredientTags.length > 0 ? ingredientTags : ['materials'],
+    outputItem,
+  };
+}
+
+/**
+ * Returns true if a Stat Module should be shown in the player HUD & LLM prompt.
+ * Dormant `hiddenUntilTriggered` bars stay hidden until their value moves off initial or a matching flag is active.
+ */
+export function isMeterVisibleToPlayer(
+  meter: ScenarioMeterDef,
+  currentValue: number | undefined,
+  worldFlags?: string[]
+): boolean {
+  if (!meter.hiddenUntilTriggered) return true;
+  if (typeof currentValue === 'number' && currentValue !== meter.initial) return true;
+  if (worldFlags && worldFlags.length > 0) {
+    const idLower = meter.id.toLowerCase();
+    return worldFlags.some((f) => {
+      const fl = f.toLowerCase();
+      return fl === idLower || fl.includes(idLower) || idLower.includes(fl);
+    });
+  }
+  return false;
+}
+
+export function getFallbackTraitPool(genre?: string): WorldTraitPool {
+  const g = (genre || '').toLowerCase();
+  if (/fantasy|arcana|medieval/.test(g)) {
+    return {
+      strengths: [
+        { id: 'str-keen-ward', name: 'Arcane Attuned', description: '+1 when sensing wards, relics, or magic.', icon: { kind: 'emoji', value: '🔮' } },
+        { id: 'str-iron-stance', name: 'Shield-Wall Veteran', description: '+1 when holding ground or parrying blows.', icon: { kind: 'emoji', value: '🛡️' } },
+        { id: 'str-catfoot', name: 'Crypt Stalker', description: '+1 on stealth and ruin scouting checks.', icon: { kind: 'emoji', value: '🗝️' } },
+        { id: 'str-herbalist', name: 'Field Herbalist', description: '+1 when tending wounds or brewing tonics.', icon: { kind: 'emoji', value: '🌿' } },
+      ],
+      flaws: [
+        { id: 'flw-oathbound', name: 'Oath-Bound Pride', description: '-1 when forced to retreat or break word.', icon: { kind: 'emoji', value: '⚖️' } },
+        { id: 'flw-blight-scar', name: 'Old Blight Scar', description: '-1 resisting curses or arcane corruption.', icon: { kind: 'emoji', value: '☣️' } },
+        { id: 'flw-heavy-gait', name: 'Clanking Armor', description: '-1 on quiet stealth maneuvers.', icon: { kind: 'emoji', value: '🥾' } },
+        { id: 'flw-reckless', name: 'Reckless Zeal', description: '-1 when exercising patience or caution.', icon: { kind: 'emoji', value: '🔥' } },
+      ],
+    };
+  }
+  if (/sci|cyber|neon|space/.test(g)) {
+    return {
+      strengths: [
+        { id: 'str-icebreaker', name: 'Fast Splicer', description: '+1 hacking locks, drones, or terminals.', icon: { kind: 'emoji', value: '💻' } },
+        { id: 'str-streetwise', name: 'Sprawl Connected', description: '+1 bargaining with fixers or reading crowds.', icon: { kind: 'emoji', value: '🕶️' } },
+        { id: 'str-reflex', name: 'Wired Reflexes', description: '+1 dodging ambushes or firing first.', icon: { kind: 'emoji', value: '⚡' } },
+        { id: 'str-ghost', name: 'Signal Ghost', description: '+1 slipping past cameras and sweeps.', icon: { kind: 'emoji', value: '📡' } },
+      ],
+      flaws: [
+        { id: 'flw-wanted', name: 'Corp Blacklist', description: '-1 blending in around security checkpoints.', icon: { kind: 'emoji', value: '🚨' } },
+        { id: 'flw-glitch', name: 'Cheap Chrome', description: '-1 under electrical shock or heavy rain.', icon: { kind: 'emoji', value: '🔌' } },
+        { id: 'flw-debt', name: 'Fixer Debt', description: '-1 haggling over steep prices.', icon: { kind: 'emoji', value: '💳' } },
+        { id: 'flw-nerves', name: 'Stim Jitters', description: '-1 on steady long-range aim.', icon: { kind: 'emoji', value: '💉' } },
+      ],
+    };
+  }
+  return {
+    strengths: [
+      { id: 'str-keen-hearing', name: 'Keen Hearing', description: '+1 spotting ambushes, footsteps, or hidden exits.', icon: { kind: 'emoji', value: '👂' } },
+      { id: 'str-stout', name: 'Stout Frame', description: '+1 enduring cold, hauling gear, or melee brawls.', icon: { kind: 'emoji', value: '💪' } },
+      { id: 'str-improviser', name: 'Field Improviser', description: '+1 jury-rigging tools, barricades, or repairs.', icon: { kind: 'emoji', value: '🔧' } },
+      { id: 'str-steady-hands', name: 'Steady Hands', description: '+1 bandaging wounds or threading tight shots.', icon: { kind: 'emoji', value: '🩹' } },
+    ],
+    flaws: [
+      { id: 'flw-bad-knee', name: 'Old Knee Injury', description: '-1 sprinting, climbing, or fleeing.', icon: { kind: 'emoji', value: '🦵' } },
+      { id: 'flw-short-sighted', name: 'Short-Sighted', description: '-1 scouting distant threats in dim light.', icon: { kind: 'emoji', value: '👓' } },
+      { id: 'flw-nervous', name: 'High-Strung', description: '-1 keeping calm in pitch darkness or ambushes.', icon: { kind: 'emoji', value: '😰' } },
+      { id: 'flw-heavy-sleeper', name: 'Restless Fatigue', description: '-1 pushing through long sleepless stretches.', icon: { kind: 'emoji', value: '😴' } },
+    ],
+  };
+}
+
+export function getFallbackStarterItemPool(genre?: string): WorldStarterItemOption[] {
+  const g = (genre || '').toLowerCase();
+  if (/fantasy|arcana|medieval/.test(g)) {
+    return [
+      { id: 'it-rations', name: 'Traveler Hardtack', icon: { kind: 'emoji', value: '🍞' }, tier: 'common', kind: 'food', effect: 'heal', tags: ['food'] },
+      { id: 'it-linen', name: 'Clean Linen Wraps', icon: { kind: 'emoji', value: '🩹' }, tier: 'common', kind: 'medical', effect: 'heal', tags: ['bandage', 'medical'] },
+      { id: 'it-torch', name: 'Pitch-Wrapped Torch', icon: { kind: 'emoji', value: '🔥' }, tier: 'common', kind: 'light', effect: 'utility', tags: ['light'] },
+      { id: 'it-dagger', name: 'Iron Belt Dagger', icon: { kind: 'emoji', value: '🗡️' }, tier: 'common', kind: 'weapon', effect: 'boost', tags: ['weapon'] },
+      { id: 'it-mana-vial', name: 'Blue Mana Tonic', icon: { kind: 'emoji', value: '🧪' }, tier: 'uncommon', kind: 'consumable', effect: 'utility', tags: ['mana', 'potion'] },
+      { id: 'it-lockpicks', name: 'Thief Lockpick Roll', icon: { kind: 'emoji', value: '🗝️' }, tier: 'uncommon', kind: 'tool', effect: 'utility', tags: ['tools', 'lockpick'] },
+      { id: 'it-steel-blade', name: 'Tempered Arming Sword', icon: { kind: 'emoji', value: '⚔️' }, tier: 'uncommon', kind: 'weapon', effect: 'boost', tags: ['weapon'] },
+      { id: 'it-ward-cloak', name: 'Warded Ash-Cloak', icon: { kind: 'emoji', value: '🧥' }, tier: 'rare', kind: 'clothing', effect: 'utility', tags: ['clothing', 'ward'] },
+      { id: 'it-relic-focus', name: 'Runed Ember Focus', icon: { kind: 'emoji', value: '🔮' }, tier: 'rare', kind: 'tool', effect: 'boost', tags: ['magic', 'relic'] },
+    ];
+  }
+  if (/sci|cyber|neon|space/.test(g)) {
+    return [
+      { id: 'it-noodles', name: 'Self-Heating Ration Pack', icon: { kind: 'emoji', value: '🍜' }, tier: 'common', kind: 'food', effect: 'heal', tags: ['food'] },
+      { id: 'it-patch', name: 'Synth-Skin Patch', icon: { kind: 'emoji', value: '🩹' }, tier: 'common', kind: 'medical', effect: 'heal', tags: ['bandage', 'medical'] },
+      { id: 'it-lamp', name: 'LED Clip-Light', icon: { kind: 'emoji', value: '🔦' }, tier: 'common', kind: 'light', effect: 'utility', tags: ['light'] },
+      { id: 'it-multitool', name: 'Micro-Driver Kit', icon: { kind: 'emoji', value: '🔧' }, tier: 'common', kind: 'tool', effect: 'utility', tags: ['tools', 'tech'] },
+      { id: 'it-scrambler', name: 'Signal Scrambler', icon: { kind: 'emoji', value: '📡' }, tier: 'uncommon', kind: 'consumable', effect: 'utility', tags: ['tech', 'stealth'] },
+      { id: 'it-baton', name: 'Shock Baton', icon: { kind: 'emoji', value: '⚡' }, tier: 'uncommon', kind: 'weapon', effect: 'boost', tags: ['weapon'] },
+      { id: 'it-biofoam', name: 'Trauma Bio-Foam', icon: { kind: 'emoji', value: '💉' }, tier: 'uncommon', kind: 'medical', effect: 'heal', tags: ['medical'] },
+      { id: 'it-kevlar', name: 'Armored Rain-Shell', icon: { kind: 'emoji', value: '🧥' }, tier: 'rare', kind: 'clothing', effect: 'utility', tags: ['clothing', 'armor'] },
+      { id: 'it-smartpistol', name: 'Compact Smart-Pistol', icon: { kind: 'emoji', value: '🔫' }, tier: 'rare', kind: 'weapon', effect: 'boost', tags: ['weapon', 'gun'] },
+    ];
+  }
+  return [
+    { id: 'it-canned', name: 'Canned Provisions', icon: { kind: 'emoji', value: '🥫' }, tier: 'common', kind: 'food', effect: 'heal', tags: ['food'] },
+    { id: 'it-water', name: 'Canteen of Clean Water', icon: { kind: 'emoji', value: '💧' }, tier: 'common', kind: 'water', effect: 'heal', tags: ['water'] },
+    { id: 'it-bandages', name: 'Sterile Bandage Roll', icon: { kind: 'emoji', value: '🩹' }, tier: 'common', kind: 'medical', effect: 'heal', tags: ['bandage', 'medical'] },
+    { id: 'it-flashlight', name: 'Hand-Crank Flashlight', icon: { kind: 'emoji', value: '🔦' }, tier: 'common', kind: 'light', effect: 'utility', tags: ['light'] },
+    { id: 'it-crowbar', name: 'Steel Crowbar', icon: { kind: 'emoji', value: '🔧' }, tier: 'uncommon', kind: 'weapon', effect: 'boost', tags: ['weapon', 'tools'] },
+    { id: 'it-traumakit', name: 'Field Trauma Kit', icon: { kind: 'emoji', value: '🧰' }, tier: 'uncommon', kind: 'medical', effect: 'heal', tags: ['medical', 'disinfect'] },
+    { id: 'it-radio', name: 'Two-Way Walkie-Talkie', icon: { kind: 'emoji', value: '📻' }, tier: 'uncommon', kind: 'tool', effect: 'utility', tags: ['tools', 'radio'] },
+    { id: 'it-parka', name: 'Insulated Field Parka', icon: { kind: 'emoji', value: '🧥' }, tier: 'rare', kind: 'clothing', effect: 'utility', tags: ['clothing', 'warm'] },
+    { id: 'it-rifle', name: 'Scoped Hunting Rifle', icon: { kind: 'emoji', value: '🔫' }, tier: 'rare', kind: 'weapon', effect: 'boost', tags: ['weapon', 'gun'] },
+  ];
 }
 
 export function resolveAfflictionDisplayName(

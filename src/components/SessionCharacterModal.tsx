@@ -39,6 +39,11 @@ import {
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import { parseWishList, resolveWishLoadout } from '../services/rpg/wishRoll';
 import { getGenreOccupationLabel, OCCUPATION_PRESETS, SKILL_CATALOG } from '../services/sim/skills';
+import {
+  DEFAULT_FATE_TOKEN,
+  getFallbackStarterItemPool,
+  getFallbackTraitPool,
+} from '../services/sim/worldSchema';
 import { useRpgStore } from '../store/useRpgStore';
 import type {
   CharacterAuditResult,
@@ -136,12 +141,53 @@ export function SessionCharacterModal() {
   const [strengthInput, setStrengthInput] = useState('');
   const [flawInput, setFlawInput] = useState('');
 
-  // Refinement vs Pure RNG + AI Fact-Check
+  // Refinement vs Pure RNG + AI Fact-Check + Curated Greed Draft + Startup Fate Tokens
   const [wishMode, setWishMode] = useState<WishRollMode>('refinement');
   const [wishText, setWishText] = useState('');
+  const [selectedStarterIds, setSelectedStarterIds] = useState<string[]>([]);
+  const [startupFateTokens, setStartupFateTokens] = useState<number>(
+    () => world?.schema?.fateToken?.startingCount ?? DEFAULT_FATE_TOKEN.startingCount
+  );
   const [aiAudit, setAiAudit] = useState<CharacterAuditResult | null>(null);
   const [auditBusy, setAuditBusy] = useState(false);
   const auditAbortRef = useRef<AbortController | null>(null);
+
+  const traitPool = useMemo(
+    () => world?.schema?.traitPool ?? getFallbackTraitPool(ruleset?.genre),
+    [world?.schema?.traitPool, ruleset?.genre]
+  );
+  const starterItemPool = useMemo(
+    () => world?.schema?.starterItemPool ?? getFallbackStarterItemPool(ruleset?.genre),
+    [world?.schema?.starterItemPool, ruleset?.genre]
+  );
+
+  // Greed Score: Common (+1), Uncommon (+2), Rare (+3), No Flaw (+2), Balanced 1S+1F (+0)
+  const greedScore = useMemo(() => {
+    let score = 0;
+    for (const id of selectedStarterIds) {
+      const it = starterItemPool.find((x) => x.id === id);
+      if (!it) continue;
+      score += it.tier === 'rare' ? 3 : it.tier === 'uncommon' ? 2 : 1;
+    }
+    if (strengthInput.trim() && !flawInput.trim()) {
+      score += 2; // Skipping a flaw makes your startup roll greedier!
+    }
+    return Math.max(0, score);
+  }, [selectedStarterIds, starterItemPool, strengthInput, flawInput]);
+
+  const toggleStarterItem = (itemId: string) => {
+    if (outcome) return;
+    setSelectedStarterIds((prev) => {
+      const exists = prev.includes(itemId);
+      const next = exists ? prev.filter((x) => x !== itemId) : prev.length < 6 ? [...prev, itemId] : prev;
+      const names = next
+        .map((id) => starterItemPool.find((x) => x.id === id)?.name)
+        .filter((n): n is string => Boolean(n));
+      setWishText(names.join(', '));
+      setAiAudit(null);
+      return next;
+    });
+  };
 
   // Unified Pure-Nd6 3D Dice Tray state (no auto-selected Called Number!)
   const [calledNumber, setCalledNumber] = useState<number | null>(null);
@@ -165,6 +211,8 @@ export function SessionCharacterModal() {
     setStrengthInput('');
     setFlawInput('');
     setWishText('');
+    setSelectedStarterIds([]);
+    setStartupFateTokens(world.schema?.fateToken?.startingCount ?? DEFAULT_FATE_TOKEN.startingCount);
     setAiAudit(null);
     setAuditBusy(false);
     setOutcome(null);
@@ -189,10 +237,18 @@ export function SessionCharacterModal() {
 
   const activeAudit = aiAudit ?? liveLocalAudit;
 
-  // Difficulty Gauge scales automatically with wish greed/rarity (more d6 = harder to nail your Called Number!)
+  // Difficulty Gauge scales directly with Greed Score (more greedy haul = more d6 dice = harder!)
   const wishDifficultyCount = useMemo(() => {
     const baseCount = getDiceSpec(world?.dicePreset || '2d6').count;
     if (wishMode === 'random') return Math.max(2, Math.min(4, baseCount));
+    if (selectedStarterIds.length > 0) {
+      if (greedScore <= 1) return 1;
+      if (greedScore <= 2) return 2;
+      if (greedScore <= 4) return 3;
+      if (greedScore <= 6) return 4;
+      if (greedScore <= 8) return 5;
+      return 6;
+    }
     const legalWishes = (activeAudit?.auditedWishes ?? []).filter((w) => w.legal);
     if (legalWishes.length === 0) return Math.max(1, Math.min(3, baseCount));
     const rareCount = legalWishes.filter((w) => w.tier === 'rare').length;
@@ -202,7 +258,7 @@ export function SessionCharacterModal() {
     else if (rareCount === 1) count = 4;
     else if (legalWishes.length >= 3 || uncommonCount >= 2) count = 3;
     return Math.max(1, Math.min(6, count));
-  }, [world?.dicePreset, wishMode, activeAudit]);
+  }, [world?.dicePreset, wishMode, activeAudit, selectedStarterIds.length, greedScore]);
 
   const activeSpec = useMemo(() => getDiceSpec(undefined, wishDifficultyCount), [wishDifficultyCount]);
 
@@ -479,6 +535,7 @@ export function SessionCharacterModal() {
       traits: finalTraits,
       gear: mergedGear,
       abilities: outcome.grantedAbilities,
+      fateTokens: startupFateTokens,
       wishSummary: `${occDisplayLabel} (${gender === 'female' ? 'F' : 'M'}) · ${outcome.summary}`,
     });
   };
@@ -821,37 +878,97 @@ export function SessionCharacterModal() {
           {wishMode === 'refinement' && !outcome && (
             <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/45 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  Gated Traits &amp; Wished Gear (Fact-Checked)
-                </span>
-                {auditBusy ? (
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                    Curated Traits &amp; Greed Draft
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                      greedScore <= 2
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : greedScore <= 4
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : greedScore <= 6
+                            ? 'bg-orange-500/20 text-orange-300'
+                            : 'bg-rose-500/20 text-rose-300'
+                    }`}
+                    title="Higher Greed Score adds more d6 dice to your startup roll (harder odds, bigger haul!)"
+                  >
+                    Greed {greedScore} → {diceNotation}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => auditAbortRef.current?.abort()}
-                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200"
+                    onClick={() => {
+                      const rs = traitPool.strengths[Math.floor(Math.random() * traitPool.strengths.length)];
+                      const rf = traitPool.flaws[Math.floor(Math.random() * traitPool.flaws.length)];
+                      if (rs) setStrengthInput(rs.name);
+                      if (rf) setFlawInput(rf.name);
+                      const shuffled = [...starterItemPool].sort(() => Math.random() - 0.5).slice(0, 3);
+                      setSelectedStarterIds(shuffled.map((x) => x.id));
+                      setWishText(shuffled.map((x) => x.name).join(', '));
+                      setAiAudit(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/25"
+                    title="Randomly draft 1 Strength, 1 Flaw, and 3 starter items from this scenario"
                   >
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Auditing... (Stop)
+                    <Dices className="h-3 w-3" />
+                    Randomize
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleAiFactCheck()}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
-                    title="Let the AI Referee fact-check your traits, tailor bespoke skills, and grade your wished gear for this world"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    {aiAudit ? 'Re-Audit With AI' : 'Fact-Check & Tailor With AI'}
-                  </button>
-                )}
+                  {auditBusy ? (
+                    <button
+                      type="button"
+                      onClick={() => auditAbortRef.current?.abort()}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200"
+                    >
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Auditing...
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleAiFactCheck()}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                      title="Let the AI Referee fact-check your traits, tailor bespoke skills, and grade your wished gear for this world"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      {aiAudit ? 'Re-Audit AI' : 'Fact-Check AI'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] text-emerald-300">
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] text-emerald-300">
                     Strength Trait (+1 on matching rolls)
                   </label>
+                  <div className="flex flex-wrap gap-1">
+                    {traitPool.strengths.map((t) => {
+                      const active = strengthInput.trim().toLowerCase() === t.name.toLowerCase();
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setStrengthInput(active ? '' : t.name);
+                            setAiAudit(null);
+                          }}
+                          title={t.description}
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
+                            active
+                              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                              : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-emerald-500/40 hover:text-emerald-200'
+                          }`}
+                        >
+                          {t.icon && <SchemaIcon icon={t.icon} sizePx={11} />}
+                          {t.name}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <input
                     type="text"
                     value={strengthInput}
@@ -859,14 +976,38 @@ export function SessionCharacterModal() {
                       setStrengthInput(e.target.value);
                       setAiAudit(null);
                     }}
-                    placeholder="e.g., Nimble Tinkerer, Steady Aim"
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                    placeholder="Or type custom strength..."
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-rose-300">
-                    Flaw / Drawback (−1 when triggered)
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] text-rose-300">
+                    Flaw / Drawback (−1 · skipping adds +2 Greed)
                   </label>
+                  <div className="flex flex-wrap gap-1">
+                    {traitPool.flaws.map((t) => {
+                      const active = flawInput.trim().toLowerCase() === t.name.toLowerCase();
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setFlawInput(active ? '' : t.name);
+                            setAiAudit(null);
+                          }}
+                          title={t.description}
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
+                            active
+                              ? 'border-rose-400 bg-rose-500/20 text-rose-100'
+                              : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-rose-500/40 hover:text-rose-200'
+                          }`}
+                        >
+                          {t.icon && <SchemaIcon icon={t.icon} sizePx={11} />}
+                          {t.name}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <input
                     type="text"
                     value={flawInput}
@@ -874,26 +1015,58 @@ export function SessionCharacterModal() {
                       setFlawInput(e.target.value);
                       setAiAudit(null);
                     }}
-                    placeholder="e.g., Reckless Pride, Bad Knee"
-                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-rose-500 focus:outline-none"
+                    placeholder="Or type custom flaw..."
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100 focus:border-rose-500 focus:outline-none"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-[11px] text-zinc-400">
-                  Wished Starting Items (up to 4 — fact-checked against setting; 3D dice decide
-                  quality &amp; what lands)
+              <div className="space-y-1.5">
+                <label className="block text-[11px] text-zinc-300">
+                  Scenario Starter Items — Click to Draft (Common +1G · Uncommon +2G · Rare +3G)
                 </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {starterItemPool.map((it) => {
+                    const picked = selectedStarterIds.includes(it.id);
+                    const cost = it.tier === 'rare' ? 3 : it.tier === 'uncommon' ? 2 : 1;
+                    return (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => toggleStarterItem(it.id)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                          picked
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                            : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-amber-500/45'
+                        }`}
+                      >
+                        {it.icon && <SchemaIcon icon={it.icon} sizePx={12} />}
+                        <span>{it.name}</span>
+                        <span
+                          className={`rounded px-1 font-mono text-[9px] ${
+                            it.tier === 'rare'
+                              ? 'bg-violet-500/25 text-violet-200'
+                              : it.tier === 'uncommon'
+                                ? 'bg-sky-500/20 text-sky-200'
+                                : 'bg-zinc-800 text-zinc-400'
+                          }`}
+                        >
+                          +{cost}G
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <input
                   type="text"
                   value={wishText}
                   onChange={(e) => {
                     setWishText(e.target.value);
+                    setSelectedStarterIds([]);
                     setAiAudit(null);
                   }}
                   placeholder={wishPlaceholder}
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
                 />
               </div>
 
@@ -1093,6 +1266,23 @@ export function SessionCharacterModal() {
                 {outcome.rejectedNotes.length > 0 && (
                   <div className="text-[10px] text-amber-300/90">
                     {outcome.rejectedNotes.join(' · ')}
+                  </div>
+                )}
+                {startupFateTokens > 0 && (outcome.roll.band === 'miss' || outcome.roll.band === 'mixed') && (
+                  <div className="flex items-center justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStartupFateTokens((t) => Math.max(0, t - 1));
+                        setOutcome(null);
+                        setPlaybackSpec(null);
+                        setRollSettled(false);
+                        setAimSweetSpot(createSweetSpot(generateRollSeed()));
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                    >
+                      🍀 Spend 1 {world.schema?.fateToken?.name || 'Fate Token'} ({startupFateTokens} left) — Reroll
+                    </button>
                   </div>
                 )}
               </div>

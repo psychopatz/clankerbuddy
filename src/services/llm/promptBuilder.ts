@@ -19,7 +19,10 @@ import {
   hasActiveLightInRoom,
   inferNodeShelter,
 } from '../sim/worldGraph';
-import { resolveActiveWeatherDef } from '../sim/worldSchema';
+import {
+  isMeterVisibleToPlayer,
+  resolveActiveWeatherDef,
+} from '../sim/worldSchema';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -204,13 +207,18 @@ function formatExceptionOnlyCharacterLine(
     chunks.push(baseParts.join(' | '));
   }
 
-  // Always-visible Active Custom Stat Modules (so the LLM ALWAYS sees live module values & exact IDs!)
+  // Always-visible Active Custom Stat Modules (skip dormant hiddenUntilTriggered bars -> 0 tokens until active!)
   if (world?.schema?.meters && world.schema.meters.length > 0) {
-    const modBits = world.schema.meters.map((m) => {
-      const val = Math.round(p.customMeters?.[m.id] ?? m.initial);
-      return `${m.label}[${m.id}]=${val}/${m.max}`;
-    });
-    chunks.push(`Modules: ${modBits.join(', ')}`);
+    const visibleMeters = world.schema.meters.filter((m) =>
+      isMeterVisibleToPlayer(m, p.customMeters?.[m.id], world.worldFlags)
+    );
+    if (visibleMeters.length > 0) {
+      const modBits = visibleMeters.map((m) => {
+        const val = Math.round(p.customMeters?.[m.id] ?? m.initial);
+        return `${m.label}[${m.id}]=${val}/${m.max}`;
+      });
+      chunks.push(`Modules: ${modBits.join(', ')}`);
+    }
   }
 
   // Carried pack items (non-worn, compact comma list with stack counts & empty/broken tags only)
@@ -232,7 +240,10 @@ function formatExceptionOnlyCharacterLine(
           })
       : p.inventory;
   if (carried.length > 0) {
-    chunks.push(`Pack: ${carried.join(', ')}`);
+    const maxItems = 10;
+    const shown = carried.slice(0, maxItems);
+    const extra = carried.length - shown.length;
+    chunks.push(`Pack: ${shown.join(', ')}${extra > 0 ? ` (+${extra} misc)` : ''}`);
   } else {
     chunks.push('Pack: none (unarmed)');
   }
@@ -280,9 +291,26 @@ export function buildStaticSystemContext(
     parts.push(`Campaign Goal: ${world.campaignMap.goalSummary}`);
   }
 
-  // WorldSchema static definitions (KV-cached at top; 0 tokens for UI icons/SVGs)
+  // WorldSchema static definitions (KV-cached at top; 0 tokens for UI icons/SVGs/startup pools)
   const schema = world.schema;
   if (schema) {
+    if (schema.gmPersona) {
+      parts.push(
+        `GM Storyteller: ${schema.gmPersona.name} (${schema.gmPersona.style}) — ${schema.gmPersona.demeanor}`
+      );
+    }
+    if (schema.contentTone) {
+      parts.push(
+        `Content Tone: ${
+          schema.contentTone === 'mature_18'
+            ? 'Mature 18+ sandbox (adult social/romantic themes allowed within consent)'
+            : schema.contentTone
+        }`
+      );
+    }
+    if (schema.lootLore) {
+      parts.push(`Item & Loot Palette: ${schema.lootLore}`);
+    }
     if (schema.geography.regionAnchor) {
       const geoBits = [
         `Region: ${schema.geography.regionAnchor}`,
@@ -371,6 +399,9 @@ export function buildLiveWorldTruthBlock(params: {
   } = params;
 
   const lines: string[] = ['LIVE WORLD TRUTH:'];
+  if (world.worldFlags && world.worldFlags.length > 0) {
+    lines.push(`Active World Flags: ${world.worldFlags.slice(0, 10).join(', ')}`);
+  }
   const daylight = getDaylightPhase(world.clock);
   const weather = world.weather;
   const customWeatherDef = resolveActiveWeatherDef(weather, world.schema);

@@ -412,6 +412,7 @@ export function ensureWorldGraph(
                 icon: template?.icon,
                 spriteDataUrl: template?.spriteDataUrl,
                 signatureMoves: template?.signatureMoves,
+                attackEffects: template?.attackEffects,
                 threatLevel,
                 vitality,
                 maxVitality: vitality,
@@ -974,7 +975,17 @@ export function scavengeCurrentRoom(params: {
     nextActor.inventory = nextActor.gear.map((g) => g.name);
     drain = roll.band === 'crit' ? 18 : 24;
     noiseAdd = 8;
-    summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}!`;
+    const gmStyle = params.schema?.gmPersona?.style ?? 'balanced';
+    const fateChance = gmStyle === 'chaotic' || gmStyle === 'merciful' ? 0.09 : 0.06;
+    const maxFate = params.schema?.fateToken?.maxCount ?? 5;
+    const curFate = nextActor.fateTokens ?? params.schema?.fateToken?.startingCount ?? 3;
+    const fateName = params.schema?.fateToken?.name || 'Fate Token';
+    if (curFate < maxFate && rng() < fateChance) {
+      nextActor = { ...nextActor, fateTokens: curFate + 1 };
+      summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name} + 1 rare ${fateName}!`;
+    } else {
+      summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}!`;
+    }
   } else if (roll.band === 'mixed') {
     if (rng() * 100 < odds.scavengeFindChance) {
       foundItem = drawRoomLootItem(true);

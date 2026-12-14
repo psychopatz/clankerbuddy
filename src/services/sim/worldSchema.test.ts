@@ -20,8 +20,11 @@ import {
   createDefaultWorldSchema,
   ensureCharacterMeters,
   guessMeterStyleLocal,
+  isMeterVisibleToPlayer,
+  sanitizeMeterDef,
   sanitizeOccupationDef,
   sanitizeStatProfileDef,
+  sanitizeWeatherDef,
 } from './worldSchema';
 
 function makeSurvivor(overrides: Partial<CharacterProfile> = {}): CharacterProfile {
@@ -312,8 +315,13 @@ RULE: Fallout Storm | ON: on_tick | IF: weather.id == nuclear_winter AND NOT roo
       urlCompact: true,
       seedIdea: 'Sky pirates robbing a floating brass casino',
     });
-    expect(compactPrompt.length).toBeLessThan(2000);
+    expect(compactPrompt.length).toBeLessThan(2400);
     expect(compactPrompt).toContain('Sky pirates robbing a floating brass casino');
+    expect(compactPrompt).toContain('gmPersona');
+    expect(compactPrompt).toContain('lootLore');
+    expect(compactPrompt).toContain('fateToken');
+    expect(compactPrompt).toContain('traitPool');
+    expect(compactPrompt).toContain('starterItemPool');
 
     // Hardened parser strips <think>, comments, trailing commas, and imports inhabitants/occupations/statProfiles
     const messyPaste = `<think>Let me craft this world.</think>
@@ -342,5 +350,39 @@ Here is your JSON:
     expect(parsed.schemaPatch.inhabitants?.[0].name).toBe('Lagoon Stalker');
     expect(parsed.schemaPatch.occupations?.[0].label).toBe('Gondolier');
     expect(parsed.schemaPatch.statProfiles?.[0].label).toBe('Agile (+0/+1/+2)');
+  });
+
+  it('auto-backfills emojis, hides dormant bars until triggered, and evaluates Living Rules v2 (day/flags/toast/wound)', () => {
+    const infMeter = sanitizeMeterDef({ label: 'Infection', initial: 100, hiddenUntilTriggered: true })!;
+    expect(infMeter.icon).toEqual({ kind: 'emoji', value: '🦠' });
+    expect(isMeterVisibleToPlayer(infMeter, 100, [])).toBe(false);
+    expect(isMeterVisibleToPlayer(infMeter, 100, ['infection'])).toBe(true);
+    expect(isMeterVisibleToPlayer(infMeter, 85, [])).toBe(true);
+
+    const stormW = sanitizeWeatherDef({ label: 'Thunderstorm' })!;
+    expect(stormW.icon).toEqual({ kind: 'emoji', value: '⛈️' });
+
+    const dsl = parseWorldRuleDsl(
+      'RULE: Knox Bite | ON: on_wound_inflicted | IF: wound.archetype == bite | DO: set_flag(infection), toast("You were bitten!", error), adjust_hp(-10)'
+    );
+    expect(dsl.rules).toHaveLength(1);
+    const schema = createDefaultWorldSchema({ meters: [infMeter], rules: dsl.rules });
+    const actor = makeSurvivor();
+    const res = evaluateWorldRules({
+      trigger: 'on_wound_inflicted',
+      actor,
+      schema,
+      room: null,
+      clock: createInitialClock(10, 0),
+      aloneInRoom: true,
+      isDarkRoom: false,
+      minutesElapsed: 5,
+      worldFlags: [],
+      woundArchetype: 'bite',
+    });
+    expect(res.firedRuleNames).toEqual(['Knox Bite']);
+    expect(res.flagsAdded).toEqual(['infection']);
+    expect(res.toasts?.[0]).toEqual({ text: 'You were bitten!', tone: 'error' });
+    expect(res.actor.hp).toBe(90);
   });
 });

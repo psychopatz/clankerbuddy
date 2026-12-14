@@ -218,7 +218,7 @@ import {
   createInitialNeeds,
   ensurePhysiologyNeeds,
 } from '../services/sim/physiology';
-import { applyRuleSpawnedEnemies } from '../services/sim/rules';
+import { applyRuleSpawnedEnemies, evaluateWorldRules } from '../services/sim/rules';
 import {
   awardSkillXp,
   createInitialSkills,
@@ -435,7 +435,9 @@ interface RpgState {
     gear: GearItem[];
     abilities: CharacterAbility[];
     wishSummary?: string;
+    fateTokens?: number;
   }) => void;
+  spendFateToken: () => boolean;
   updateSelfSessionProfile: (
     patch: Partial<Pick<CharacterProfile, 'name' | 'persona' | 'color' | 'avatarDataUrl'>>
   ) => void;
@@ -2908,6 +2910,53 @@ export const useRpgStore = create<RpgState>((set, get) => {
               });
               nextWorld = combatRes.world;
               simActor = combatRes.actor;
+              if (combatRes.flagsAdded && combatRes.flagsAdded.length > 0) {
+                const flagSet = new Set(nextWorld.worldFlags ?? []);
+                for (const fl of combatRes.flagsAdded) flagSet.add(fl);
+                nextWorld = { ...nextWorld, worldFlags: Array.from(flagSet) };
+              }
+              if (nextWorld.schema && nextWorld.schema.rules.length > 0) {
+                const triggerToRun = combatRes.inflictedWoundType ? 'on_wound_inflicted' : 'on_combat_round';
+                const ruleRes = evaluateWorldRules({
+                  trigger: triggerToRun,
+                  actor: simActor,
+                  schema: nextWorld.schema,
+                  room: activeNode,
+                  clock: nextWorld.clock,
+                  weather: nextWorld.weather,
+                  aloneInRoom: coop.allyNames.length === 0,
+                  isDarkRoom: activeNode.lightLevel === 'dark',
+                  minutesElapsed: 5,
+                  worldFlags: nextWorld.worldFlags,
+                  inCombat: Boolean(nextWorld.combat?.active),
+                  woundArchetype: combatRes.inflictedWoundType,
+                });
+                simActor = ruleRes.actor;
+                if (ruleRes.flagsAdded || ruleRes.flagsRemoved) {
+                  const flagSet = new Set(nextWorld.worldFlags ?? []);
+                  for (const fl of ruleRes.flagsAdded ?? []) flagSet.add(fl);
+                  for (const fl of ruleRes.flagsRemoved ?? []) flagSet.delete(fl);
+                  nextWorld = { ...nextWorld, worldFlags: Array.from(flagSet) };
+                }
+                for (const t of ruleRes.toasts ?? []) {
+                  get().pushToast({
+                    variant: t.tone,
+                    title: 'World Law Triggered',
+                    description: t.text,
+                    durationMs: 4400,
+                  });
+                }
+                if (ruleRes.events.length > 0) {
+                  entry.deltas = [
+                    ...(entry.deltas ?? []),
+                    {
+                      actorAccountId: simActor.accountId,
+                      actorName: simActor.name,
+                      summary: ruleRes.events.join(' | '),
+                    },
+                  ];
+                }
+              }
               playSoundEffect(combatRes.sfxKind, get().soundEnabled);
               entry.deltas = [...(entry.deltas ?? []), combatRes.delta];
               if (combatRes.victory) {
@@ -6362,6 +6411,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       gear,
       abilities,
       wishSummary,
+      fateTokens,
     }) => {
       const state = get();
       if (!state.roomId || !state.role) return;
@@ -6403,6 +6453,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
         skills: freshSkills,
         stats: safeStats,
         traits,
+        fateTokens:
+          typeof fateTokens === 'number'
+            ? Math.max(0, Math.round(fateTokens))
+            : state.world?.schema?.fateToken?.startingCount ?? 3,
         setupComplete: true,
         inventory: gear.map((g) => g.name),
         gear,
@@ -6458,6 +6512,35 @@ export const useRpgStore = create<RpgState>((set, get) => {
           state.hostPeerId
         );
       }
+    },
+
+    spendFateToken: () => {
+      const state = get();
+      if (!state.roomId || !state.role) return false;
+      const acct = getActiveAccount(state);
+      const accountId = acct?.id || state.selfPeerId;
+      if (!accountId) return false;
+      const existing = state.participants[accountId];
+      if (!existing) return false;
+      const current = existing.fateTokens ?? state.world?.schema?.fateToken?.startingCount ?? 3;
+      if (current <= 0) return false;
+      const updated: CharacterProfile = {
+        ...existing,
+        fateTokens: current - 1,
+      };
+      set((s) => ({
+        participants: {
+          ...s.participants,
+          [accountId]: updated,
+        },
+      }));
+      if (state.role === 'host') {
+        persistCurrentRoom();
+        broadcast({ type: 'PROFILE_UPDATE', profile: updated });
+      } else if (state.hostPeerId) {
+        broadcast({ type: 'PROFILE_UPDATE', profile: updated }, state.hostPeerId);
+      }
+      return true;
     },
 
     updateSelfSessionProfile: (patch) => {

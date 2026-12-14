@@ -63,6 +63,22 @@ export const WORLD_PRESETS: WorldPreset[] = [
       memoryNotes:
         '- Goal: Restore power or reach the coastal radio tower before the deep freeze locks the bay.\n- Conditions: Severe cold outdoors (-16°C); kerosene heater inside provides warmth.',
       schema: createDefaultWorldSchema({
+        gmPersona: {
+          id: 'iron-warden',
+          name: 'The Frost Warden',
+          icon: { kind: 'emoji', value: '❄️' },
+          style: 'balanced',
+          demeanor: 'Stark, atmospheric arctic survival referee — tracks cold, darkness, and fuel with crisp realism.',
+        },
+        contentTone: 'gritty',
+        lootLore:
+          'Alaskan coastal research gear — kerosene cans, thermal parkas, flare guns, snowshoes, MREs, hand warmers, and field radios. NO medieval weapons, NO sci-fi lasers.',
+        fateToken: {
+          name: 'Fate Tokens',
+          icon: { kind: 'emoji', value: '🍀' },
+          startingCount: 3,
+          maxCount: 5,
+        },
         coreNeeds: {
           hunger: true,
           thirst: true,
@@ -192,6 +208,22 @@ export const WORLD_PRESETS: WorldPreset[] = [
       memoryNotes:
         '- Contract: Retrieve the reliquary from Bellwatch Abbey before moonrise (200 silver).\n- Hazard: Mana Drain Mist siphons arcane energy outdoors.',
       schema: createDefaultWorldSchema({
+        gmPersona: {
+          id: 'ashen-chronicler',
+          name: 'The Ashen Chronicler',
+          icon: { kind: 'emoji', value: '🔮' },
+          style: 'balanced',
+          demeanor: 'Somber dark-fantasy storyteller — dwells on candlelight, ash, ancient oaths, and the price of magic.',
+        },
+        contentTone: 'gritty',
+        lootLore:
+          'Late-medieval borderland relics — silver coinage, iron blades, beeswax candles, salted rations, herbal salves, oil-cloaks, and warded charms. NO modern guns or electronics.',
+        fateToken: {
+          name: 'Fate Threads',
+          icon: { kind: 'emoji', value: '🧵' },
+          startingCount: 3,
+          maxCount: 5,
+        },
         coreNeeds: {
           hunger: true,
           thirst: true,
@@ -392,6 +424,22 @@ export const WORLD_PRESETS: WorldPreset[] = [
       memoryNotes:
         '- District: New Manila Sprawl (Open Living Sandbox — 12 interconnected blocks).\n- Lead: Cold-storage courier drive inside Helix Tower Sub-level 3.',
       schema: createDefaultWorldSchema({
+        gmPersona: {
+          id: 'sprawl-gremlin',
+          name: 'Neon Gremlin',
+          icon: { kind: 'emoji', value: '🎲' },
+          style: 'chaotic',
+          demeanor: 'Slick, dry-witted cyberpunk noir narrator — loves sudden fixer twists, street deals, and high-voltage chases.',
+        },
+        contentTone: 'gritty',
+        lootLore:
+          '2089 cyberpunk sprawl tech — encrypted datashards, signal scramblers, shock batons, bio-foam injectors, kevlar rain-shells, and noodle rations. NO medieval magic or swords.',
+        fateToken: {
+          name: 'Glitch Charges',
+          icon: { kind: 'emoji', value: '⚡' },
+          startingCount: 3,
+          maxCount: 5,
+        },
         coreNeeds: {
           hunger: false,
           thirst: false,
@@ -571,6 +619,22 @@ export const WORLD_PRESETS: WorldPreset[] = [
       memoryNotes:
         '- Goal: Reach the civil-defense shortwave bunker six blocks north.\n- Hazard: Nuclear Winter outdoors raises Radiation (+14/hr) unless wearing a gas mask.',
       schema: createDefaultWorldSchema({
+        gmPersona: {
+          id: 'rad-warden',
+          name: 'The Wasteland Warden',
+          icon: { kind: 'emoji', value: '💀' },
+          style: 'brutal',
+          demeanor: 'Terse, unforgiving post-collapse realist — tracks Geiger clicks, clean water, and brutal scavenging odds.',
+        },
+        contentTone: 'gritty',
+        lootLore:
+          'Post-nuclear civil-defense salvage — iodine rad-tabs, gas mask filters, rebar clubs, canned soup, shortwave parts, and heavy wool coats. NO fantasy magic or sci-fi lasers.',
+        fateToken: {
+          name: 'Lucky Caps',
+          icon: { kind: 'emoji', value: '🍀' },
+          startingCount: 3,
+          maxCount: 5,
+        },
         coreNeeds: {
           hunger: true,
           thirst: true,
