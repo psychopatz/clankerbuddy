@@ -7,6 +7,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  Map as MapIcon,
   Radio,
   Settings,
   ShieldAlert,
@@ -26,6 +27,7 @@ interface RoomHeaderProps {
   onToggleSidebar: () => void;
   onOpenSettings: (tab?: SettingsTabId) => void;
   onOpenImageModal: () => void;
+  onOpenMapModal?: () => void;
 }
 
 export function RoomHeader({
@@ -33,6 +35,7 @@ export function RoomHeader({
   onToggleSidebar,
   onOpenSettings,
   onOpenImageModal,
+  onOpenMapModal,
 }: RoomHeaderProps) {
   const roomId = useRpgStore((s) => s.roomId);
   const passphrase = useRpgStore((s) => s.passphrase);
@@ -193,6 +196,17 @@ export function RoomHeader({
 
       {/* Right: Grouped Action Toolbar */}
       <div className="flex flex-wrap items-center gap-1.5">
+        {world.campaignMap && onOpenMapModal && (
+          <button
+            type="button"
+            onClick={onOpenMapModal}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+            title="Open Full Interactive World Map & Forecast"
+          >
+            <MapIcon className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Map</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void copyText(buildInviteUrl(roomId, passphrase, true), 'invite')}

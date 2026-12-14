@@ -115,9 +115,13 @@ export function LobbyView({
   const [worldSchema, setWorldSchema] = useState<WorldSchema>(() =>
     ensureWorldSchema(initialPreset.world.schema)
   );
-  const [hostRoomId, setHostRoomId] = useState(() => generateRoomId());
+  const [hostRoomId, setHostRoomId] = useState(() => generateRoomId(initialPreset.world.title));
   const [hostPassphrase, setHostPassphrase] = useState(() => generatePassphrase());
   const [publicListing, setPublicListing] = useState(true);
+
+  useEffect(() => {
+    setHostRoomId(generateRoomId(title));
+  }, [title]);
 
   useEffect(() => {
     onWorkStateChange?.(isCampaignDirty);

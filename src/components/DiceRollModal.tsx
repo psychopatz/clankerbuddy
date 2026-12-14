@@ -48,13 +48,13 @@ export function DiceRollModal() {
   const isThrower = Boolean(pendingLocalRoll && !activeDiceEvent);
   const open = isPlayback || isThrower;
 
-  // Default to the bell-curve midpoint so the 3D dice tray is IMMEDIATELY ready for 1-click/slingshot rolls!
+  // Mandatory player choice: NEVER auto-select 7! Player must pick their target number before 3D dice appear.
   useEffect(() => {
     if (!pendingLocalRoll) return;
     const spec = getDiceSpec(pendingLocalRoll.diceId, pendingLocalRoll.diceCount);
     setDiceId(spec.id);
     setDiceCount(spec.count);
-    setCalledNumber(Math.round((spec.min + spec.max) / 2));
+    setCalledNumber(null);
     setAimSweetSpot(createSweetSpot(generateRollSeed()));
   }, [pendingLocalRoll]);
 
@@ -289,15 +289,17 @@ export function DiceRollModal() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
                   <Target className="h-3.5 w-3.5 text-sky-400" />
-                  Lucky Call: #{calledNumber ?? Math.round((activeSpec.min + activeSpec.max) / 2)}{' '}
-                  <span className="font-normal text-zinc-400">(tap any number to change)</span>
+                  {calledNumber !== null ? (
+                    <>
+                      Called Target: <strong className="text-sky-300">#{calledNumber}</strong>{' '}
+                      <span className="font-normal text-zinc-400">(closer = better)</span>
+                    </>
+                  ) : (
+                    <span className="text-amber-200">Pick your target number first to unlock the 3D tray</span>
+                  )}
                 </span>
                 <span className="font-mono text-[10px] text-zinc-400">
-                  {activeSpec.count === 2
-                    ? 'Miss ≤6 · Mixed 7–9 · Hit 10–11 · Crit 12+'
-                    : activeSpec.count === 1
-                      ? 'Miss 1–2 · Mixed 3–4 · Hit 5 · Crit 6'
-                      : `${activeSpec.count}d6 (${activeSpec.min}–${activeSpec.max})`}
+                  Exact + Circle = Crit · Exact/Corrected = Hit · ±{activeSpec.count === 1 ? 1 : activeSpec.count === 2 ? 2 : Math.min(5, activeSpec.count)} = Mixed
                 </span>
               </div>
 

@@ -25,6 +25,7 @@ import { getFogSafeNodeDisplay, getPlayerNode } from '../services/sim/worldGraph
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { assessActionRisk, getDiceSpec } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
+import { buildAtSuggestions, resolveTurnIntent } from '../services/rpg/targetResolver';
 import {
   computeFreeformTurnTracker,
   getActiveAccount,
@@ -196,26 +197,72 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
   const targetOptions = useMemo(() => {
     const opts: { key: string; label: string; accountId?: string; kind: 'ally' | 'entity' }[] = [];
+    const curNodeId = myProfile?.currentNodeId || world?.campaignMap?.activeNodeId;
     for (const p of Object.values(participants)) {
       if (p.accountId === myAccountId) continue;
       if (onlineAccountIds.includes(p.accountId)) {
         opts.push({
           key: `ally-${p.accountId}`,
-          label: p.hp <= 0 ? `Revive ${p.name}` : `Assist ${p.name}`,
+          label: p.hp <= 0 ? `Revive ${p.name}` : p.name,
           accountId: p.accountId,
           kind: 'ally',
         });
       }
     }
-    for (const ent of world?.scene?.entities ?? []) {
+    for (const npc of (world?.npcs ?? []).filter((n) => n.currentNodeId === curNodeId)) {
       opts.push({
-        key: `ent-${ent.id}`,
-        label: ent.name,
+        key: `npc-${npc.id}`,
+        label: npc.name,
         kind: 'entity',
       });
     }
+    const curNode = world?.campaignMap?.nodes.find((n) => n.id === curNodeId);
+    for (const enemy of (curNode?.enemies ?? []).filter((e) => !e.defeated)) {
+      opts.push({
+        key: `en-${enemy.id}`,
+        label: enemy.name,
+        kind: 'entity',
+      });
+    }
+    for (const ent of world?.scene?.entities ?? []) {
+      if (!opts.some((o) => o.label.toLowerCase() === ent.name.toLowerCase())) {
+        opts.push({
+          key: `ent-${ent.id}`,
+          label: ent.name,
+          kind: 'entity',
+        });
+      }
+    }
     return opts;
-  }, [participants, myAccountId, onlineAccountIds, world?.scene?.entities]);
+  }, [participants, myAccountId, onlineAccountIds, world?.scene?.entities, world?.npcs, world?.campaignMap, myProfile?.currentNodeId]);
+
+  const atMatch = /(?:^|\s)@([^\s@]*)$/.exec(text);
+  const atSuggestions = useMemo(() => {
+    if (!atMatch || icLocked) return [];
+    return buildAtSuggestions({
+      query: atMatch[1] || '',
+      map: world?.campaignMap,
+      actor: myProfile,
+      participants,
+      npcs: world?.npcs,
+    });
+  }, [atMatch?.[1], icLocked, world?.campaignMap, myProfile, participants, world?.npcs]);
+
+  const resolvedIntentPreview = useMemo(
+    () =>
+      resolveTurnIntent({
+        kind,
+        text,
+        explicitTargetLabel: selectedTarget?.label,
+        explicitTargetAccountId: selectedTarget?.accountId,
+        map: world?.campaignMap,
+        actor: myProfile,
+        participants,
+        npcs: world?.npcs,
+        inCombat: Boolean(world?.combat?.active),
+      }),
+    [kind, text, selectedTarget, world?.campaignMap, world?.npcs, world?.combat?.active, myProfile, participants]
+  );
 
   const notifyTyping = () => {
     setTyping(true, 'ic');
@@ -235,6 +282,31 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       setText('');
       return;
     }
+
+    // Unified smart intent & target resolution (`@walk <place>`, natural-language travel, and smart actor/object targeting)
+    const intent = resolveTurnIntent({
+      kind,
+      text: clean,
+      explicitTargetLabel: selectedTarget?.label,
+      explicitTargetAccountId: selectedTarget?.accountId,
+      map: world?.campaignMap,
+      actor: myProfile,
+      participants,
+      npcs: world?.npcs,
+      inCombat: Boolean(world?.combat?.active),
+    });
+
+    if (intent.travelTargetNodeId) {
+      travelToMapNode(intent.travelTargetNodeId);
+      setText('');
+      setForceRoll(false);
+      setSelectedChoiceId(null);
+      setTyping(false, 'ic');
+      return;
+    }
+
+    const finalTargetLabel = selectedTarget?.label || intent.targetLabel;
+    const finalTargetAccountId = selectedTarget?.accountId || intent.targetAccountId;
 
     if (world) {
       setJudging(true);
@@ -268,8 +340,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
             missConsequence: judgment.missConsequence,
             usedItemId: selectedItemId ?? undefined,
             usedAbilityId: selectedAbilityId ?? undefined,
-            targetLabel: selectedTarget?.label,
-            targetAccountId: selectedTarget?.accountId,
+            targetLabel: finalTargetLabel,
+            targetAccountId: finalTargetAccountId,
           });
           return;
         }
@@ -286,8 +358,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
         diceCount: effectiveDiceCount,
         usedItemId: selectedItemId ?? undefined,
         usedAbilityId: selectedAbilityId ?? undefined,
-        targetLabel: selectedTarget?.label,
-        targetAccountId: selectedTarget?.accountId,
+        targetLabel: finalTargetLabel,
+        targetAccountId: finalTargetAccountId,
       });
       return;
     }
@@ -296,8 +368,8 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       forceRoll: false,
       usedItemId: selectedItemId ?? undefined,
       usedAbilityId: selectedAbilityId ?? undefined,
-      targetLabel: selectedTarget?.label,
-      targetAccountId: selectedTarget?.accountId,
+      targetLabel: finalTargetLabel,
+      targetAccountId: finalTargetAccountId,
     });
     setText('');
     setForceRoll(false);
@@ -792,6 +864,41 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               </div>
             )}
 
+            {/* Live @ Command & Entity Autocomplete Popup */}
+            {atSuggestions.length > 0 && (
+              <div className="max-h-44 overflow-y-auto rounded-xl border border-amber-500/40 bg-zinc-950/96 p-1.5 shadow-2xl backdrop-blur-md">
+                <div className="px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                  @ Actions, Actors, Objects &amp; Places (click to insert)
+                </div>
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  {atSuggestions.map((sug) => (
+                    <button
+                      key={sug.id}
+                      type="button"
+                      onClick={() => {
+                        setText((prev) => prev.replace(/(?:^|\s)@([^\s@]*)$/, (m) => `${m.startsWith(' ') ? ' ' : ''}${sug.insertText}`));
+                        if (sug.targetLabel) {
+                          setSelectedTarget({
+                            label: sug.targetLabel,
+                            ...(sug.targetAccountId ? { accountId: sug.targetAccountId } : {}),
+                          });
+                        }
+                      }}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/75 px-2.5 py-1.5 text-left text-xs transition hover:border-amber-500/50 hover:bg-zinc-900"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-semibold text-zinc-100">
+                        <span>{sug.emoji}</span>
+                        <span className="truncate">{sug.label}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-zinc-400">
+                        {sug.sublabel}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Solid Floating Action Input Dock over Transparent Stage */}
             <div className="space-y-1.5 rounded-2xl border border-zinc-800/95 bg-zinc-950/94 p-2.5 shadow-xl backdrop-blur-md">
             {/* Mode Switcher + Live Auto-Roll Detector Pill */}
@@ -824,24 +931,38 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   </button>
                 </div>
 
-                {/* Live Smart / LLM-Directed Roll Detector Status */}
-                {text.trim().length > 0 &&
-                  (effectiveNeedsRoll ? (
-                    <span
-                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-950/45 px-2.5 py-0.5 text-xs font-medium text-rose-200"
-                      title="Opens the 3D interactive physics dice tray"
-                    >
-                      <Dices className="h-3.5 w-3.5 text-rose-400" />
-                      {choiceDirectedRoll
-                        ? `GM Roll · ${effectiveDiceNotation} (${effectiveCategory})`
-                        : `${effectiveDiceNotation} · ${effectiveCategory}`}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs text-zinc-300">
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400/80" />
-                      {choiceDirectedRoll ? 'GM-marked safe move' : riskPreview.reason}
-                    </span>
-                  ))}
+                {/* Live Travel / Smart Target / Roll Preview Pill */}
+                {resolvedIntentPreview.travelTargetTitle ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/45 bg-emerald-950/45 px-2.5 py-0.5 text-xs font-medium text-emerald-200">
+                    👣 Walk path → {resolvedIntentPreview.travelTargetTitle} (no roll)
+                  </span>
+                ) : (
+                  <>
+                    {resolvedIntentPreview.targetLabel && !selectedTarget && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-950/40 px-2 py-0.5 text-[11px] font-medium text-sky-200">
+                        <Target className="h-3 w-3 text-sky-400" />
+                        {kind === 'dialogue' ? 'Speaking to' : 'Target'}: {resolvedIntentPreview.targetLabel}
+                      </span>
+                    )}
+                    {text.trim().length > 0 &&
+                      (effectiveNeedsRoll ? (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-950/45 px-2.5 py-0.5 text-xs font-medium text-rose-200"
+                          title="Opens the 3D interactive physics dice tray"
+                        >
+                          <Dices className="h-3.5 w-3.5 text-rose-400" />
+                          {choiceDirectedRoll
+                            ? `GM Roll · ${effectiveDiceNotation} (${effectiveCategory})`
+                            : `${effectiveDiceNotation} · ${effectiveCategory}`}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-xs text-zinc-300">
+                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400/80" />
+                          {choiceDirectedRoll ? 'GM-marked safe move' : riskPreview.reason}
+                        </span>
+                      ))}
+                  </>
+                )}
 
                 {/* Optional opt-in Force Roll */}
                 {!effectiveNeedsRoll && (

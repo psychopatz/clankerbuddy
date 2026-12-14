@@ -1165,7 +1165,78 @@ export function unlockRoomExit(params: {
 }
 
 /**
- * Per-player split-party travel across the World Graph (supports backtracking to visited rooms!).
+ * Returns directly connected, unlocked neighbor node IDs reachable in 1 hop from `nodeId`.
+ * Respects discovered forward exits AND bidirectional edges between visited rooms (never teleports!).
+ */
+export function getTraversableNeighbors(map: CampaignMap, nodeId: string): string[] {
+  const byId = new Map(map.nodes.map((n) => [n.id, n]));
+  const current = byId.get(nodeId);
+  if (!current) return [];
+  const out = new Set<string>();
+
+  // 1. Outgoing exits from current node
+  for (const ex of current.exits ?? []) {
+    const target = byId.get(ex.toNodeId);
+    if (!target) continue;
+    const isLocked = Boolean(ex.locked && !ex.unlocked);
+    if (isLocked) continue;
+    if (ex.discovered || target.visited) {
+      out.add(target.id);
+    }
+  }
+
+  // 2. Reverse graph edges from any visited parent node whose nextNodeIds/exits point to current
+  for (const other of map.nodes) {
+    if (other.id === nodeId || !other.visited) continue;
+    const pointsHere =
+      other.nextNodeIds.includes(nodeId) ||
+      (other.exits ?? []).some((e) => e.toNodeId === nodeId && !(e.locked && !e.unlocked));
+    if (pointsHere) {
+      out.add(other.id);
+    }
+  }
+
+  return Array.from(out);
+}
+
+/**
+ * Breadth-First Search shortest path between two nodes across traversable connected edges.
+ * Returns the full node ID chain `[fromNodeId, ..., toNodeId]` or `null` if unreachable.
+ */
+export function findShortestRoomPath(
+  map: CampaignMap,
+  fromNodeId: string,
+  toNodeId: string
+): string[] | null {
+  if (fromNodeId === toNodeId) return [fromNodeId];
+  const byId = new Map(map.nodes.map((n) => [n.id, n]));
+  if (!byId.has(fromNodeId) || !byId.has(toNodeId)) return null;
+
+  const queue: string[][] = [[fromNodeId]];
+  const seen = new Set<string>([fromNodeId]);
+
+  while (queue.length > 0) {
+    const path = queue.shift()!;
+    const tail = path[path.length - 1];
+    // Do not path *through* an unvisited room (you can end at an unvisited adjacent room, not skip past it)
+    if (tail !== fromNodeId && !byId.get(tail)?.visited) continue;
+
+    for (const nextId of getTraversableNeighbors(map, tail)) {
+      if (seen.has(nextId)) continue;
+      const nextPath = [...path, nextId];
+      if (nextId === toNodeId) return nextPath;
+      seen.add(nextId);
+      queue.push(nextPath);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Per-player split-party travel across the World Graph following real connected paths (BFS).
+ * Never teleports — walks hop-by-hop, advances travel time per hop, and stops early if an
+ * intermediate room has an active hostile ambush!
  */
 export function movePlayerToRoom(params: {
   map: CampaignMap;
@@ -1177,6 +1248,9 @@ export function movePlayerToRoom(params: {
   actor: CharacterProfile;
   enteredNode?: CampaignMapNode;
   minutesSpent: number;
+  pathNodeIds?: string[];
+  pathTitles?: string[];
+  haltedReason?: string;
   error?: string;
 } {
   const fromId = getPlayerNodeId(params.map, params.actor);
@@ -1190,12 +1264,18 @@ export function movePlayerToRoom(params: {
     return { ok: false, map: params.map, actor: params.actor, minutesSpent: 0, error: 'Destination not found.' };
   }
 
-  const exit = (current.exits ?? []).find((e) => e.toNodeId === params.toNodeId);
-  const isBacktrack = target.layer < current.layer && target.visited;
-  if (!exit && !isBacktrack) {
-    return { ok: false, map: params.map, actor: params.actor, minutesSpent: 0, error: 'No direct path to that room.' };
+  // Check if a direct locked exit is blocking the requested destination for a helpful error message
+  const directExit = (current.exits ?? []).find((e) => e.toNodeId === params.toNodeId);
+  if (directExit && directExit.locked && !directExit.unlocked) {
+    return {
+      ok: false,
+      map: params.map,
+      actor: params.actor,
+      minutesSpent: 0,
+      error: directExit.puzzleHint || `Locked — requires ${directExit.requiredKeyName || 'a key'}.`,
+    };
   }
-  if (exit && !exit.discovered && !isBacktrack) {
+  if (directExit && !directExit.discovered && !target.visited) {
     return {
       ok: false,
       map: params.map,
@@ -1204,46 +1284,77 @@ export function movePlayerToRoom(params: {
       error: 'Inspect the current room first to uncover this route.',
     };
   }
-  if (exit && exit.locked && !exit.unlocked) {
+
+  const route = findShortestRoomPath(params.map, fromId, params.toNodeId);
+  if (!route || route.length < 2) {
     return {
       ok: false,
       map: params.map,
       actor: params.actor,
       minutesSpent: 0,
-      error: exit.puzzleHint || `Locked — requires ${exit.requiredKeyName || 'a key'}.`,
+      error: 'No connected unlocked path to that area yet.',
     };
   }
 
   const imp = computeBodyImpairment(params.actor.body, 'Athletics');
-  const minutesSpent = Math.round(18 * imp.travelTimeMultiplier);
+  const minsPerHop = Math.max(6, Math.round(12 * imp.travelTimeMultiplier));
+  const byId = new Map(params.map.nodes.map((n) => [n.id, n]));
+
+  // Walk hop-by-hop along the route; stop early if an intermediate hop has active hostiles
+  const walkedIds: string[] = [fromId];
+  let haltedReason: string | undefined;
+  let finalNodeId = fromId;
+
+  for (let i = 1; i < route.length; i += 1) {
+    const hopId = route[i];
+    const hopNode = byId.get(hopId);
+    if (!hopNode) break;
+    walkedIds.push(hopId);
+    finalNodeId = hopId;
+    const activeHostiles = (hopNode.enemies ?? []).filter((e) => !e.defeated);
+    if (i < route.length - 1 && activeHostiles.length > 0) {
+      haltedReason = `Stopped at ${hopNode.title} — hostile threat blocks the way!`;
+      break;
+    }
+  }
+
+  const hopsTaken = Math.max(1, walkedIds.length - 1);
+  const minutesSpent = hopsTaken * minsPerHop;
+  const walkedSet = new Set(walkedIds);
 
   const nextMap: CampaignMap = {
     ...params.map,
-    activeNodeId: target.id,
+    activeNodeId: finalNodeId,
     pathVotes: {},
     nodes: params.map.nodes.map((n) => {
-      if (n.id === target.id) {
-        // Ensure backtrack exit back to `fromId` is discovered immediately upon arrival
-        const updatedExits = (n.exits ?? []).map((e) =>
-          e.toNodeId === fromId ? { ...e, discovered: true, locked: false, unlocked: true } : e
-        );
-        return { ...n, visited: true, exits: updatedExits };
-      }
-      return n;
+      if (!walkedSet.has(n.id)) return n;
+      const idxInWalk = walkedIds.indexOf(n.id);
+      const prevHopId = idxInWalk > 0 ? walkedIds[idxInWalk - 1] : null;
+      const updatedExits = (n.exits ?? []).map((e) =>
+        prevHopId && e.toNodeId === prevHopId
+          ? { ...e, discovered: true, locked: false, unlocked: true }
+          : e
+      );
+      return { ...n, visited: true, exits: updatedExits };
     }),
   };
 
   const nextActor: CharacterProfile = {
     ...params.actor,
-    currentNodeId: target.id,
+    currentNodeId: finalNodeId,
   };
+
+  const pathTitles = walkedIds.map((id) => byId.get(id)?.title || id);
 
   return {
     ok: true,
     map: nextMap,
     actor: nextActor,
-    enteredNode: nextMap.nodes.find((n) => n.id === target.id),
+    enteredNode: nextMap.nodes.find((n) => n.id === finalNodeId),
     minutesSpent,
+    pathNodeIds: walkedIds,
+    pathTitles,
+    ...(haltedReason ? { haltedReason } : {}),
   };
 }
 

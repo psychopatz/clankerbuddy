@@ -85,8 +85,10 @@ export interface DiceRoll {
   modifierTotal?: number;
   modifiers?: RollModifierItem[];
   precisionBonus?: boolean;
-  /** Final effective total (rawTotal + modifierTotal). */
+  /** Final effective total (after proximity correction toward calledNumber). */
   total: number;
+  /** Final distance |total - calledNumber| under the proximity-guessing dice system. */
+  proximityDistance?: number;
   band: RollBand;
   label: string;
   explanation?: string;
@@ -1460,6 +1462,8 @@ export interface WorldConfig {
   clock?: WorldClock;
   /** Live world climate & weather driving ambient temperature and wetness. */
   weather?: WorldWeather;
+  /** Deterministic meteorological seed so multi-day forecasts always match actual weather. */
+  weatherSeed?: number;
   /** Persistent recurring NPCs & factions tracked across rooms. */
   npcs?: CampaignNpc[];
   /** Active JRPG-style tactical combat encounter (synced to all peers). */

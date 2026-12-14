@@ -39,6 +39,9 @@ const ImagePromptModal = lazy(() =>
 const SessionCharacterModal = lazy(() =>
   import('./components/SessionCharacterModal').then((m) => ({ default: m.SessionCharacterModal }))
 );
+const MapModal = lazy(() =>
+  import('./components/MapModal').then((m) => ({ default: m.MapModal }))
+);
 
 export function App() {
   const activeAccount = useRpgStore(getActiveAccount);
@@ -72,6 +75,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('appearance');
   const [imageModalOpen, setImageModalOpen] = useState(false);
+  const [mapModalOpen, setMapModalOpen] = useState(false);
   const [lobbyHasActiveWork, setLobbyHasActiveWork] = useState(false);
 
   const openSettings = (tab: SettingsTabId = 'appearance') => {
@@ -338,6 +342,7 @@ export function App() {
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onOpenSettings={(tab) => openSettings(tab ?? 'appearance')}
           onOpenImageModal={() => setImageModalOpen(true)}
+          onOpenMapModal={() => setMapModalOpen(true)}
         />
 
         {transportError && (
@@ -420,6 +425,9 @@ export function App() {
         )}
         {imageModalOpen && (
           <ImagePromptModal open={imageModalOpen} onClose={() => setImageModalOpen(false)} />
+        )}
+        {mapModalOpen && (
+          <MapModal open={mapModalOpen} onClose={() => setMapModalOpen(false)} />
         )}
         <SessionCharacterModal />
         <DebugPanel />

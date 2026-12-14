@@ -1,44 +1,47 @@
-const ADJECTIVES = [
-  'ashen',
-  'amber',
-  'cobalt',
-  'crimson',
-  'hollow',
-  'iron',
-  'jade',
-  'neon',
-  'obsidian',
-  'velvet',
-];
+const SAFE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
-const NOUNS = [
-  'citadel',
-  'compass',
-  'dagger',
-  'drifter',
-  'ember',
-  'harbor',
-  'lantern',
-  'relic',
-  'signal',
-  'tavern',
-];
+function cryptoRandomChars(length: number): string {
+  let out = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint8Array(length);
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < length; i += 1) {
+      out += SAFE_ALPHABET[buf[i] % SAFE_ALPHABET.length];
+    }
+    return out;
+  }
+  for (let i = 0; i < length; i += 1) {
+    out += SAFE_ALPHABET[Math.floor(Math.random() * SAFE_ALPHABET.length)];
+  }
+  return out;
+}
 
-export function generateRoomId(): string {
-  const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
-  const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];
-  const code = Math.random().toString(36).slice(2, 6);
-  return `${adj}-${noun}-${code}`;
+function slugifyScenarioTitle(title?: string): string {
+  if (!title) return 'table';
+  const words = title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0 && w !== 'the' && w !== 'a' && w !== 'an')
+    .slice(0, 2);
+  const slug = words.join('-').slice(0, 18).replace(/-+$/, '');
+  return slug || 'table';
+}
+
+/**
+ * Generates a collision-proof, scenario-relevant room ID:
+ * `<scenario-slug>-<8-char CSPRNG base32>` (~1.1 trillion unique IDs per slug).
+ */
+export function generateRoomId(scenarioTitle?: string): string {
+  const prefix = slugifyScenarioTitle(scenarioTitle);
+  const suffix = cryptoRandomChars(8);
+  return `${prefix}-${suffix}`;
 }
 
 export function generatePassphrase(): string {
-  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-  let out = '';
-  for (let i = 0; i < 10; i += 1) {
-    if (i === 5) out += '-';
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
+  const raw = cryptoRandomChars(10);
+  return `${raw.slice(0, 5)}-${raw.slice(5, 10)}`;
 }
 
 export interface ParsedInvite {

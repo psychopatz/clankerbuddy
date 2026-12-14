@@ -104,7 +104,7 @@ export function mapCategoryToStatKey(category?: string | null): 'body' | 'mind' 
  * Stats, Traits, attached Gear/Ability, and Sweet-Spot Precision Toss.
  */
 export function computeCharacterRollModifiers(params: {
-  player?: Pick<CharacterProfile, 'stats' | 'traits' | 'condition' | 'assistFrom'> | null;
+  player?: Pick<CharacterProfile, 'stats' | 'traits' | 'skills' | 'condition' | 'assistFrom'> | null;
   ruleset?: WorldRuleset | null;
   category?: string | null;
   actionText?: string;
@@ -125,10 +125,40 @@ export function computeCharacterRollModifiers(params: {
     }
   }
 
+  // Learned practical skills add direct correctiveness toward your called number
+  if (player?.skills) {
+    const hay = `${category || ''} ${actionText}`.toLowerCase();
+    const skillKey =
+      /\b(combat|attack|strike|slash|shoot|fight|parry)\b/.test(hay)
+        ? 'combat'
+        : /\b(stealth|sneak|hide|lockpick)\b/.test(hay)
+          ? 'stealth'
+          : /\b(scout|survey|track|recon)\b/.test(hay)
+            ? 'scouting'
+            : /\b(bandage|heal|treat|stitch|medical|first aid)\b/.test(hay)
+              ? 'firstAid'
+              : /\b(scavenge|search|loot|forage)\b/.test(hay)
+                ? 'scavenging'
+                : /\b(repair|craft|hack|breach|barricade|build|tech)\b/.test(hay)
+                  ? 'mechanics'
+                  : /\b(social|persuade|negotiate|bluff|intimidate|trade)\b/.test(hay)
+                    ? 'persuasion'
+                    : /\b(notice|inspect|spot|listen|observe)\b/.test(hay)
+                      ? 'perception'
+                      : 'endurance';
+    const lvl = player.skills[skillKey]?.level ?? 0;
+    const skillBonus = lvl >= 4 ? 2 : lvl >= 2 ? 1 : 0;
+    if (skillBonus > 0) {
+      mods.push({ label: `${skillKey[0].toUpperCase()}${skillKey.slice(1)} Lv${lvl}`, value: skillBonus });
+    }
+  }
+
   if (player?.traits && player.traits.length > 0) {
     const hay = `${category || ''} ${actionText}`.toLowerCase();
     for (const trait of player.traits) {
-      const matched = trait.tags.some((t) => t.length >= 3 && hay.includes(t.toLowerCase()));
+      const matched =
+        trait.tags.some((t) => t.length >= 3 && hay.includes(t.toLowerCase())) ||
+        /\b(luck|lucky|precision|focus|steady|clumsy|anxious|unlucky)\b/i.test(trait.name);
       if (matched) {
         mods.push({
           label: trait.name,
@@ -145,7 +175,7 @@ export function computeCharacterRollModifiers(params: {
     mods.push({ label: linkedAbility.name, value: linkedAbility.bonus });
   }
   if (params.precisionBonus) {
-    mods.push({ label: 'Precision Toss', value: 1 });
+    mods.push({ label: 'Circle Spot', value: 1 });
   }
   if (player?.assistFrom) {
     mods.push({ label: `Assist (${player.assistFrom})`, value: 1 });
@@ -313,47 +343,78 @@ export function evaluateDiceOutcome(params: {
   const minRaw = count;
   const maxRaw = count * 6;
   const rawTotal = params.dice.reduce((sum, v) => sum + v, 0);
-  const baseModifiers = [...(params.modifiers ?? [])];
+  const modifiers = [...(params.modifiers ?? [])];
 
-  // Called Number ("Call Your Shot") compares against raw natural dice total and grants a balanced tactical bonus:
-  // Exact Call = +2 Bonus, Close Call (±1) = +1 Bonus — so calling safe 7 upgrades Mixed -> Hit,
-  // calling bold 10/11 can reach 12+ for a genuine Critical Call, and snake eyes NEVER becomes a free Crit!
-  let cleanCalled: number | undefined;
-  let callMatch: CallMatchKind | undefined;
-  if (typeof params.calledNumber === 'number' && Number.isFinite(params.calledNumber)) {
-    cleanCalled = Math.max(minRaw, Math.min(maxRaw, Math.round(params.calledNumber)));
-    const diff = Math.abs(rawTotal - cleanCalled);
-    if (diff === 0) {
-      callMatch = 'exact';
-      baseModifiers.push({ label: `Exact Call #${cleanCalled}`, value: 2 });
-    } else if (diff === 1) {
-      callMatch = 'close';
-      baseModifiers.push({ label: `Close Call #${cleanCalled}`, value: 1 });
-    } else {
-      callMatch = 'none';
-    }
+  // Ensure Circle Spot (+1 correctiveness) is represented once if precisionBonus is true
+  const hasCircleMod = modifiers.some(
+    (m) => m.label === 'Circle Spot' || m.label === 'Precision Toss'
+  );
+  if (params.precisionBonus && !hasCircleMod) {
+    modifiers.push({ label: 'Circle Spot', value: 1 });
   }
 
-  const modifiers = baseModifiers;
   const modifierTotal = modifiers.reduce((sum, m) => sum + m.value, 0);
-  const total = rawTotal + modifierTotal;
+  const inCircle = Boolean(params.precisionBonus || hasCircleMod);
 
-  // Difficulty-scaled Nd6 outcome bands evaluated AFTER stats, traits, precision, and Call Your Shot bonus:
+  let cleanCalled: number | undefined;
+  let callMatch: CallMatchKind | undefined;
+  let total = rawTotal + modifierTotal;
+  let proximityDistance: number | undefined;
   let band: RollBand;
-  if (count === 1) {
-    band = total >= 6 ? 'crit' : total <= 2 ? 'miss' : total <= 4 ? 'mixed' : 'hit';
-  } else if (count === 2) {
-    // Snake eyes (rawTotal === 2) is always a genuine Miss/Fumble regardless of modifiers
-    if (rawTotal === 2) {
-      band = 'miss';
+
+  if (typeof params.calledNumber === 'number' && Number.isFinite(params.calledNumber)) {
+    cleanCalled = Math.max(minRaw, Math.min(maxRaw, Math.round(params.calledNumber)));
+    const rawDiff = Math.abs(rawTotal - cleanCalled);
+
+    // Proximity Correctiveness:
+    // Positive modifiers (Circle ±1 + Skills + Stats + Traits + Gear) pull rawTotal TOWARD cleanCalled (never overshooting).
+    // Negative modifiers (Wounds, Flaws, Improvised penalties) push rawTotal AWAY from cleanCalled.
+    if (modifierTotal > 0) {
+      if (rawTotal > cleanCalled) {
+        total = Math.max(cleanCalled, rawTotal - modifierTotal);
+      } else if (rawTotal < cleanCalled) {
+        total = Math.min(cleanCalled, rawTotal + modifierTotal);
+      } else {
+        total = cleanCalled;
+      }
+    } else if (modifierTotal < 0) {
+      const drift = Math.abs(modifierTotal);
+      if (rawTotal >= cleanCalled) {
+        total = rawTotal + drift;
+      } else {
+        total = rawTotal - drift;
+      }
     } else {
-      band = total >= 12 ? 'crit' : total <= 6 ? 'miss' : total <= 9 ? 'mixed' : 'hit';
+      total = rawTotal;
+    }
+
+    proximityDistance = Math.abs(total - cleanCalled);
+    const mixedMaxDist = count === 1 ? 1 : count === 2 ? 2 : count === 3 ? 3 : Math.min(5, count);
+
+    if (rawDiff === 0 && inCircle) {
+      // Legit Critical: natural roll matched your called number AND landed inside the target circle!
+      band = 'crit';
+      callMatch = 'exact';
+    } else if (proximityDistance === 0) {
+      band = 'hit';
+      callMatch = rawDiff === 0 ? 'exact' : 'close';
+    } else if (proximityDistance <= mixedMaxDist) {
+      band = 'mixed';
+      callMatch = proximityDistance === 1 ? 'close' : 'none';
+    } else {
+      band = 'miss';
+      callMatch = 'none';
     }
   } else {
-    const pct = (total - minRaw) / Math.max(1, maxRaw - minRaw);
-    const missCut = Math.min(0.56, 0.44 + (count - 2) * 0.03);
-    const hitCut = Math.min(0.78, 0.72 + (count - 2) * 0.015);
-    band = rawTotal === minRaw ? 'miss' : pct >= 0.92 ? 'crit' : pct < missCut ? 'miss' : pct < hitCut ? 'mixed' : 'hit';
+    // Fallback for legacy uncalled rolls
+    if (count === 1) {
+      band = total >= 6 ? 'crit' : total <= 2 ? 'miss' : total <= 4 ? 'mixed' : 'hit';
+    } else if (count === 2) {
+      band = rawTotal === 2 ? 'miss' : total >= 12 ? 'crit' : total <= 6 ? 'miss' : total <= 9 ? 'mixed' : 'hit';
+    } else {
+      const pct = (total - minRaw) / Math.max(1, maxRaw - minRaw);
+      band = rawTotal === minRaw ? 'miss' : pct >= 0.92 ? 'crit' : pct < 0.48 ? 'miss' : pct < 0.74 ? 'mixed' : 'hit';
+    }
   }
 
   const modSummary =
@@ -364,28 +425,31 @@ export function evaluateDiceOutcome(params: {
   let label: string;
   let explanation: string;
   if (band === 'crit') {
-    label = callMatch === 'exact' ? 'Critical Call!' : 'Critical Hit!';
+    label = 'Critical Bullseye!';
     explanation =
-      callMatch === 'exact'
-        ? `Bold Exact Call #${cleanCalled} (+2)${modSummary} pushed your roll into Critical mastery!`
+      cleanCalled !== undefined
+        ? `Exact Call #${cleanCalled} inside the Circle Spot! Pure mastery with maximum impact.`
         : `Extraordinary critical success${modSummary} with maximum impact and advantage.`;
   } else if (band === 'hit') {
     label = 'Strong Hit';
     explanation =
-      callMatch === 'exact'
-        ? `Exact Call #${cleanCalled} (+2)${modSummary} — clean Strong Hit with momentum.`
-        : callMatch === 'close'
-          ? `Clean success with a Close Call (+1)${modSummary}.`
-          : `Clean success${modSummary} — you pull it off cleanly with momentum.`;
+      cleanCalled !== undefined
+        ? rawTotal === cleanCalled
+          ? `Exact Call #${cleanCalled} (outside circle) — clean Strong Hit with momentum.`
+          : `Rolled ${rawTotal} → corrected to #${cleanCalled}${modSummary} — clean Strong Hit!`
+        : `Clean success${modSummary} — you pull it off cleanly with momentum.`;
   } else if (band === 'mixed') {
     label = 'Mixed Success';
     explanation =
-      callMatch === 'close' || callMatch === 'exact'
-        ? `Call bonus${modSummary} steadied the roll — succeeds, but with a tangible cost or tradeoff.`
+      cleanCalled !== undefined
+        ? `Off by ${proximityDistance} from Call #${cleanCalled} (Rolled ${rawTotal} → ${total})${modSummary} — succeeds with a cost or complication.`
         : `Partial success${modSummary} — you succeed, but with a cost, noise, or new complication.`;
   } else {
     label = 'Miss';
-    explanation = `Fails or backfires${modSummary} — the Game Master introduces concrete danger or setback.`;
+    explanation =
+      cleanCalled !== undefined
+        ? `Far off by ${proximityDistance} from Call #${cleanCalled} (Rolled ${rawTotal} → ${total})${modSummary} — fails or backfires!`
+        : `Fails or backfires${modSummary} — the Game Master introduces concrete danger or setback.`;
   }
 
   return {
@@ -396,8 +460,9 @@ export function evaluateDiceOutcome(params: {
     rawTotal,
     modifierTotal,
     ...(modifiers.length > 0 ? { modifiers } : {}),
-    ...(params.precisionBonus ? { precisionBonus: true } : {}),
+    ...(inCircle ? { precisionBonus: true } : {}),
     total,
+    ...(proximityDistance !== undefined ? { proximityDistance } : {}),
     band,
     label,
     explanation,

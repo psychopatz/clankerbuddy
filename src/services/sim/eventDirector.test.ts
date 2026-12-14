@@ -163,21 +163,27 @@ describe('Unification Parts A-F: HP Primitive, Guided AI Kit, Event Director, To
     expect(micro.actor.customMeters?.light).toBe(50);
   });
 
-  it('balances Called Number as +2 Exact / +1 Close bonus without free Call-7 or Snake-Eyes Crits', () => {
-    // Calling safe 7 and rolling 7 -> 7 + 2 = 9 (Mixed, NOT a free Crit!)
+  it('evaluates proximity guessing: Exact + Circle = Crit, Exact outside Circle = Hit, Far = Miss', () => {
+    // Calling 7 and rolling 7 outside Circle -> Strong Hit (not a free Crit!)
     const midCall = evaluateDiceOutcome({ dice: [3, 4], diceId: '2d6', calledNumber: 7 });
     expect(midCall.callMatch).toBe('exact');
-    expect(midCall.total).toBe(9);
-    expect(midCall.band).toBe('mixed');
+    expect(midCall.total).toBe(7);
+    expect(midCall.band).toBe('hit');
 
-    // Calling bold 10 and rolling 10 -> 10 + 2 = 12 (genuine Critical Call!)
-    const boldCall = evaluateDiceOutcome({ dice: [5, 5], diceId: '2d6', calledNumber: 10 });
+    // Calling 10 and rolling 10 INSIDE Circle Spot -> genuine Critical Bullseye!
+    const boldCall = evaluateDiceOutcome({
+      dice: [5, 5],
+      diceId: '2d6',
+      calledNumber: 10,
+      precisionBonus: true,
+    });
     expect(boldCall.callMatch).toBe('exact');
-    expect(boldCall.total).toBe(12);
+    expect(boldCall.total).toBe(10);
     expect(boldCall.band).toBe('crit');
 
-    // Calling 2 and rolling snake eyes (1+1) -> STILL a Miss, never a Crit!
-    const snakeEyes = evaluateDiceOutcome({ dice: [1, 1], diceId: '2d6', calledNumber: 2 });
-    expect(snakeEyes.band).toBe('miss');
+    // Calling 10 and rolling 2 (far away) -> Miss!
+    const farMiss = evaluateDiceOutcome({ dice: [1, 1], diceId: '2d6', calledNumber: 10 });
+    expect(farMiss.proximityDistance).toBe(8);
+    expect(farMiss.band).toBe('miss');
   });
 });

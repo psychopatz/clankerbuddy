@@ -16,7 +16,13 @@ import {
   Target,
   Thermometer,
 } from 'lucide-react';
-import { formatWorldClock, getDaylightPhase } from '../services/sim/clock';
+import {
+  buildWeatherForecast,
+  deriveWeatherSeed,
+  formatWorldClock,
+  getDaylightPhase,
+} from '../services/sim/clock';
+import { cleanRoomTitleForDisplay } from '../services/rpg/storybook';
 import { resolveActiveWeatherDef } from '../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { AvatarBadge } from './AvatarBadge';
@@ -43,7 +49,9 @@ export function RoundHud() {
   const resumePausedRound = useRpgStore((s) => s.resumePausedRound);
   const forceResolveRound = useRpgStore((s) => s.forceResolveRound);
 
+  const submitEntry = useRpgStore((s) => s.submitEntry);
   const [now, setNow] = useState(() => Date.now());
+  const [clockMenuOpen, setClockMenuOpen] = useState(false);
 
   useEffect(() => {
     if (
@@ -95,56 +103,140 @@ export function RoundHud() {
               </span>
             )}
 
-            {/* Activity-Based World Clock & Custom/Standard Weather */}
-            <span
-              style={
-                customWeatherDef?.accentHex
-                  ? {
-                      borderColor: `${customWeatherDef.accentHex}70`,
-                      backgroundColor: `${customWeatherDef.accentHex}18`,
-                    }
-                  : undefined
-              }
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 font-mono text-[10px] text-zinc-200"
-              title={
-                customWeatherDef
-                  ? `${customWeatherDef.label}: ${customWeatherDef.description} (${weather?.ambientTempC ?? 17}°C)`
-                  : `Daylight: ${daylight} · Weather: ${weather?.kind ?? 'overcast'} (${weather?.ambientTempC ?? 17}°C)`
-              }
-            >
-              {customWeatherDef?.icon ? (
-                <SchemaIcon icon={customWeatherDef.icon} alt={customWeatherDef.label} sizePx={13} />
-              ) : daylight === 'night' ? (
-                <Moon className="h-3 w-3 text-indigo-300" />
-              ) : weather?.kind === 'rain' || weather?.kind === 'storm' ? (
-                <CloudRain className="h-3 w-3 text-sky-300" />
-              ) : (
-                <Sun className="h-3 w-3 text-amber-300" />
-              )}
-              {formatWorldClock(world.clock)}
-              {customWeatherDef && (
-                <span
-                  className="ml-0.5 font-sans font-semibold"
-                  style={{ color: customWeatherDef.accentHex }}
-                >
-                  {customWeatherDef.label}
-                </span>
-              )}
-              {weather && (world.schema?.coreNeeds?.temperature ?? true) && (
-                <span className="ml-0.5 inline-flex items-center text-sky-300">
-                  <Thermometer className="h-2.5 w-2.5" />
-                  {Math.round(weather.ambientTempC)}°C
-                </span>
-              )}
-            </span>
+            {/* Activity-Based World Clock & Seeded Weather Forecast Popover */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setClockMenuOpen((v) => !v)}
+                style={
+                  customWeatherDef?.accentHex
+                    ? {
+                        borderColor: `${customWeatherDef.accentHex}70`,
+                        backgroundColor: `${customWeatherDef.accentHex}18`,
+                      }
+                    : undefined
+                }
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 font-mono text-[10px] text-zinc-200 transition hover:border-amber-500/50"
+                title="Click for 48h Seeded Weather Forecast & Pass-Time Controls"
+              >
+                {customWeatherDef?.icon ? (
+                  <SchemaIcon icon={customWeatherDef.icon} alt={customWeatherDef.label} sizePx={13} />
+                ) : daylight === 'night' ? (
+                  <Moon className="h-3 w-3 text-indigo-300" />
+                ) : weather?.kind === 'rain' || weather?.kind === 'storm' ? (
+                  <CloudRain className="h-3 w-3 text-sky-300" />
+                ) : (
+                  <Sun className="h-3 w-3 text-amber-300" />
+                )}
+                {formatWorldClock(world.clock)}
+                {customWeatherDef && (
+                  <span
+                    className="ml-0.5 font-sans font-semibold"
+                    style={{ color: customWeatherDef.accentHex }}
+                  >
+                    {customWeatherDef.label}
+                  </span>
+                )}
+                {weather && (world.schema?.coreNeeds?.temperature ?? true) && (
+                  <span className="ml-0.5 inline-flex items-center text-sky-300">
+                    <Thermometer className="h-2.5 w-2.5" />
+                    {Math.round(weather.ambientTempC)}°C
+                  </span>
+                )}
+              </button>
+
+              {clockMenuOpen && (() => {
+                const seed = deriveWeatherSeed(world);
+                const forecast = buildWeatherForecast({
+                  weatherSeed: seed,
+                  clock: world.clock,
+                  baseWeather: world.weather,
+                  schema: world.schema,
+                  slots: 6,
+                });
+                const inCombat = Boolean(world.combat?.active);
+                const quickPass = (text: string) => {
+                  setClockMenuOpen(false);
+                  submitEntry('action', text);
+                };
+                return (
+                  <div className="absolute left-0 top-full z-50 mt-1.5 w-80 max-w-[92vw] space-y-2.5 rounded-xl border border-zinc-700/90 bg-zinc-950/96 p-3 text-xs shadow-2xl backdrop-blur-xl">
+                    <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5">
+                      <span className="font-bold text-amber-200">
+                        ⛅ Seeded Forecast (36h)
+                      </span>
+                      <span className="font-mono text-[9px] text-zinc-500">
+                        Seed #{seed.toString(16).slice(0, 6)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {forecast.map((slot, idx) => (
+                        <div
+                          key={slot.slotIndex}
+                          className={`rounded-lg border px-2 py-1.5 text-[10px] ${
+                            idx === 0
+                              ? 'border-amber-500/45 bg-amber-950/25'
+                              : slot.hazardous
+                                ? 'border-rose-500/35 bg-rose-950/20'
+                                : 'border-zinc-800 bg-zinc-900/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between text-[9px] text-zinc-400">
+                            <span>{idx === 0 ? 'Now' : `D${slot.day} ${slot.periodLabel.slice(0, 3)}`}</span>
+                            <span>{slot.emoji}</span>
+                          </div>
+                          <div className="truncate font-semibold text-zinc-100">{slot.label}</div>
+                          <div className="font-mono text-[9px] text-sky-300">
+                            {Math.round(slot.ambientTempC)}°C · {slot.wind}km/h
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {!inCombat && (
+                      <div className="space-y-1.5 border-t border-zinc-800 pt-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                          Pass Time (Ticks Needs &amp; Weather)
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <button
+                            type="button"
+                            disabled={aiBusy}
+                            onClick={() => quickPass('Wait quietly and keep watch for 30 minutes.')}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-500/50 disabled:opacity-40"
+                          >
+                            ⏳ Wait 30m
+                          </button>
+                          <button
+                            type="button"
+                            disabled={aiBusy}
+                            onClick={() => quickPass('Rest and catch my breath for 2 hours.')}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-500/50 disabled:opacity-40"
+                          >
+                            ☕ Rest 2h
+                          </button>
+                          <button
+                            type="button"
+                            disabled={aiBusy}
+                            onClick={() => quickPass('Sleep in shelter until dawn.')}
+                            className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-2 py-1 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-900/50 disabled:opacity-40"
+                          >
+                            🌙 Until Dawn
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
 
             {world.location.trim() && (
               <span
                 className="inline-flex min-w-0 items-center gap-1 truncate font-medium text-zinc-200"
-                title={world.location}
+                title={cleanRoomTitleForDisplay(world.location)}
               >
                 <MapPin className="h-3 w-3 shrink-0 text-amber-400/80" />
-                <span className="truncate">{world.location}</span>
+                <span className="truncate">{cleanRoomTitleForDisplay(world.location)}</span>
               </span>
             )}
 

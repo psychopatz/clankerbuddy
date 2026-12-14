@@ -696,6 +696,14 @@ export function buildRpgPrompt({
     ? ' A fresh wound landed this turn — include WOUND_DETAIL: PartId | Vivid Clinical Name | lodged object or none inside DIRECTOR:.'
     : '';
 
+  // First-person Say dialogue targeting an NPC -> emit dedicated [NPC_REPLY: <Name>] "..." + brief passive scene prose
+  const latestDialogueEntry = [...entries.slice(lastGmIdx + 1)]
+    .reverse()
+    .find((e) => e.kind === 'dialogue' && e.targetLabel && !e.targetAccountId);
+  const directedSpeechHint = latestDialogueEntry?.targetLabel
+    ? ` ${latestDialogueEntry.authorName} spoke directly to "${latestDialogueEntry.targetLabel}" — start your response with [NPC_REPLY: ${latestDialogueEntry.targetLabel}] "<their direct first-person spoken reply>" on its own line, then write 1 brief passive paragraph of body language and ambient scene.`
+    : '';
+
   const occupiedNodeIds = new Set(
     participants.map((p) => getPlayerNodeId(world.campaignMap, p))
   );
@@ -750,8 +758,8 @@ export function buildRpgPrompt({
         : mode === 'continue'
           ? `Continue narrating the scene directly in-world as GM in 2 concise paragraphs without acting for any player.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
           : world.gameMode === 'round_robin' && roundState
-            ? `Resolve Round ${roundState.roundNumber} in 2 concise, vivid in-world paragraphs honoring every settled fact and dice roll result, then set up the immediate physical situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
-            : `Respond directly in-world in 2 concise, vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`;
+            ? `Resolve Round ${roundState.roundNumber} in 2 concise, vivid in-world paragraphs honoring every settled fact and dice roll result, then set up the immediate physical situation for Round ${roundState.roundNumber + 1}.${multiActorNote}${pacingHint}${woundFlavorHint}${directedSpeechHint}${correctionLine}${schemaReminder}`
+            : `Respond directly in-world in 2 concise, vivid paragraphs to the latest player actions and dialogue.${multiActorNote}${pacingHint}${woundFlavorHint}${directedSpeechHint}${correctionLine}${schemaReminder}`;
 
   const header = `${staticSystemContext}\n\nRecent story:\n`;
   const footer = `\n\n${liveWorldTruth}\n\n[${roundDirective}]\nGM:`;

@@ -94,22 +94,26 @@ export function buildCompatibleImageLanes(
 
   const turboPool = pickFastestSubset(
     online.filter((m) => isTurboImageModel(m.name)),
-    4
+    6
   );
   const sd15Pool = pickFastestSubset(
     online.filter((m) => !isTurboImageModel(m.name) && !isHeavyXlImageModel(m.name)),
-    4
+    6
   );
   const sdxlPool = pickFastestSubset(
     online.filter((m) => !isTurboImageModel(m.name) && isHeavyXlImageModel(m.name)),
-    4
+    5
   );
 
   const requested = options.requestedModel?.trim() || '';
+  const requestedOnline =
+    !requested ||
+    online.length === 0 ||
+    online.some((m) => m.name.toLowerCase() === requested.toLowerCase() && m.count > 0);
   const customLanes: HordeImageLane[] = [];
   const autoLanes: HordeImageLane[] = [];
 
-  if (requested) {
+  if (requested && requestedOnline) {
     const isTurbo = isTurboImageModel(requested);
     const isHeavy = isHeavyXlImageModel(requested);
     const steps = isTurbo
@@ -712,6 +716,56 @@ async function generateImageViaHorde({
     if (signal?.aborted) {
       throw new DOMException('Cancelled', 'AbortError');
     }
+
+    // Automatic broad fallback pass using top live lightweight workers (prevents dead-worker 400/is_possible failures)
+    const fallbackModels = liveModels
+      .filter((m) => m.count > 0 && !isHeavyXlImageModel(m.name))
+      .sort((a, b) => a.eta - b.eta || (a.jobs ?? 0) - (b.jobs ?? 0))
+      .slice(0, 8)
+      .map((m) => m.name);
+
+    const alreadyTriedSet = new Set(lanes.flatMap((l) => l.models));
+    const hasUntriedFallback = fallbackModels.some((m) => !alreadyTriedSet.has(m));
+    if (fallbackModels.length > 0 && hasUntriedFallback) {
+      const fbController = new AbortController();
+      const onFbAbort = () => fbController.abort();
+      signal?.addEventListener('abort', onFbAbort, { once: true });
+      try {
+        onStatus({ state: 'queued', model: `Auto-fallback (${fallbackModels[0]} +${Math.max(0, fallbackModels.length - 1)})` });
+        return await runSingleHordeImageLane({
+          lane: {
+            id: 'sd15',
+            label: `Fallback (${fallbackModels[0]})`,
+            models: fallbackModels,
+            steps: aspect === 'avatar' ? 12 : 14,
+            cfgScale: 7,
+            sampler: 'k_euler',
+            karras: true,
+            width: aspect === 'avatar' ? 384 : 512,
+            height: 384,
+            bestEta: 60,
+          },
+          prompt,
+          aspect,
+          apiKey,
+          staggerMs: 0,
+          signal: fbController.signal,
+          onProgress: (info) => {
+            onStatus({
+              state: info.processing ? 'generating' : 'queued',
+              queuePosition: info.queuePosition,
+              waitTime: info.waitTime,
+              model: info.label,
+            });
+          },
+        });
+      } catch {
+        // fall through to original error reporting
+      } finally {
+        signal?.removeEventListener('abort', onFbAbort);
+      }
+    }
+
     if (err instanceof AggregateError) {
       const reasons = err.errors
         .map((e) => (e instanceof Error ? e.message : String(e)))

@@ -112,7 +112,7 @@ describe('3D dice physics, player throw influence & modifiers', () => {
       precisionBonus: true,
     });
 
-    // +2 Might + 1 Iron Grip + 1 Precision Toss = +4
+    // +2 Might + 1 Iron Grip + 1 Circle Spot = +4 correctiveness pulls raw 6 cleanly to Called 9 (clamped, no overshoot!)
     const evaluated = evaluateDiceOutcome({
       dice: [3, 3],
       diceId: '2d6',
@@ -123,63 +123,82 @@ describe('3D dice physics, player throw influence & modifiers', () => {
     });
     expect(evaluated.rawTotal).toBe(6);
     expect(evaluated.modifierTotal).toBe(4);
-    expect(evaluated.total).toBe(10);
+    expect(evaluated.total).toBe(9);
+    expect(evaluated.proximityDistance).toBe(0);
     expect(evaluated.band).toBe('hit');
     expect(evaluated.precisionBonus).toBe(true);
   });
 
-  it('grants +2 Exact Call and +1 Close Call bonuses without turning snake eyes into a free Crit', () => {
-    const snakeEyes = rollDiceWithCall({
-      diceId: '2d6',
-      category: 'Athletics',
-      calledNumber: 2,
-      rng: () => 0.0,
-    });
-    expect(snakeEyes).toMatchObject({
-      rawTotal: 2,
-      total: 4,
-      band: 'miss',
-      callMatch: 'exact',
-      calledNumber: 2,
-    });
-
-    const boldExact = rollDiceWithCall({
+  it('uses proximity guessing with Circle Spot ±1 correction and Exact + Circle = Legit Critical', () => {
+    // Exact guess (10) AND inside Circle Spot = Legit Critical!
+    const legitCrit = evaluateDiceOutcome({
+      dice: [5, 5],
       diceId: '2d6',
       category: 'Athletics',
       calledNumber: 10,
-      rng: () => 0.82, // rolls 5+5 = 10 -> +2 Exact Call = 12 Crit!
+      precisionBonus: true,
     });
-    expect(boldExact).toMatchObject({
+    expect(legitCrit).toMatchObject({
       rawTotal: 10,
-      total: 12,
+      total: 10,
+      proximityDistance: 0,
       band: 'crit',
       callMatch: 'exact',
       calledNumber: 10,
     });
 
-    const close = rollDiceWithCall({
+    // Off by +1 (11 vs 10) + Circle Spot -> deducts 1 -> 10 = Strong Hit!
+    const circleMinusOne = evaluateDiceOutcome({
+      dice: [5, 6],
       diceId: '2d6',
       category: 'Athletics',
-      calledNumber: 7,
-      rng: () => 0.45, // rolls 3+3 = 6 -> +1 Close Call = 7 Mixed!
+      calledNumber: 10,
+      precisionBonus: true,
     });
-    expect(close).toMatchObject({
-      rawTotal: 6,
-      total: 7,
-      band: 'mixed',
-      callMatch: 'close',
-      calledNumber: 7,
+    expect(circleMinusOne).toMatchObject({
+      rawTotal: 11,
+      total: 10,
+      proximityDistance: 0,
+      band: 'hit',
+      calledNumber: 10,
     });
 
-    const brutal4d6 = rollDiceWithCall({
+    // Off by -1 (9 vs 10) + Circle Spot -> adds 1 -> 10 = Strong Hit!
+    const circlePlusOne = evaluateDiceOutcome({
+      dice: [4, 5],
+      diceId: '2d6',
+      category: 'Athletics',
+      calledNumber: 10,
+      precisionBonus: true,
+    });
+    expect(circlePlusOne).toMatchObject({
+      rawTotal: 9,
+      total: 10,
+      proximityDistance: 0,
+      band: 'hit',
+      calledNumber: 10,
+    });
+
+    // Far away (rolled 3 vs called 10 on 2d6) = Miss!
+    const farMiss = evaluateDiceOutcome({
+      dice: [1, 2],
+      diceId: '2d6',
+      category: 'Athletics',
+      calledNumber: 10,
+    });
+    expect(farMiss.proximityDistance).toBe(7);
+    expect(farMiss.band).toBe('miss');
+
+    // Exact guess outside Circle Spot = Strong Hit (not Crit)
+    const exactNoCircle = rollDiceWithCall({
       diceId: '4d6',
       category: 'Combat',
       calledNumber: 24,
       rng: () => 0.99,
     });
-    expect(brutal4d6.dice).toEqual([6, 6, 6, 6]);
-    expect(brutal4d6.total).toBe(26);
-    expect(brutal4d6.band).toBe('crit');
-    expect(brutal4d6.callMatch).toBe('exact');
+    expect(exactNoCircle.dice).toEqual([6, 6, 6, 6]);
+    expect(exactNoCircle.total).toBe(24);
+    expect(exactNoCircle.band).toBe('hit');
+    expect(exactNoCircle.callMatch).toBe('exact');
   });
 });

@@ -134,7 +134,7 @@ export function parseActionDurationMinutes(
   if (kind === 'ooc') return { minutes: 0, activity: 'idle', explicit: false };
   const text = content.trim().toLowerCase();
   if (!text || kind === 'pass') return { minutes: 5, activity: 'idle', explicit: false };
-  if (kind === 'dialogue') return { minutes: 2, activity: 'idle', explicit: false };
+  if (kind === 'dialogue') return { minutes: 1, activity: 'idle', explicit: false };
 
   const isSleep = /\b(sleep|nap|doze|slumber|rest for the night|crash for)\b/.test(text);
   const isWait = /\b(wait|rest|sit|camp|shelter|hold out|pass time|read)\b/.test(text);
@@ -224,15 +224,197 @@ export function shiftWeatherToCustomId(
   return next;
 }
 
+export interface WeatherForecastSlot {
+  slotIndex: number;
+  day: number;
+  hour: number;
+  periodLabel: string;
+  kind: WeatherKind;
+  label: string;
+  emoji: string;
+  ambientTempC: number;
+  wind: number;
+  hazardous: boolean;
+}
+
+const WEATHER_EMOJI: Record<WeatherKind, string> = {
+  clear: '☀️',
+  overcast: '☁️',
+  rain: '🌧️',
+  storm: '⛈️',
+  snow: '❄️',
+  fog: '🌫️',
+  heatwave: '🔥',
+};
+
+function seededUnit(seed: number, step: number): number {
+  let x = (Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) + Math.imul(step + 1, 0xc2b2ae35)) >>> 0;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x7feb352d) >>> 0;
+  x ^= x >>> 15;
+  x = Math.imul(x, 0x846ca68b) >>> 0;
+  x ^= x >>> 16;
+  return (x >>> 0) / 4294967296;
+}
+
+export function deriveWeatherSeed(
+  world?: Pick<WorldConfig, 'weatherSeed' | 'title' | 'location'> | null
+): number {
+  if (typeof world?.weatherSeed === 'number' && Number.isFinite(world.weatherSeed)) {
+    return world.weatherSeed >>> 0;
+  }
+  const str = `${world?.title || 'clankerbuddy'}:${world?.location || 'world'}`;
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h || 133742;
+}
+
+const STANDARD_WEATHER_TRANSITIONS: Record<WeatherKind, WeatherKind[]> = {
+  clear: ['clear', 'clear', 'overcast', 'fog'],
+  overcast: ['clear', 'overcast', 'rain', 'fog'],
+  rain: ['overcast', 'rain', 'storm', 'fog'],
+  storm: ['rain', 'overcast'],
+  snow: ['snow', 'overcast', 'clear'],
+  fog: ['overcast', 'clear', 'rain'],
+  heatwave: ['clear', 'heatwave', 'overcast'],
+};
+
 /**
- * Advances the World Clock and evolves weather using `schema.weathers` & `schema.odds.weatherShiftChance`.
+ * Pure deterministic weather resolver for any simulated minute using `weatherSeed`.
+ * Steps cleanly in 6-hour meteorological blocks so the forecast ALWAYS matches actual gameplay.
+ */
+export function resolveSeededWeatherAtMinutes(params: {
+  weatherSeed: number;
+  totalMinutes: number;
+  baseWeather: WorldWeather;
+  schema?: WorldSchema;
+}): WorldWeather {
+  const slot = Math.max(0, Math.floor(params.totalMinutes / 360));
+  const clock = createClockFromTotalMinutes(params.totalMinutes);
+  const shiftChance = Math.max(
+    0.15,
+    Math.min(0.85, (params.schema?.odds?.weatherShiftChance ?? DEFAULT_WORLD_ODDS.weatherShiftChance) / 100)
+  );
+
+  if (params.schema && params.schema.weathers.length > 0) {
+    const pool = params.schema.weathers;
+    let idx = Math.max(
+      0,
+      pool.findIndex((w) => w.id === params.baseWeather.customId)
+    );
+    for (let s = 1; s <= slot; s += 1) {
+      const r1 = seededUnit(params.weatherSeed, s * 2);
+      if (pool.length > 1 && r1 < shiftChance) {
+        const r2 = seededUnit(params.weatherSeed, s * 2 + 1);
+        idx = Math.floor(r2 * pool.length) % pool.length;
+      }
+    }
+    const def = pool[idx] ?? pool[0];
+    const nextW: WorldWeather = {
+      kind: inferWeatherKindFromCustom(def),
+      customId: def.id,
+      customLabel: def.label,
+      baseTempC: params.baseWeather.baseTempC,
+      ambientTempC: params.baseWeather.baseTempC,
+      wind: def.wind,
+    };
+    nextW.ambientTempC = computeAmbientTempC(nextW, clock, params.schema);
+    return nextW;
+  }
+
+  let kind: WeatherKind = params.baseWeather.kind;
+  for (let s = 1; s <= slot; s += 1) {
+    const r1 = seededUnit(params.weatherSeed, s * 2);
+    if (r1 < shiftChance) {
+      const choices = STANDARD_WEATHER_TRANSITIONS[kind] ?? ['overcast'];
+      const r2 = seededUnit(params.weatherSeed, s * 2 + 1);
+      kind = choices[Math.floor(r2 * choices.length)] ?? kind;
+    }
+  }
+  const wind =
+    kind === 'storm'
+      ? 70
+      : kind === 'rain' || kind === 'snow'
+        ? 42
+        : kind === 'fog'
+          ? 14
+          : 24;
+  const nextWeather: WorldWeather = {
+    ...params.baseWeather,
+    kind,
+    wind,
+    ambientTempC: computeAmbientTempC({ ...params.baseWeather, kind, wind }, clock),
+  };
+  return nextWeather;
+}
+
+/**
+ * Generates an accurate multi-period forecast (default 8 x 6h slots = 48 hours)
+ * strictly from `weatherSeed` so players can plan travel, shelter, and clothing ahead.
+ */
+export function buildWeatherForecast(params: {
+  weatherSeed: number;
+  clock?: WorldClock;
+  baseWeather?: WorldWeather;
+  schema?: WorldSchema;
+  slots?: number;
+}): WeatherForecastSlot[] {
+  const curClock = params.clock ?? createInitialClock();
+  const baseWeather: WorldWeather = params.baseWeather ?? {
+    kind: 'overcast',
+    baseTempC: 17,
+    ambientTempC: 17,
+    wind: 22,
+  };
+  const startSlot = Math.floor(curClock.totalMinutes / 360);
+  const count = Math.max(2, Math.min(12, params.slots ?? 8));
+  const out: WeatherForecastSlot[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const slotIndex = startSlot + i;
+    const sampleMinutes = slotIndex * 360 + 180; // midpoint of the 6h block
+    const c = createClockFromTotalMinutes(sampleMinutes);
+    const w = resolveSeededWeatherAtMinutes({
+      weatherSeed: params.weatherSeed,
+      totalMinutes: sampleMinutes,
+      baseWeather,
+      schema: params.schema,
+    });
+    const custom = resolveActiveWeatherDef(w, params.schema);
+    const periodLabel =
+      c.hour < 6 ? 'Night' : c.hour < 12 ? 'Morning' : c.hour < 18 ? 'Afternoon' : 'Evening';
+    const emoji =
+      custom?.icon?.kind === 'emoji' ? custom.icon.value : WEATHER_EMOJI[w.kind] || '☁️';
+    out.push({
+      slotIndex,
+      day: c.day,
+      hour: c.hour,
+      periodLabel,
+      kind: w.kind,
+      label: custom?.label || w.customLabel || `${w.kind[0].toUpperCase()}${w.kind.slice(1)}`,
+      emoji,
+      ambientTempC: w.ambientTempC,
+      wind: w.wind,
+      hazardous: w.kind === 'storm' || w.kind === 'snow' || w.kind === 'heatwave' || w.wind >= 55,
+    });
+  }
+  return out;
+}
+
+/**
+ * Advances the World Clock and evolves weather deterministically when `weatherSeed` is supplied
+ * (falling back cleanly to seeded derivation or `rng` for legacy callers).
  */
 export function advanceWorldClock(
   clock: WorldClock | undefined,
   weather: WorldWeather | undefined,
   minutes: number,
   rng: () => number = Math.random,
-  schema?: WorldSchema
+  schema?: WorldSchema,
+  weatherSeed?: number
 ): { clock: WorldClock; weather: WorldWeather } {
   const prevClock = clock ?? createInitialClock();
   const nextClock = createClockFromTotalMinutes(prevClock.totalMinutes + Math.max(0, Math.round(minutes)));
@@ -242,6 +424,16 @@ export function advanceWorldClock(
     ambientTempC: 16,
     wind: 25,
   };
+
+  if (typeof weatherSeed === 'number' && Number.isFinite(weatherSeed)) {
+    const nextWeather = resolveSeededWeatherAtMinutes({
+      weatherSeed,
+      totalMinutes: nextClock.totalMinutes,
+      baseWeather: prevWeather,
+      schema,
+    });
+    return { clock: nextClock, weather: nextWeather };
+  }
 
   const shiftChance = (schema?.odds?.weatherShiftChance ?? DEFAULT_WORLD_ODDS.weatherShiftChance) / 100;
 

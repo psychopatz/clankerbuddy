@@ -121,6 +121,7 @@ import {
   cleanRoomTitleForDisplay,
   inferTravelMode,
 } from '../services/rpg/storybook';
+import { extractNpcRepliesFromGmText } from '../services/rpg/targetResolver';
 import { putMediaDataUrl } from '../services/storage/mediaDb';
 import {
   giveGiftToNpc,
@@ -206,6 +207,7 @@ import {
 } from '../services/sim/body';
 import {
   advanceWorldClock,
+  deriveWeatherSeed,
   getDaylightPhase,
   parseActionDurationMinutes,
   shiftWeatherToCustomId,
@@ -2152,7 +2154,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       state.world.weather,
       moved.minutesSpent,
       Math.random,
-      state.world.schema
+      state.world.schema,
+      deriveWeatherSeed(state.world)
     );
     const ticked = tickCharacterSimulation({
       profile: moved.actor,
@@ -3797,7 +3800,28 @@ export const useRpgStore = create<RpgState>((set, get) => {
           activeNode: activeNodeNow,
         });
 
-    const cleanNarrative = sceneEvo.cleanedProse || rawParsed.content;
+    const rawCleanNarrative = sceneEvo.cleanedProse || rawParsed.content;
+    const npcSpeechSplit = extractNpcRepliesFromGmText(rawCleanNarrative);
+    if (npcSpeechSplit.npcReplies.length > 0) {
+      for (const reply of npcSpeechSplit.npcReplies) {
+        commitEntryAsHost({
+          id: `npc-say-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          seq: get().lastSeq + 1,
+          kind: 'dialogue',
+          authorPeerId: 'npc',
+          authorName: reply.npcName,
+          content: reply.text,
+          timestamp: Date.now(),
+          roundNumber: fresh.roundState.roundNumber,
+          cardMeta: {
+            cardType: 'action_beat',
+            actionCategory: 'social',
+            emoji: '💬',
+          },
+        });
+      }
+    }
+    const cleanNarrative = npcSpeechSplit.cleanedNarrative || rawCleanNarrative;
 
     // Non-blocking Post-Narration Drift & Beat Gatekeeper
     // Supports WebRTC peer offloading when a sharing peer runs Kev/Jev API or ready ONNX Decision!

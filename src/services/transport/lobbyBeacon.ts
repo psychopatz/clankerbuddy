@@ -156,3 +156,30 @@ export function subscribePublicRooms(onUpdate: (rooms: PublicRoomBeacon[]) => vo
     byRoomId.clear();
   };
 }
+
+/**
+ * Runs a bounded one-shot Nostr scan for public rooms (default 5.5s) and closes the socket
+ * cleanly when finished — replaces perpetual background polling with explicit game-style Refresh.
+ */
+export function scanPublicRoomsOnce(
+  onUpdate: (rooms: PublicRoomBeacon[]) => void,
+  onDone?: () => void,
+  durationMs = 5500
+): () => void {
+  const stop = subscribePublicRooms(onUpdate);
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    stop();
+    onDone?.();
+  };
+  const timer = setTimeout(finish, durationMs);
+  return () => {
+    clearTimeout(timer);
+    if (!finished) {
+      finished = true;
+      stop();
+    }
+  };
+}
