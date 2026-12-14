@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_GM_INSTRUCTIONS, WORLD_PRESETS, type WorldPreset } from '../data/presets';
+import { playSoundEffect } from '../services/audio/sfx';
 import {
   buildExternalAiPromptKit,
   mergeWorldSchemaPatch,
@@ -63,6 +64,7 @@ export function LobbyView({
   const signOutLocalAccount = useRpgStore((s) => s.signOutLocalAccount);
   const createRoom = useRpgStore((s) => s.createRoom);
   const pushToast = useRpgStore((s) => s.pushToast);
+  const soundEnabled = useRpgStore((s) => s.soundEnabled);
 
   const [tab, setTab] = useState<LobbyTab>(initialJoinRoomId ? 'join' : 'host');
 
@@ -142,10 +144,14 @@ export function LobbyView({
     setMemoryNotes(preset.world.memoryNotes);
     setGmInstructions(preset.world.gmInstructions);
     setWorldSchema(ensureWorldSchema(preset.world.schema));
+    if (!skipConfirm) {
+      playSoundEffect('ui_tab', soundEnabled);
+    }
   };
 
   const handleSwitchLobbyTab = async (nextTab: LobbyTab) => {
     if (nextTab === tab) return;
+    playSoundEffect('ui_tab', soundEnabled);
     setTab(nextTab);
   };
 
@@ -165,6 +171,7 @@ export function LobbyView({
   };
 
   const handleLaunchExternalAi = async (provider: 'chatgpt' | 'claude' | 'gemini' | 'copy') => {
+    playSoundEffect('ui_click', soundEnabled);
     const fullPrompt = buildExternalAiPromptKit({
       scope: 'full',
       mode: 'guided',
@@ -260,6 +267,7 @@ export function LobbyView({
       warnings: res.warnings,
     });
     setExternalPasteInput('');
+    playSoundEffect('ui_confirm', soundEnabled);
   };
 
   const handleDeleteCustomPreset = async (presetId: string) => {
@@ -317,6 +325,7 @@ export function LobbyView({
     setCustomPresets(updated);
     setSelectedPresetId(preset.id);
     setIsCampaignDirty(false);
+    playSoundEffect('ui_confirm', soundEnabled);
     pushToast({
       variant: 'success',
       title: `Saved "${cleanTitle}" Mold Preset`,
@@ -325,6 +334,7 @@ export function LobbyView({
   };
 
   const handleHostStart = () => {
+    playSoundEffect('ui_confirm', soundEnabled);
     const preset = allPresets.find((p) => p.id === selectedPresetId);
     createRoom({
       roomId: hostRoomId,
@@ -370,7 +380,10 @@ export function LobbyView({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => onOpenSettings('appearance')}
+                onClick={() => {
+                  playSoundEffect('ui_click', soundEnabled);
+                  onOpenSettings('appearance');
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/90 px-3 py-2 text-xs font-medium text-zinc-200 backdrop-blur-sm transition hover:border-amber-500/45 hover:text-amber-200"
                 title="Open Settings (Appearance, Backdrop, Audio, Text LLM, Image Gen, RAG & Sharing)"
               >

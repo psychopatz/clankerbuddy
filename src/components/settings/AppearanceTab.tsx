@@ -18,7 +18,10 @@ export function AppearanceTab() {
   const updateUiSettings = useRpgStore((s) => s.updateUiSettings);
   const toggleSound = useRpgStore((s) => s.toggleSound);
   const [previewingBattle, setPreviewingBattle] = useState(false);
+  const [previewingMusic, setPreviewingMusic] = useState(false);
 
+  const musicEnabled = uiSettings.musicEnabled ?? true;
+  const musicVolume = uiSettings.musicVolume ?? 45;
   const battleMusicEnabled = uiSettings.battleMusicEnabled ?? true;
   const battleMusicVolume = uiSettings.battleMusicVolume ?? 55;
   const sfxVolume = uiSettings.sfxVolume ?? 80;
@@ -28,11 +31,28 @@ export function AppearanceTab() {
       if (previewingBattle) {
         unifiedAudio.setBattlePreview(false);
       }
+      if (previewingMusic) {
+        unifiedAudio.setMusicPreview(false);
+      }
     };
-  }, [previewingBattle]);
+  }, [previewingBattle, previewingMusic]);
+
+  const toggleMusicPreview = () => {
+    const next = !previewingMusic;
+    if (next && previewingBattle) {
+      setPreviewingBattle(false);
+      unifiedAudio.setBattlePreview(false);
+    }
+    setPreviewingMusic(next);
+    unifiedAudio.setMusicPreview(next, musicVolume, worldGenre);
+  };
 
   const toggleBattlePreview = () => {
     const next = !previewingBattle;
+    if (next && previewingMusic) {
+      setPreviewingMusic(false);
+      unifiedAudio.setMusicPreview(false);
+    }
     setPreviewingBattle(next);
     unifiedAudio.setBattlePreview(next, battleMusicVolume, worldGenre);
   };
@@ -233,6 +253,72 @@ export function AppearanceTab() {
                 value={uiSettings.ambientVolume}
                 onChange={(e) => updateUiSettings({ ambientVolume: Number(e.target.value) })}
                 className="w-full accent-violet-500"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Procedural Soundtrack (Main Menu & Exploration) */}
+        <div className="space-y-2.5 border-t border-zinc-800/80 pt-3.5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                <Music className="h-3.5 w-3.5 text-amber-400" />
+                Menu &amp; Exploration Soundtrack
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                Warm procedural harp &amp; hearth score in the Main Menu, shifting to genre-tuned
+                exploration motifs in-game and ducking cleanly during combat.
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleMusicPreview}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  previewingMusic
+                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                    : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-amber-500/40 hover:text-amber-200'
+                }`}
+                title="Preview procedural menu soundtrack"
+              >
+                {previewingMusic ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                {previewingMusic ? 'Stop' : 'Preview'}
+              </button>
+              <button
+                type="button"
+                onClick={() => updateUiSettings({ musicEnabled: !musicEnabled })}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                  musicEnabled
+                    ? 'border-amber-400/60 bg-amber-500 text-zinc-950'
+                    : 'border-zinc-700 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {musicEnabled ? 'Music ON' : 'Music OFF'}
+              </button>
+            </div>
+          </div>
+
+          {musicEnabled && (
+            <div>
+              <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-300">
+                <span>Soundtrack Volume</span>
+                <span className="font-mono text-amber-300">{musicVolume}%</span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={100}
+                step={5}
+                value={musicVolume}
+                onChange={(e) => {
+                  const vol = Number(e.target.value);
+                  updateUiSettings({ musicVolume: vol });
+                  if (previewingMusic) {
+                    unifiedAudio.setMusicPreview(true, vol, worldGenre);
+                  }
+                }}
+                className="w-full accent-amber-500"
               />
             </div>
           )}

@@ -1346,6 +1346,10 @@ export interface UiSettings {
   battleMusicEnabled?: boolean;
   /** 0..100 — dedicated volume level for procedural battle music (default 55). */
   battleMusicVolume?: number;
+  /** Enable procedural Web Audio soundtrack in both Main Menu and In-Game Exploration. */
+  musicEnabled?: boolean;
+  /** 0..100 — dedicated volume level for menu & exploration soundtrack (default 45). */
+  musicVolume?: number;
   /** 0..100 — volume level for tabletop & combat SFX (default 80). */
   sfxVolume?: number;
 }

@@ -14,6 +14,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
 import { roomAmbience } from './services/audio/ambience';
+import { primeAudioContext } from './services/audio/sfx';
 import { getPlayerNode } from './services/sim/worldGraph';
 import { collectAdventureGallery } from './services/storage/gallery';
 import { getActiveAccount, useRpgStore } from './store/useRpgStore';
@@ -126,9 +127,24 @@ export function App() {
     imageStatus.state === 'generating' ||
     lobbyHasActiveWork;
 
-  // Sync unified Web Audio pipeline (SFX, shelter-aware room ambience & JRPG battle music crossfade)
+  // Unlock browser Web Audio on the very first user gesture so Menu Overture & SFX fade in cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const unlock = () => {
+      primeAudioContext();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Sync unified Web Audio pipeline (SFX, menu/exploration soundtrack, shelter-aware room ambience & JRPG battle music)
   useEffect(() => {
     roomAmbience.sync({
+      masterEnabled: soundEnabled,
       enabled: Boolean(roomId && soundEnabled && uiSettings.ambientAudioEnabled),
       volumePct: uiSettings.ambientVolume,
       nodeKind: activeMapNode?.kind,
@@ -137,6 +153,9 @@ export function App() {
       inCombat: Boolean(roomId && world?.combat?.active),
       battleEnabled: Boolean(roomId && soundEnabled && (uiSettings.battleMusicEnabled ?? true)),
       battleVolumePct: uiSettings.battleMusicVolume ?? 55,
+      musicEnabled: Boolean(soundEnabled && (uiSettings.musicEnabled ?? true)),
+      musicVolumePct: uiSettings.musicVolume ?? 45,
+      musicMode: roomId ? 'exploration' : 'menu',
       sfxVolumePct: uiSettings.sfxVolume ?? 80,
     });
   }, [
@@ -146,6 +165,8 @@ export function App() {
     uiSettings.ambientVolume,
     uiSettings.battleMusicEnabled,
     uiSettings.battleMusicVolume,
+    uiSettings.musicEnabled,
+    uiSettings.musicVolume,
     uiSettings.sfxVolume,
     activeMapNode?.kind,
     activeMapNode?.shelter,

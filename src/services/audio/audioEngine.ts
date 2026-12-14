@@ -14,7 +14,10 @@ export type SoundEffectKind =
   | 'combat_hit'
   | 'combat_guard'
   | 'combat_victory'
-  | 'combat_flee';
+  | 'combat_flee'
+  | 'ui_click'
+  | 'ui_tab'
+  | 'ui_confirm';
 
 interface NoteStep {
   freq: number;
@@ -83,6 +86,20 @@ const SOUND_PATTERNS: Record<SoundEffectKind, NoteStep[]> = {
     { freq: 440.0, offset: 0, duration: 0.08, type: 'sine', gain: 0.09 },
     { freq: 349.23, offset: 0.07, duration: 0.09, type: 'sine', gain: 0.09 },
     { freq: 293.66, offset: 0.15, duration: 0.16, type: 'triangle', gain: 0.08 },
+  ],
+  // Subtle Main Menu & Tabletop UI SFX
+  ui_click: [
+    { freq: 330.0, offset: 0, duration: 0.04, type: 'triangle', gain: 0.055 },
+    { freq: 495.0, offset: 0.02, duration: 0.045, type: 'sine', gain: 0.045 },
+  ],
+  ui_tab: [
+    { freq: 392.0, offset: 0, duration: 0.055, type: 'sine', gain: 0.055 },
+    { freq: 523.25, offset: 0.035, duration: 0.075, type: 'triangle', gain: 0.05 },
+  ],
+  ui_confirm: [
+    { freq: 523.25, offset: 0, duration: 0.07, type: 'triangle', gain: 0.075 },
+    { freq: 659.25, offset: 0.055, duration: 0.085, type: 'sine', gain: 0.08 },
+    { freq: 783.99, offset: 0.11, duration: 0.16, type: 'sine', gain: 0.075 },
   ],
 };
 
@@ -191,6 +208,8 @@ function resolveAmbienceProfile(
   };
 }
 
+export type SoundtrackMode = 'menu' | 'exploration' | 'none';
+
 export interface UnifiedAudioSyncParams {
   masterEnabled: boolean;
   sfxVolumePct?: number;
@@ -198,6 +217,9 @@ export interface UnifiedAudioSyncParams {
   ambientVolumePct: number;
   battleEnabled: boolean;
   battleVolumePct: number;
+  musicEnabled?: boolean;
+  musicVolumePct?: number;
+  musicMode?: SoundtrackMode;
   inCombat: boolean;
   nodeKind?: MapNodeKind;
   genre?: WorldGenre;
@@ -207,13 +229,14 @@ export interface UnifiedAudioSyncParams {
 /**
  * Single Unified Web Audio Pipeline for ClankerBuddy:
  * - One shared `AudioContext` + single user-gesture unlock
- * - Three isolated Gain buses: `sfxBus`, `ambienceBus`, and `battleBus`
- * - Smooth automatic crossfading between Room Ambience and Procedural JRPG Battle Music
+ * - Four isolated Gain buses: `sfxBus`, `ambienceBus`, `musicBus`, and `battleBus`
+ * - Smooth automatic crossfading between Menu Overture, In-Game Exploration Soundtrack, Room Ambience, and JRPG Battle Music
  */
 class UnifiedAudioEngine {
   private ctx: AudioContext | null = null;
   private sfxBus: GainNode | null = null;
   private ambienceBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
   private battleBus: GainNode | null = null;
 
   // Ambience nodes
@@ -224,6 +247,13 @@ class UnifiedAudioEngine {
   private lfoOsc: OscillatorNode | null = null;
   private lfoGain: GainNode | null = null;
   private ambienceBuilt = false;
+
+  // Soundtrack (Menu + Exploration) procedural sequencer
+  private musicTimer: number | null = null;
+  private musicStep = 0;
+  private musicMode: SoundtrackMode = 'none';
+  private musicRunning = false;
+  private previewingMusic = false;
 
   // Battle music step sequencer
   private battleTimer: number | null = null;
@@ -237,7 +267,7 @@ class UnifiedAudioEngine {
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
-    if (this.ctx && this.sfxBus && this.ambienceBus && this.battleBus) return this.ctx;
+    if (this.ctx && this.sfxBus && this.ambienceBus && this.musicBus && this.battleBus) return this.ctx;
 
     const Ctx =
       window.AudioContext ||
@@ -254,6 +284,10 @@ class UnifiedAudioEngine {
       ambienceBus.gain.value = 0;
       ambienceBus.connect(ctx.destination);
 
+      const musicBus = ctx.createGain();
+      musicBus.gain.value = 0;
+      musicBus.connect(ctx.destination);
+
       const battleBus = ctx.createGain();
       battleBus.gain.value = 0;
       battleBus.connect(ctx.destination);
@@ -261,6 +295,7 @@ class UnifiedAudioEngine {
       this.ctx = ctx;
       this.sfxBus = sfxBus;
       this.ambienceBus = ambienceBus;
+      this.musicBus = musicBus;
       this.battleBus = battleBus;
       return ctx;
     } catch {
@@ -496,6 +531,112 @@ class UnifiedAudioEngine {
     this.battleRunning = false;
   }
 
+  private triggerMusicStep(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const step = this.musicStep;
+    this.musicStep = (this.musicStep + 1) % 32;
+
+    const core = toCoreGenreKey(this.battleGenre);
+
+    // Warm, velvety chord progressions (D Dorian for menu; genre-adapted for in-game exploration)
+    const chords: number[][] =
+      this.musicMode === 'menu'
+        ? [
+            [146.83, 220.0, 261.63, 329.63], // Dm9 (warm tabletop hearth)
+            [130.81, 196.0, 246.94, 293.66], // Cmaj9
+            [116.54, 174.61, 220.0, 261.63], // Bbmaj7
+            [110.0, 164.81, 220.0, 261.63],  // Am7
+          ]
+        : core === 'scifi'
+          ? [
+              [130.81, 196.0, 233.08, 293.66], // Cm9 synth-pad
+              [116.54, 174.61, 207.65, 261.63], // Bbm9
+              [103.83, 155.56, 196.0, 233.08], // Abmaj7
+              [98.0, 146.83, 196.0, 233.08],   // Gm7
+            ]
+          : core === 'horror'
+            ? [
+                [110.0, 164.81, 196.0, 246.94], // Am9 eerie
+                [116.54, 164.81, 196.0, 246.94], // tension
+                [98.0, 146.83, 174.61, 220.0],
+                [110.0, 155.56, 196.0, 220.0],
+              ]
+            : [
+                [146.83, 220.0, 261.63, 329.63], // Dm9 frontier exploration
+                [174.61, 220.0, 261.63, 349.23], // Fmaj7
+                [130.81, 196.0, 261.63, 329.63], // C6
+                [110.0, 164.81, 220.0, 293.66],  // Asus4
+              ];
+
+    const chordIdx = Math.floor(step / 8) % chords.length;
+    const chord = chords[chordIdx];
+
+    // 1. Soft breathing pad chord on bar downbeat (every 8 steps = ~3.5s)
+    if (step % 8 === 0) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(this.musicMode === 'menu' ? 760 : 580, now);
+      lp.connect(this.musicBus);
+
+      for (const freq of chord.slice(0, 3)) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.065, now + 0.75);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 3.4);
+        osc.connect(g);
+        g.connect(lp);
+        osc.start(now);
+        osc.stop(now + 3.45);
+      }
+    }
+
+    // 2. Delicate sparse melody/harp arpeggio (leaves breathing rests so it's never fatiguing)
+    const arpPattern =
+      this.musicMode === 'menu'
+        ? [0, -1, 2, 3, -1, 2, 1, -1]
+        : [0, -1, -1, 2, -1, 3, -1, 1];
+    const notePick = arpPattern[step % 8];
+    if (notePick >= 0) {
+      const baseFreq = chord[notePick % chord.length] * 2;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1400, now);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(baseFreq, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(this.musicMode === 'menu' ? 0.055 : 0.04, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.musicBus);
+      osc.start(now);
+      osc.stop(now + 1.0);
+    }
+  }
+
+  private startMusicSequencer(): void {
+    if (this.musicRunning || typeof window === 'undefined') return;
+    this.musicRunning = true;
+    this.musicStep = 0;
+    this.triggerMusicStep();
+    this.musicTimer = window.setInterval(() => this.triggerMusicStep(), 440); // ~68 BPM slow atmospheric pulse
+  }
+
+  private stopMusicSequencer(): void {
+    if (this.musicTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.musicRunning = false;
+  }
+
   sync(params: UnifiedAudioSyncParams): void {
     this.sfxGainScalar = Math.max(0, Math.min(1, (params.sfxVolumePct ?? 80) / 100));
     if (this.sfxBus && this.ctx) {
@@ -512,43 +653,71 @@ class UnifiedAudioEngine {
       (params.inCombat || this.previewingBattle) &&
       params.battleVolumePct > 0;
 
+    const requestedMode: SoundtrackMode = this.previewingMusic
+      ? 'menu'
+      : params.musicMode ?? 'none';
+
+    const wantMusic =
+      params.masterEnabled &&
+      (params.musicEnabled ?? true) &&
+      !wantBattle &&
+      requestedMode !== 'none' &&
+      (params.musicVolumePct ?? 45) > 0;
+
     const wantAmbience =
       params.masterEnabled &&
       params.ambientEnabled &&
       !wantBattle &&
+      requestedMode !== 'menu' &&
       params.ambientVolumePct > 0;
 
-    if (!wantBattle && !wantAmbience) {
-      if (this.ctx && this.ambienceBus) {
-        this.ambienceBus.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25);
-      }
-      if (this.ctx && this.battleBus) {
-        this.battleBus.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25);
+    if (!wantBattle && !wantAmbience && !wantMusic) {
+      if (this.ctx) {
+        const now = this.ctx.currentTime;
+        this.ambienceBus?.gain.setTargetAtTime(0, now, 0.25);
+        this.musicBus?.gain.setTargetAtTime(0, now, 0.25);
+        this.battleBus?.gain.setTargetAtTime(0, now, 0.25);
       }
       this.stopBattleSequencer();
+      this.stopMusicSequencer();
       return;
     }
 
     const ctx = this.ensureContext();
-    if (!ctx || !this.ambienceBus || !this.battleBus) return;
+    if (!ctx || !this.ambienceBus || !this.musicBus || !this.battleBus) return;
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
     }
 
     const now = ctx.currentTime;
     this.battleGenre = params.genre || 'survival';
+    this.musicMode = requestedMode;
 
     if (wantBattle) {
       const battleGain = Math.max(0, Math.min(1, params.battleVolumePct / 100)) * 0.34;
       this.ambienceBus.gain.cancelScheduledValues(now);
       this.ambienceBus.gain.setTargetAtTime(0, now, 0.35);
+      this.musicBus.gain.cancelScheduledValues(now);
+      this.musicBus.gain.setTargetAtTime(0, now, 0.35);
       this.battleBus.gain.cancelScheduledValues(now);
       this.battleBus.gain.setTargetAtTime(battleGain, now, 0.35);
+      this.stopMusicSequencer();
       this.startBattleSequencer();
     } else {
       this.battleBus.gain.cancelScheduledValues(now);
       this.battleBus.gain.setTargetAtTime(0, now, 0.35);
       this.stopBattleSequencer();
+    }
+
+    if (wantMusic) {
+      const musicGain = Math.max(0, Math.min(1, (params.musicVolumePct ?? 45) / 100)) * 0.42;
+      this.musicBus.gain.cancelScheduledValues(now);
+      this.musicBus.gain.setTargetAtTime(musicGain, now, 0.45);
+      this.startMusicSequencer();
+    } else {
+      this.musicBus.gain.cancelScheduledValues(now);
+      this.musicBus.gain.setTargetAtTime(0, now, 0.35);
+      this.stopMusicSequencer();
     }
 
     if (wantAmbience && this.ensureAmbienceGraph()) {
@@ -570,7 +739,26 @@ class UnifiedAudioEngine {
 
       this.ambienceBus.gain.cancelScheduledValues(now);
       this.ambienceBus.gain.setTargetAtTime(ambGain, now, 0.35);
+    } else if (!wantBattle) {
+      this.ambienceBus.gain.cancelScheduledValues(now);
+      this.ambienceBus.gain.setTargetAtTime(0, now, 0.35);
     }
+  }
+
+  setMusicPreview(active: boolean, volumePct = 45, genre?: WorldGenre): void {
+    this.previewingMusic = active;
+    this.sync({
+      masterEnabled: active,
+      ambientEnabled: false,
+      ambientVolumePct: 0,
+      battleEnabled: false,
+      battleVolumePct: 0,
+      musicEnabled: active,
+      musicVolumePct: volumePct,
+      musicMode: active ? 'menu' : 'none',
+      inCombat: false,
+      genre,
+    });
   }
 
   setBattlePreview(active: boolean, volumePct = 55, genre?: WorldGenre): void {
@@ -581,6 +769,9 @@ class UnifiedAudioEngine {
       ambientVolumePct: 0,
       battleEnabled: active,
       battleVolumePct: volumePct,
+      musicEnabled: false,
+      musicVolumePct: 0,
+      musicMode: 'none',
       inCombat: active,
       genre,
     });
@@ -588,10 +779,13 @@ class UnifiedAudioEngine {
 
   stopAll(): void {
     this.previewingBattle = false;
+    this.previewingMusic = false;
     this.stopBattleSequencer();
+    this.stopMusicSequencer();
     if (this.ctx) {
       const now = this.ctx.currentTime;
       this.ambienceBus?.gain.setTargetAtTime(0, now, 0.15);
+      this.musicBus?.gain.setTargetAtTime(0, now, 0.15);
       this.battleBus?.gain.setTargetAtTime(0, now, 0.15);
     }
   }
