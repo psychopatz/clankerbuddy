@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Settings,
   Sparkles,
+  Trash2,
   Upload,
   UserCog,
   Users,
@@ -156,9 +157,89 @@ export function LobbyView({
     setMemoryNotes(preset.world.memoryNotes);
     setGmInstructions(preset.world.gmInstructions);
     setWorldSchema(ensureWorldSchema(preset.world.schema));
+    setExternalPasteFeedback(null);
+    setKitStartFresh(preset.id === WORLD_PRESETS[0]?.id);
     if (!skipConfirm) {
       playSoundEffect('ui_tab', soundEnabled);
     }
+  };
+
+  const hasActiveWorld = Boolean(
+    (selectedPresetId && selectedPresetId !== WORLD_PRESETS[0]?.id) ||
+      worldSchema.meters.length > 0 ||
+      worldSchema.rules.length > 0 ||
+      (worldSchema.inhabitants?.length ?? 0) > 0 ||
+      (worldSchema.goals?.length ?? 0) > 0 ||
+      (title.trim().length > 0 &&
+        title.trim() !== 'Untitled World' &&
+        title.trim() !== WORLD_PRESETS[0]?.world.title)
+  );
+
+  const handleResetWorldMold = async () => {
+    const ok = await confirmAction({
+      title: 'Reset Current World Mold?',
+      message:
+        'This will clear your current world, modules, rules, NPCs, goals, and map settings back to a Blank World Mold so you can apply a brand-new scenario.\n\nSaved presets in Quick Presets will NOT be deleted.',
+      confirmLabel: 'Reset World',
+      cancelLabel: 'Keep Current',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    setExternalPasteInput('');
+    setExternalPasteFeedback(null);
+    setScenarioIdea('');
+    await applyPreset(WORLD_PRESETS[0].id, true);
+    setKitStartFresh(true);
+    pushToast({
+      variant: 'info',
+      title: 'World Mold reset',
+      description: 'Ready to design or paste a brand-new world.',
+      durationMs: 3200,
+    });
+  };
+
+  const handleCopyUpdateWithAi = async () => {
+    playSoundEffect('ui_click', soundEnabled);
+    setKitStartFresh(false);
+    const payload = {
+      title,
+      location,
+      sceneThreat,
+      setting,
+      openingScene,
+      memoryNotes,
+      schema: worldSchema,
+    };
+    const updatePrompt = [
+      buildExternalAiPromptKit({
+        scope: 'full',
+        mode: 'guided',
+        startFresh: false,
+        seedIdea: scenarioIdea.trim() || undefined,
+        worldTitle: title,
+        worldSetting: setting,
+        existingSchema: worldSchema,
+      }),
+      '',
+      '### CURRENT WORLD PAYLOAD (Modify or expand this exact scenario)',
+      'First ask me 2–3 quick guided questions about what I want to change or add, then return a clean **additive** fenced ```json``` patch (`{ "schema": { ... } }` or updated text fields) I can **Merge** straight into ClankersRealm without losing existing modules, NPCs, or rules:',
+      '```json',
+      JSON.stringify(payload, null, 2),
+      '```',
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(updatePrompt);
+    } catch {
+      // ignore clipboard errors in restricted contexts
+    }
+    setCopiedKitBadge(true);
+    setTimeout(() => setCopiedKitBadge(false), 2000);
+    pushToast({
+      variant: 'success',
+      title: 'Update Prompt + World Payload Copied!',
+      description: `Paste into ChatGPT, Claude, or Gemini to modify "${title || 'this world'}" with guided suggestions.`,
+      durationMs: 4200,
+    });
   };
 
   const handleSwitchLobbyTab = async (nextTab: LobbyTab) => {
@@ -609,42 +690,66 @@ export function LobbyView({
                     <ExternalLink className="h-3.5 w-3.5" />
                     Gemini (Copy + Open)
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleLaunchExternalAi('copy')}
-                    className="ml-auto inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-amber-400 hover:text-zinc-100"
-                  >
-                    {copiedKitBadge ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                    {copiedKitBadge ? 'Copied!' : 'Copy Full Prompt'}
-                  </button>
                 </div>
 
                 <textarea
                   rows={4}
                   value={externalPasteInput}
                   onChange={(e) => setExternalPasteInput(e.target.value)}
-                  placeholder="Paste the final JSON block (or RULE: lines) from ChatGPT, Claude, or Gemini here..."
+                  placeholder={
+                    hasActiveWorld
+                      ? 'Paste an additive JSON patch (or RULE: lines) from ChatGPT, Claude, or Gemini to merge into this world...'
+                      : 'Paste the final JSON block (or RULE: lines) from ChatGPT, Claude, or Gemini here...'
+                  }
                   className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none"
                 />
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!externalPasteInput.trim()}
-                    onClick={() => handleImportExternalRecipe('replace')}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    Apply New World
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!externalPasteInput.trim()}
-                    onClick={() => handleImportExternalRecipe('merge')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
-                  >
-                    Merge Into Current Mold
-                  </button>
+                  {!hasActiveWorld ? (
+                    <button
+                      type="button"
+                      disabled={!externalPasteInput.trim()}
+                      onClick={() => handleImportExternalRecipe('replace')}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Apply New World
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!externalPasteInput.trim()}
+                        onClick={() => handleImportExternalRecipe('merge')}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        Merge Into Current World
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyUpdateWithAi()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/45 bg-violet-500/15 px-3 py-1.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
+                        title="Copies a guided update prompt with this world's full JSON payload so ChatGPT, Claude, or Gemini can modify it cleanly"
+                      >
+                        {copiedKitBadge ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedKitBadge ? 'Update Prompt Copied!' : 'Update With AI'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleResetWorldMold()}
+                        className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                        title="Clear the current World Mold back to blank so you can apply a brand-new scenario"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Reset World
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 {externalPasteFeedback && (

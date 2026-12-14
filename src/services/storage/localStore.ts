@@ -674,6 +674,8 @@ export function loadCustomPresets(): WorldPreset[] {
           openingScene: item.world.openingScene || '',
           gmInstructions: item.world.gmInstructions || DEFAULT_GM_INSTRUCTIONS,
           memoryNotes: item.world.memoryNotes || '',
+          ...(item.world.ruleset ? { ruleset: item.world.ruleset } : {}),
+          ...(item.world.schema ? { schema: item.world.schema } : {}),
         },
         openingChoices: item.openingChoices ?? {
           concrete: [

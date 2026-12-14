@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
 import { useConfirmStore } from '../store/useConfirmStore';
+import { ClankersRealmLogo } from './ClankersRealmLogo';
 
 export function ConfirmDialog() {
   const active = useConfirmStore((s) => s.active);
@@ -44,10 +45,11 @@ export function ConfirmDialog() {
           }`}
         >
           <div className="flex items-center gap-2.5">
+            <ClankersRealmLogo size={26} />
             {isDanger ? (
-              <ShieldAlert className="h-5 w-5 shrink-0 text-rose-400" />
+              <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
             ) : (
-              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" />
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
             )}
             <h3 id="confirm-dialog-title" className="text-sm font-semibold text-zinc-100">
               {active.title}
