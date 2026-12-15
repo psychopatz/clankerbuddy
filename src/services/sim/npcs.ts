@@ -952,7 +952,9 @@ export function restockNpcsOverMinutes(
     if (currentMinute - last < 1440) return n;
     changed = true;
     const maxW = n.maxWallet ?? 90;
-    const nextWallet = Math.min(maxW, (n.wallet ?? 0) + Math.round(maxW * 0.5));
+    const curWallet = n.wallet ?? 0;
+    const nextWallet =
+      curWallet >= maxW ? curWallet : Math.min(maxW, curWallet + Math.round(maxW * 0.5));
     const nextStock = (n.stock ?? []).map((s) => ({
       ...s,
       qty: Math.min(s.maxQty, s.qty + 1),

@@ -2536,9 +2536,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (!actor || actor.body?.deceased) return;
     const myNodeId = getPlayerNodeId(state.world.campaignMap, actor);
 
+    const preTradeNpcs = restockNpcsOverMinutes(
+      state.world.npcs,
+      state.world.clock?.totalMinutes ?? 600
+    ) ?? state.world.npcs;
+
     const res = executeNpcTrade({
       actor,
-      npcs: state.world.npcs,
+      npcs: preTradeNpcs,
       npcId,
       mode,
       itemId,
@@ -2560,10 +2565,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
       participants: { ...state.participants, [res.actor.accountId]: res.actor },
       minutes: 5,
     });
-    const nextClockTotal = sim.world.clock?.totalMinutes ?? 600;
     const tradedNpcs = revealNpcNameForActor(
       recordNpcMemory(
-        restockNpcsOverMinutes(sim.world.npcs, nextClockTotal),
+        sim.world.npcs,
         npcId,
         `${actor.name}: ${res.summary.slice(0, 48)}`
       ),
@@ -2715,20 +2719,23 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const state = get();
     if (!state.world) return;
     const clampedMins = Math.max(5, Math.min(720, Math.round(minutes)));
-    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
-      state.world.clock,
-      state.world.weather,
-      clampedMins,
-      Math.random,
-      state.world.schema,
-      deriveWeatherSeed(state.world)
-    );
+    // Route Rest 1h & End Turn through the unified simulation tick so Bleeding, Metabolism, Tiredness & Vitals Stamina ALL advance together!
+    const sim = advanceSimulationTime({
+      world: state.world,
+      participants: state.participants,
+      minutes: clampedMins,
+    });
+    const nextClock = sim.world.clock!;
+    const nextWeather = sim.world.weather!;
     const staminaGain = Math.max(12, Math.round((clampedMins / 60) * 24 + (clampedMins <= 20 ? 18 : 0)));
     const nextParticipants: Record<string, CharacterProfile> = {};
-    for (const [id, p] of Object.entries(state.participants)) {
+    for (const [id, p] of Object.entries(sim.participants)) {
+      const nextEnergy = Math.min(p.maxEnergy, p.energy + staminaGain);
+      const nextExertion = Math.max(0, Math.min(100, Math.round(100 - (nextEnergy / Math.max(1, p.maxEnergy)) * 100)));
       nextParticipants[id] = {
         ...p,
-        energy: Math.min(p.maxEnergy, p.energy + staminaGain),
+        energy: nextEnergy,
+        ...(p.needs ? { needs: { ...p.needs, exertion: nextExertion } } : {}),
       };
     }
     // Decay room noise slightly on each world turn / rest AND step Host-authoritative Entity AI!
@@ -9687,13 +9694,38 @@ export const useRpgStore = create<RpgState>((set, get) => {
         return false;
       }
 
-      const nextActor: CharacterProfile = {
+      const nextEnergy = Math.max(0, actor.energy - cost);
+      const syncedExertion = Math.max(
+        0,
+        Math.min(100, Math.round(100 - (nextEnergy / Math.max(1, actor.maxEnergy)) * 100))
+      );
+      let nextActor: CharacterProfile = {
         ...actor,
-        energy: Math.max(0, actor.energy - cost),
+        energy: nextEnergy,
+        ...(actor.needs ? { needs: { ...actor.needs, exertion: syncedExertion } } : {}),
       };
       const mins = Math.max(0, Math.round(minutes));
       let nextWorld = state.world;
-      if (mins > 0) {
+      if (mins >= 5) {
+        const simStep = advanceSimulationTime({
+          world: state.world,
+          participants: { [acctId]: nextActor },
+          minutes: mins,
+        });
+        nextWorld = simStep.world;
+        nextActor = {
+          ...(simStep.participants[acctId] ?? nextActor),
+          energy: nextEnergy,
+          ...(simStep.participants[acctId]?.needs
+            ? {
+                needs: {
+                  ...simStep.participants[acctId].needs!,
+                  exertion: syncedExertion,
+                },
+              }
+            : {}),
+        };
+      } else if (mins > 0) {
         const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
           state.world.clock,
           state.world.weather,
