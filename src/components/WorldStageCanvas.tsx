@@ -403,8 +403,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const shelter = inferNodeShelter(currentNode);
   const isExposed =
     viewMode === 'overworld' ||
-    shelter !== 'indoor_sealed' ||
-    currentNode.roofIntact === false;
+    shelter === 'outdoor' ||
+    (shelter === 'indoor_sealed' && currentNode.roofIntact === false);
   const atmoSpec = resolveAtmosphereVisuals(world.weather, daylight);
 
   const lightInfo =
@@ -760,7 +760,13 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                 </>
               ) : (
                 <>
-                  <MapPin className="h-3 w-3" /> Interior · {currentNode.title}
+                  <MapPin className="h-3 w-3" />{' '}
+                  {shelter === 'outdoor'
+                    ? 'Outdoor'
+                    : shelter === 'covered_open'
+                      ? 'Covered'
+                      : 'Interior'}{' '}
+                  · {currentNode.title}
                 </>
               )}
             </span>

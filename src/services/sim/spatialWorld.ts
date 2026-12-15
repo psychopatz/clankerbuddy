@@ -308,7 +308,7 @@ export function generateInteriorLayout(
   const height = 10;
   const palette = resolveBiomePalette(world);
   const shelter = inferNodeShelter(node);
-  const isOutdoor = shelter === 'outdoor';
+  const isOutdoor = shelter !== 'indoor_sealed';
 
   const tiles: InteriorTileKind[][] = Array.from({ length: height }, (_, y) =>
     Array.from({ length: width }, (_, x) => {
