@@ -195,7 +195,7 @@ export function RoomHeader({
       </div>
 
       {/* Right: Grouped Action Toolbar */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex max-w-[62vw] shrink-0 flex-nowrap items-center gap-1 overflow-x-auto sm:max-w-none sm:flex-wrap sm:gap-1.5">
         {world.campaignMap && onOpenMapModal && (
           <button
             type="button"

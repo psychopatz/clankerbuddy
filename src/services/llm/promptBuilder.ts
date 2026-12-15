@@ -202,7 +202,7 @@ function formatExceptionOnlyCharacterLine(
     } else if (p.condition.trim().toLowerCase() !== 'healthy') {
       chunks.push(p.condition.trim());
     } else {
-      chunks.push('Healthy (no injuries)');
+      chunks.push('UNINJURED (0 wounds — DO NOT narrate cuts, bleeding, or bandaging)');
     }
   } else {
     // Fallback for lightweight/test profiles without initialized 17-part body
@@ -210,7 +210,7 @@ function formatExceptionOnlyCharacterLine(
     if (p.condition.trim() && p.condition.trim().toLowerCase() !== 'healthy') {
       baseParts.push(p.condition.trim());
     } else {
-      baseParts.push('Healthy (no injuries)');
+      baseParts.push('UNINJURED (0 wounds — DO NOT narrate cuts, bleeding, or bandaging)');
     }
     chunks.push(baseParts.join(' | '));
   }

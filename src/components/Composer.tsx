@@ -581,7 +581,9 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                           : 'Path Unlocked — Choose Your Next Room'}
                       </span>
                       <span className="font-mono text-[10px] text-zinc-400">
-                        Sector {world?.campaignMap?.sectorNumber ?? 1}
+                        {world?.schema?.geography?.mapMode === 'sandbox'
+                          ? `${clickableNextNodes.length} route${clickableNextNodes.length === 1 ? '' : 's'}`
+                          : `Sector ${world?.campaignMap?.sectorNumber ?? 1}`}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">

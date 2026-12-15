@@ -173,6 +173,7 @@ export function resolveTurnConsequences(params: {
   missConsequence?: MissConsequenceKind;
   inspection: CapabilityInspection;
   isPass?: boolean;
+  isDialogue?: boolean;
   blockObjectiveProgress?: boolean;
   /** Item ID already consumed by intentCompiler this turn — NEVER double-consume! */
   alreadyConsumedItemId?: string;
@@ -411,8 +412,10 @@ export function resolveTurnConsequences(params: {
     }
     summaryParts.push(
       inspection.status === 'no_magic'
-        ? 'attempted unavailable magic (fizzled)'
-        : 'improvised without the claimed gear'
+        ? inspection.warning || 'attempted unavailable magic (fizzled)'
+        : inspection.warning
+          ? `${inspection.warning} (empty-handed / does NOT have this item — react diegetically)`
+          : 'improvised without the claimed gear'
     );
   }
 
@@ -619,6 +622,7 @@ export function resolveTurnConsequences(params: {
     }
   } else if (
     !isPass &&
+    !params.isDialogue &&
     !params.blockObjectiveProgress &&
     detectDeliberateHarmIntent({ text: actionContent, targetIsAlly: Boolean(targetActor) }).kind === 'none' &&
     inspection.status !== 'no_magic' &&

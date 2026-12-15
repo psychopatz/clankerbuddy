@@ -840,7 +840,10 @@ export function compileAndExecuteTextIntents(params: {
           warnings.push(res.error);
         }
       }
-    } else if (mentionedNpc && /\b(sell|trade away|pawn)\b/.test(lower)) {
+    } else if (
+      mentionedNpc &&
+      (/\b(sell|trade away)\b/.test(lower) || /\bpawn\s+(?:my|the|this|a|an)\b/.test(lower))
+    ) {
       const owned = matchOwnedItemInText(text, actor.gear, (g) => g.kind !== 'key');
       if (owned) {
         const res = executeNpcTrade({

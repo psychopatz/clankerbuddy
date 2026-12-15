@@ -179,6 +179,38 @@ export function inspectActionCapabilities(params: {
     }
   }
 
+  // Check explicit claimed item handoffs / offerings ("here is a golden apple, eat it", "take my shotgun")
+  const offeredClaimRx =
+    /\b(?:here(?:'s| is)|take (?:this|my|a|an)|have (?:this|my|a|an)|eat (?:this|my|a|an)|drink (?:this|my|a|an)|hands? (?:you|him|her|them) (?:a|an|my|this)|gives? (?:you|him|her|them) (?:a|an|my|this))\s+(?:a\s+|an\s+|the\s+|my\s+|this\s+|some\s+)?([a-z][a-z0-9\s'-]{2,28}?)(?:[,.;!?]|\s+(?:and|to|for|eat|drink|now|please|from|right)\b|$)/i;
+  const offerMatch = offeredClaimRx.exec(content);
+  if (offerMatch && offerMatch[1]) {
+    const claimed = offerMatch[1].trim();
+    const claimedLow = claimed.toLowerCase();
+    const ignoreAbstract = /^(break|look|step|seat|breath|moment|second|minute|chance|risk|hint|deal|word|story|idea|plan|hand|help|care|rest|nap|walk|look around|closer look)$/.test(
+      claimedLow
+    );
+    if (!ignoreAbstract) {
+      const hasClaimed =
+        player.gear.some(
+          (g) =>
+            (g.uses === undefined || g.uses > 0) &&
+            (g.name.toLowerCase().includes(claimedLow) ||
+              claimedLow.includes(g.name.toLowerCase()) ||
+              g.tags.some((t) => claimedLow.includes(t.toLowerCase())))
+        ) ||
+        (world.scene?.entities ?? []).some((e) => e.name.toLowerCase().includes(claimedLow));
+      if (!hasClaimed) {
+        return {
+          status: 'unowned_improvised',
+          warning: `You do not possess "${claimed}" in your pack.`,
+          linkedItem,
+          linkedAbility,
+          rollModifier: -1,
+        };
+      }
+    }
+  }
+
   // Check explicit weapon/gadget claims against owned gear + visible scene entities
   const ownedTags = new Set<string>();
   for (const g of player.gear) {

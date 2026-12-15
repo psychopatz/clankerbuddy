@@ -139,6 +139,9 @@ export function exitCombat(
   return {
     ...world,
     ...(nextMap ? { campaignMap: nextMap } : {}),
+    ...(reason === 'victory' && world.scene
+      ? { scene: { ...world.scene, phase: 'breather', phaseNote: null } }
+      : {}),
     combat: null,
   };
 }

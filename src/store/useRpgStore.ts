@@ -2977,7 +2977,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           socialDeltas.push({
             actorAccountId: effectiveActorForTurn.accountId,
             actorName: npcShownName,
-            summary: `${socialRes.sentiment.mood.toUpperCase()} toward ${effectiveActorForTurn.name} (Trust ${dStr} → ${socialRes.matchedNpc.stance})`,
+            summary: `${socialRes.sentiment.mood.toUpperCase()} toward ${effectiveActorForTurn.name} (Trust ${dStr} → ${socialRes.matchedNpc.stance}) — ${socialRes.sentiment.reactionDirective}`,
           });
         }
       }
@@ -2995,6 +2995,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             missConsequence: params.missConsequence,
             inspection,
             isPass,
+            isDialogue: params.kind === 'dialogue',
             blockObjectiveProgress: Boolean(compiledIntent?.blockObjectiveProgress),
             alreadyConsumedItemId: compiledIntent?.consumedItemId,
           })
@@ -3242,7 +3243,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         };
 
         // JRPG Tactical Combat Pipeline: auto-enter combat when engaging room hostiles, or resolve active battle turn
-        if (!isPass && activeNode) {
+        // Pure 'dialogue' (Say) turns NEVER auto-strike or kill enemies without an explicit combat action!
+        if (!isPass && params.kind !== 'dialogue' && activeNode) {
           const roomHasEnemies = getActiveRoomEnemies(nextWorld, activeNode.id).length > 0;
           const isCombatTrigger =
             roomHasEnemies &&
