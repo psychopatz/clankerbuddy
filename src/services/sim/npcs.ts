@@ -1024,12 +1024,18 @@ export function adjustNpcTrustByName(
     const prev = list[idx];
     const nextTrust = clamp(getNpcTrust(prev) + clampedDelta, -100, 100);
     const lostFollower = nextTrust < 0 && Boolean(prev.followingAccountId);
+    const cleanNote = note
+      ? note
+          .replace(/\s*;\s*[a-z][a-z0-9_]*\s*:\s*-?\d+(?:\.\d+)?(?:\/\d+)?/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : undefined;
     list[idx] = {
       ...prev,
       trust: nextTrust,
       stance: trustToStance(nextTrust),
       ...(lostFollower ? { followingAccountId: null } : {}),
-      ...(note ? { note, memory: appendNpcMemoryEntry(prev.memory, note, 3) } : {}),
+      ...(cleanNote ? { note: cleanNote, memory: appendNpcMemoryEntry(prev.memory, cleanNote, 3) } : {}),
       ...(activeNodeId ? { lastSeenNodeId: activeNodeId } : {}),
     };
     return list;

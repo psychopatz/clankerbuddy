@@ -471,8 +471,8 @@ export function ensureWorldGraph(
             const isValidPhysicalFeature =
               rawEntName.length >= 3 &&
               rawEntName.toLowerCase() !== node.title.trim().toLowerCase() &&
-              !/\b(is an|is a|are the|tend wounds)\b/i.test(rawEntName) &&
-              !/^(break through|escape|survive|find|secure|reach|defeat|clear|conquer|claim|explore|investigate|decode|override|hijack|extract|recharge|disable|salvage|locate|stabilize|unlock|hack|catch your breath|hold out|immediate stakes|day \d+)/i.test(
+              !/\b(is an|is a|are the|tend wounds|or reroute)\b/i.test(rawEntName) &&
+              !/^(break through|escape|survive|find|secure|reach|defeat|clear|conquer|claim|explore|investigate|decode|override|hijack|extract|recharge|disable|salvage|locate|stabilize|unlock|hack|catch your breath|hold out|negotiate|parley|reroute|barter|persuade|immediate stakes|day \d+)/i.test(
                 rawEntName
               );
             list.push({

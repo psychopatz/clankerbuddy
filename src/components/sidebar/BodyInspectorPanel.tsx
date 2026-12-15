@@ -1226,12 +1226,12 @@ export function BodyInspectorPanel() {
                       title={`${sk.description}\nLinked Primitive: ${primMeta.label}`}
                       className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2 py-1.5"
                     >
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className="truncate font-medium text-zinc-200">
+                      <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                        <span className="min-w-0 truncate font-medium text-zinc-200">
                           {sk.icon?.kind === 'emoji' ? `${sk.icon.value} ` : ''}
                           {sk.shortLabel || sk.label}
                         </span>
-                        <span className="font-mono font-bold text-indigo-300">Lv {prog.level}</span>
+                        <span className="shrink-0 font-mono font-bold text-indigo-300">Lv {prog.level}</span>
                       </div>
                       <div className="mt-1 flex items-center gap-1">
                         <div className="flex flex-1 gap-0.5">

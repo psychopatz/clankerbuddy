@@ -308,7 +308,7 @@ export function buildStaticSystemContext(
       ruleset.magicAllowed ? 'magic allowed' : 'no magic'
     })`,
     `Setting: ${world.setting.trim()}`,
-    'PROSE & SPATIAL LAW: (1) ONLY narrate NPCs/enemies explicitly listed inside a player’s [ROOM: ...] block—NEVER teleport off-screen NPCs or blend split-party rooms. (2) NEVER invent loot pickups, healing, or bandage/antibiotic applications not listed in SETTLED THIS TURN. (3) Write diegetic 3rd-person fiction—express wounds, fever, stress, and hunger through sensation, NEVER recite raw HUD numbers like "15/100" or "meter reads".',
+    'PROSE & SPATIAL LAW: (1) ONLY narrate NPCs/enemies explicitly listed inside a player’s [ROOM: ...] block—NEVER teleport off-screen NPCs or blend split-party rooms. (2) NEVER invent loot pickups, healing, or bandage/antibiotic applications not listed in SETTLED THIS TURN. (3) Write natural, diegetic 3rd-person fiction—refer to worn gear and props in natural lowercase (e.g. "his heavy fur jacket", "the bathroom cabinet", NOT Title-Cased inventory IDs), and express wounds, fever, stress, and hunger through physical sensation rather than reciting raw numbers like "15/100".',
   ];
 
   if (world.campaignMap?.goalSummary) {

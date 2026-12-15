@@ -33,7 +33,7 @@ export function SafehousePanel({ world, node, actor, disabled }: SafehousePanelP
   const curSym = world.schema?.currency?.symbol || '$';
   const base = node.base;
   const hasHostiles = (node.enemies ?? []).some((e) => !e.defeated && e.vitality > 0);
-  const canClaim = !base && node.shelter !== 'outdoor' && !hasHostiles;
+  const canClaim = !base && node.shelter !== 'outdoor' && !hasHostiles && Boolean(node.cleared || node.kind === 'camp');
 
   if (!base) {
     if (!canClaim) return null;
