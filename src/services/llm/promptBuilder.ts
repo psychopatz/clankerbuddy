@@ -571,7 +571,6 @@ export function buildLiveWorldTruthBlock(params: {
     world,
     participants,
     speakerMap,
-    roundState,
     recalledMemories,
     recentDeltas,
     newSurvivorArrivalNote,
@@ -604,9 +603,7 @@ export function buildLiveWorldTruthBlock(params: {
       : '';
 
   lines.push(
-    `- Clock & Climate: ${clockStr} (${daylight}) | Weather: ${weatherStr}${moonTag}${
-      world.gameMode === 'round_robin' && roundState ? ` | Round ${roundState.roundNumber}` : ''
-    }`
+    `- Clock & Climate: ${clockStr} (${daylight}) | Weather: ${weatherStr}${moonTag}`
   );
 
   // Split-party room grouping: ONLY serialize rooms that currently have at least one player!
@@ -753,12 +750,10 @@ export function buildLiveWorldTruthBlock(params: {
         lines.push(`  NOT IN THIS ROOM (DO NOT NARRATE HERE): ${absentNpcs.join(', ')}`);
       }
 
-      if (world.gameMode === 'adventure') {
-        for (const rp of roomPlayers) {
-          const spatialLine = formatSpatialProjectionForPrompt(world, rp);
-          if (spatialLine) {
-            lines.push(spatialLine);
-          }
+      for (const rp of roomPlayers) {
+        const spatialLine = formatSpatialProjectionForPrompt(world, rp);
+        if (spatialLine) {
+          lines.push(spatialLine);
         }
       }
 

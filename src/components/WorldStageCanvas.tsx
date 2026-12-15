@@ -574,11 +574,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const staminaPct = Math.round((curStamina / maxStamina) * 100);
   const roomHash = currentNode.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
-  // Viewport culling bounds (60fps on large maps!)
-  const minTileX = Math.max(0, camTileX - 1);
-  const maxTileX = Math.min(gridW - 1, camTileX + camW);
-  const minTileY = Math.max(0, camTileY - 1);
-  const maxTileY = Math.min(gridH - 1, camTileY + camH);
+  // Exact viewport culling bounds (strictly inside viewBox so zero unshaded strips ever leak on 16:9 screens!)
+  const minTileX = camTileX;
+  const maxTileX = Math.min(gridW - 1, camTileX + camW - 1);
+  const minTileY = camTileY;
+  const maxTileY = Math.min(gridH - 1, camTileY + camH - 1);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-zinc-950">
@@ -595,6 +595,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             setHoveredEnemyId(null);
           }}
           role="img"
+          overflow="hidden"
           aria-label={
             viewMode === 'overworld'
               ? `Adventure Overworld: ${overworld?.palette.label}`
@@ -907,10 +908,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                 </radialGradient>
               </defs>
               <rect
-                x={viewX}
-                y={viewY}
-                width={viewW}
-                height={viewH}
+                x={0}
+                y={0}
+                width={gridW * TILE_PX}
+                height={gridH * TILE_PX}
                 fill="url(#cr-darkness-mask)"
                 pointerEvents="none"
               />

@@ -238,7 +238,7 @@ RULE: Fallout Storm | ON: on_tick | IF: weather.id == nuclear_winter AND NOT roo
       openingScene: 'Fog rolls off the bay.',
       gmInstructions: 'Be grounded.',
       memoryNotes: '',
-      gameMode: 'freeform',
+      gameMode: 'adventure',
       triggerMode: 'manual',
       turnTimerSec: 0,
       maxTurnChars: 350,

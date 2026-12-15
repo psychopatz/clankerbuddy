@@ -5,9 +5,7 @@ import {
   Globe,
   KeyRound,
   Lock,
-  MessageSquare,
   Play,
-  Swords,
   Zap,
 } from 'lucide-react';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
@@ -38,12 +36,8 @@ interface HostSetupPanelProps {
 }
 
 export function HostSetupPanel({
-  gameMode,
-  onGameModeChange,
   dicePreset,
   onDicePresetChange,
-  turnTimerSec,
-  onTurnTimerSecChange,
   maxTurnChars,
   onMaxTurnCharsChange,
   triggerMode,
@@ -71,97 +65,31 @@ export function HostSetupPanel({
 
   return (
     <aside className="space-y-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/55 p-4 lg:sticky lg:top-6 lg:col-span-5">
-      {/* 1. Game Mode & Pacing */}
+      {/* 1. Adventure Pacing */}
       <div className="space-y-2.5">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          1. Mode &amp; Pacing
-        </h2>
-        <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={() => onGameModeChange('round_robin')}
-            className={`rounded-xl border p-2.5 text-left transition ${
-              gameMode === 'round_robin'
-                ? 'border-amber-500/70 bg-amber-500/12'
-                : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-              <Swords className="h-3.5 w-3.5 text-amber-400" />
-              Round-Robin
-            </div>
-            <p className="mt-1 text-[10px] leading-snug text-zinc-400">
-              Turn queue + timer + auto checks.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onGameModeChange('freeform')}
-            className={`rounded-xl border p-2.5 text-left transition ${
-              gameMode === 'freeform'
-                ? 'border-sky-500/70 bg-sky-500/12'
-                : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-              <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
-              Freeform
-            </div>
-            <p className="mt-1 text-[10px] leading-snug text-zinc-400">
-              Open chat flow with flexible GM.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onGameModeChange('adventure')}
-            className={`rounded-xl border p-2.5 text-left transition ${
-              gameMode === 'adventure'
-                ? 'border-emerald-500/70 bg-emerald-500/12'
-                : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-              <span className="text-emerald-400">🗺️</span>
-              Adventure
-            </div>
-            <p className="mt-1 text-[10px] leading-snug text-zinc-400">
-              2D walkable Overworld ↔ Interiors.
-            </p>
-          </button>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            1. Adventure Pacing
+          </h2>
+          <span className="rounded-md border border-emerald-500/40 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+            🗺️ 2D Overworld ↔ Interiors
+          </span>
         </div>
 
-        {gameMode === 'round_robin' ? (
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block text-[11px] text-zinc-400">Turn Timer</label>
-              <select
-                value={turnTimerSec}
-                onChange={(e) => onTurnTimerSecChange(Number(e.target.value))}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-              >
-                <option value={0}>Timer Off</option>
-                <option value={60}>60 seconds</option>
-                <option value={90}>90 seconds</option>
-                <option value={120}>120 seconds</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] text-zinc-400">Turn Char Cap</label>
-              <select
-                value={maxTurnChars}
-                onChange={(e) => onMaxTurnCharsChange(Number(e.target.value))}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-              >
-                <option value={250}>250 chars</option>
-                <option value={350}>350 chars</option>
-                <option value={600}>600 chars</option>
-                <option value={0}>Unlimited</option>
-              </select>
-            </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="mb-1 block text-[11px] text-zinc-400">Turn Char Cap</label>
+            <select
+              value={maxTurnChars}
+              onChange={(e) => onMaxTurnCharsChange(Number(e.target.value))}
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+            >
+              <option value={250}>250 chars</option>
+              <option value={350}>350 chars</option>
+              <option value={600}>600 chars</option>
+              <option value={0}>Unlimited</option>
+            </select>
           </div>
-        ) : (
           <div>
             <label className="mb-1 block text-[11px] text-zinc-400">GM Trigger</label>
             <select
@@ -174,7 +102,7 @@ export function HostSetupPanel({
               <option value="every_turn">Auto after every player turn</option>
             </select>
           </div>
-        )}
+        </div>
 
         <div>
           <label className="mb-1 block text-[11px] text-zinc-400">
@@ -323,7 +251,7 @@ export function HostSetupPanel({
           className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-bold text-zinc-950 shadow-sm transition hover:bg-amber-400"
         >
           <Play className="h-4 w-4" />
-          Launch {gameMode === 'round_robin' ? 'Round-Robin' : gameMode === 'adventure' ? 'Adventure' : 'Freeform'} Room
+          Launch Adventure Room
         </button>
       </div>
     </aside>

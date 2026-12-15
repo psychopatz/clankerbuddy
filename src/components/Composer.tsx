@@ -78,7 +78,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
   const diceRolling = Boolean(activeDiceEvent);
   const disconnectedGuest = role === 'guest' && (!synced || connectedPeerIds.length === 0);
-  const isRoundRobin = world?.gameMode === 'round_robin';
+  const isRoundRobin = false;
   const myAccountId = activeAccount?.id;
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const ruleset = world ? resolveWorldRuleset(world) : null;

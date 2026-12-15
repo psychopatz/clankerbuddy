@@ -53,7 +53,7 @@ function makeTestWorld(overrides: Partial<WorldConfig> = {}): WorldConfig {
     openingScene: 'Inside the shuttered pharmacy.',
     gmInstructions: 'Be grounded.',
     memoryNotes: '- Reach the evac roof',
-    gameMode: 'round_robin',
+    gameMode: 'adventure',
     triggerMode: 'manual',
     turnTimerSec: 0,
     maxTurnChars: 350,

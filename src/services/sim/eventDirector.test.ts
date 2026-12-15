@@ -113,7 +113,7 @@ describe('Unification Parts A-F: HP Primitive, Guided AI Kit, Event Director, To
       openingScene: 'Cold',
       gmInstructions: '',
       memoryNotes: '',
-      gameMode: 'round_robin',
+      gameMode: 'adventure',
       triggerMode: 'manual',
       turnTimerSec: 0,
       maxTurnChars: 350,

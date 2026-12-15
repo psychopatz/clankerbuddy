@@ -50,8 +50,6 @@ export function MapModal({ open, onClose }: MapModalProps) {
   const participants = useRpgStore((s) => s.participants);
   const activeAccount = useRpgStore(getActiveAccount);
   const selfPeerId = useRpgStore((s) => s.selfPeerId);
-  const aiStatus = useRpgStore((s) => s.aiStatus);
-  const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
 
   const [zoom, setZoom] = useState(1);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -91,8 +89,6 @@ export function MapModal({ open, onClose }: MapModalProps) {
 
   if (!open || !world || !map) return null;
 
-  const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
-  const isDead = Boolean(myProfile?.body?.deceased);
   const nodeById = new Map(map.nodes.map((n) => [n.id, n]));
   const visibleNodes = map.nodes.filter((n) => visibleIds.has(n.id));
   const maxLayer = Math.max(1, ...visibleNodes.map((n) => n.layer));
@@ -113,12 +109,6 @@ export function MapModal({ open, onClose }: MapModalProps) {
       pathEdgeSet.add(`${selectedPath[i + 1]}->${selectedPath[i]}`);
     }
   }
-
-  const handleConfirmTravel = () => {
-    if (!selectedNode || !selectedPath || selectedPath.length < 2) return;
-    travelToMapNode(selectedNode.id);
-    onClose();
-  };
 
   return (
     <div
@@ -451,22 +441,10 @@ export function MapModal({ open, onClose }: MapModalProps) {
 
           <div className="flex shrink-0 items-center gap-2">
             {selectedPath && selectedPath.length >= 2 && (
-              world.gameMode === 'adventure' ? (
-                <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-3 py-2 text-[11px] font-medium text-emerald-200">
-                  <Footprints className="h-3.5 w-3.5 text-emerald-400" />
-                  Walk out the Exit Door &amp; across the Overworld to travel here
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={aiBusy || isDead}
-                  onClick={handleConfirmTravel}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-zinc-950 shadow-lg transition hover:bg-amber-400 disabled:opacity-45"
-                >
-                  <Footprints className="h-3.5 w-3.5" />
-                  Walk Path ({selectedPath.length - 1} {selectedPath.length - 1 === 1 ? 'hop' : 'hops'})
-                </button>
-              )
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-3 py-2 text-[11px] font-medium text-emerald-200">
+                <Footprints className="h-3.5 w-3.5 text-emerald-400" />
+                Walk out the Exit Door &amp; across the Overworld to travel here
+              </div>
             )}
           </div>
         </div>

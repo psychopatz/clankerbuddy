@@ -539,7 +539,7 @@ export function formatSpatialProjectionForPrompt(
   world: WorldConfig,
   actor: CharacterProfile | undefined
 ): string | null {
-  if (world.gameMode !== 'adventure' || !actor?.spatialPos || !world.campaignMap) return null;
+  if (!actor?.spatialPos || !world.campaignMap) return null;
   const pos: SpatialPosition = actor.spatialPos;
   const node = getPlayerNode(world.campaignMap, actor);
   if (!node) return null;

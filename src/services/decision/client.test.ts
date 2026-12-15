@@ -16,7 +16,7 @@ function makeWorld(): WorldConfig {
     openingScene: 'Glass rattles.',
     gmInstructions: 'Narrate.',
     memoryNotes: '- Reach St. Jude Hospital',
-    gameMode: 'round_robin',
+    gameMode: 'adventure',
     triggerMode: 'all_acted',
     turnTimerSec: 90,
     maxTurnChars: 350,

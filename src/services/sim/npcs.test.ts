@@ -189,7 +189,7 @@ describe('Grounded Room-Bound NPCs, Traders, Followers & Economy (Phase S3)', ()
       openingScene: 'Fog.',
       gmInstructions: 'Be grounded.',
       memoryNotes: '',
-      gameMode: 'freeform',
+      gameMode: 'adventure',
       triggerMode: 'manual',
       turnTimerSec: 0,
       maxTurnChars: 350,

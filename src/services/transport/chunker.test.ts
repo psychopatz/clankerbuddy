@@ -42,7 +42,7 @@ describe('transport chunker', () => {
         openingScene: 'Rain falls.',
         gmInstructions: 'Narrate clearly.',
         memoryNotes: 'Key facts.',
-        gameMode: 'round_robin',
+        gameMode: 'adventure',
         triggerMode: 'all_acted',
         turnTimerSec: 90,
         maxTurnChars: 350,

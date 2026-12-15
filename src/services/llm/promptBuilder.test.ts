@@ -16,7 +16,7 @@ const sampleWorld: WorldConfig = {
   openingScene: 'Rain falls on Helix Tower.',
   gmInstructions: 'Be concise and reactive.',
   memoryNotes: '- Target: Courier drive in Sub-level 3.',
-  gameMode: 'round_robin',
+  gameMode: 'adventure',
   triggerMode: 'all_acted',
   turnTimerSec: 90,
   maxTurnChars: 350,
@@ -202,7 +202,7 @@ describe('buildRpgPrompt', () => {
     }));
 
     const built = buildRpgPrompt({
-      world: { ...sampleWorld, gameMode: 'freeform' },
+      world: { ...sampleWorld, gameMode: 'adventure' },
       participants: [participants[0]],
       entries,
       mode: 'continue',

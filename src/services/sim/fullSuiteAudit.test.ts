@@ -56,7 +56,7 @@ function buildQaWorldAndActor(): { world: WorldConfig; actor: CharacterProfile; 
     sceneThreat: parsed.worldTextPatch?.sceneThreat || 'Failing backup generator',
     memoryNotes: parsed.worldTextPatch?.memoryNotes || '',
     gmInstructions: '',
-    gameMode: 'round_robin',
+    gameMode: 'adventure',
     triggerMode: 'all_acted',
     turnTimerSec: 90,
     maxTurnChars: 350,

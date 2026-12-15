@@ -183,7 +183,7 @@ describe('v0.21.0 Stamina Primitive, Party-vs-Party Combat, Starting Companions 
       openingScene: 'Start',
       gmInstructions: 'Be concise',
       memoryNotes: '',
-      gameMode: 'round_robin',
+      gameMode: 'adventure',
       triggerMode: 'all_acted',
       turnTimerSec: 90,
       maxTurnChars: 350,

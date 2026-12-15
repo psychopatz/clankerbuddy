@@ -56,7 +56,7 @@ function makeWorld(): WorldConfig {
     openingScene: 'Sirens wail.',
     gmInstructions: '',
     memoryNotes: '',
-    gameMode: 'round_robin',
+    gameMode: 'adventure',
     triggerMode: 'manual',
     turnTimerSec: 0,
     maxTurnChars: 350,

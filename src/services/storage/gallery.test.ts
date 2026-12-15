@@ -30,7 +30,7 @@ describe('collectAdventureGallery', () => {
           openingScene: '',
           gmInstructions: '',
           memoryNotes: '',
-          gameMode: 'round_robin',
+          gameMode: 'adventure',
           triggerMode: 'all_acted',
           turnTimerSec: 90,
           maxTurnChars: 350,

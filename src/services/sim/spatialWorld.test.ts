@@ -215,18 +215,17 @@ describe('spatialWorld (adventure 2D Overworld <-> Interior engine)', () => {
     expect(nearby.some((e) => e.id === npcMarker.id)).toBe(true);
   });
 
-  it('projects compact 2D spatial context ONLY in adventure mode', () => {
+  it('projects compact 2D spatial context when actor has spatialPos', () => {
     const actor = makeTestActor();
     const adventureWorld = makeTestWorld({ gameMode: 'adventure' });
-    const roundRobinWorld = makeTestWorld({ gameMode: 'round_robin' });
-    const freeformWorld = makeTestWorld({ gameMode: 'freeform' });
 
     const projection = formatSpatialProjectionForPrompt(adventureWorld, actor);
     expect(projection).toBeTruthy();
     expect(projection).toContain('Kael');
 
-    expect(formatSpatialProjectionForPrompt(roundRobinWorld, actor)).toBeNull();
-    expect(formatSpatialProjectionForPrompt(freeformWorld, actor)).toBeNull();
+    expect(
+      formatSpatialProjectionForPrompt(adventureWorld, { ...actor, spatialPos: undefined })
+    ).toBeNull();
   });
 
   it('emits grounded Visible sensory cues for NPCs in the active room', () => {

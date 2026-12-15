@@ -83,12 +83,7 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
         ? raw.gmInstructions
         : DEFAULT_GM_INSTRUCTIONS,
     memoryNotes: typeof raw?.memoryNotes === 'string' ? raw.memoryNotes : '',
-    gameMode:
-      raw?.gameMode === 'freeform'
-        ? 'freeform'
-        : raw?.gameMode === 'adventure' || (raw?.gameMode as string) === 'jrpg_world'
-          ? 'adventure'
-          : 'round_robin',
+    gameMode: 'adventure',
     triggerMode: trigger,
     turnTimerSec:
       typeof raw?.turnTimerSec === 'number' && Number.isFinite(raw.turnTimerSec)

@@ -72,7 +72,7 @@ export function LobbyView({
   const [tab, setTab] = useState<LobbyTab>(initialJoinRoomId ? 'join' : 'host');
 
   // Host session config
-  const [gameMode, setGameMode] = useState<GameMode>('round_robin');
+  const [gameMode, setGameMode] = useState<GameMode>('adventure');
   const [dicePreset, setDicePreset] = useState<DicePresetId>('2d6');
   const [turnTimerSec, setTurnTimerSec] = useState<number>(90);
   const [maxTurnChars, setMaxTurnChars] = useState<number>(350);

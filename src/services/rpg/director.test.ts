@@ -23,7 +23,7 @@ function makeTestWorld(genre: 'survival' | 'fantasy' | 'scifi' = 'survival'): Wo
     openingScene: 'Rain hammers the pier.',
     gmInstructions: 'Narrate cleanly.',
     memoryNotes: '- Restore the Harbor Comms Relay',
-    gameMode: 'round_robin',
+    gameMode: 'adventure',
     triggerMode: 'all_acted',
     turnTimerSec: 90,
     maxTurnChars: 350,

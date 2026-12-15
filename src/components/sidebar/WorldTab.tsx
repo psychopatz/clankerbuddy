@@ -1032,11 +1032,7 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
             {ruleset.magicAllowed ? 'Magic On' : 'No Magic'}
           </span>
           <span className="rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 font-mono text-zinc-300">
-            {world.gameMode === 'round_robin'
-              ? `Round-Robin${world.turnTimerSec > 0 ? ` · ${world.turnTimerSec}s` : ''}`
-              : world.gameMode === 'adventure'
-                ? 'Adventure'
-                : 'Freeform'}
+            Adventure
           </span>
           <span className="rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 font-mono text-zinc-300">
             {diceLabel}

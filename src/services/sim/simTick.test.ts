@@ -70,7 +70,7 @@ describe('advanceSimulationTime (unified master tick)', () => {
       openingScene: 'Quiet dawn.',
       gmInstructions: 'Be grounded.',
       memoryNotes: '',
-      gameMode: 'round_robin',
+      gameMode: 'adventure',
       triggerMode: 'all_acted',
       turnTimerSec: 90,
       maxTurnChars: 350,

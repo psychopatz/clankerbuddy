@@ -4,17 +4,13 @@ import { debugLog } from './services/debug/debugMode';
 import { AccountGate } from './components/AccountGate';
 import { AdventureBackdrop } from './components/AdventureBackdrop';
 import { ClankersRealmLogo, ClankersRealmWordmark } from './components/ClankersRealmLogo';
-import { Composer } from './components/Composer';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { RoomHeader } from './components/RoomHeader';
 import { RoundHud } from './components/RoundHud';
 import type { SettingsTabId } from './components/SettingsModal';
-import { CombatStageBanner } from './components/CombatStageBanner';
-import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
 import { WorldStageCanvas } from './components/WorldStageCanvas';
-import { WritingIndicatorBar } from './components/WritingIndicatorBar';
 import { roomAmbience } from './services/audio/ambience';
 import { primeAudioContext } from './services/audio/sfx';
 import { publishPublicRoomBeacon, stopPublicRoomBeacon } from './services/transport/lobbyBeacon';
@@ -503,26 +499,12 @@ export function App() {
           }}
         >
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {world?.gameMode === 'adventure' ? (
-              <WorldStageCanvas
-                onOpenOoc={() => {
-                  setSidebarTab('ooc');
-                  setSidebarOpen(true);
-                }}
-              />
-            ) : (
-              <>
-                <CombatStageBanner />
-                <StoryFeed />
-                <WritingIndicatorBar />
-                <Composer
-                  onOpenOoc={() => {
-                    setSidebarTab('ooc');
-                    setSidebarOpen(true);
-                  }}
-                />
-              </>
-            )}
+            <WorldStageCanvas
+              onOpenOoc={() => {
+                setSidebarTab('ooc');
+                setSidebarOpen(true);
+              }}
+            />
           </main>
 
           {/* Subtle Right-Edge Slide Handle (replaces bulky Panel header button across all modes) */}

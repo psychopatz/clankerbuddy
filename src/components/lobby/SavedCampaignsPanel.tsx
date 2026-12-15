@@ -80,11 +80,7 @@ export function SavedCampaignsPanel() {
                       {room.world.title}
                     </span>
                     <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] uppercase text-zinc-400">
-                      {room.world.gameMode === 'freeform'
-                        ? 'Freeform'
-                        : room.world.gameMode === 'adventure'
-                          ? 'Adventure'
-                          : 'Round-Robin'}
+                      Adventure
                     </span>
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-zinc-500">

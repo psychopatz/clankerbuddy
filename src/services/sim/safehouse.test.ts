@@ -76,7 +76,7 @@ describe('Safehouse, Facilities, Planted MacGuffins & Mod-Script Rules', () => {
       openingScene: 'Quiet.',
       gmInstructions: 'Be grounded.',
       memoryNotes: '',
-      gameMode: 'round_robin',
+      gameMode: 'adventure',
       triggerMode: 'all_acted',
       turnTimerSec: 90,
       maxTurnChars: 350,

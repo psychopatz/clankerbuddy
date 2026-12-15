@@ -13,7 +13,7 @@ const ohioQuarantineWorld: WorldConfig = {
   openingScene: 'Sirens wail across the river.',
   gmInstructions: 'Be grounded and concise.',
   memoryNotes: '',
-  gameMode: 'round_robin',
+  gameMode: 'adventure',
   triggerMode: 'all_acted',
   turnTimerSec: 90,
   maxTurnChars: 350,

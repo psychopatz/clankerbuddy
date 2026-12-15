@@ -1,6 +1,6 @@
 export type Role = 'host' | 'guest';
 
-export type GameMode = 'round_robin' | 'freeform' | 'adventure';
+export type GameMode = 'adventure';
 
 /** Lightweight 2D spatial position for `adventure` mode (Overworld ↔ Zoomed Interior). */
 export interface SpatialPosition {

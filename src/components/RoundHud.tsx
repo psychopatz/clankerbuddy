@@ -67,12 +67,7 @@ export function RoundHud() {
   const clockBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (
-      !world ||
-      world.gameMode !== 'round_robin' ||
-      roundState.phase !== 'collecting' ||
-      !roundState.turnDeadlineAt
-    ) {
+    if (!world || roundState.phase !== 'collecting' || !roundState.turnDeadlineAt) {
       return;
     }
     const id = window.setInterval(() => setNow(Date.now()), 500);
@@ -81,7 +76,7 @@ export function RoundHud() {
 
   if (!world) return null;
 
-  const isRoundRobin = world.gameMode === 'round_robin';
+  const isRoundRobin = false;
   const isHost = role === 'host';
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
   const countdown =
@@ -105,20 +100,9 @@ export function RoundHud() {
         {/* Compact Row 1: Round + World Clock + Weather + Location + Inline Clocks */}
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto sm:gap-2">
-            {isRoundRobin ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-200">
-                <Swords className="h-3 w-3" />
-                R{roundState.roundNumber}
-              </span>
-            ) : world.gameMode === 'adventure' ? (
-              <span className="inline-flex shrink-0 items-center rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-200">
-                Adventure
-              </span>
-            ) : (
-              <span className="inline-flex shrink-0 items-center rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-medium text-sky-300">
-                Freeform
-              </span>
-            )}
+            <span className="inline-flex shrink-0 items-center rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-200">
+              Adventure
+            </span>
 
             {/* Activity-Based World Clock & Seeded Weather Forecast Popover */}
             <div className="relative shrink-0">

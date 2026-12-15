@@ -879,7 +879,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       runnerName: status.runnerName,
       hordeJobId: status.provider === 'horde' ? status.jobId : undefined,
       partialText: status.partialText,
-      roundNumber: state.world?.gameMode === 'round_robin' ? state.roundState.roundNumber : undefined,
+      roundNumber: undefined,
       startedAt: status.startedAt || now,
       interruptedAt: now,
       reason: 'Browser reloaded or closed mid-generation.',
@@ -977,38 +977,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
     return Array.from(setIds);
   };
 
-  const syncHostPresenceAndQueue = (autoResolveIfReady = true) => {
+  const syncHostPresenceAndQueue = (_autoResolveIfReady = true) => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
 
     const onlineAccountIds = computeHostOnlineAccounts();
     set({ onlineAccountIds });
     broadcast({ type: 'PRESENCE_SYNC', onlineAccountIds });
-
-    if (state.world.gameMode === 'round_robin') {
-      const { roundState, roundReadyToResolve } = syncRoundQueue(
-        state.roundState,
-        onlineAccountIds,
-        state.world.turnTimerSec
-      );
-      setAndBroadcastRoundState(roundState);
-
-      if (
-        autoResolveIfReady &&
-        roundReadyToResolve &&
-        state.aiStatus.state !== 'queued' &&
-        state.aiStatus.state !== 'generating'
-      ) {
-        setAndBroadcastRoundState({
-          ...roundState,
-          phase: 'resolving',
-          activeTurnAccountId: null,
-          turnStartedAt: null,
-          turnDeadlineAt: null,
-        });
-        void get().triggerGm('respond');
-      }
-    }
   };
 
   const notifyOocMessageIfFromOther = (entry: StoryEntry) => {
@@ -1324,7 +1299,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       content: `${helper.name} sets up ${target.name} with a tactical assist (+1 on ${target.name}'s next roll).`,
       timestamp: Date.now(),
       roundNumber:
-        state.world.gameMode === 'round_robin' ? state.roundState.roundNumber : undefined,
+        undefined,
       deltas: [
         {
           actorAccountId: helper.accountId,
@@ -1396,7 +1371,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       content: `${sender.name} passed ${item.name} to ${target.name}.`,
       timestamp: Date.now(),
       roundNumber:
-        state.world.gameMode === 'round_robin' ? state.roundState.roundNumber : undefined,
+        undefined,
       deltas: [
         {
           actorAccountId: target.accountId,
@@ -2373,7 +2348,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       timestamp: Date.now(),
       elapsedMinutes: moved.minutesSpent,
       roundNumber:
-        nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+        undefined,
       cardMeta: {
         cardType: 'travel',
         emoji: travelInfo.emoji,
@@ -2414,7 +2389,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             content: `${pev.enemyName} tracked ${pev.targetName} down and burst into ${cleanPNode}!`,
             timestamp: Date.now(),
             roundNumber:
-              nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+              undefined,
             cardMeta: {
               cardType: 'event',
               eventKind: 'ambush',
@@ -2445,7 +2420,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         content: npcSchedTick.movedSummaries.slice(0, 3).join(' · '),
         timestamp: Date.now(),
         roundNumber:
-          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+          undefined,
         cardMeta: {
           cardType: 'event',
           eventKind: 'npc',
@@ -2471,7 +2446,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         content: `${moved.enteredNode.threatLabel || moved.enteredNode.summary || `Entering ${cleanDest}`}`,
         timestamp: Date.now(),
         roundNumber:
-          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+          undefined,
         cardMeta: {
           cardType: 'event',
           eventKind: isHostile ? 'ambush' : 'discovery',
@@ -2879,7 +2854,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
   const maybeAutoTriggerFreeformGm = () => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
-    if (state.world.gameMode !== 'freeform' && state.world.gameMode !== 'adventure') return;
     if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
 
     const mode = state.world.triggerMode;
@@ -2953,22 +2927,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
     ) {
       reject(`Turn exceeds the ${state.world.maxTurnChars}-character limit (${clean.length} chars).`);
       return;
-    }
-
-    if (!isOoc && state.world.gameMode === 'round_robin') {
-      if (state.roundState.phase === 'resolving') {
-        reject('Wait for the Game Master to finish resolving this round.');
-        return;
-      }
-      if (
-        state.roundState.activeTurnAccountId &&
-        state.roundState.activeTurnAccountId !== params.accountId
-      ) {
-        const activeName =
-          state.participants[state.roundState.activeTurnAccountId]?.name || 'another player';
-        reject(`It is currently ${activeName}'s turn. Use OOC chat while waiting.`);
-        return;
-      }
     }
 
     const sender = state.participants[params.accountId];
@@ -3191,7 +3149,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       content: clean,
       timestamp: Date.now(),
       roundNumber:
-        state.world.gameMode === 'round_robin' && !isOoc
+        false && !isOoc
           ? state.roundState.roundNumber
           : undefined,
       roll,
@@ -3624,7 +3582,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
       }
 
-      if (!isOoc && get().world?.gameMode === 'round_robin') {
+      if (!isOoc && false) {
         const fresh = get();
         const { roundState, pausedForAfk } = advanceTurnQueue(
           fresh.roundState,
@@ -4612,7 +4570,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       timestamp: Date.now(),
       model: params.model,
       roundNumber:
-        activeWorld.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
+        undefined,
       ...(directorRewardSummary
         ? {
             deltas: [
@@ -4639,7 +4597,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return;
     }
 
-    if (fresh.world.gameMode === 'round_robin') {
+    if (false) {
       const latest = get();
       // Only advance to Round N+1 once every player in the round has acted (`phase === 'resolving'`).
       // Mid-round P1 -> GM -> P2 beats keep the current round open with spotlight on the next player!
@@ -4818,7 +4776,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         imagePrompt: params.imagePrompt,
         imageModel: params.model,
         roundNumber:
-          fresh.world?.gameMode === 'round_robin' ? fresh.roundState.roundNumber : undefined,
+          undefined,
       };
       commitEntryAsHost(entry);
     }
@@ -5243,7 +5201,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             model: curStatus.model || getActiveModelLabel(settings),
             runnerName,
             partialText: partial,
-            roundNumber: get().world?.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+            roundNumber: undefined,
             startedAt: curStatus.startedAt || Date.now(),
             interruptedAt: Date.now(),
             reason: 'Cancelled mid-stream — partial narration preserved.',
@@ -5284,7 +5242,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
               model: curStatus.model || getActiveModelLabel(settings),
               runnerName,
               partialText: partial,
-              roundNumber: get().world?.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+              roundNumber: undefined,
               startedAt: curStatus.startedAt || Date.now(),
               interruptedAt: Date.now(),
               reason: message,
@@ -6685,7 +6643,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'GM_REQUEST': {
         if (state.role === 'host') {
-          if (state.world?.gameMode === 'round_robin') return;
+          if (false) return;
           void get().triggerGm(message.mode);
         }
         break;
@@ -6936,34 +6894,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }, 1500);
 
       if (role === 'host') {
-        roomRuntime.turnTimerInterval = window.setInterval(() => {
-          const cur = get();
-          if (
-            cur.role !== 'host' ||
-            !cur.world ||
-            cur.world.gameMode !== 'round_robin' ||
-            cur.world.turnTimerSec <= 0 ||
-            cur.roundState.phase !== 'collecting' ||
-            !cur.roundState.activeTurnAccountId ||
-            !cur.roundState.turnDeadlineAt
-          ) {
-            return;
-          }
-          // Never time out a player who is still finishing Character Setup!
-          const activeTurnPlayer = cur.participants[cur.roundState.activeTurnAccountId];
-          if (activeTurnPlayer && !activeTurnPlayer.setupComplete) {
-            set((s) => ({
-              roundState: {
-                ...s.roundState,
-                turnDeadlineAt: Date.now() + (s.world?.turnTimerSec ?? 90) * 1000,
-              },
-            }));
-            return;
-          }
-          if (Date.now() >= cur.roundState.turnDeadlineAt) {
-            get().skipActiveTurn('Turn timer expired — held position.', true);
-          }
-        }, 1000);
       }
     }
   };
@@ -7706,7 +7636,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
               content: opening,
               timestamp: now,
               model: 'Opening Scene',
-              roundNumber: world.gameMode === 'round_robin' ? 1 : undefined,
+              roundNumber: undefined,
               choices: resolvedOpeningChoices,
             },
           ]
@@ -7859,26 +7789,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       let recoveredLlm = pending.llm;
       const recoveredImage = pending.image;
 
-      // If no explicit pending job was saved, still detect a round stuck in `resolving` after an accidental refresh
-      if (
-        !recoveredLlm &&
-        normalizedWorld.gameMode === 'round_robin' &&
-        record.roundState?.phase === 'resolving'
-      ) {
-        recoveredLlm = {
-          id: createId(),
-          roomId: record.roomId,
-          kind: 'llm',
-          mode: 'respond',
-          provider: stateBefore.llmSettings.provider,
-          model: getActiveModelLabel(stateBefore.llmSettings),
-          roundNumber: record.roundState.roundNumber,
-          startedAt: record.updatedAt || Date.now(),
-          interruptedAt: Date.now(),
-          reason: `Round ${record.roundState.roundNumber} was awaiting GM resolution when the session closed.`,
-        };
-      }
-
       set({
         roomId: record.roomId,
         passphrase: resolvedPassphrase,
@@ -8028,7 +7938,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         : normalizeWorldConfig({
             ...WORLD_PRESETS[0].world,
             title: 'Connecting to Host...',
-            gameMode: 'round_robin',
+            gameMode: 'adventure',
             triggerMode: 'all_acted',
           });
 
@@ -8092,24 +8002,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       // Start Host turn timer if needed
       if (typeof window !== 'undefined' && !roomRuntime.turnTimerInterval) {
-        roomRuntime.turnTimerInterval = window.setInterval(() => {
-          const cur = get();
-          if (
-            cur.role !== 'host' ||
-            !cur.world ||
-            cur.world.gameMode !== 'round_robin' ||
-            cur.roundState.phase !== 'collecting' ||
-            !cur.roundState.activeTurnAccountId ||
-            !cur.roundState.turnDeadlineAt ||
-            cur.aiStatus.state === 'queued' ||
-            cur.aiStatus.state === 'generating'
-          ) {
-            return;
-          }
-          if (Date.now() >= cur.roundState.turnDeadlineAt) {
-            get().skipActiveTurn('Turn timer expired — held position.', true);
-          }
-        }, 1000);
       }
 
       // Broadcast authoritative SYNC_SNAPSHOT to any remaining connected peers
@@ -8362,58 +8254,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
       broadcast({ type: 'PROFILE_UPDATE', profile: updated });
     },
 
-    skipActiveTurn: (reason = 'Turn skipped by Host.', isTimeout = false) => {
-      const state = get();
-      if (state.role !== 'host' || !state.world || state.world.gameMode !== 'round_robin') return;
-      if (state.roundState.phase !== 'collecting' || !state.roundState.activeTurnAccountId) return;
+    skipActiveTurn: () => {},
 
-      const activeId = state.roundState.activeTurnAccountId;
-      const activeProfile = state.participants[activeId];
-      processSubmissionAsHost({
-        accountId: activeId,
-        peerId: activeProfile?.peerId || activeId,
-        kind: 'pass',
-        content: reason,
-        isTimeout,
-      });
-    },
-
-    resumePausedRound: () => {
-      const state = get();
-      if (state.role !== 'host' || !state.world || state.world.gameMode !== 'round_robin') return;
-      const now = Date.now();
-      const firstActive =
-        state.roundState.activeTurnAccountId ||
-        state.roundState.turnOrder[0] ||
-        state.onlineAccountIds[0] ||
-        null;
-      setAndBroadcastRoundState({
-        ...state.roundState,
-        phase: 'collecting',
-        activeTurnAccountId: firstActive,
-        pausedReason: null,
-        turnStartedAt: firstActive ? now : null,
-        turnDeadlineAt:
-          firstActive && state.world.turnTimerSec > 0
-            ? now + state.world.turnTimerSec * 1000
-            : null,
-      });
-    },
+    resumePausedRound: () => {},
 
     forceResolveRound: () => {
       const state = get();
       if (state.role !== 'host' || !state.world) return;
       if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
-
-      if (state.world.gameMode === 'round_robin') {
-        setAndBroadcastRoundState({
-          ...state.roundState,
-          phase: 'resolving',
-          activeTurnAccountId: null,
-          turnStartedAt: null,
-          turnDeadlineAt: null,
-        });
-      }
       void get().triggerGm('respond');
     },
 
@@ -8521,67 +8369,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       set({ entries: kept, lastSeq });
       persistCurrentRoom();
       broadcast({ type: 'ENTRY_DELETE_FROM', fromSeq });
-
-      const fresh = get();
-      if (fresh.world?.gameMode === 'round_robin') {
-        // Reconstruct roundNumber & actedAccountIds strictly from the remaining kept entries
-        // so rewinding Player 2's turn (or a GM reply after Player 1) gives Player 2 their turn cleanly!
-        const latestKeptRound = kept.reduce(
-          (max, e) => (typeof e.roundNumber === 'number' && e.roundNumber > max ? e.roundNumber : max),
-          1
-        );
-        const speedMap = buildSpeedByAccountMap(fresh.participants, fresh.onlineAccountIds);
-        const reset = createInitialRoundState(
-          fresh.onlineAccountIds,
-          fresh.world.turnTimerSec,
-          Date.now(),
-          speedMap
-        );
-        const onlineSet = new Set(fresh.onlineAccountIds);
-        const turnOrder =
-          fresh.roundState.turnOrder.length > 0
-            ? [
-                ...fresh.roundState.turnOrder.filter((id) => onlineSet.has(id)),
-                ...fresh.onlineAccountIds.filter((id) => !fresh.roundState.turnOrder.includes(id)),
-              ]
-            : reset.turnOrder;
-
-        // Find who already acted in `latestKeptRound` (after the latest GM-end or within this round)
-        const actedInRound: string[] = [];
-        for (const e of kept) {
-          if (
-            e.roundNumber === latestKeptRound &&
-            (e.kind === 'action' || e.kind === 'dialogue' || e.kind === 'pass') &&
-            e.authorAccountId &&
-            onlineSet.has(e.authorAccountId) &&
-            !actedInRound.includes(e.authorAccountId)
-          ) {
-            actedInRound.push(e.authorAccountId);
-          }
-        }
-
-        const nextUnacted = turnOrder.find((id) => !actedInRound.includes(id)) ?? null;
-        // If everyone in `latestKeptRound` already acted, start cleanly at the first player of that round
-        const finalActed = nextUnacted ? actedInRound : [];
-        const finalActive = nextUnacted ?? turnOrder[0] ?? null;
-        const now = Date.now();
-
-        setAndBroadcastRoundState({
-          ...reset,
-          roundNumber: latestKeptRound,
-          phase: 'collecting',
-          turnOrder,
-          actedAccountIds: finalActed,
-          activeTurnAccountId: finalActive,
-          hasHumanAction: finalActed.length > 0,
-          pausedReason: null,
-          turnStartedAt: finalActive ? now : null,
-          turnDeadlineAt:
-            finalActive && fresh.world.turnTimerSec > 0
-              ? now + fresh.world.turnTimerSec * 1000
-              : null,
-        });
-      }
     },
 
     updateWorld: (patch) => {
@@ -8595,7 +8382,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       persistCurrentRoom();
       broadcast({ type: 'WORLD_UPDATE', world: updated });
 
-      if (updated.gameMode === 'round_robin' && (modeSwitched || timerChanged)) {
+      if (false && (modeSwitched || timerChanged)) {
         const base = modeSwitched
           ? createInitialRoundState(state.onlineAccountIds, updated.turnTimerSec)
           : syncRoundQueue(state.roundState, state.onlineAccountIds, updated.turnTimerSec)
@@ -8869,7 +8656,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           authorName: actor.name,
           content: res.summary,
           timestamp: Date.now(),
-          roundNumber: nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+          roundNumber: undefined,
           cardMeta: {
             cardType: 'action_beat',
             actionCategory: res.reaction === 'proposal' ? 'intimate' : 'gift',
@@ -8952,7 +8739,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           timestamp: Date.now(),
           elapsedMinutes: res.minutesSpent,
           roundNumber:
-            sim.world.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+            undefined,
         });
       }
     },
@@ -9044,7 +8831,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           authorName: actor.name,
           content: res.summary,
           timestamp: Date.now(),
-          roundNumber: nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+          roundNumber: undefined,
           cardMeta: {
             cardType: 'action_beat',
             actionCategory: 'work',
@@ -9495,7 +9282,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         content: `SECTOR ${sectorNumber} BEGINS! The party regroups (+2 HP, full Energy) and charts a deeper, more dangerous route toward "${nextWorld.campaignMap?.goalSummary}".`,
         timestamp: Date.now(),
         roundNumber:
-          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+          undefined,
       });
 
       get().pushToast({
@@ -9608,7 +9395,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           'The party executes a desperate tactical retreat to a defensible alcove — downed teammates are stabilized (min 2 HP), Threat eases (-2), but room momentum slips (-1 Objective).',
         timestamp: Date.now(),
         roundNumber:
-          nextWorld.gameMode === 'round_robin' ? get().roundState.roundNumber : undefined,
+          undefined,
       });
 
       get().pushToast({
@@ -9624,7 +9411,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (!state.roomId || !state.role || !state.world) return;
 
       if (state.role === 'guest') {
-        if (state.world.gameMode === 'round_robin') {
+        if (false) {
           get().pushToast({
             variant: 'info',
             title: 'Round-Robin pacing active',
@@ -9646,7 +9433,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (last.kind === 'gm') {
         get().rewindFromSeq(last.seq);
       }
-      if (state.world?.gameMode === 'round_robin') {
+      if (false) {
         setAndBroadcastRoundState({
           ...get().roundState,
           phase: 'resolving',
@@ -9677,17 +9464,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roomRuntime.localLlmJobId = null;
         if (state.aiStatus.state !== 'idle') {
           updateAndBroadcastAiStatus(IDLE_AI);
-        }
-        // Prevent permanent "Resolving Round X" lock if GM generation was cancelled mid-resolution
-        if (state.world?.gameMode === 'round_robin' && state.roundState.phase === 'resolving') {
-          const nextRound = startNextRound(
-            state.roundState,
-            state.onlineAccountIds,
-            state.world.turnTimerSec,
-            Date.now(),
-            buildSpeedByAccountMap(state.participants, state.onlineAccountIds)
-          );
-          setAndBroadcastRoundState(nextRound);
         }
       } else if (roomRuntime.localLlmJobId && state.hostPeerId) {
         const jobToCancel = roomRuntime.localLlmJobId;
@@ -9836,7 +9612,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         timestamp: Date.now(),
         model: `${recovered.model} (Recovered)`,
         roundNumber:
-          state.world?.gameMode === 'round_robin' ? state.roundState.roundNumber : undefined,
+          undefined,
         choices: parsed.choices,
       };
       commitEntryAsHost(gmEntry);
@@ -9863,18 +9639,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (!state.roomId) return;
       clearPendingJob(state.roomId, 'llm');
       set({ interruptedLlm: null });
-      // Unlock Round-Robin if it was left stuck in `resolving` after a refresh
-      if (
-        state.role === 'host' &&
-        state.world?.gameMode === 'round_robin' &&
-        state.roundState.phase === 'resolving'
-      ) {
-        const unlocked = createInitialRoundState(state.onlineAccountIds, state.world.turnTimerSec);
-        setAndBroadcastRoundState({
-          ...unlocked,
-          roundNumber: Math.max(1, state.roundState.roundNumber),
-        });
-      }
     },
 
     retryInterruptedImage: async () => {

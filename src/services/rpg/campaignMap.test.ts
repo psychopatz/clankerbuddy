@@ -28,7 +28,7 @@ function makeWorld(): WorldConfig {
     openingScene: 'Rain rattles the pharmacy windows.',
     gmInstructions: 'Narrate.',
     memoryNotes: '- Goal: Reach the shortwave repeater at St. Jude Hospital',
-    gameMode: 'round_robin',
+    gameMode: 'adventure',
     triggerMode: 'all_acted',
     turnTimerSec: 90,
     maxTurnChars: 350,

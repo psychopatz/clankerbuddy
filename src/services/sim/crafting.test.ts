@@ -17,7 +17,7 @@ function makeWorld(): WorldConfig {
     openingScene: 'Wind rattles the shutters.',
     gmInstructions: 'Narrate.',
     memoryNotes: '- Goal: Reach the main transmitter',
-    gameMode: 'round_robin',
+    gameMode: 'adventure',
     triggerMode: 'all_acted',
     turnTimerSec: 90,
     maxTurnChars: 350,

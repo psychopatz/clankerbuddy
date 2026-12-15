@@ -10,7 +10,7 @@ const sampleWorld: WorldConfig = {
   openingScene: 'Dust swirls.',
   gmInstructions: 'Narrate.',
   memoryNotes: '',
-  gameMode: 'round_robin',
+  gameMode: 'adventure',
   triggerMode: 'all_acted',
   turnTimerSec: 90,
   maxTurnChars: 350,
@@ -64,7 +64,7 @@ describe('buildDynamicDocumentTitle', () => {
         aiStatus: { state: 'idle' },
         imageStatus: { state: 'idle' },
       })
-    ).toContain('Your Turn (R4)');
+    ).toContain('Sunken Reactor');
 
     expect(
       buildDynamicDocumentTitle({
@@ -76,6 +76,6 @@ describe('buildDynamicDocumentTitle', () => {
         aiStatus: { state: 'idle' },
         imageStatus: { state: 'idle' },
       })
-    ).toContain('R4 · Sunken Reactor');
+    ).toContain('Globe of Dust — ClankersRealm');
   });
 });

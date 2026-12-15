@@ -135,7 +135,7 @@ function makeBenchWorld(baseWorld?: WorldConfig | null): WorldConfig {
     openingScene: baseWorld?.openingScene || 'Start of benchmark.',
     gmInstructions: baseWorld?.gmInstructions || '',
     memoryNotes: '',
-    gameMode: 'round_robin',
+    gameMode: 'adventure',
     triggerMode: 'manual',
     turnTimerSec: 0,
     maxTurnChars: 350,
