@@ -219,6 +219,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       if (e.kind === 'gm' || e.kind === 'action' || e.kind === 'risky_action') {
         const clean = e.content
           .replace(/^\[Engine-Only[^\]]*\]\s*/i, '')
+          .replace(/\*\*([^*]+)\*\*/g, '$1')
           .replace(/\s+/g, ' ')
           .trim();
         if (!clean) continue;

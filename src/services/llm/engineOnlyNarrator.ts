@@ -75,7 +75,7 @@ export function synthesizeEngineOnlyNarration(messages: ChatMessage[]): EngineOn
     );
   }
 
-  const cleanRoom = roomLine.replace(/^\[ROOM:\s*/i, '').replace(/\]$/, '').split('|')[0]?.trim() || roomLine;
+  const cleanRoom = roomLine.replace(/^\[ROOM:\s*/i, '').split(']')[0]?.trim() || roomLine;
   if (mandatoryBeat) {
     out.push(mandatoryBeat);
   } else if (settledLines.length > 0) {
