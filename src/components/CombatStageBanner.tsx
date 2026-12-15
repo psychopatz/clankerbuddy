@@ -5,12 +5,16 @@ import {
   ChevronLeft,
   Footprints,
   Heart,
+  Send,
   Shield,
   Sparkles,
   Swords,
+  Target,
   Users,
+  Wand2,
   Zap,
 } from 'lucide-react';
+import { BODY_PART_CATALOG } from '../services/sim/body';
 import { getActiveRoomEnemies } from '../services/sim/combat';
 import { getFollowersOfAccount } from '../services/sim/npcs';
 import {
@@ -28,15 +32,22 @@ import {
   StageSpriteDefs,
 } from './stage/sprites';
 
-type DeckSubmenu = 'root' | 'attack' | 'stance' | 'item';
+type DeckSubmenu = 'root' | 'attack' | 'stance' | 'item' | 'improvise';
+type TargetZone = 'torso' | 'head' | 'limbs';
+
+const ZONE_META: Record<TargetZone, { label: string; hint: string }> = {
+  torso: { label: 'Torso', hint: 'Balanced' },
+  head: { label: 'Head', hint: 'High Crit / Heavy' },
+  limbs: { label: 'Limbs', hint: 'Stagger / Slow' },
+};
 
 /**
  * Unified Pokémon × Darkest Dungeon Tactical Battle Arena shared across BOTH
  * Overworld roaming encounters and Interior room combat.
- * - Top: Speed-driven Initiative Track & Co-Op Flanking status.
- * - Top-Left Platform: Opposing enemies with telegraphed next intents (click to target).
- * - Bottom-Right Platform: Party & Followers with HP / Stamina / Guard / Momentum badges.
- * - Bottom Deck: Crisp 2×2 Pokémon-style Command Menu (Attack / Stance / Item / Flee).
+ * - Speed-driven Initiative Track & Telegraphed Enemy Intents.
+ * - Live PZ Anatomical Body Wounds displayed directly on player cards.
+ * - Make-Everything Attack Deck: Physical Weapon Maneuvers + Target Zone + Scenario Spells/Tech/Abilities + Improvise.
+ * - Clean 3-line Battle Exchange Log (no old Chronicle clutter or wasted space).
  */
 export function CombatStageBanner() {
   const world = useRpgStore((s) => s.world);
@@ -47,6 +58,8 @@ export function CombatStageBanner() {
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null);
   const [submenu, setSubmenu] = useState<DeckSubmenu>('root');
+  const [targetZone, setTargetZone] = useState<TargetZone>('torso');
+  const [improvDraft, setImprovDraft] = useState('');
 
   const combat = world?.combat;
   const enemies = useMemo(
@@ -78,7 +91,6 @@ export function CombatStageBanner() {
     [world, myAccountId]
   );
 
-  // Speed-driven Darkest Dungeon Initiative Track
   const initiativeOrder = useMemo(() => {
     if (!combat?.active) return [];
     const slots: { id: string; name: string; kind: 'player' | 'enemy' | 'ally'; speed: number }[] = [];
@@ -121,6 +133,7 @@ export function CombatStageBanner() {
   const ownedWeapons = (myProfile?.gear ?? []).filter(
     (g) => g.kind === 'weapon' && (g.uses === undefined || g.uses > 0)
   );
+  const primaryWeapon = ownedWeapons.find((w) => w.equipped) ?? ownedWeapons[0] ?? null;
   const ownedCombatItems = (myProfile?.gear ?? []).filter(
     (g) =>
       !g.clothing &&
@@ -128,9 +141,13 @@ export function CombatStageBanner() {
       (g.kind === 'medical' || g.effect === 'heal' || g.effect === 'utility' || g.kind === 'consumable') &&
       (g.uses === undefined || g.uses > 0)
   );
-  const ownedAbilities = (myProfile?.abilities ?? []).filter(
-    (a) => a.cost <= (myProfile?.energy ?? 0)
-  );
+  const allAbilities = myProfile?.abilities ?? [];
+  const battleLog = (combat.combatLog && combat.combatLog.length > 0
+    ? combat.combatLog
+    : combat.lastExchangeSummary
+      ? [combat.lastExchangeSummary]
+      : []
+  ).slice(-3);
 
   const dispatchBattleMove = (
     text: string,
@@ -143,11 +160,12 @@ export function CombatStageBanner() {
       ...(opts?.usedAbilityId ? { usedAbilityId: opts.usedAbilityId } : {}),
     });
     setSubmenu('root');
+    setImprovDraft('');
   };
 
   return (
-    <div className="cb-animate-card shrink-0 border-b border-rose-500/40 bg-gradient-to-br from-rose-950/90 via-zinc-950/95 to-emerald-950/70 px-3 py-2.5 shadow-2xl backdrop-blur-md">
-      <div className="mx-auto max-w-4xl space-y-2">
+    <div className="cb-animate-card bg-gradient-to-br from-rose-950/85 via-zinc-950/95 to-emerald-950/65 px-3.5 py-3">
+      <div className="mx-auto max-w-4xl space-y-2.5">
         {/* Arena Header + Initiative Track */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-2">
@@ -196,7 +214,7 @@ export function CombatStageBanner() {
                         : 'border-sky-500/40 bg-sky-950/40 text-sky-200'
                 }`}
               >
-                <span className="truncate max-w-[96px]">{slot.name}</span>
+                <span className="max-w-[96px] truncate">{slot.name}</span>
                 <span className="font-mono text-[9px] opacity-75">⚡{slot.speed}</span>
               </span>
             </span>
@@ -271,15 +289,8 @@ export function CombatStageBanner() {
             })}
           </div>
 
-          {/* Center Exchange Recap */}
-          {combat.lastExchangeSummary && (
-            <div className="my-2 rounded-lg border border-zinc-800/80 bg-zinc-950/75 px-2.5 py-1.5 text-[11px] leading-snug text-zinc-300">
-              {combat.lastExchangeSummary}
-            </div>
-          )}
-
-          {/* Bottom-Right: Party & Followers Platform */}
-          <div className="mt-1 flex flex-wrap items-end justify-end gap-2">
+          {/* Bottom-Right: Party & Followers Platform (with Live PZ Body Wounds!) */}
+          <div className="mt-3 flex flex-wrap items-end justify-end gap-2">
             {followersInBattle.map((f) => (
               <div
                 key={f.id}
@@ -301,6 +312,17 @@ export function CombatStageBanner() {
               const hpPct = Math.max(0, Math.min(100, Math.round((hp / Math.max(1, p.maxHp)) * 100)));
               const guarding = combat.guardingAccountIds.includes(p.accountId);
               const momentum = combat.momentumByAccount[p.accountId] ?? 0;
+              const activeWounds = Object.entries(p.body?.parts ?? {})
+                .flatMap(([partId, part]) =>
+                  (part.wounds ?? []).map((w) => ({
+                    id: w.id,
+                    label: `${BODY_PART_CATALOG[partId as keyof typeof BODY_PART_CATALOG]?.label || partId} ${w.displayName || w.baseType}`,
+                    bleeding: !w.bandaged && w.baseType !== 'fracture',
+                    bandaged: w.bandaged,
+                  }))
+                )
+                .slice(0, 2);
+
               return (
                 <div
                   key={p.accountId}
@@ -318,7 +340,7 @@ export function CombatStageBanner() {
                       facing="up"
                     />
                   </svg>
-                  <div className="min-w-[116px] space-y-1">
+                  <div className="min-w-[136px] space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <span className="font-bold text-zinc-100">{p.name}</span>
                       <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-emerald-300">
@@ -334,7 +356,7 @@ export function CombatStageBanner() {
                         style={{ width: `${hpPct}%` }}
                       />
                     </div>
-                    <div className="flex items-center gap-1.5 font-mono text-[9px] text-zinc-400">
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[9px] text-zinc-400">
                       <span className="inline-flex items-center gap-0.5 text-sky-300">
                         <Zap className="h-2.5 w-2.5" />
                         {p.energy}/{p.maxEnergy}
@@ -347,6 +369,20 @@ export function CombatStageBanner() {
                           +{momentum} Mom
                         </span>
                       )}
+                      {activeWounds.map((w) => (
+                        <span
+                          key={w.id}
+                          className={`rounded px-1 ${
+                            w.bleeding
+                              ? 'bg-rose-500/25 text-rose-200'
+                              : w.bandaged
+                                ? 'bg-emerald-500/15 text-emerald-200'
+                                : 'bg-amber-500/20 text-amber-200'
+                          }`}
+                        >
+                          {w.bleeding ? '🩸' : w.bandaged ? '🩹' : '⚠️'} {w.label}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -355,9 +391,24 @@ export function CombatStageBanner() {
           </div>
         </div>
 
-        {/* Pokémon-Style 2×2 Tactical Command Deck */}
+        {/* Compact Battle-Only Exchange Log (last 3 turns, zero old Chronicle clutter!) */}
+        {battleLog.length > 0 && (
+          <div className="space-y-1 rounded-xl border border-zinc-800/90 bg-zinc-950/85 px-3 py-2 text-[11px] leading-snug">
+            {battleLog.map((line, i) => (
+              <div
+                key={i}
+                className={i === battleLog.length - 1 ? 'font-medium text-zinc-100' : 'text-zinc-400'}
+              >
+                <span className="mr-1.5 font-mono text-[9px] text-rose-400/80">▸</span>
+                {line}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Pokémon-Style Tactical Command Deck + Make-Everything Attack Submenu */}
         {submenu === 'root' ? (
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
             <button
               type="button"
               disabled={busy}
@@ -388,83 +439,189 @@ export function CombatStageBanner() {
             <button
               type="button"
               disabled={busy}
+              onClick={() => setSubmenu('improvise')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-500/50 bg-violet-950/50 px-3 py-2 text-xs font-bold text-violet-100 transition hover:bg-violet-900/65 disabled:opacity-45"
+            >
+              <Wand2 className="h-3.5 w-3.5 text-violet-300" />
+              Improvise
+            </button>
+            <button
+              type="button"
+              disabled={busy}
               onClick={() =>
                 dispatchBattleMove(`Disengage and flee from ${activeTarget.name} back toward safety`)
               }
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/85 px-3 py-2 text-xs font-bold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-45"
+              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/85 px-3 py-2 text-xs font-bold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-45 sm:col-span-1"
             >
               <Footprints className="h-3.5 w-3.5 text-zinc-400" />
               Flee
             </button>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/90 p-2">
-            <button
-              type="button"
-              onClick={() => setSubmenu('root')}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
-            >
-              <ChevronLeft className="h-3 w-3" /> Back
-            </button>
+          <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/90 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setSubmenu('root')}
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
+              >
+                <ChevronLeft className="h-3 w-3" /> Back
+              </button>
+
+              {submenu === 'attack' && (
+                <div className="flex items-center gap-1 text-[10px]">
+                  <Target className="h-3 w-3 text-rose-400" />
+                  <span className="text-zinc-500">Zone:</span>
+                  {(['torso', 'head', 'limbs'] as TargetZone[]).map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => setTargetZone(z)}
+                      title={ZONE_META[z].hint}
+                      className={`rounded-md border px-2 py-0.5 font-semibold transition ${
+                        targetZone === z
+                          ? 'border-rose-400/70 bg-rose-500/20 text-rose-100'
+                          : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {ZONE_META[z].label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {submenu === 'attack' && (
-              <>
-                {ownedWeapons.map((w) => (
+              <div className="space-y-2">
+                {/* Physical Maneuvers (Weapon or Unarmed) */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
-                    key={w.id}
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      dispatchBattleMove(`Strike ${activeTarget.name} with ${w.name}`, {
-                        usedItemId: w.id,
-                      })
+                      dispatchBattleMove(
+                        `Quick strike ${activeTarget.name} (Target: ${targetZone})${
+                          primaryWeapon ? ` with ${primaryWeapon.name}` : ''
+                        }`,
+                        { usedItemId: primaryWeapon?.id }
+                      )
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-950/55 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-900/70 disabled:opacity-45"
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/45 bg-rose-950/50 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-900/70 disabled:opacity-45"
                   >
                     <Swords className="h-3 w-3 text-rose-300" />
-                    {w.name}
-                    {w.bonus ? <span className="font-mono text-[9px] text-amber-300">+{w.bonus}</span> : null}
+                    Quick {primaryWeapon ? primaryWeapon.name : 'Jab'}
+                    <span className="font-mono text-[9px] text-zinc-400">Balanced</span>
                   </button>
-                ))}
-                {ownedAbilities.map((ab) => (
                   <button
-                    key={ab.id}
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      dispatchBattleMove(`Use ${ab.name} against ${activeTarget.name}`, {
-                        usedAbilityId: ab.id,
-                      })
+                      dispatchBattleMove(
+                        `Heavy power blow against ${activeTarget.name} (Target: ${targetZone})${
+                          primaryWeapon ? ` with ${primaryWeapon.name}` : ''
+                        }`,
+                        { usedItemId: primaryWeapon?.id }
+                      )
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-violet-500/50 bg-violet-950/55 px-2.5 py-1 text-[11px] font-semibold text-violet-100 hover:bg-violet-900/70 disabled:opacity-45"
+                    className="inline-flex items-center gap-1 rounded-lg border border-orange-500/50 bg-orange-950/50 px-2.5 py-1 text-[11px] font-semibold text-orange-100 hover:bg-orange-900/70 disabled:opacity-45"
                   >
-                    <Sparkles className="h-3 w-3 text-violet-300" />
-                    {ab.name}
-                    <span className="font-mono text-[9px] text-sky-300">-{ab.cost}⚡</span>
+                    💥 Heavy {primaryWeapon ? 'Cleave' : 'Blow'}
+                    <span className="font-mono text-[9px] text-amber-300">+1 VIT</span>
                   </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    dispatchBattleMove(`Strike ${activeTarget.name} with a fierce close-quarters attack`)
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:border-rose-500/45 hover:text-rose-100 disabled:opacity-45"
-                >
-                  Unarmed Strike
-                </button>
-              </>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      dispatchBattleMove(
+                        `Limb sweep to cripple and stagger ${activeTarget.name} (Target: limbs)${
+                          primaryWeapon ? ` with ${primaryWeapon.name}` : ''
+                        }`,
+                        { usedItemId: primaryWeapon?.id }
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-950/45 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-900/65 disabled:opacity-45"
+                  >
+                    ⚡ Limb Sweep
+                    <span className="font-mono text-[9px] text-amber-300">Stagger</span>
+                  </button>
+                </div>
+
+                {/* Custom Scenario Spells, Tech & Skills (Make-Everything Engine!) */}
+                {allAbilities.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/80 pt-1.5">
+                    <span className="font-mono text-[9px] uppercase tracking-wider text-violet-300/80">
+                      Abilities / Magic:
+                    </span>
+                    {allAbilities.map((ab) => {
+                      const meterVal =
+                        ab.meterId && myProfile?.customMeters
+                          ? (myProfile.customMeters[ab.meterId] ?? 0)
+                          : Infinity;
+                      const lacksMeter = Boolean(ab.meterId && ab.meterCost && meterVal < ab.meterCost);
+                      const lacksStamina = ab.cost > (myProfile?.energy ?? 0);
+                      const disabled = busy || lacksMeter || lacksStamina;
+                      return (
+                        <button
+                          key={ab.id}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() =>
+                            dispatchBattleMove(
+                              `Cast ${ab.name} on ${activeTarget.name} (Target: ${targetZone})`,
+                              { usedAbilityId: ab.id }
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/50 bg-violet-950/55 px-2.5 py-1 text-[11px] font-semibold text-violet-100 hover:bg-violet-900/70 disabled:opacity-35"
+                          title={
+                            lacksMeter
+                              ? `Not enough ${ab.meterId}`
+                              : lacksStamina
+                                ? 'Not enough Stamina'
+                                : `${ab.name} (+${ab.bonus})`
+                          }
+                        >
+                          {ab.icon ? (
+                            <SchemaIcon icon={ab.icon} alt={ab.name} sizePx={13} />
+                          ) : (
+                            <Sparkles className="h-3 w-3 text-violet-300" />
+                          )}
+                          {ab.name}
+                          {ab.combatEffectKind === 'aoe' && (
+                            <span className="rounded bg-rose-500/25 px-1 font-mono text-[8px] text-rose-200">
+                              AoE
+                            </span>
+                          )}
+                          {ab.combatEffectKind === 'drain' && (
+                            <span className="rounded bg-emerald-500/25 px-1 font-mono text-[8px] text-emerald-200">
+                              Drain
+                            </span>
+                          )}
+                          {ab.cost > 0 && (
+                            <span className="font-mono text-[9px] text-sky-300">-{ab.cost}⚡</span>
+                          )}
+                          {ab.meterId && ab.meterCost ? (
+                            <span className="font-mono text-[9px] text-violet-300">
+                              -{ab.meterCost} {ab.meterId}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
 
             {submenu === 'stance' && (
-              <>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    dispatchBattleMove(`Brace in Guard against ${activeTarget.name} (+1 Momentum, halve damage)`, {
-                      forceRoll: false,
-                    })
+                    dispatchBattleMove(
+                      `Brace in Guard against ${activeTarget.name} (+1 Momentum, halve damage)`,
+                      { forceRoll: false }
+                    )
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-sky-500/50 bg-sky-950/55 px-2.5 py-1 text-[11px] font-semibold text-sky-100 hover:bg-sky-900/70 disabled:opacity-45"
                 >
@@ -479,35 +636,67 @@ export function CombatStageBanner() {
                       `Execute a tactical shove to stagger ${activeTarget.name} and interrupt their attack`
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-950/55 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-900/70 disabled:opacity-45"
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-950/55 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-900/65 disabled:opacity-45"
                 >
                   <Sparkles className="h-3 w-3 text-amber-300" />
                   Stagger / Interrupt
                 </button>
-              </>
+              </div>
             )}
 
-            {submenu === 'item' &&
-              ownedCombatItems.map((it) => (
+            {submenu === 'item' && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ownedCombatItems.map((it) => (
+                  <button
+                    key={it.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      dispatchBattleMove(`Use ${it.name} mid-combat`, {
+                        usedItemId: it.id,
+                        forceRoll: false,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-950/55 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-900/70 disabled:opacity-45"
+                  >
+                    <Backpack className="h-3 w-3 text-emerald-300" />
+                    {it.name}
+                    {it.uses !== undefined && (
+                      <span className="font-mono text-[9px] text-amber-300">×{it.uses}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {submenu === 'improvise' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = improvDraft.trim();
+                  if (!clean || busy) return;
+                  dispatchBattleMove(clean);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={improvDraft}
+                  onChange={(e) => setImprovDraft(e.target.value)}
+                  placeholder={`Describe any custom stunt, spell combo, or trick against ${activeTarget.name}...`}
+                  className="min-w-0 flex-1 rounded-lg border border-violet-500/45 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-violet-400 focus:outline-none"
+                  autoFocus
+                />
                 <button
-                  key={it.id}
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    dispatchBattleMove(`Use ${it.name} mid-combat`, {
-                      usedItemId: it.id,
-                      forceRoll: false,
-                    })
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-950/55 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-900/70 disabled:opacity-45"
+                  type="submit"
+                  disabled={busy || !improvDraft.trim()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
                 >
-                  <Backpack className="h-3 w-3 text-emerald-300" />
-                  {it.name}
-                  {it.uses !== undefined && (
-                    <span className="font-mono text-[9px] text-amber-300">×{it.uses}</span>
-                  )}
+                  <Send className="h-3 w-3" />
+                  Act
                 </button>
-              ))}
+              </form>
+            )}
           </div>
         )}
       </div>

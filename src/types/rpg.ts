@@ -1367,6 +1367,14 @@ export interface RoomBaseState {
 export type AbilityKind = 'skill' | 'spell' | 'perk';
 export type AbilityEffect = 'boost' | 'heal' | 'calm_threat' | 'progress' | 'utility';
 
+export type CombatMoveEffectKind =
+  | 'damage'
+  | 'heavy'
+  | 'stagger'
+  | 'aoe'
+  | 'drain'
+  | 'guard_buff';
+
 export interface CharacterAbility {
   id: string;
   name: string;
@@ -1376,6 +1384,16 @@ export interface CharacterAbility {
   bonus: number;
   effect: AbilityEffect;
   tags: string[];
+  /** Optional custom scenario meter spent when casting (e.g. 'mana', 'battery', 'ki', 'sanity'). */
+  meterId?: string;
+  /** Amount spent from `meterId` (positive number deducted on cast). */
+  meterCost?: number;
+  /** Tactical combat behavior (single-target, heavy, stagger, AoE pack hit, drain/heal, or guard buff). */
+  combatEffectKind?: CombatMoveEffectKind;
+  /** Optional anatomical wound archetype inflicted (e.g. 'burn', 'laceration', 'fracture'). */
+  woundType?: WoundArchetype;
+  /** Optional custom SVG/emoji icon for the battle deck. */
+  icon?: UiIconSpec;
 }
 
 export interface SceneEntity {
@@ -1507,6 +1525,8 @@ export interface CombatEncounter {
   momentumByAccount: Record<string, number>;
   /** Short tactical recap of the last combat exchange. */
   lastExchangeSummary?: string;
+  /** Rolling 3rd-person log of exchanges from THIS battle only (max 6 lines). */
+  combatLog?: string[];
   startedAt: number;
 }
 

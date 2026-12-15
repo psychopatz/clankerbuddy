@@ -1581,10 +1581,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         )}
       </div>
 
-      {/* Properly Bounded, Scrollable Contextual Interaction / Pokémon Combat / Story Modal Sheet */}
+      {/* Properly Bounded, Scrollable Contextual Interaction / Pokémon Combat / Chronicle Modal Sheet */}
       {isDrawerOpen && (
         <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4">
-          <div className="flex h-[84%] max-h-[780px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl">
+          <div
+            className={`flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl ${
+              combatActive ? 'max-h-[90%]' : 'h-[84%] max-h-[780px]'
+            }`}
+          >
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-2.5">
               <div className="flex items-center gap-2 text-xs">
                 {combatActive ? (
@@ -1624,28 +1628,35 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               )}
             </div>
 
-            <CombatStageBanner />
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <StoryFeed
-                filterThreadId={panel.kind === 'dialogue' ? activeThreadId : null}
-                filterDay={world.clock?.day ?? 1}
-              />
-            </div>
-            <WritingIndicatorBar />
-            <Composer
-              onOpenOoc={onOpenOoc ?? (() => {})}
-              mode={combatActive ? 'combat' : panel.kind === 'dialogue' ? 'dialogue' : 'chronicle'}
-              lockedTarget={
-                panel.kind === 'dialogue'
-                  ? {
-                      label: panel.title,
-                      ...(panel.targetKind === 'player' && panel.targetId
-                        ? { accountId: panel.targetId }
-                        : {}),
-                    }
-                  : null
-              }
-            />
+            {combatActive ? (
+              <div className="overflow-y-auto">
+                <CombatStageBanner />
+              </div>
+            ) : (
+              <>
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <StoryFeed
+                    filterThreadId={panel.kind === 'dialogue' ? activeThreadId : null}
+                    filterDay={world.clock?.day ?? 1}
+                  />
+                </div>
+                <WritingIndicatorBar />
+                <Composer
+                  onOpenOoc={onOpenOoc ?? (() => {})}
+                  mode={panel.kind === 'dialogue' ? 'dialogue' : 'chronicle'}
+                  lockedTarget={
+                    panel.kind === 'dialogue'
+                      ? {
+                          label: panel.title,
+                          ...(panel.targetKind === 'player' && panel.targetId
+                            ? { accountId: panel.targetId }
+                            : {}),
+                        }
+                      : null
+                  }
+                />
+              </>
+            )}
           </div>
         </div>
       )}

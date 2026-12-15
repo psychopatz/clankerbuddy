@@ -1,4 +1,5 @@
 import type {
+  CharacterAbility,
   CharacterProfile,
   CombatActionKind,
   CombatEncounter,
@@ -123,6 +124,7 @@ export function enterOverworldCombat(
     guardingAccountIds: [],
     momentumByAccount: {},
     lastExchangeSummary: openerNote,
+    combatLog: [openerNote],
     startedAt: Date.now(),
   };
 
@@ -189,6 +191,7 @@ export function enterCombat(
     guardingAccountIds: [],
     momentumByAccount: {},
     lastExchangeSummary: openerNote,
+    combatLog: [openerNote],
     startedAt: Date.now(),
   };
 
@@ -254,9 +257,21 @@ export function resolveCombatTurn(params: {
   coopBonus?: number;
   weaponBonus?: number;
   itemName?: string;
+  usedAbility?: CharacterAbility | null;
+  actionText?: string;
   rng?: () => number;
 }): CombatTurnResult {
-  const { actor, actionKind, roll, coopBonus = 0, weaponBonus = 0, itemName, rng = Math.random } = params;
+  const {
+    actor,
+    actionKind,
+    roll,
+    coopBonus = 0,
+    weaponBonus = 0,
+    itemName,
+    usedAbility,
+    actionText = '',
+    rng = Math.random,
+  } = params;
   const combat = params.world.combat;
   const nodeId = combat?.nodeId || actor.currentNodeId || params.world.campaignMap?.activeNodeId || 'node-start';
   let nextActor: CharacterProfile = { ...actor };
@@ -292,7 +307,29 @@ export function resolveCombatTurn(params: {
   let sfxKind: SoundEffectKind = 'combat_hit';
   let summary = '';
 
-  if (actionKind === 'guard') {
+  // Deduct custom scenario meter cost (Mana, Ki, Battery, Sanity, etc.) when casting a custom ability!
+  if (usedAbility?.meterId && usedAbility.meterCost && usedAbility.meterCost > 0 && params.world.schema) {
+    const curMeters = ensureCharacterMeters(nextActor.customMeters, params.world.schema);
+    const res = adjustCharacterMeter({
+      meters: curMeters,
+      schema: params.world.schema,
+      meterId: usedAbility.meterId,
+      delta: -Math.abs(usedAbility.meterCost),
+    });
+    nextActor = { ...nextActor, customMeters: res.meters };
+  }
+
+  const lowerAction = actionText.toLowerCase();
+  const isHeavyMove =
+    usedAbility?.combatEffectKind === 'heavy' ||
+    /\b(heavy|cleave|power blow|headshot|target:\s*head)\b/i.test(lowerAction);
+  const isLimbSweep =
+    usedAbility?.combatEffectKind === 'stagger' ||
+    /\b(sweep|cripple|target:\s*limbs|shove|stagger)\b/i.test(lowerAction);
+  const isAoeMove = usedAbility?.combatEffectKind === 'aoe';
+  const isDrainMove = usedAbility?.combatEffectKind === 'drain';
+
+  if (actionKind === 'guard' || usedAbility?.combatEffectKind === 'guard_buff') {
     nextGuarding.add(actor.accountId);
     nextMomentumMap[actor.accountId] = Math.min(2, prevMomentum + 1);
     sfxKind = 'combat_guard';
@@ -334,37 +371,58 @@ export function resolveCombatTurn(params: {
       summary = `${actor.name}'s tactical gambit missed against ${primaryEnemy.name}.`;
     }
   } else {
-    // Strike / Attack
-    const bonusDmg = prevMomentum > 0 || coopBonus > 0 || weaponBonus > 0 ? 1 : 0;
+    // Strike / Attack / Custom Spell or Technique
+    const bonusDmg =
+      (prevMomentum > 0 || coopBonus > 0 || weaponBonus > 0 ? 1 : 0) +
+      (isHeavyMove ? 1 : 0);
     if (band === 'crit') {
       enemyDamage = 2 + bonusDmg;
+      if (isLimbSweep) staggerEnemy = true;
       nextMomentumMap[actor.accountId] = 0;
-      summary = `CRITICAL STRIKE! ${actor.name} hammered ${primaryEnemy.name} for ${enemyDamage} Vitality!`;
+      summary = `CRITICAL${usedAbility ? ` ${usedAbility.name.toUpperCase()}` : ' STRIKE'}! ${actor.name} hammered ${
+        isAoeMove ? 'all hostiles' : primaryEnemy.name
+      } for ${enemyDamage} Vitality${staggerEnemy ? ' & STAGGERED!' : '!'}`;
     } else if (band === 'hit') {
       enemyDamage = 1 + bonusDmg;
+      if (isLimbSweep) staggerEnemy = true;
       nextMomentumMap[actor.accountId] = 0;
-      summary = `${actor.name} struck ${primaryEnemy.name} cleanly (-${enemyDamage} Vitality).`;
+      summary = `${actor.name} ${usedAbility ? `cast ${usedAbility.name} on` : 'struck'} ${
+        isAoeMove ? 'all hostiles' : primaryEnemy.name
+      } cleanly (-${enemyDamage} Vitality${staggerEnemy ? ', STAGGERED' : ''}).`;
     } else if (band === 'mixed') {
       enemyDamage = 1;
+      if (isLimbSweep) staggerEnemy = true;
       nextMomentumMap[actor.accountId] = 0;
       summary = `${actor.name} traded blows with ${primaryEnemy.name} (-1 Vitality, contested exchange).`;
     } else {
       nextMomentumMap[actor.accountId] = 0;
       sfxKind = 'dice_miss';
-      summary = `${actor.name}'s strike missed ${primaryEnemy.name}!`;
+      summary = `${actor.name}'s ${usedAbility ? usedAbility.name : 'strike'} missed ${primaryEnemy.name}!`;
+    }
+    if (isDrainMove && enemyDamage > 0) {
+      const drainedBody = ensureBodyState(nextActor.body);
+      const nextHealth = Math.min(100, Math.round(drainedBody.overallHealth + 12));
+      nextActor = {
+        ...nextActor,
+        body: { ...drainedBody, overallHealth: nextHealth },
+        hp: nextHealth,
+      };
+      summary = `${summary} (+12 HP drained)`;
     }
   }
 
-  // Apply enemy deterministic `attackEffects` on contested/missed exchanges (e.g., Zombie Bite -> bite wound + infection!)
-  const enemyCounterHit =
+  // Unified Project Zomboid Anatomical Enemy Counter-Attack Pipeline:
+  // ALWAYS fires when a living, un-staggered hostile catches the player on miss, mixed, or mid-combat item use!
+  const isActorGuarding = nextGuarding.has(actor.accountId);
+  const enemyStillStanding = primaryEnemy.vitality - enemyDamage > 0 && primaryEnemy.stance !== 'staggered';
+  const enemyCanCounter =
     !fled &&
     actionKind !== 'guard' &&
-    (band === 'miss' || band === 'mixed') &&
-    primaryEnemy.attackEffects &&
-    primaryEnemy.attackEffects.length > 0 &&
-    primaryEnemy.vitality - enemyDamage > 0;
+    enemyStillStanding &&
+    (band === 'miss' || band === 'mixed' || actionKind === 'item');
 
-  if (enemyCounterHit && primaryEnemy.attackEffects) {
+  let appliedCustomEffect = false;
+  if (enemyCanCounter && primaryEnemy.attackEffects && primaryEnemy.attackEffects.length > 0) {
     const intentLower = (primaryEnemy.intent?.label || '').toLowerCase();
     for (const ef of primaryEnemy.attackEffects) {
       const moveOk =
@@ -373,7 +431,7 @@ export function resolveCombatTurn(params: {
         intentLower.includes(ef.moveLabel.toLowerCase());
       if (!moveOk) continue;
       const prob = ef.chancePercent ?? 100;
-      if (prob < 100 && Math.random() * 100 >= prob) continue;
+      if (prob < 100 && rng() * 100 >= prob) continue;
 
       const effectNotes: string[] = [];
       if (ef.woundType) {
@@ -382,7 +440,7 @@ export function resolveCombatTurn(params: {
           body: ensureBodyState(nextActor.body),
           partId,
           baseType: ef.woundType,
-          severity: band === 'miss' ? 2 : 1,
+          severity: isActorGuarding ? 1 : band === 'miss' ? 2 : 1,
           cause: `${primaryEnemy.name} (${primaryEnemy.intent?.label || ef.woundType})`,
           currentMinute: params.world.clock?.totalMinutes ?? 0,
         });
@@ -393,7 +451,7 @@ export function resolveCombatTurn(params: {
           maxHp: 100,
         };
         inflictedWoundType = ef.woundType;
-        effectNotes.push(hit.summary);
+        effectNotes.push(`${hit.summary} (HP ${nextActor.hp}/100)`);
       }
       if (ef.meterDeltas && params.world.schema) {
         let curMeters = ensureCharacterMeters(nextActor.customMeters, params.world.schema);
@@ -414,9 +472,34 @@ export function resolveCombatTurn(params: {
       }
       if (effectNotes.length > 0) {
         summary = `${summary} [${primaryEnemy.name} counter: ${effectNotes.join(', ')}]`;
+        appliedCustomEffect = true;
       }
       break;
     }
+  }
+
+  // Baseline Anatomical Counter-Attack when the enemy has no custom attackEffects (e.g. Roaming Stalkers!)
+  if (enemyCanCounter && !appliedCustomEffect && !(isActorGuarding && band !== 'miss')) {
+    const intentKind = primaryEnemy.intent?.kind ?? 'quick';
+    const baseWound: WoundArchetype =
+      intentKind === 'heavy' ? 'laceration' : intentKind === 'debuff' ? 'deep_wound' : 'scratch';
+    const partId = selectContextualBodyPart(`${primaryEnemy.name} ${primaryEnemy.intent?.label ?? baseWound}`);
+    const hit = inflictWound({
+      body: ensureBodyState(nextActor.body),
+      partId,
+      baseType: baseWound,
+      severity: isActorGuarding ? 1 : band === 'miss' ? 2 : 1,
+      cause: `${primaryEnemy.name} (${primaryEnemy.intent?.label || 'Counterattack'})`,
+      currentMinute: params.world.clock?.totalMinutes ?? 0,
+    });
+    nextActor = {
+      ...nextActor,
+      body: hit.body,
+      hp: Math.round(hit.body.overallHealth),
+      maxHp: 100,
+    };
+    inflictedWoundType = baseWound;
+    summary = `${summary} [${primaryEnemy.name} counter: ${hit.summary} · HP ${nextActor.hp}/100]`;
   }
 
   if (fled) {
@@ -493,7 +576,7 @@ export function resolveCombatTurn(params: {
   if (combat.isOverworld && combat.overworldEnemies) {
     updatedOverworldEnemies = combat.overworldEnemies.map((e) => {
       if (e.defeated) return e;
-      if (e.id === primaryEnemy.id) {
+      if (e.id === primaryEnemy.id || (isAoeMove && enemyDamage > 0)) {
         const nextVit = Math.max(0, e.vitality - enemyDamage);
         const defeated = nextVit <= 0;
         if (!defeated) allDefeated = false;
@@ -535,7 +618,7 @@ export function resolveCombatTurn(params: {
           if (n.id !== nodeId) return n;
           const nextEnemies = (n.enemies ?? []).map((e) => {
             if (e.defeated) return e;
-            if (e.id === primaryEnemy.id) {
+            if (e.id === primaryEnemy.id || (isAoeMove && enemyDamage > 0)) {
               const nextVit = Math.max(0, e.vitality - enemyDamage);
               const defeated = nextVit <= 0;
               if (!defeated) allDefeated = false;
@@ -655,6 +738,7 @@ export function resolveCombatTurn(params: {
   }
 
   // Execute automatic Party Follower Combat Turns (medics heal wounded allies; fighters strike active enemies!)
+  const nextCombatLog = [...(combat.combatLog ?? []).slice(-5), summary];
   const nextWorldWithOw: WorldConfig = combat.isOverworld
     ? {
         ...nextWorld,
@@ -666,6 +750,7 @@ export function resolveCombatTurn(params: {
           guardingAccountIds: Array.from(nextGuarding),
           momentumByAccount: nextMomentumMap,
           lastExchangeSummary: summary,
+          combatLog: nextCombatLog,
         },
       }
     : {
@@ -676,6 +761,7 @@ export function resolveCombatTurn(params: {
           guardingAccountIds: Array.from(nextGuarding),
           momentumByAccount: nextMomentumMap,
           lastExchangeSummary: summary,
+          combatLog: nextCombatLog,
         },
       };
   const followerTurn = runFollowerCombatTurns({

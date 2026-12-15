@@ -3410,6 +3410,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
                 coopBonus: coop.bonus,
                 weaponBonus: inspection.linkedItem?.bonus ?? 0,
                 itemName: inspection.linkedItem?.name,
+                usedAbility: inspection.linkedAbility,
+                actionText: clean,
               });
               nextWorld = combatRes.world;
               simActor = combatRes.actor;
