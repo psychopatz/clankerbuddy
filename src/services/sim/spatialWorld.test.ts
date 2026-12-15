@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CampaignNpc, CharacterProfile, WorldConfig } from '../../types/rpg';
+import { resolveAtmosphereVisuals } from '../../components/stage/StageAtmosphere';
 import { formatRoomNpcsForPrompt } from './npcs';
 import {
   findAdjacentInteractables,
@@ -228,5 +229,29 @@ describe('spatialWorld (adventure 2D Overworld <-> Interior engine)', () => {
     expect(joined.toLowerCase()).toContain('clean bandages');
     // Unknown NPC still hides real name until introduced
     expect(joined).toContain('Stranger');
+  });
+
+  it('auto-tints SVG atmosphere visuals for Acid Rain, Ashfall, Blood Moon & Night', () => {
+    const acidRain = resolveAtmosphereVisuals(
+      { kind: 'rain', customId: 'acid_rain', customLabel: 'Acid Rain', baseTempC: 18, ambientTempC: 16, wind: 60 },
+      'day'
+    );
+    expect(acidRain.effect).toBe('rain');
+    expect(acidRain.particleColor).toBe('#4ade80');
+    expect(acidRain.hasWindGusts).toBe(true);
+
+    const bloodMoon = resolveAtmosphereVisuals(
+      { kind: 'overcast', customId: 'blood_moon', customLabel: 'Blood Moon Mist', baseTempC: 14, ambientTempC: 12, wind: 20 },
+      'night'
+    );
+    expect(bloodMoon.particleColor).toBe('#f43f5e');
+    expect(bloodMoon.ambientOverlayOpacity).toBeGreaterThan(0.2);
+
+    const storm = resolveAtmosphereVisuals(
+      { kind: 'storm', baseTempC: 16, ambientTempC: 13, wind: 80 },
+      'dusk'
+    );
+    expect(storm.hasLightning).toBe(true);
+    expect(storm.windSlant).toBeGreaterThan(10);
   });
 });

@@ -477,17 +477,27 @@ export function App() {
         <RoundHud />
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <main className="flex min-w-0 flex-1 flex-col">
-            <WorldStageCanvas />
-            <CombatStageBanner />
-            <StoryFeed />
-            <WritingIndicatorBar />
-            <Composer
-              onOpenOoc={() => {
-                setSidebarTab('ooc');
-                setSidebarOpen(true);
-              }}
-            />
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {world?.gameMode === 'adventure' ? (
+              <WorldStageCanvas
+                onOpenOoc={() => {
+                  setSidebarTab('ooc');
+                  setSidebarOpen(true);
+                }}
+              />
+            ) : (
+              <>
+                <CombatStageBanner />
+                <StoryFeed />
+                <WritingIndicatorBar />
+                <Composer
+                  onOpenOoc={() => {
+                    setSidebarTab('ooc');
+                    setSidebarOpen(true);
+                  }}
+                />
+              </>
+            )}
           </main>
 
           {sidebarOpen && (

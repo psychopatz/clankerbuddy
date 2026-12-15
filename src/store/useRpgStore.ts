@@ -537,6 +537,8 @@ interface RpgState {
   // In-room RPG, Image & moderation actions
   kickParticipant: (accountId: string) => void;
   updateMySpatialPos: (pos: SpatialPosition) => void;
+  proposeTimeSkip: (minutes: number, reason?: string) => void;
+  voteTimeSkip: (action: 'ready' | 'cancel' | 'force') => void;
   updateCharacterSheet: (
     accountId: string,
     patch: Partial<
@@ -2707,6 +2709,87 @@ export const useRpgStore = create<RpgState>((set, get) => {
       content: `${actor.name}: ${res.summary}`,
       timestamp: Date.now(),
     });
+  };
+
+  let lastSpatialBroadcastAt = 0;
+
+  const executeApprovedTimeSkip = (minutes: number, reason: string) => {
+    const state = get();
+    if (!state.world) return;
+    const clampedMins = Math.max(5, Math.min(720, Math.round(minutes)));
+    const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+      state.world.clock,
+      state.world.weather,
+      clampedMins,
+      Math.random,
+      state.world.schema,
+      deriveWeatherSeed(state.world)
+    );
+    const staminaGain = Math.max(2, Math.round((clampedMins / 60) * 18));
+    const nextParticipants: Record<string, CharacterProfile> = {};
+    for (const [id, p] of Object.entries(state.participants)) {
+      nextParticipants[id] = {
+        ...p,
+        energy: Math.min(p.maxEnergy, p.energy + staminaGain),
+      };
+    }
+    const nextWorld: WorldConfig = {
+      ...state.world,
+      clock: nextClock,
+      weather: nextWeather,
+      pendingTimeSkip: null,
+    };
+    set({ world: nextWorld, participants: nextParticipants });
+    if (state.role === 'host') {
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      for (const p of Object.values(nextParticipants)) {
+        broadcast({ type: 'PROFILE_UPDATE', profile: p });
+      }
+      persistCurrentRoom();
+    }
+    get().pushToast({
+      title: `Passed ${clampedMins >= 60 ? `${(clampedMins / 60).toFixed(clampedMins % 60 === 0 ? 0 : 1)}h` : `${clampedMins}m`} (${reason})`,
+      description: `+${staminaGain} Stamina`,
+      variant: 'success',
+    });
+  };
+
+  const applyHostTimeSkipVote = (
+    voterId: string,
+    skipId: string,
+    action: 'ready' | 'cancel' | 'force'
+  ) => {
+    const state = get();
+    const pending = state.world?.pendingTimeSkip;
+    if (!state.world || !pending || pending.id !== skipId) return;
+    if (action === 'cancel') {
+      const nextWorld: WorldConfig = { ...state.world, pendingTimeSkip: null };
+      set({ world: nextWorld });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      persistCurrentRoom();
+      get().pushToast({ title: 'Party rest/wait cancelled.', variant: 'info' });
+      return;
+    }
+    if (action === 'force') {
+      executeApprovedTimeSkip(pending.minutes, pending.reason);
+      return;
+    }
+    const nextReady = Array.from(new Set([...pending.readyAccountIds, voterId]));
+    const onlineIds = state.onlineAccountIds.filter((id) => Boolean(state.participants[id]));
+    const allReady = onlineIds.length === 0 || onlineIds.every((id) => nextReady.includes(id));
+    if (allReady) {
+      executeApprovedTimeSkip(pending.minutes, pending.reason);
+    } else {
+      const nextWorld: WorldConfig = {
+        ...state.world,
+        pendingTimeSkip: {
+          ...pending,
+          readyAccountIds: nextReady,
+        },
+      };
+      set({ world: nextWorld });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    }
   };
 
   const maybeAutoTriggerFreeformGm = () => {
@@ -6549,6 +6632,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
         });
         break;
       }
+
+      case 'SPATIAL_POS': {
+        const key = message.accountId || fromPeerId;
+        set((s) => {
+          const target = s.participants[key];
+          if (!target) return s;
+          return {
+            participants: {
+              ...s.participants,
+              [key]: {
+                ...target,
+                spatialPos: message.pos,
+              },
+            },
+          };
+        });
+        break;
+      }
+
+      case 'TIME_SKIP_VOTE': {
+        if (get().role !== 'host') break;
+        const voterId = message.accountId || fromPeerId;
+        applyHostTimeSkipVote(voterId, message.skipId, message.action);
+        break;
+      }
     }
   };
 
@@ -9761,6 +9869,62 @@ export const useRpgStore = create<RpgState>((set, get) => {
           },
         },
       });
+      // Lightweight throttled P2P broadcast so online teammates see real-time walking with 0ms lag
+      const now = Date.now();
+      if (state.roomId && now - lastSpatialBroadcastAt >= 90) {
+        lastSpatialBroadcastAt = now;
+        broadcast({
+          type: 'SPATIAL_POS',
+          accountId: acctId,
+          pos,
+        });
+      }
+    },
+
+    proposeTimeSkip: (minutes, reason = 'Rest & recover') => {
+      const state = get();
+      if (!state.world) return;
+      const acctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!acctId) return;
+      const actorName = state.participants[acctId]?.name || 'Player';
+      const onlineIds = state.onlineAccountIds.filter((id) => Boolean(state.participants[id]));
+      // Solo or single online player: skip immediately without a ready-check modal
+      if (onlineIds.length <= 1) {
+        executeApprovedTimeSkip(minutes, reason);
+        return;
+      }
+      const skip = {
+        id: createId(),
+        proposerAccountId: acctId,
+        proposerName: actorName,
+        minutes: Math.max(15, Math.min(720, Math.round(minutes))),
+        reason,
+        readyAccountIds: [acctId],
+        createdAt: Date.now(),
+      };
+      const nextWorld: WorldConfig = {
+        ...state.world,
+        pendingTimeSkip: skip,
+      };
+      set({ world: nextWorld });
+      broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    },
+
+    voteTimeSkip: (action) => {
+      const state = get();
+      const pending = state.world?.pendingTimeSkip;
+      const acctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!pending || !acctId) return;
+      if (state.role === 'host') {
+        applyHostTimeSkipVote(acctId, pending.id, action);
+      } else {
+        broadcast({
+          type: 'TIME_SKIP_VOTE',
+          accountId: acctId,
+          skipId: pending.id,
+          action,
+        });
+      }
     },
 
     clearTransportError: () => set({ transportError: null }),

@@ -19,6 +19,7 @@ import type {
   RecalledMemory,
   RoundState,
   SceneBeatPhase,
+  SpatialPosition,
   StoryEntry,
   SubmitEntryKind,
   SuggestedChoice,
@@ -358,6 +359,17 @@ export type WireMessage =
       name: string;
       isTyping: boolean;
       channel?: TypingChannel;
+    }
+  | {
+      type: 'SPATIAL_POS';
+      accountId: string;
+      pos: SpatialPosition;
+    }
+  | {
+      type: 'TIME_SKIP_VOTE';
+      accountId: string;
+      skipId: string;
+      action: 'ready' | 'cancel' | 'force';
     };
 
 export interface ChunkFrame {

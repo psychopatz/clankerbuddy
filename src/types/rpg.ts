@@ -581,6 +581,17 @@ export type WeatherKind =
 
 export type DaylightPhase = 'dawn' | 'day' | 'dusk' | 'night';
 
+export interface PendingTimeSkip {
+  id: string;
+  proposerAccountId: string;
+  proposerName: string;
+  minutes: number;
+  reason: string;
+  /** Account IDs that have clicked Ready. */
+  readyAccountIds: string[];
+  createdAt: number;
+}
+
 export interface WorldClock {
   /** Elapsed minutes since Day 1 00:00 (e.g., 480 = Day 1 08:00 AM). */
   totalMinutes: number;
@@ -1879,6 +1890,8 @@ export interface WorldConfig {
   turnsSinceLastEvent?: number;
   /** Compact offscreen world transitions queued since the last narration (max 3, auto-cleared after narration). */
   pendingWorldCues?: string[];
+  /** Co-op Party Rest/Wait ready check for long time skips (>=30m) when multiple players are online. */
+  pendingTimeSkip?: PendingTimeSkip | null;
   activeModelLabel?: string;
 }
 
