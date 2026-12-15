@@ -788,6 +788,21 @@ export interface OverworldEntity {
   defeated?: boolean;
 }
 
+export type InteriorWallStyle = 'brick' | 'stone' | 'wood' | 'metal' | 'cave' | 'bamboo';
+
+export interface InteriorThemeConfig {
+  /** Modular SVG material style for interior walls. */
+  wallStyle?: InteriorWallStyle;
+  /** Primary wall fill hex color (e.g. "#475569", "#5c3d2e"). */
+  wallColor?: string;
+  /** Wall trim / coping / mortar highlight hex color. */
+  wallAccentColor?: string;
+  /** Primary indoor floor hex color. */
+  floorColor?: string;
+  /** Secondary checkerboard indoor floor hex color. */
+  floorAltColor?: string;
+}
+
 export interface WorldGeography {
   /** Concrete region anchor preventing biome drift (e.g., "San Francisco — Foggy Coastal Metropolis"). */
   regionAnchor: string;
@@ -803,6 +818,8 @@ export interface WorldGeography {
   mapMode: 'expedition' | 'sandbox';
   /** Scenario-defined natural boundary surrounding the chunked Overworld (island, mountains, wall, etc.). */
   worldBorder?: WorldBorderConfig;
+  /** Optional LLM-authored interior wall material and color palette for indoor rooms. */
+  interiorTheme?: InteriorThemeConfig;
 }
 
 export interface ScenarioCurrency {

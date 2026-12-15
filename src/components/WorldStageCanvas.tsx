@@ -31,6 +31,7 @@ import {
 import {
   findAdjacentInteractables,
   generateInteriorLayout,
+  getSubRoomAt,
   isInteriorWalkable,
   resolveBiomePalette,
   type SpatialEntityMarker,
@@ -43,16 +44,14 @@ import { StoryFeed } from './StoryFeed';
 import { WritingIndicatorBar } from './WritingIndicatorBar';
 import { getVisibleMapNodeIds } from './sidebar/SectorMapView';
 import { resolveAtmosphereVisuals, StageAtmosphereSvg } from './stage/StageAtmosphere';
+import { StaticInteriorLayer } from './stage/StaticInteriorLayer';
 import {
   BiomePropSvg,
   EntityMarkerSvg,
-  FloorDecorSvg,
   FollowerTokenSvg,
   HeadSpeechBubbleSvg,
   HeadTypingBubbleSvg,
   InConversationBadgeSvg,
-  InteriorCounterTileSvg,
-  InteriorWallTileSvg,
   PlayerTokenSvg,
   StageSpriteDefs,
 } from './stage/sprites';
@@ -874,72 +873,15 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   );
                 });
               })
-            : interior?.tiles.slice(minTileY, maxTileY + 1).map((row, rIdx) => {
-                const y = minTileY + rIdx;
-                return row.slice(minTileX, maxTileX + 1).map((tile, cIdx) => {
-                  const x = minTileX + cIdx;
-                  const pal = interior.palette;
-                  const fill =
-                    tile === 'wall'
-                      ? pal.interiorWall
-                      : tile === 'counter'
-                        ? '#524336'
-                        : tile === 'door_exit'
-                          ? '#1e3a5f'
-                          : tile === 'window' || tile === 'window_broken'
-                            ? '#1e293b'
-                            : (x + y) % 2 === 0
-                              ? pal.interiorFloor
-                              : pal.interiorFloorAlt;
-                  return (
-                    <g key={`in-${x}-${y}`} transform={`translate(${x * TILE_PX}, ${y * TILE_PX})`}>
-                      {tile === 'wall' ? (
-                        <InteriorWallTileSvg
-                          shelter={shelter}
-                          wallColor={pal.interiorWall}
-                          accent={pal.interiorAccent}
-                          seed={roomHash + x * 17 + y * 31}
-                        />
-                      ) : tile === 'counter' ? (
-                        <>
-                          <rect width={TILE_PX} height={TILE_PX} fill={pal.interiorFloor} />
-                          <InteriorCounterTileSvg accent={pal.interiorAccent} />
-                        </>
-                      ) : (
-                        <rect
-                          width={TILE_PX}
-                          height={TILE_PX}
-                          fill={fill}
-                          stroke="rgba(255,255,255,0.03)"
-                          strokeWidth="0.6"
-                        />
-                      )}
-                      {tile === 'floor' && (
-                        <FloorDecorSvg seed={roomHash + x * 13 + y * 29} accent={pal.interiorAccent} />
-                      )}
-                      {(tile === 'window' || tile === 'window_broken') && (
-                        <rect
-                          x="6"
-                          y="13"
-                          width={TILE_PX - 12}
-                          height="6"
-                          rx="1.5"
-                          fill={
-                            tile === 'window_broken'
-                              ? '#f43f5e'
-                              : daylight === 'night'
-                                ? '#1d4ed8'
-                                : daylight === 'dusk' || daylight === 'dawn'
-                                  ? '#f59e0b'
-                                  : atmoSpec.particleColor
-                          }
-                          className="cr-flicker"
-                        />
-                      )}
-                    </g>
-                  );
-                });
-              })}
+            : interior ? (
+                <StaticInteriorLayer
+                  interior={interior}
+                  roomHash={roomHash}
+                  daylight={daylight}
+                  particleColor={atmoSpec.particleColor}
+                  tilePx={TILE_PX}
+                />
+              ) : null}
 
           {/* 1b. Terminus-Style Hover Danger Tiles */}
           {dangerTiles.map((dt) => (
@@ -1199,6 +1141,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                       ? 'Covered'
                       : 'Interior'}{' '}
                   · {currentNode.title}
+                  {interior && (() => {
+                    const sr = getSubRoomAt(interior, pos.x, pos.y);
+                    return sr && interior.subRooms.length > 1 ? ` · ${sr.name}` : '';
+                  })()}
                 </>
               )}
             </span>

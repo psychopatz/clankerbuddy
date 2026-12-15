@@ -2,6 +2,7 @@ import type {
   CampaignMapNode,
   CampaignNpc,
   CharacterProfile,
+  InteriorWallStyle,
   RoomEnemy,
   RoomLootSpot,
   SpatialPosition,
@@ -57,6 +58,15 @@ export interface OverworldLayout {
   palette: BiomePalette;
 }
 
+export interface InteriorSubRoom {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface InteriorLayout {
   nodeId: string;
   title: string;
@@ -64,6 +74,10 @@ export interface InteriorLayout {
   height: number;
   tiles: InteriorTileKind[][];
   entities: SpatialEntityMarker[];
+  subRooms: InteriorSubRoom[];
+  wallStyle: InteriorWallStyle;
+  wallColor: string;
+  wallAccentColor: string;
   spawnX: number;
   spawnY: number;
   palette: BiomePalette;
@@ -296,41 +310,198 @@ export function generateOverworldLayout(
 }
 
 /**
- * Generates a zoomed-in 14×10 walkable Interior floorplan for a specific CampaignMapNode
- * containing walls, windows, exit door, loot containers, safehouse facilities, NPCs & enemies.
+ * Resolves the interior wall material and color palette for a node, honoring any
+ * LLM-authored `world.schema.geography.interiorTheme` overrides with smart biome fallbacks.
+ */
+export function resolveInteriorTheme(
+  world: WorldConfig,
+  node: CampaignMapNode,
+  palette: BiomePalette
+): {
+  wallStyle: InteriorWallStyle;
+  wallColor: string;
+  wallAccentColor: string;
+  floorColor: string;
+  floorAltColor: string;
+} {
+  const shelter = inferNodeShelter(node);
+  const custom = world.schema?.geography?.interiorTheme;
+  const defaultStyle: InteriorWallStyle =
+    shelter === 'underground_cave'
+      ? 'cave'
+      : shelter === 'camp_shelter'
+        ? 'wood'
+        : palette.id === 'scifi_station'
+          ? 'metal'
+          : palette.id === 'fantasy_realm'
+            ? 'stone'
+            : 'brick';
+
+  return {
+    wallStyle: custom?.wallStyle ?? defaultStyle,
+    wallColor: custom?.wallColor ?? palette.interiorWall,
+    wallAccentColor: custom?.wallAccentColor ?? palette.interiorAccent,
+    floorColor: custom?.floorColor ?? palette.interiorFloor,
+    floorAltColor: custom?.floorAltColor ?? palette.interiorFloorAlt,
+  };
+}
+
+function pickSubRoomNames(nodeTitle: string, shelter: string): [string, string, string, string] {
+  if (shelter === 'underground_cave') {
+    return ['Main Cavern', 'North Grotto', 'Deep Alcove', 'Side Tunnel'];
+  }
+  const low = nodeTitle.toLowerCase();
+  if (/shop|pawn|store|market|pharmacy|clinic|hospital|med/.test(low)) {
+    return ['Front Counter', 'Supply Room', 'Back Office', 'Side Bay'];
+  }
+  if (/tavern|bar|inn|pub|saloon/.test(low)) {
+    return ['Taproom', 'Kitchen', 'Cellar Store', 'Back Lounge'];
+  }
+  if (/station|bunker|lab|deck|ship|airlock|facility|warehouse/.test(low)) {
+    return ['Entry Bay', 'Control Room', 'Supply Locker', 'Side Wing'];
+  }
+  return ['Entry Hall', 'Kitchen', 'Back Storage', 'Side Room'];
+}
+
+/** Returns the semantic indoor sub-room containing `(x, y)`, if any. */
+export function getSubRoomAt(layout: InteriorLayout, x: number, y: number): InteriorSubRoom | null {
+  for (const r of layout.subRooms) {
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+      return r;
+    }
+  }
+  return layout.subRooms[0] ?? null;
+}
+
+/**
+ * Generates a deterministic, seeded multi-room walkable Interior floorplan for a CampaignMapNode
+ * (0 bytes over P2P — derived purely from `overworldSeed` + `node.id`).
+ * Includes connected indoor sub-rooms with guaranteed doorways, auto-tiled walls, windows,
+ * wooden counters, exit door, loot containers, safehouse facilities, NPCs & enemies.
  */
 export function generateInteriorLayout(
   node: CampaignMapNode,
   world: WorldConfig,
   viewerAccountId?: string
 ): InteriorLayout {
-  const palette = resolveBiomePalette(world);
+  const basePalette = resolveBiomePalette(world);
+  const theme = resolveInteriorTheme(world, node, basePalette);
+  const palette: BiomePalette = {
+    ...basePalette,
+    interiorFloor: theme.floorColor,
+    interiorFloorAlt: theme.floorAltColor,
+    interiorWall: theme.wallColor,
+    interiorAccent: theme.wallAccentColor,
+  };
   const shelter = inferNodeShelter(node);
-  const isOutdoor = shelter !== 'indoor_sealed';
-  const width = isOutdoor ? 18 : 14;
-  const height = isOutdoor ? 12 : 10;
+  const isOpenOutdoor = shelter === 'outdoor' || shelter === 'camp_shelter';
+  const isCave = shelter === 'underground_cave';
+  const isPartitionedIndoor = !isOpenOutdoor && !isCave;
+  const width = isOpenOutdoor ? 18 : 16;
+  const height = isOpenOutdoor ? 12 : 12;
   const doorLeftX = Math.floor(width / 2) - 1;
   const doorRightX = doorLeftX + 1;
+  const seed = hashStr(`${world.overworldSeed ?? 0}:${node.id}:${node.title}`);
 
   const tiles: InteriorTileKind[][] = Array.from({ length: height }, (_, y) =>
     Array.from({ length: width }, (_, x) => {
       const onBorder = x === 0 || x === width - 1 || y === 0 || y === height - 1;
       if (!onBorder) return 'floor';
       if (y === height - 1 && (x === doorLeftX || x === doorRightX)) return 'door_exit';
-      if (isOutdoor) return 'floor';
-      if (y === 0 && (x === 4 || x === width - 5)) {
+      if (isOpenOutdoor) return 'floor';
+      if (!isCave && y === 0 && (x === 3 || x === width - 4)) {
         return node.windowsBroken ? 'window_broken' : 'window';
       }
       return 'wall';
     })
   );
 
-  // Add a thematic counter/table obstacle in shops/clinics/houses
-  const lowTitle = node.title.toLowerCase();
-  if (!isOutdoor && /pawn|shop|store|clinic|pharmacy|tavern|bar|office/.test(lowTitle)) {
-    tiles[3][5] = 'counter';
-    tiles[3][6] = 'counter';
-    tiles[3][7] = 'counter';
+  // Build deterministic connected indoor sub-rooms with guaranteed 1-2 tile doorways!
+  const subRooms: InteriorSubRoom[] = [];
+  const [nameMain, nameNW, nameNE, nameSide] = pickSubRoomNames(node.title, shelter);
+
+  if (isOpenOutdoor) {
+    subRooms.push({
+      id: `${node.id}:open`,
+      name: shelter === 'camp_shelter' ? 'Campgrounds' : 'Open Clearing',
+      x: 1,
+      y: 1,
+      w: width - 2,
+      h: height - 2,
+    });
+  } else if (isCave) {
+    // Organic cave rock ribs dividing Main Cavern, North Grotto, and Side Tunnel
+    const splitY = 5;
+    const splitX = 7 + (seed % 3);
+    for (let x = 1; x < width - 1; x += 1) {
+      if (x !== 3 && x !== 4 && x !== width - 4 && x !== width - 3) {
+        tiles[splitY][x] = 'wall';
+      }
+    }
+    for (let y = 1; y < splitY; y += 1) {
+      if (y !== 3) tiles[y][splitX] = 'wall';
+    }
+    subRooms.push(
+      { id: `${node.id}:r0`, name: nameMain, x: 1, y: splitY + 1, w: width - 2, h: height - splitY - 2 },
+      { id: `${node.id}:r1`, name: nameNW, x: 1, y: 1, w: splitX - 1, h: splitY - 1 },
+      { id: `${node.id}:r2`, name: nameNE, x: splitX + 1, y: 1, w: width - splitX - 2, h: splitY - 1 }
+    );
+  } else if (isPartitionedIndoor) {
+    // Architectural 3- or 4-room building floorplan:
+    // South Entry Hall spanning entrance + 2 North Rooms (NW & NE) + optional East/West Side Room
+    const splitY = 5 + (seed % 2); // y = 5 or 6
+    const splitX = 6 + ((seed >>> 3) % 4); // x = 6..9
+    const hasSideWing = (seed >>> 6) % 2 === 0;
+    const sideSplitX = width - 5; // x = 11
+
+    // Horizontal partition separating North wing from South Entry Hall
+    const doorNW = Math.max(2, Math.min(splitX - 2, Math.floor(splitX / 2)));
+    const doorNE = Math.max(splitX + 2, Math.min(width - 3, Math.floor((splitX + width - 1) / 2)));
+    for (let x = 1; x < width - 1; x += 1) {
+      if (x === doorNW || x === doorNE) continue; // Guaranteed doorways!
+      tiles[splitY][x] = 'wall';
+    }
+
+    // Vertical partition separating NW room from NE room (with connecting doorway at y = 2 or 3)
+    const upperDoorY = 2 + ((seed >>> 8) % 2);
+    for (let y = 1; y < splitY; y += 1) {
+      if (y === upperDoorY) continue;
+      tiles[y][splitX] = 'wall';
+    }
+
+    // Optional East Side Room in the lower half (never blocking main exit doorLeftX/doorRightX)
+    if (hasSideWing && sideSplitX > doorRightX + 1) {
+      const sideDoorY = splitY + 2;
+      for (let y = splitY + 1; y < height - 1; y += 1) {
+        if (y === sideDoorY) continue;
+        tiles[y][sideSplitX] = 'wall';
+      }
+      subRooms.push(
+        { id: `${node.id}:r0`, name: nameMain, x: 1, y: splitY + 1, w: sideSplitX - 1, h: height - splitY - 2 },
+        { id: `${node.id}:r1`, name: nameNW, x: 1, y: 1, w: splitX - 1, h: splitY - 1 },
+        { id: `${node.id}:r2`, name: nameNE, x: splitX + 1, y: 1, w: width - splitX - 2, h: splitY - 1 },
+        { id: `${node.id}:r3`, name: nameSide, x: sideSplitX + 1, y: splitY + 1, w: width - sideSplitX - 2, h: height - splitY - 2 }
+      );
+    } else {
+      subRooms.push(
+        { id: `${node.id}:r0`, name: nameMain, x: 1, y: splitY + 1, w: width - 2, h: height - splitY - 2 },
+        { id: `${node.id}:r1`, name: nameNW, x: 1, y: 1, w: splitX - 1, h: splitY - 1 },
+        { id: `${node.id}:r2`, name: nameNE, x: splitX + 1, y: 1, w: width - splitX - 2, h: splitY - 1 }
+      );
+    }
+
+    // Place a thematic wooden counter/table in Entry Hall or Kitchen (strictly away from doorways & exit!)
+    const counterY = splitY + 2;
+    const counterStartX = 2;
+    if (
+      counterY < height - 2 &&
+      tiles[counterY]?.[counterStartX] === 'floor' &&
+      tiles[counterY]?.[counterStartX + 1] === 'floor' &&
+      counterStartX + 1 < doorLeftX - 1
+    ) {
+      tiles[counterY][counterStartX] = 'counter';
+      tiles[counterY][counterStartX + 1] = 'counter';
+    }
   }
 
   const entities: SpatialEntityMarker[] = [];
@@ -341,22 +512,43 @@ export function generateInteriorLayout(
     `${doorRightX},${height - 3}`,
   ]);
 
-  const reserve = (x: number, y: number): { x: number; y: number } => {
-    const key = `${x},${y}`;
-    if (!used.has(key) && tiles[y]?.[x] === 'floor') {
-      used.add(key);
+  const isTileClearForPlacement = (x: number, y: number): boolean => {
+    if (x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1) return false;
+    if (tiles[y]?.[x] !== 'floor') return false;
+    if (used.has(`${x},${y}`)) return false;
+    // Never block a 1-tile doorway (horizontal or vertical pinch between 2 walls)
+    const wallW = tiles[y]?.[x - 1] === 'wall';
+    const wallE = tiles[y]?.[x + 1] === 'wall';
+    const wallN = tiles[y - 1]?.[x] === 'wall';
+    const wallS = tiles[y + 1]?.[x] === 'wall';
+    if ((wallW && wallE) || (wallN && wallS)) return false;
+    return true;
+  };
+
+  const reserve = (x: number, y: number, preferredRoom?: InteriorSubRoom): { x: number; y: number } => {
+    if (isTileClearForPlacement(x, y)) {
+      used.add(`${x},${y}`);
       return { x, y };
     }
-    for (let ry = 2; ry < height - 2; ry += 1) {
-      for (let rx = 2; rx < width - 2; rx += 1) {
-        const k = `${rx},${ry}`;
-        if (!used.has(k) && tiles[ry][rx] === 'floor') {
-          used.add(k);
+    if (preferredRoom) {
+      for (let ry = preferredRoom.y; ry < preferredRoom.y + preferredRoom.h; ry += 1) {
+        for (let rx = preferredRoom.x; rx < preferredRoom.x + preferredRoom.w; rx += 1) {
+          if (isTileClearForPlacement(rx, ry)) {
+            used.add(`${rx},${ry}`);
+            return { x: rx, y: ry };
+          }
+        }
+      }
+    }
+    for (let ry = 1; ry < height - 1; ry += 1) {
+      for (let rx = 1; rx < width - 1; rx += 1) {
+        if (isTileClearForPlacement(rx, ry)) {
+          used.add(`${rx},${ry}`);
           return { x: rx, y: ry };
         }
       }
     }
-    return { x: 2, y: 2 };
+    return { x: doorLeftX, y: height - 2 };
   };
 
   // Exit door marker (step onto it to physically walk back out to the Overworld)
@@ -373,16 +565,12 @@ export function generateInteriorLayout(
     interactAction: 'exit_overworld',
   });
 
-  // Loot Containers (spots[])
-  const spotAnchors = [
-    { x: 2, y: 2 },
-    { x: 11, y: 2 },
-    { x: 2, y: 6 },
-    { x: 11, y: 6 },
-  ];
-  (node.spots ?? []).slice(0, 4).forEach((sp, i) => {
-    const anchor = spotAnchors[i] ?? { x: 3 + i * 2, y: 2 };
-    const pos = reserve(anchor.x, anchor.y);
+  // Loot Containers (spots[]) distributed across distinct sub-rooms!
+  (node.spots ?? []).slice(0, 6).forEach((sp, i) => {
+    const targetRoom = subRooms[(i + 1) % subRooms.length] ?? subRooms[0];
+    const anchorX = targetRoom ? targetRoom.x + 1 + (i % Math.max(1, targetRoom.w - 2)) : 2;
+    const anchorY = targetRoom ? targetRoom.y + 1 : 2;
+    const pos = reserve(anchorX, anchorY, targetRoom);
     entities.push({
       id: `spot:${sp.id}`,
       kind: 'spot',
@@ -401,7 +589,10 @@ export function generateInteriorLayout(
   // Uninspected Room Features (up to 2)
   const uninspectedFeatures = (node.features ?? []).filter((f) => !f.inspected).slice(0, 2);
   uninspectedFeatures.forEach((feat, i) => {
-    const pos = reserve(i === 0 ? 1 : width - 2, 4);
+    const targetRoom = subRooms[i % subRooms.length];
+    const anchorX = targetRoom ? targetRoom.x + targetRoom.w - 1 : i === 0 ? 2 : width - 3;
+    const anchorY = targetRoom ? targetRoom.y + Math.floor(targetRoom.h / 2) : 4;
+    const pos = reserve(anchorX, anchorY, targetRoom);
     entities.push({
       id: `feat:${feat.id}`,
       kind: 'feature',
@@ -416,12 +607,15 @@ export function generateInteriorLayout(
     });
   });
 
-  // Present NPCs (non-following NPCs stand at their post; followers trail the player!)
+  // Present NPCs (non-following NPCs stand at their post in Entry Hall or adjacent room)
   const roomNpcs: CampaignNpc[] = getNpcsInRoom(world.npcs, node.id).filter(
     (n) => n.alive && !n.followingAccountId
   );
   roomNpcs.forEach((npc, i) => {
-    const pos = reserve(i === 0 ? 6 : 9, 2);
+    const targetRoom = i === 0 ? subRooms[0] : subRooms[i % subRooms.length];
+    const anchorX = targetRoom ? targetRoom.x + Math.floor(targetRoom.w / 2) : 6;
+    const anchorY = targetRoom ? targetRoom.y + 1 : 2;
+    const pos = reserve(anchorX, anchorY, targetRoom);
     const displayName = viewerAccountId ? getNpcDisplayNameForActor(npc, viewerAccountId) : npc.name;
     entities.push({
       id: `npc:${npc.id}`,
@@ -444,10 +638,13 @@ export function generateInteriorLayout(
     });
   });
 
-  // Active Enemies
+  // Active Enemies (placed in inner sub-rooms so they don't spawn directly on top of the entry door)
   const enemies: RoomEnemy[] = (node.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
   enemies.forEach((en, i) => {
-    const pos = reserve(4 + i * 3, 5);
+    const targetRoom = subRooms[Math.min(subRooms.length - 1, 1 + (i % Math.max(1, subRooms.length - 1)))];
+    const anchorX = targetRoom ? targetRoom.x + Math.floor(targetRoom.w / 2) : 5 + i * 2;
+    const anchorY = targetRoom ? targetRoom.y + Math.floor(targetRoom.h / 2) : 4;
+    const pos = reserve(anchorX, anchorY, targetRoom);
     entities.push({
       id: `enemy:${en.id}`,
       kind: 'enemy',
@@ -465,7 +662,8 @@ export function generateInteriorLayout(
 
   // Safehouse facilities
   (node.base?.facilities ?? []).slice(0, 3).forEach((fac, i) => {
-    const pos = reserve(4 + i * 2, 7);
+    const targetRoom = subRooms[0];
+    const pos = reserve(doorLeftX - 2 + i * 2, height - 3, targetRoom);
     entities.push({
       id: `fac:${fac.facilityId}`,
       kind: 'facility',
@@ -498,6 +696,10 @@ export function generateInteriorLayout(
     height,
     tiles,
     entities: syncedEntities,
+    subRooms,
+    wallStyle: theme.wallStyle,
+    wallColor: theme.wallColor,
+    wallAccentColor: theme.wallAccentColor,
     spawnX: doorLeftX,
     spawnY: height - 2,
     palette,
@@ -549,12 +751,14 @@ export function formatSpatialProjectionForPrompt(
   }
 
   const interior = generateInteriorLayout(node, world, actor.accountId);
+  const subRoom = getSubRoomAt(interior, pos.x, pos.y);
+  const subRoomPhrase = subRoom ? ` in the ${subRoom.name} of ${node.title}` : ` inside ${node.title}`;
   const nearby = findAdjacentInteractables(pos.x, pos.y, interior.entities, 2)
     .filter((e) => e.kind !== 'exit_door')
     .slice(0, 3)
     .map((e) => `${e.label.toLowerCase()} (${Math.abs(e.x - pos.x) + Math.abs(e.y - pos.y)} tile away)`);
   if (nearby.length === 0) {
-    return `  2D Interior Position: ${actor.name} stands in the middle of ${node.title.toLowerCase()}.`;
+    return `  2D Interior Position: ${actor.name} stands${subRoomPhrase}.`;
   }
-  return `  2D Interior Position: ${actor.name} stands right beside ${nearby.join(', ')}.`;
+  return `  2D Interior Position: ${actor.name} stands${subRoomPhrase}, right beside ${nearby.join(', ')}.`;
 }

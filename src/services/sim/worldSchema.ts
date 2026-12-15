@@ -607,6 +607,30 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         }
       : undefined;
 
+  const validWallStyles = new Set(['brick', 'stone', 'wood', 'metal', 'cave', 'bamboo']);
+  const hexColorRe = /^#[0-9a-fA-F]{3,8}$/;
+  const rawTheme = raw.geography?.interiorTheme;
+  const interiorTheme =
+    rawTheme && typeof rawTheme === 'object'
+      ? {
+          ...(validWallStyles.has(String(rawTheme.wallStyle))
+            ? { wallStyle: rawTheme.wallStyle as NonNullable<WorldGeography['interiorTheme']>['wallStyle'] }
+            : {}),
+          ...(typeof rawTheme.wallColor === 'string' && hexColorRe.test(rawTheme.wallColor.trim())
+            ? { wallColor: rawTheme.wallColor.trim() }
+            : {}),
+          ...(typeof rawTheme.wallAccentColor === 'string' && hexColorRe.test(rawTheme.wallAccentColor.trim())
+            ? { wallAccentColor: rawTheme.wallAccentColor.trim() }
+            : {}),
+          ...(typeof rawTheme.floorColor === 'string' && hexColorRe.test(rawTheme.floorColor.trim())
+            ? { floorColor: rawTheme.floorColor.trim() }
+            : {}),
+          ...(typeof rawTheme.floorAltColor === 'string' && hexColorRe.test(rawTheme.floorAltColor.trim())
+            ? { floorAltColor: rawTheme.floorAltColor.trim() }
+            : {}),
+        }
+      : undefined;
+
   const geography: WorldGeography = {
     regionAnchor:
       typeof raw.geography?.regionAnchor === 'string'
@@ -632,6 +656,7 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         ? 'sandbox'
         : 'expedition',
     ...(worldBorder ? { worldBorder } : {}),
+    ...(interiorTheme && Object.keys(interiorTheme).length > 0 ? { interiorTheme } : {}),
   };
 
   const currencyIcon = sanitizeUiIconSpec(raw.currency?.icon);

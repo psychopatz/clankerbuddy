@@ -22,6 +22,7 @@ import {
   formatSpatialProjectionForPrompt,
   generateInteriorLayout,
   generateOverworldLayout,
+  getSubRoomAt,
   isInteriorWalkable,
   isOverworldWalkable,
   resolveBiomePalette,
@@ -426,5 +427,87 @@ describe('spatialWorld (adventure 2D Overworld <-> Interior engine)', () => {
     expect(tick.careCues.some((c) => c.npcId === 'comp1')).toBe(true);
     // Resident eats/drinks at 13:00 lunch hour autonomously
     expect(nextRes.needs!.hunger).toBeLessThan(50);
+  });
+
+  it('generates deterministic multi-room interiors where every sub-room and entity is BFS-reachable + honors LLM interiorTheme', () => {
+    const world = makeTestWorld({
+      overworldSeed: 1337,
+      schema: {
+        version: 1,
+        name: 'Sci-Fi Deck',
+        genre: 'sci-fi',
+        geography: {
+          regionAnchor: 'Orbital Station',
+          allowedPlaceTypes: ['Clinic', 'Airlock'],
+          forbiddenMotifs: [],
+          mapRoomCount: 6,
+          mapMode: 'sandbox',
+          interiorTheme: {
+            wallStyle: 'metal',
+            wallColor: '#334155',
+            wallAccentColor: '#38bdf8',
+            floorColor: '#0f172a',
+            floorAltColor: '#1e293b',
+          },
+        },
+        meters: [],
+        weather: { profiles: [] },
+        odds: { baseSuccessChance: 50, critChance: 10 },
+        currency: { name: 'Credits', symbol: 'CR', startingBalance: 50 },
+        customRecipes: [],
+        customFacilities: [],
+        occupations: [],
+        inhabitants: [],
+      } as unknown as WorldConfig['schema'],
+    });
+    const node = world.campaignMap!.nodes[0];
+    const layout = generateInteriorLayout(node, world, 'acc-1');
+
+    // Custom LLM theme applied
+    expect(layout.wallStyle).toBe('metal');
+    expect(layout.wallColor).toBe('#334155');
+    expect(layout.wallAccentColor).toBe('#38bdf8');
+    expect(layout.palette.interiorFloor).toBe('#0f172a');
+
+    // Multi-room floorplan generated (3 or 4 connected sub-rooms)
+    expect(layout.subRooms.length).toBeGreaterThanOrEqual(3);
+
+    // BFS from spawn must reach every sub-room and every placed entity
+    const visited = new Set<string>([`${layout.spawnX},${layout.spawnY}`]);
+    const queue: Array<{ x: number; y: number }> = [{ x: layout.spawnX, y: layout.spawnY }];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        const key = `${nx},${ny}`;
+        if (!visited.has(key) && isInteriorWalkable(layout, nx, ny)) {
+          visited.add(key);
+          queue.push({ x: nx, y: ny });
+        }
+      }
+    }
+
+    for (const room of layout.subRooms) {
+      let roomReached = false;
+      for (let ry = room.y; ry < room.y + room.h; ry += 1) {
+        for (let rx = room.x; rx < room.x + room.w; rx += 1) {
+          if (visited.has(`${rx},${ry}`)) roomReached = true;
+        }
+      }
+      expect(roomReached).toBe(true);
+    }
+
+    for (const ent of layout.entities) {
+      expect(visited.has(`${ent.x},${ent.y}`)).toBe(true);
+    }
+
+    const spawnRoom = getSubRoomAt(layout, layout.spawnX, layout.spawnY);
+    expect(spawnRoom).not.toBeNull();
   });
 });

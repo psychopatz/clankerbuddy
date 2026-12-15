@@ -168,6 +168,13 @@ Schema structure (include any or all keys):
         "label": "Natural boundary name (e.g. Blackwater Reef, Containment Perimeter)",
         "radiusChunks": 2,
         "impassableReason": "Short flavor reason why players cannot cross this perimeter."
+      },
+      "interiorTheme": {
+        "wallStyle": "brick | stone | wood | metal | cave | bamboo",
+        "wallColor": "#3f4652",
+        "wallAccentColor": "#64748b",
+        "floorColor": "#22262e",
+        "floorAltColor": "#282d36"
       }
     },
     "currency": { "name": "Gold", "symbol": "G", "startingBalance": 40, "icon": { "kind": "emoji", "value": "🪙" }, "barterOnly": false },

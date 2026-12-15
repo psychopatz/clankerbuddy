@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { InteriorWallStyle } from '../../../types/rpg';
 import type { SpatialEntityMarker } from '../../../services/sim/spatialWorld';
 import { sanitizeInlineSvg } from '../../../services/sim/svgSanitize';
 import { EnemySpriteSvg, NpcSpriteSvg } from './characters';
@@ -54,52 +55,176 @@ export function BiomePropSvg({
   );
 }
 
-/** Architectural SVG wall tile adapted to shelter type (masonry, cave rock, or camp perimeter). */
+/**
+ * Smart 4-neighbor auto-tiled architectural SVG wall tile.
+ * Seamlessly connects horizontal, vertical, corner, and T-junction walls with zero stacked seams,
+ * and supports LLM-customizable `wallStyle`, `wallColor`, and `wallAccentColor`.
+ */
 export function InteriorWallTileSvg({
-  shelter,
+  wallStyle = 'brick',
   wallColor,
   accent,
   seed,
+  hasN = false,
+  hasS = false,
+  hasE = false,
+  hasW = false,
 }: {
-  shelter: string;
+  wallStyle?: InteriorWallStyle;
   wallColor: string;
   accent: string;
   seed: number;
+  hasN?: boolean;
+  hasS?: boolean;
+  hasE?: boolean;
+  hasW?: boolean;
 }) {
-  if (shelter === 'underground_cave') {
+  if (wallStyle === 'cave') {
+    const topPad = hasN ? 0 : 4;
+    const botPad = hasS ? 36 : 32;
+    const leftPad = hasW ? 0 : 3;
+    const rightPad = hasE ? 36 : 33;
     return (
       <g>
-        <rect width="36" height="36" fill="#18181b" />
-        <polygon points="0,36 4,10 18,4 32,12 36,36" fill={wallColor} opacity="0.88" />
-        <path d="M6 26 L14 16 L24 22 L30 14" stroke="#000" strokeOpacity="0.45" strokeWidth="1.4" fill="none" />
-        {seed % 3 === 0 && <circle cx="18" cy="14" r="1.8" fill={accent} opacity="0.28" />}
+        <rect width="36" height="36" fill="#141418" />
+        <polygon
+          points={`${leftPad},${botPad} ${leftPad + (hasW ? 0 : 2)},${topPad + 5} 18,${topPad} ${rightPad - (hasE ? 0 : 2)},${topPad + 6} ${rightPad},${botPad}`}
+          fill={wallColor}
+          opacity="0.92"
+        />
+        <path
+          d="M6 26 L14 15 L24 21 L31 13"
+          stroke="#000"
+          strokeOpacity="0.4"
+          strokeWidth="1.3"
+          fill="none"
+        />
+        {!hasS && <rect x={leftPad} y="30" width={rightPad - leftPad} height="6" fill="rgba(0,0,0,0.45)" />}
+        {seed % 4 === 0 && <circle cx="19" cy="14" r="1.7" fill={accent} opacity="0.32" />}
       </g>
     );
   }
-  if (shelter === 'camp_shelter') {
-    return (
-      <g>
-        <rect width="36" height="36" fill="#142318" />
-        <rect x="4" y="8" width="28" height="20" rx="5" fill="#4a3525" stroke="#2c1d12" strokeWidth="1.4" />
-        <line x1="8" y1="14" x2="28" y2="14" stroke="#6b4c35" strokeWidth="1.1" opacity="0.7" />
-        <line x1="8" y1="22" x2="28" y2="22" stroke="#2c1d12" strokeWidth="1.1" opacity="0.7" />
-      </g>
-    );
-  }
+
   return (
     <g>
+      {/* Solid wall body */}
       <rect width="36" height="36" fill={wallColor} />
-      {/* Top wall cap + mortar brick courses + baseboard shadow */}
-      <rect x="0" y="0" width="36" height="5" fill="rgba(255,255,255,0.08)" />
-      <path
-        d="M0 12 H36 M0 22 H36 M12 5 V12 M28 5 V12 M6 12 V22 M22 12 V22 M14 22 V31 M30 22 V31"
-        stroke="#000"
-        strokeOpacity="0.28"
-        strokeWidth="1"
-      />
-      <rect x="0" y="31" width="36" height="5" fill="rgba(0,0,0,0.42)" />
-      {seed % 5 === 0 && (
-        <path d="M10 14 L15 20 L13 26" stroke="#000" strokeOpacity="0.35" strokeWidth="1" fill="none" />
+
+      {/* Continuous material pattern (tile-seamless across N/S/E/W) */}
+      {wallStyle === 'brick' && (
+        <path
+          d="M0 9 H36 M0 18 H36 M0 27 H36 M12 0 V9 M30 0 V9 M6 9 V18 M24 9 V18 M15 18 V27 M33 18 V27 M9 27 V36 M27 27 V36"
+          stroke="#000"
+          strokeOpacity="0.22"
+          strokeWidth="0.95"
+        />
+      )}
+      {wallStyle === 'stone' && (
+        <g>
+          <path
+            d="M0 12 H36 M0 24 H36 M18 0 V12 M9 12 V24 M28 12 V24 M16 24 V36"
+            stroke="#000"
+            strokeOpacity="0.28"
+            strokeWidth="1.1"
+          />
+          <rect x="2" y="2" width="14" height="8" rx="1" fill="rgba(255,255,255,0.04)" />
+          <rect x="11" y="14" width="15" height="8" rx="1" fill="rgba(255,255,255,0.03)" />
+        </g>
+      )}
+      {wallStyle === 'wood' && (
+        <g>
+          <path
+            d={
+              hasN || hasS
+                ? 'M9 0 V36 M18 0 V36 M27 0 V36'
+                : 'M0 9 H36 M0 18 H36 M0 27 H36'
+            }
+            stroke="#000"
+            strokeOpacity="0.28"
+            strokeWidth="1"
+          />
+          <line
+            x1="5"
+            y1="6"
+            x2="31"
+            y2="6"
+            stroke="rgba(255,255,255,0.06)"
+            strokeWidth="0.9"
+          />
+          <line
+            x1="5"
+            y1="22"
+            x2="28"
+            y2="22"
+            stroke="rgba(255,255,255,0.05)"
+            strokeWidth="0.9"
+          />
+        </g>
+      )}
+      {wallStyle === 'metal' && (
+        <g>
+          <rect
+            x="2"
+            y="2"
+            width="32"
+            height="32"
+            fill="none"
+            stroke="rgba(255,255,255,0.07)"
+            strokeWidth="1"
+          />
+          <line x1="0" y1="18" x2="36" y2="18" stroke="#000" strokeOpacity="0.3" strokeWidth="1.1" />
+          <circle cx="5" cy="5" r="1" fill={accent} opacity="0.45" />
+          <circle cx="31" cy="5" r="1" fill={accent} opacity="0.45" />
+          <circle cx="5" cy="31" r="1" fill={accent} opacity="0.45" />
+          <circle cx="31" cy="31" r="1" fill={accent} opacity="0.45" />
+        </g>
+      )}
+      {wallStyle === 'bamboo' && (
+        <g>
+          <path
+            d="M6 0 V36 M14 0 V36 M22 0 V36 M30 0 V36"
+            stroke="#000"
+            strokeOpacity="0.28"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M0 11 H36 M0 25 H36"
+            stroke={accent}
+            strokeOpacity="0.24"
+            strokeWidth="1.2"
+          />
+        </g>
+      )}
+
+      {/* Subtle deterministic weathering crack */}
+      {seed % 7 === 0 && (
+        <path
+          d="M11 10 L16 17 L13 24"
+          stroke="#000"
+          strokeOpacity="0.3"
+          strokeWidth="1"
+          fill="none"
+        />
+      )}
+
+      {/* 4-Neighbor Auto-Tiled Exposed Edges (NO stacked seams!) */}
+      {!hasN && (
+        <g>
+          <rect x="0" y="0" width="36" height="3.5" fill={accent} opacity="0.28" />
+          <line x1="0" y1="0.8" x2="36" y2="0.8" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
+        </g>
+      )}
+      {!hasS && (
+        <g>
+          <rect x="0" y="29" width="36" height="7" fill="rgba(0,0,0,0.44)" />
+          <line x1="0" y1="29" x2="36" y2="29" stroke={accent} strokeOpacity="0.22" strokeWidth="1" />
+        </g>
+      )}
+      {!hasW && (
+        <rect x="0" y="0" width="2.5" height="36" fill="rgba(255,255,255,0.1)" />
+      )}
+      {!hasE && (
+        <rect x="33.5" y="0" width="2.5" height="36" fill="rgba(0,0,0,0.36)" />
       )}
     </g>
   );
