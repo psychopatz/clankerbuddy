@@ -108,6 +108,10 @@ export function RoundHud() {
                 <Swords className="h-3 w-3" />
                 R{roundState.roundNumber}
               </span>
+            ) : world.gameMode === 'adventure' ? (
+              <span className="inline-flex shrink-0 items-center rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-200">
+                Adventure
+              </span>
             ) : (
               <span className="inline-flex shrink-0 items-center rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-medium text-sky-300">
                 Freeform

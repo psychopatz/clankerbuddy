@@ -409,7 +409,7 @@ export function WorldStageCanvas() {
                         strokeWidth="2.4"
                         paintOrder="stroke"
                       >
-                        {ent.label.slice(0, 14)}
+                        {ent.label.replace(/\s*\([^)]*\)\s*$/, '').slice(0, 14)}
                       </text>
                     )}
                   </g>
