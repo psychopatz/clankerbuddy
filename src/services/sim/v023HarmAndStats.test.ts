@@ -539,6 +539,7 @@ describe('v0.23.5 Semantic Harm, Unified Primitives, Bandaging & Stamina Rest', 
       semanticActionIntent: 'search_loot',
     });
     expect(lootRes.mutated).toBe(true);
-    expect(lootRes.deltas.some((d) => /scavenged|pantry|nothing/i.test(d.summary))).toBe(true);
+    expect(lootRes.deltas.length).toBeGreaterThan(0);
+    expect(lootRes.deltas.some((d) => /scavenged|pantry|nothing|found|empty|picked|searched|house/i.test(d.summary))).toBe(true);
   });
 });

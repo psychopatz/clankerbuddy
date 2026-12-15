@@ -16,6 +16,7 @@ import { evaluateWorldGoals } from './goals';
 import { compileAndExecuteTextIntents } from './intentCompiler';
 import { seedWorldNpcs } from './npcs';
 import { createInitialNeeds } from './physiology';
+import { buildTurnOrderRibbonSlots } from './primitives';
 import { evaluateWorldRules } from './rules';
 import {
   buildOrUpgradeFacility,
@@ -416,5 +417,89 @@ describe('Full 6-Domain Simulation & Grounding Audit (QA Master Scenario)', () =
     });
     expect(validated.valid).toBe(true);
     expect(validated.parsed.content).not.toMatch(/CONTENT NOTES|DIRECTOR block|Choices leads grounded/i);
+  });
+
+  it('Multiplayer Split-Party Spatial Isolation: ORDER ribbon & prompt strictly scope NPCs/enemies to each player room', () => {
+    const { world, actor, peer } = buildQaWorldAndActor();
+    const roomA = world.campaignMap!.nodes[0];
+    const roomB = world.campaignMap!.nodes.find((n) => n.id !== roomA.id)!;
+
+    // Place Player 1 + Elena (follower) + Shambler Pack in Room A; place Player 2 alone in Room B
+    const splitWorld: WorldConfig = {
+      ...world,
+      npcs: (world.npcs ?? []).map((n) =>
+        n.name === 'Elena Vance'
+          ? { ...n, currentNodeId: roomA.id, followingAccountId: actor.accountId }
+          : n
+      ),
+      campaignMap: {
+        ...world.campaignMap!,
+        nodes: world.campaignMap!.nodes.map((n) =>
+          n.id === roomA.id
+            ? {
+                ...n,
+                enemies: [
+                  {
+                    id: 'en-split-1',
+                    name: 'Shambler Pack',
+                    threatLevel: 2,
+                    vitality: 3,
+                    maxVitality: 3,
+                    defeated: false,
+                  },
+                ],
+              }
+            : { ...n, enemies: [] }
+        ),
+      },
+    };
+    const p1 = { ...actor, currentNodeId: roomA.id };
+    const p2 = { ...peer, currentNodeId: roomB.id };
+    const roundState = {
+      roundNumber: 1,
+      phase: 'collecting' as const,
+      turnOrder: [p1.accountId, p2.accountId],
+      activeTurnAccountId: p1.accountId,
+      actedAccountIds: [],
+      turnStartedAt: null,
+      turnDeadlineAt: null,
+    };
+
+    // Player 1 (in Room A) sees Elena & Shambler Pack, and sees Ally (p2) marked away
+    const p1Slots = buildTurnOrderRibbonSlots({
+      participants: { [p1.accountId]: p1, [p2.accountId]: p2 },
+      onlineAccountIds: [p1.accountId, p2.accountId],
+      myAccountId: p1.accountId,
+      world: splitWorld,
+      roundState,
+    });
+    expect(p1Slots.some((s) => s.kind === 'ally' && s.name === 'Elena Vance')).toBe(true);
+    expect(p1Slots.some((s) => s.kind === 'enemy' && s.name === 'Shambler Pack')).toBe(true);
+    expect(p1Slots.find((s) => s.id === p2.accountId)?.inSameRoom).toBe(false);
+
+    // Player 2 (in Room B) does NOT see Elena or Shambler Pack, and sees Tester (p1) marked away
+    const p2Slots = buildTurnOrderRibbonSlots({
+      participants: { [p1.accountId]: p1, [p2.accountId]: p2 },
+      onlineAccountIds: [p1.accountId, p2.accountId],
+      myAccountId: p2.accountId,
+      world: splitWorld,
+      roundState,
+    });
+    expect(p2Slots.some((s) => s.kind === 'ally')).toBe(false);
+    expect(p2Slots.some((s) => s.kind === 'enemy')).toBe(false);
+    expect(p2Slots.find((s) => s.id === p1.accountId)?.inSameRoom).toBe(false);
+
+    // PromptBuilder enforces STRICT SPATIAL WALL + PROSE & SPATIAL LAW across split rooms
+    const prompt = buildRpgPrompt({
+      world: splitWorld,
+      participants: [p1, p2],
+      entries: [],
+      mode: 'respond',
+      maxContextLength: 4096,
+      maxLength: 512,
+    });
+    const fullText = prompt.messages.map((m) => m.content).join('\n');
+    expect(fullText).toContain('SPLIT PARTY');
+    expect(fullText).toContain('PROSE & SPATIAL LAW');
   });
 });

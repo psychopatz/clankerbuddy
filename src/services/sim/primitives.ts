@@ -675,6 +675,10 @@ export interface TurnOrderSlot {
   hasActed: boolean;
   isMe?: boolean;
   hpLabel?: string;
+  /** True when this slot is in the same room as the viewing player (false for split-party players elsewhere). */
+  inSameRoom?: boolean;
+  /** Room title when the player is in a different room from the viewer. */
+  roomTitle?: string;
 }
 
 /**
@@ -701,10 +705,23 @@ export function buildTurnOrderRibbonSlots(params: {
       ? roundState.turnOrder
       : onlineAccountIds;
 
+  // Determine the viewing player's room so NPCs & enemies are strictly spatially scoped to THEIR room!
+  const viewerProfile = myAccountId ? participants[myAccountId] : undefined;
+  const viewerNodeId =
+    (viewerProfile ? getPlayerNodeId(world?.campaignMap, viewerProfile) : undefined) ||
+    world?.campaignMap?.activeNodeId ||
+    '';
+
   for (const acctId of orderIds) {
     const p = participants[acctId];
     if (!p) continue;
     const spd = computePlayerInitiativeSpeed(p);
+    const pNodeId = getPlayerNodeId(world?.campaignMap, p);
+    const inSameRoom = !viewerNodeId || !pNodeId || pNodeId === viewerNodeId;
+    const pNodeTitle =
+      !inSameRoom && pNodeId
+        ? world?.campaignMap?.nodes.find((n) => n.id === pNodeId)?.title
+        : undefined;
     slots.push({
       id: acctId,
       kind: 'player',
@@ -721,29 +738,21 @@ export function buildTurnOrderRibbonSlots(params: {
       hasActed: roundState.actedAccountIds.includes(acctId),
       isMe: acctId === myAccountId,
       hpLabel: `${p.hp}/${p.maxHp}`,
+      inSameRoom,
+      ...(pNodeTitle ? { roomTitle: pNodeTitle } : {}),
     });
   }
 
-  // Include allied followers & undefeated enemies across ALL occupied player rooms
-  // so the Darkest Dungeon Order Ribbon always displays `Player 1 -> Enemy/Horde -> Player 2`!
-  const occupiedNodeIds = new Set<string>();
-  for (const acctId of orderIds) {
-    const p = participants[acctId];
-    if (p) {
-      const nid = getPlayerNodeId(world?.campaignMap, p);
-      if (nid) occupiedNodeIds.add(nid);
-    }
-  }
-  if (occupiedNodeIds.size === 0 && world?.campaignMap?.activeNodeId) {
-    occupiedNodeIds.add(world.campaignMap.activeNodeId);
-  }
-
-  const alliedFollowers = (world?.npcs ?? []).filter(
-    (n) =>
-      n.alive &&
-      Boolean(n.followingAccountId) &&
-      occupiedNodeIds.has(n.currentNodeId || n.homeNodeId || '')
-  );
+  // Strictly scope allied followers & undefeated enemies to the viewing player's current room
+  // so an NPC/enemy in Player 1's room NEVER appears in Player 2's Order ribbon when split up!
+  const alliedFollowers = viewerNodeId
+    ? (world?.npcs ?? []).filter(
+        (n) =>
+          n.alive &&
+          Boolean(n.followingAccountId) &&
+          (n.currentNodeId || n.homeNodeId || '') === viewerNodeId
+      )
+    : [];
   for (const ally of alliedFollowers) {
     slots.push({
       id: `ally:${ally.id}`,
@@ -757,30 +766,29 @@ export function buildTurnOrderRibbonSlots(params: {
       isActive: false,
       hasActed: false,
       hpLabel: `${ally.health ?? 100}/100 HP`,
+      inSameRoom: true,
     });
   }
 
-  const seenEnemyIds = new Set<string>();
-  for (const occId of occupiedNodeIds) {
-    const occNode = world?.campaignMap?.nodes.find((n) => n.id === occId);
-    const activeEnemies = (occNode?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
-    for (const enemy of activeEnemies) {
-      if (seenEnemyIds.has(enemy.id)) continue;
-      seenEnemyIds.add(enemy.id);
-      slots.push({
-        id: `enemy:${enemy.id}`,
-        kind: 'enemy',
-        name: enemy.name,
-        roleHint: occNode?.title,
-        color: '#f43f5e',
-        initiative: computeEnemyInitiativeSpeed(enemy) + enemyInitBonus,
-        speedDelta: enemyInitBonus,
-        speedNotes: enemyInitBonus > 0 ? ['+2 Ambush Surprise'] : [],
-        isActive: false,
-        hasActed: false,
-        hpLabel: `Vit ${enemy.vitality}/${enemy.maxVitality}`,
-      });
-    }
+  const viewerNode = viewerNodeId
+    ? world?.campaignMap?.nodes.find((n) => n.id === viewerNodeId)
+    : undefined;
+  const activeEnemies = (viewerNode?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
+  for (const enemy of activeEnemies) {
+    slots.push({
+      id: `enemy:${enemy.id}`,
+      kind: 'enemy',
+      name: enemy.name,
+      roleHint: viewerNode?.title,
+      color: '#f43f5e',
+      initiative: computeEnemyInitiativeSpeed(enemy) + enemyInitBonus,
+      speedDelta: enemyInitBonus,
+      speedNotes: enemyInitBonus > 0 ? ['+2 Ambush Surprise'] : [],
+      isActive: false,
+      hasActed: false,
+      hpLabel: `Vit ${enemy.vitality}/${enemy.maxVitality}`,
+      inSameRoom: true,
+    });
   }
 
   // Highest initiative first; players -> allies -> enemies on ties; stable tie-break by turnOrder index

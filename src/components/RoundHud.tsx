@@ -455,7 +455,7 @@ export function RoundHud() {
                   <span key={slot.id} className="inline-flex shrink-0 items-center gap-1.5">
                     {idx > 0 && <span className="text-[10px] text-zinc-600" aria-hidden="true">&rarr;</span>}
                     <span
-                      title={`${slot.name}${slot.roleHint ? ` (${slot.roleHint})` : ''} · ${speedTitle}${slot.hpLabel ? ` · ${slot.hpLabel}` : ''}`}
+                      title={`${slot.name}${slot.roleHint ? ` (${slot.roleHint})` : ''}${slot.inSameRoom === false && slot.roomTitle ? ` · Elsewhere: ${slot.roomTitle}` : ''} · ${speedTitle}${slot.hpLabel ? ` · ${slot.hpLabel}` : ''}`}
                       className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 transition ${
                         slot.kind === 'enemy'
                           ? 'border-rose-500/45 bg-rose-950/45 text-rose-200'
@@ -465,7 +465,9 @@ export function RoundHud() {
                               ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100'
                               : slot.hasActed
                                 ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300 opacity-75'
-                                : 'border-zinc-800 bg-zinc-950/80 text-zinc-300'
+                                : slot.inSameRoom === false
+                                  ? 'border-dashed border-zinc-700 bg-zinc-950/60 text-zinc-400 opacity-70'
+                                  : 'border-zinc-800 bg-zinc-950/80 text-zinc-300'
                       }`}
                     >
                       <span className="font-mono text-[9px] text-zinc-500">{idx + 1}.</span>
@@ -482,6 +484,11 @@ export function RoundHud() {
                         />
                       )}
                       <span className="max-w-[96px] truncate">{slot.name}</span>
+                      {slot.kind === 'player' && slot.inSameRoom === false && (
+                        <span className="rounded bg-zinc-800/90 px-1 font-mono text-[8px] uppercase text-zinc-400">
+                          away
+                        </span>
+                      )}
                       <span
                         className={`font-mono text-[9px] font-semibold ${
                           slot.speedDelta < 0
