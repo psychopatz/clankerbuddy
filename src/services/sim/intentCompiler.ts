@@ -5,6 +5,7 @@ import type {
   GearItem,
   MechanicalDelta,
   MedicalActionKind,
+  SemanticActionIntent,
   WorldConfig,
 } from '../../types/rpg';
 import {
@@ -180,8 +181,9 @@ export function compileAndExecuteTextIntents(params: {
   world: WorldConfig;
   targetAccountId?: string;
   semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
+  semanticActionIntent?: SemanticActionIntent;
 }): CompiledIntentResult {
-  const { text, kind } = params;
+  const { text, kind, semanticActionIntent } = params;
   let actor: CharacterProfile = { ...params.actor, gear: params.actor.gear.map((g) => ({ ...g })) };
   let world: WorldConfig = { ...params.world };
   const updatedPeers: Record<string, CharacterProfile> = {};
@@ -229,10 +231,20 @@ export function compileAndExecuteTextIntents(params: {
       ? { ally: explicitInRoom }
       : resolveMentionedAlly(text, actor, params.participants, world.campaignMap);
     const harmAlly = mentioned.ally;
+    const effectiveHarmHint =
+      params.semanticHarmHint && params.semanticHarmHint !== 'none'
+        ? params.semanticHarmHint
+        : semanticActionIntent === 'self_harm'
+          ? 'self'
+          : semanticActionIntent === 'pvp_harm'
+            ? 'pvp'
+            : semanticActionIntent === 'mutual_harm'
+              ? 'mutual'
+              : params.semanticHarmHint;
     const harm = detectDeliberateHarmIntent({
       text,
       targetIsAlly: Boolean(harmAlly),
-      semanticHarmHint: params.semanticHarmHint,
+      semanticHarmHint: effectiveHarmHint,
     });
 
     if (harm.kind !== 'none') {
@@ -372,7 +384,7 @@ export function compileAndExecuteTextIntents(params: {
   // 2. MEDICAL CARE ON SELF OR ALLY ("I bandage Bob's left arm", "I heal Bob", "disinfect my hand")
   const medVerbRx =
     /\b(bandage|wrap|dress|patch up|heal|treat|triage|stabilize|disinfect|cleanse|stitch|suture|splint|extract|pull out|remove glass|remove bullet|take painkiller)\b/i;
-  if (medVerbRx.test(lower)) {
+  if (medVerbRx.test(lower) || semanticActionIntent === 'medical_care') {
     const { ally, outOfRoomName } = resolveMentionedAlly(
       text,
       actor,
@@ -471,9 +483,12 @@ export function compileAndExecuteTextIntents(params: {
   }
 
   // 3. EAT / DRINK / TAKE PAINKILLERS, ANTIBIOTICS & CUSTOM CONSUMABLES (Single Canonical Engine!)
-  if (/\b(eat|bite into|chew|snack on|consume|drink|sip|gulp|hydrate|take|use|apply|pop|swallow)\b/.test(lower)) {
-    const wantsDrink = /\b(drink|sip|gulp|hydrate|water|canteen|bottle|tonic|potion|elixir|coffee|tea)\b/.test(lower);
-    const wantsEat = /\b(eat|bite into|chew|snack|rations|apple|beans|jerky|food|canned)\b/.test(lower);
+  if (
+    /\b(eat|bite into|chew|snack on|consume|drink|sip|gulp|hydrate|take|use|apply|pop|swallow)\b/.test(lower) ||
+    semanticActionIntent === 'consume_supply'
+  ) {
+    const wantsDrink = /\b(drink|sip|gulp|hydrate|water|canteen|bottle|tonic|potion|elixir|coffee|tea|thirst|parched)\b/.test(lower);
+    const wantsEat = /\b(eat|bite into|chew|snack|rations|apple|beans|jerky|food|canned|hungry|starving|meal)\b/.test(lower);
     const wantsPain = /\b(painkiller|painkillers|pills|ibuprofen|morphine|analgesic)\b/.test(lower);
     const wantsAbx = /\b(antibiotic|antibiotics)\b/.test(lower);
     const isEligible = (g: GearItem) =>
@@ -490,7 +505,9 @@ export function compileAndExecuteTextIntents(params: {
             ? actor.gear.find((g) => isDrinkItem(g) && (g.uses === undefined || g.uses > 0)) ?? null
             : wantsEat
               ? actor.gear.find((g) => isFoodOrDrinkItem(g) && !isDrinkItem(g) && (g.uses === undefined || g.uses > 0)) ?? null
-              : null);
+              : semanticActionIntent === 'consume_supply'
+                ? actor.gear.find(isEligible) ?? null
+                : null);
 
     if (consumable) {
       const res = executeConsumableItemEffect({
@@ -513,8 +530,11 @@ export function compileAndExecuteTextIntents(params: {
     }
   }
 
-  // 3b. SLEEP / NAP / REST ("i sleep fo 7 hours", "nap 2 hours", "rest for 30 minutes")
-  if (!world.combat?.active && /\b(sleep|nap|doze|slumber|rest)\b/i.test(lower)) {
+  // 3b. SLEEP / NAP / REST ("i sleep fo 7 hours", "nap 2 hours", "rest for 30 minutes", or Decision Model rest_sleep)
+  if (
+    !world.combat?.active &&
+    (/\b(sleep|nap|doze|slumber|rest)\b/i.test(lower) || semanticActionIntent === 'rest_sleep')
+  ) {
     const hrMatch = /\b(?:fo[r]?\s+)?(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b/i.exec(lower);
     const minMatch = /\b(?:fo[r]?\s+)?(\d+)\s*(?:m|min|mins|minute|minutes)\b/i.exec(lower);
     const sleepMins = hrMatch
@@ -655,12 +675,13 @@ export function compileAndExecuteTextIntents(params: {
     }
   }
 
-  // 7. INSPECT ROOM / UNCOVER EXITS & PLANTED KEYS ("I inspect the desk", "search for exits")
+  // 7. INSPECT ROOM / UNCOVER EXITS & PLANTED KEYS ("I inspect the desk", "search for exits", or Decision Model inspect_room)
   if (
     world.campaignMap &&
-    /\b(insp[ei]ct\w*|examin\w*|check the|look around|search the room|search for exits|look for a way out|inv[ei]st[ei]gat\w*)\b/.test(
+    (/\b(insp[ei]ct\w*|examin\w*|check the|look around|search the room|search for exits|look for a way out|inv[ei]st[ei]gat\w*)\b/.test(
       lower
-    )
+    ) ||
+      semanticActionIntent === 'inspect_room')
   ) {
     const map = ensureWorldGraph(world.campaignMap, world);
     const node = getPlayerNode(map, actor);
@@ -695,13 +716,14 @@ export function compileAndExecuteTextIntents(params: {
     }
   }
 
-  // 7b. SCAVENGE / SEARCH SPECIFIC ROOM SPOT (unified with @search <Spot>, Room Inspector & natural text)
+  // 7b. SCAVENGE / SEARCH SPECIFIC ROOM SPOT (unified with @search <Spot>, Room Inspector, natural text & Decision Model search_loot)
   if (
     world.campaignMap &&
     !world.combat?.active &&
-    /\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|@search\b|search\s+(?:the\s+|this\s+|for\s+)?)/i.test(
+    (/\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|@search\b|search\s+(?:the\s+|this\s+|for\s+)?)/i.test(
       lower
-    )
+    ) ||
+      semanticActionIntent === 'search_loot')
   ) {
     const map = ensureWorldGraph(world.campaignMap, world);
     const node = getPlayerNode(map, actor);
@@ -713,9 +735,9 @@ export function compileAndExecuteTextIntents(params: {
         .split(/[^a-z0-9]+/)
         .some((w) => w.length >= 4 && lower.includes(w));
     });
-    const isExplicitScavenge = /\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|@search\b|search.*suppl\w*)\b/i.test(
-      lower
-    );
+    const isExplicitScavenge =
+      semanticActionIntent === 'search_loot' ||
+      /\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|@search\b|search.*suppl\w*)\b/i.test(lower);
     if (matchedSpot || isExplicitScavenge) {
       const daylight = getDaylightPhase(world.clock);
       const res = scavengeCurrentRoom({

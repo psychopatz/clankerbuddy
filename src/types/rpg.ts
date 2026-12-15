@@ -17,6 +17,17 @@ export type GmTriggerMode = 'manual' | 'all_acted' | 'every_turn';
 
 export type LlmProviderKind = 'horde' | 'openai-compat' | 'onnx' | 'engine-only';
 
+export type SemanticActionIntent =
+  | 'normal'
+  | 'search_loot'
+  | 'inspect_room'
+  | 'consume_supply'
+  | 'medical_care'
+  | 'rest_sleep'
+  | 'self_harm'
+  | 'pvp_harm'
+  | 'mutual_harm';
+
 export type OnnxDtype = 'q4f16' | 'q4' | 'q8';
 
 export type ImageProviderKind = 'horde' | 'openai-compat';

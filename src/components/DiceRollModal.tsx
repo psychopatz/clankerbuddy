@@ -112,6 +112,7 @@ export function DiceRollModal() {
         throwVector: vector,
         missConsequence: pendingLocalRoll.missConsequence,
         semanticHarmHint: pendingLocalRoll.semanticHarmHint,
+        semanticActionIntent: pendingLocalRoll.semanticActionIntent,
         usedItemId: pendingLocalRoll.usedItemId,
         usedAbilityId: pendingLocalRoll.usedAbilityId,
         targetLabel: pendingLocalRoll.targetLabel,

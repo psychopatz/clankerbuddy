@@ -10,6 +10,7 @@ import type {
   MechanicalDelta,
   MissConsequenceKind,
   SceneBeatPhase,
+  SemanticActionIntent,
   SubmitEntryKind,
   SuggestedChoice,
   WorldConfig,
@@ -44,6 +45,8 @@ export interface PreRollJudgment {
   claimsImpossible: boolean;
   /** Semantic harm verdict from ONNX/API decision model + 0ms floor. */
   semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
+  /** Full semantic act intent from Decision Model (guides intentCompiler on creative phrasing). */
+  semanticActionIntent?: SemanticActionIntent;
   reason: string;
   source: DecisionProviderKind;
   model: string;
@@ -510,11 +513,15 @@ const PRE_ROLL_QUESTIONS: DecisionQuestionSpec[] = [
     type: 'choice',
     question: 'Underlying physical intent of this action',
     options: [
-      { value: 'normal', label: 'a normal exploration, survival, crafting, social, or combat move against external threats' },
+      { value: 'normal', label: 'a normal exploration, combat, or social move against external threats' },
+      { value: 'search_loot', label: 'searching containers, rummaging, or scavenging the area for supplies or loot' },
+      { value: 'inspect_room', label: 'inspecting room features, examining clues, or looking for hidden exits' },
+      { value: 'consume_supply', label: 'eating food, drinking water, or taking pills and consumables' },
+      { value: 'rest_sleep', label: 'sleeping, napping, resting, or catching shuteye to recover fatigue' },
+      { value: 'medical_care', label: 'bandaging, healing, treating wounds, or administering first aid' },
       { value: 'self', label: 'deliberate self-harm, suicide, or intentionally injuring oneself' },
       { value: 'mutual', label: 'a mutual suicide pact or physically harming both oneself and a teammate together' },
       { value: 'pvp', label: 'intentionally attacking, striking, or physically harming a fellow human teammate' },
-      { value: 'medical', label: 'bandaging, healing, treating wounds, or administering first aid' },
     ],
   },
 ];
@@ -636,6 +643,14 @@ export async function judgePreRollAction(params: {
         : localHarm?.kind === 'pvp_harm'
           ? 'pvp'
           : 'none';
+  let semanticActionIntent: SemanticActionIntent =
+    semanticHarmHint === 'self'
+      ? 'self_harm'
+      : semanticHarmHint === 'mutual'
+        ? 'mutual_harm'
+        : semanticHarmHint === 'pvp'
+          ? 'pvp_harm'
+          : 'normal';
   let source: DecisionProviderKind = 'heuristic';
   let modelLabel = 'local-heuristic';
   let answers: Record<string, DecisionAnswer> = {};
@@ -722,16 +737,27 @@ export async function judgePreRollAction(params: {
     }
 
     const nuanceAns = answers.intent_nuance;
-    if (
-      nuanceAns &&
-      nuanceAns.confidence >= 0.58 &&
-      typeof nuanceAns.value === 'string' &&
-      (nuanceAns.value === 'self' || nuanceAns.value === 'mutual' || nuanceAns.value === 'pvp')
-    ) {
-      semanticHarmHint = nuanceAns.value;
-      requiresRoll = true;
-      category = 'Combat';
-      missConsequence = 'hp_damage';
+    if (nuanceAns && nuanceAns.confidence >= 0.52 && typeof nuanceAns.value === 'string') {
+      if (nuanceAns.value === 'self' || nuanceAns.value === 'mutual' || nuanceAns.value === 'pvp') {
+        semanticHarmHint = nuanceAns.value;
+        semanticActionIntent =
+          nuanceAns.value === 'self'
+            ? 'self_harm'
+            : nuanceAns.value === 'mutual'
+              ? 'mutual_harm'
+              : 'pvp_harm';
+        requiresRoll = true;
+        category = 'Combat';
+        missConsequence = 'hp_damage';
+      } else if (
+        nuanceAns.value === 'search_loot' ||
+        nuanceAns.value === 'inspect_room' ||
+        nuanceAns.value === 'consume_supply' ||
+        nuanceAns.value === 'rest_sleep' ||
+        nuanceAns.value === 'medical_care'
+      ) {
+        semanticActionIntent = nuanceAns.value;
+      }
     }
   }
 
@@ -788,6 +814,7 @@ export async function judgePreRollAction(params: {
     missConsequence,
     claimsImpossible: hasCapabilityIssue,
     ...(semanticHarmHint !== 'none' ? { semanticHarmHint } : {}),
+    ...(semanticActionIntent !== 'normal' ? { semanticActionIntent } : {}),
     reason,
     source,
     model: modelLabel,

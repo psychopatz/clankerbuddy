@@ -313,6 +313,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
             diceCount: judgment.diceCount,
             missConsequence: judgment.missConsequence,
             semanticHarmHint: judgment.semanticHarmHint,
+            semanticActionIntent: judgment.semanticActionIntent,
             usedItemId: selectedItemId ?? undefined,
             usedAbilityId: selectedAbilityId ?? undefined,
             targetLabel: finalTargetLabel,
@@ -323,6 +324,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
         submitEntry(kind, clean, {
           forceRoll: false,
           semanticHarmHint: judgment.semanticHarmHint,
+          semanticActionIntent: judgment.semanticActionIntent,
           usedItemId: selectedItemId ?? undefined,
           usedAbilityId: selectedAbilityId ?? undefined,
           targetLabel: finalTargetLabel,

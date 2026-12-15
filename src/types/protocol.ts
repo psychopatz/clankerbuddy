@@ -99,6 +99,7 @@ export type WireMessage =
       throwVector?: DiceThrowVector;
       missConsequence?: MissConsequenceKind;
       semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
+      semanticActionIntent?: import('./rpg').SemanticActionIntent;
       usedItemId?: string;
       usedAbilityId?: string;
       targetLabel?: string;

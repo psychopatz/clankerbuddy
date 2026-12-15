@@ -477,4 +477,68 @@ describe('v0.23.5 Semantic Harm, Unified Primitives, Bandaging & Stamina Rest', 
     expect(report.passedCount).toBe(8);
     expect(report.estimatedPromptTokens).toBeGreaterThan(20);
   });
+
+  it('honors Decision Model semanticActionIntent on creative non-regex phrasing', () => {
+    const baseWorld = makeWorld();
+    const worldWithMap: WorldConfig = {
+      ...baseWorld,
+      campaignMap: {
+        sectorNumber: 1,
+        source: 'procedural',
+        activeNodeId: 'n1',
+        completed: false,
+        goalSummary: 'Survive',
+        nodes: [
+          {
+            id: 'n1',
+            layer: 0,
+            lane: 0,
+            nextNodeIds: [],
+            kind: 'start',
+            title: 'Quiet Suburban House',
+            summary: 'Indoor house',
+            objectiveLabel: 'Secure',
+            threatLabel: 'Dead',
+            entities: [],
+            progressMax: 2,
+            visited: true,
+            cleared: false,
+            scavengeResource: 80,
+            scavengeMax: 80,
+            spots: [{ id: 's1', name: 'Kitchen Pantry', category: 'food', searched: false }],
+          },
+        ],
+      },
+    };
+    const tiredActor = makeActor('a1', 'Patz', {
+      currentNodeId: 'n1',
+      needs: { ...createInitialNeeds(), fatigue: 55, exertion: 40 },
+    });
+
+    // 1. Creative phrasing for rest/sleep without "sleep/nap/rest" keywords
+    const restRes = compileAndExecuteTextIntents({
+      text: 'I curl up under the desk and close my eyes for a couple hours',
+      kind: 'action',
+      actor: tiredActor,
+      participants: { a1: tiredActor },
+      world: worldWithMap,
+      semanticActionIntent: 'rest_sleep',
+    });
+    expect(restRes.mutated).toBe(true);
+    expect(restRes.skipMicroEvent).toBe(true);
+    expect(restRes.extraMinutes).toBeGreaterThanOrEqual(60);
+    expect(restRes.actor.needs!.fatigue).toBeLessThan(55);
+
+    // 2. Creative phrasing for scavenging without "scavenge/loot/forage/search" keywords
+    const lootRes = compileAndExecuteTextIntents({
+      text: 'I see if anything useful was left behind in the drawers',
+      kind: 'action',
+      actor: tiredActor,
+      participants: { a1: tiredActor },
+      world: worldWithMap,
+      semanticActionIntent: 'search_loot',
+    });
+    expect(lootRes.mutated).toBe(true);
+    expect(lootRes.deltas.some((d) => /scavenged|pantry|nothing/i.test(d.summary))).toBe(true);
+  });
 });

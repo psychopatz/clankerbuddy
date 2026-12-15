@@ -3,6 +3,21 @@ import { env, pipeline } from '@huggingface/transformers';
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
+if (env.backends?.onnx?.wasm) {
+  env.backends.onnx.wasm.numThreads =
+    typeof self !== 'undefined' && self.crossOriginIsolated ? 2 : 1;
+}
+
+async function hasUsableWebGpuAdapter(): Promise<boolean> {
+  try {
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu;
+    if (!gpu || typeof gpu.requestAdapter !== 'function') return false;
+    const adapter = await gpu.requestAdapter();
+    return Boolean(adapter);
+  } catch {
+    return false;
+  }
+}
 
 type EmbedderFn = (
   texts: string | string[],
@@ -42,10 +57,7 @@ async function ensurePipeline(modelId: string): Promise<EmbedderFn> {
   postStatus({ type: 'STATUS', state: 'loading', model: cleanId, progress: 5 });
 
   embedderPromise = (async () => {
-    const hasWebGpu =
-      typeof navigator !== 'undefined' &&
-      'gpu' in navigator &&
-      Boolean((navigator as Navigator & { gpu?: unknown }).gpu);
+    const hasWebGpu = await hasUsableWebGpuAdapter();
 
     const tryLoad = async (device: 'webgpu' | 'wasm'): Promise<EmbedderFn> => {
       const pipe = await pipeline('feature-extraction', cleanId, {

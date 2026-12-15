@@ -178,6 +178,7 @@ import type {
   RoundState,
   SceneBeatPhase,
   SceneState,
+  SemanticActionIntent,
   StoryEntry,
   SubmitEntryKind,
   ToastItem,
@@ -385,6 +386,7 @@ export interface PendingLocalRoll {
   diceCount?: number;
   missConsequence?: MissConsequenceKind;
   semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
+  semanticActionIntent?: SemanticActionIntent;
   usedItemId?: string;
   usedAbilityId?: string;
   targetLabel?: string;
@@ -557,6 +559,7 @@ interface RpgState {
       throwVector?: DiceThrowVector;
       missConsequence?: MissConsequenceKind;
       semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
+      semanticActionIntent?: SemanticActionIntent;
       usedItemId?: string;
       usedAbilityId?: string;
       targetLabel?: string;
@@ -2741,6 +2744,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     throwVector?: DiceThrowVector;
     missConsequence?: MissConsequenceKind;
     semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
+    semanticActionIntent?: SemanticActionIntent;
     usedItemId?: string;
     usedAbilityId?: string;
     targetLabel?: string;
@@ -2920,6 +2924,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             world: state.world,
             targetAccountId: params.targetAccountId,
             semanticHarmHint: params.semanticHarmHint,
+            semanticActionIntent: params.semanticActionIntent,
           })
         : null;
 
@@ -6111,6 +6116,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           throwVector: message.throwVector,
           missConsequence: message.missConsequence,
           semanticHarmHint: message.semanticHarmHint,
+          semanticActionIntent: message.semanticActionIntent,
           usedItemId: message.usedItemId,
           usedAbilityId: message.usedAbilityId,
           targetLabel: message.targetLabel,
@@ -8158,6 +8164,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           throwVector: options?.throwVector,
           missConsequence: options?.missConsequence,
           semanticHarmHint: options?.semanticHarmHint,
+          semanticActionIntent: options?.semanticActionIntent,
           usedItemId: options?.usedItemId,
           usedAbilityId: options?.usedAbilityId,
           targetLabel: options?.targetLabel,
@@ -8178,6 +8185,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
             ...(options?.throwVector ? { throwVector: options.throwVector } : {}),
             ...(options?.missConsequence ? { missConsequence: options.missConsequence } : {}),
             ...(options?.semanticHarmHint ? { semanticHarmHint: options.semanticHarmHint } : {}),
+            ...(options?.semanticActionIntent
+              ? { semanticActionIntent: options.semanticActionIntent }
+              : {}),
             ...(options?.usedItemId ? { usedItemId: options.usedItemId } : {}),
             ...(options?.usedAbilityId ? { usedAbilityId: options.usedAbilityId } : {}),
             ...(options?.targetLabel ? { targetLabel: options.targetLabel } : {}),
