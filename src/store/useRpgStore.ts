@@ -9238,6 +9238,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         world: sim.world,
         participants: { ...sim.participants, [actor.accountId]: finalActor },
       });
+      for (const t of sim.toasts.slice(0, 3)) {
+        get().pushToast(t);
+      }
       broadcast({ type: 'WORLD_UPDATE', world: sim.world });
       broadcast({ type: 'PROFILE_UPDATE', profile: finalActor });
       persistCurrentRoom();
@@ -10074,6 +10077,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
             minutes: mins,
           });
           nextWorld = simStep.world;
+          for (const t of simStep.toasts.slice(0, 3)) {
+            get().pushToast(t);
+          }
           nextActor = {
             ...(simStep.participants[acctId] ?? nextActor),
             energy: nextEnergy,

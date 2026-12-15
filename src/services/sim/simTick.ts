@@ -70,6 +70,141 @@ function appendUniqueCues(existing: string[] | undefined, additions: string[], c
   return out.slice(-cap);
 }
 
+function detectVitalThresholdCrossings(params: {
+  actorName: string;
+  prevNeeds: ReturnType<typeof ensurePhysiologyNeeds>;
+  nextNeeds: ReturnType<typeof ensurePhysiologyNeeds>;
+  prevTemp: number;
+  nextTemp: number;
+  prevHp: number;
+  nextHp: number;
+  coreNeeds?: { hunger?: boolean; thirst?: boolean; fatigue?: boolean; boredom?: boolean };
+}): WorldTransitionToast[] {
+  const { actorName, prevNeeds, nextNeeds, prevTemp, nextTemp, prevHp, nextHp, coreNeeds } = params;
+  const out: WorldTransitionToast[] = [];
+  const prefix = actorName ? `${actorName} · ` : '';
+
+  // Hydration (Thirst)
+  if (coreNeeds?.thirst !== false) {
+    if (prevNeeds.thirst < 85 && nextNeeds.thirst >= 85) {
+      out.push({
+        variant: 'warning',
+        title: `${prefix}Severely Dehydrated`,
+        description: 'Hydration critical — Stamina capped at 55% & HP draining. Drink water soon!',
+        durationMs: 4800,
+      });
+    } else if (prevNeeds.thirst < 55 && nextNeeds.thirst >= 55) {
+      out.push({
+        variant: 'info',
+        title: `${prefix}Getting Thirsty`,
+        description: 'Hydration is dropping below half — look for water.',
+        durationMs: 3600,
+      });
+    }
+  }
+
+  // Calories (Hunger)
+  if (coreNeeds?.hunger !== false) {
+    if (prevNeeds.hunger < 85 && nextNeeds.hunger >= 85) {
+      out.push({
+        variant: 'warning',
+        title: `${prefix}Starving`,
+        description: 'Calories critical — Stamina recovery halved & HP draining. Eat food soon!',
+        durationMs: 4800,
+      });
+    } else if (prevNeeds.hunger < 55 && nextNeeds.hunger >= 55) {
+      out.push({
+        variant: 'info',
+        title: `${prefix}Getting Hungry`,
+        description: 'Calories are getting low — eat something when you can.',
+        durationMs: 3600,
+      });
+    }
+  }
+
+  // Tiredness (Sleep Debt)
+  if (coreNeeds?.fatigue !== false) {
+    if (prevNeeds.fatigue < 90 && nextNeeds.fatigue >= 90) {
+      out.push({
+        variant: 'warning',
+        title: `${prefix}Exhausted`,
+        description: 'Tiredness critical — Stamina capped at 50%. Find indoor shelter to sleep.',
+        durationMs: 4600,
+      });
+    } else if (prevNeeds.fatigue < 70 && nextNeeds.fatigue >= 70) {
+      out.push({
+        variant: 'info',
+        title: `${prefix}Drowsy`,
+        description: 'Tiredness is rising — Stamina capped at 75%. Plan to sleep soon.',
+        durationMs: 3600,
+      });
+    }
+  }
+
+  // Body Temperature (Hypothermia / Overheating)
+  if (prevTemp > 35.0 && nextTemp <= 35.0) {
+    out.push({
+      variant: 'warning',
+      title: `${prefix}Hypothermia!`,
+      description: `Core temp dropped to ${nextTemp.toFixed(1)}°C — losing HP & Stamina capped at 50%. Warm up indoors!`,
+      durationMs: 5000,
+    });
+  } else if (prevTemp > 35.8 && nextTemp <= 35.8) {
+    out.push({
+      variant: 'info',
+      title: `${prefix}Chilled (${nextTemp.toFixed(1)}°C)`,
+      description: 'Body temperature is dropping — get indoors, dry off, or wear warmer gear.',
+      durationMs: 3800,
+    });
+  } else if (prevTemp < 38.6 && nextTemp >= 38.6) {
+    out.push({
+      variant: 'warning',
+      title: `${prefix}Overheating (${nextTemp.toFixed(1)}°C)`,
+      description: 'Core temp spiking — cool down, hydrate, or remove heavy layers.',
+      durationMs: 4400,
+    });
+  }
+
+  // Wetness
+  if (prevNeeds.wetness < 70 && nextNeeds.wetness >= 70) {
+    out.push({
+      variant: 'info',
+      title: `${prefix}Soaked`,
+      description: 'Wet clothes are collapsing insulation — dry off indoors or near heat.',
+      durationMs: 3800,
+    });
+  }
+
+  // Boredom
+  if (coreNeeds?.boredom !== false && prevNeeds.boredom < 75 && nextNeeds.boredom >= 75) {
+    out.push({
+      variant: 'info',
+      title: `${prefix}Restless (Bored)`,
+      description: 'High boredom (-1 Focus, +Stress) — talk to someone or explore new areas.',
+      durationMs: 3600,
+    });
+  }
+
+  // Health Thresholds
+  if (prevHp > 22 && nextHp <= 22 && nextHp > 0) {
+    out.push({
+      variant: 'warning',
+      title: `${prefix}Incapacitated!`,
+      description: 'Critical health (≤ 22%) — Sprint disabled & Stamina capped at 25%!',
+      durationMs: 5200,
+    });
+  } else if (prevHp > 55 && nextHp <= 55) {
+    out.push({
+      variant: 'warning',
+      title: `${prefix}Injured`,
+      description: 'Health dropped below 55% — Stamina capped at 65%.',
+      durationMs: 4000,
+    });
+  }
+
+  return out;
+}
+
 /**
  * Single Unified Master Simulation Tick:
  * Advances clock + deterministic seeded weather, world-graph resource regen/noise decay,
@@ -208,9 +343,12 @@ export function advanceSimulationTime(
     const updatedParticipants: Record<string, CharacterProfile> = { ...nextParticipants };
     for (const [accId, p] of Object.entries(nextParticipants)) {
       if (p.body?.deceased) continue;
-      let curNeeds = ensurePhysiologyNeeds(p.needs);
+      const startNeeds = ensurePhysiologyNeeds(p.needs);
+      const startTemp = p.bodyTempC ?? 37.0;
+      const startHp = p.body?.overallHealth ?? p.hp ?? 100;
+      let curNeeds = startNeeds;
       let curBody = ensureBodyState(p.body);
-      let curTemp = p.bodyTempC ?? 37.0;
+      let curTemp = startTemp;
 
       // 1. Body wounds & active bleeding tick (intertwined with sleep, wetness, starvation, dehydration & Protein!)
       const nutMods = computeNutrientAndMoraleModifiers(curNeeds);
@@ -314,6 +452,21 @@ export function advanceSimulationTime(
           worldCues.push(`${p.name}: ${c}`);
           toasts.push({ variant: 'warning', title: `${p.name} · Nutrition`, description: c, durationMs: 4200 });
         }
+      }
+
+      // Emit one-shot Vitals threshold notifications whenever a player crosses into a worse severity tier
+      const thresholdToasts = detectVitalThresholdCrossings({
+        actorName: p.name,
+        prevNeeds: startNeeds,
+        nextNeeds: curNeeds,
+        prevTemp: startTemp,
+        nextTemp: curTemp,
+        prevHp: startHp,
+        nextHp: curBody.overallHealth,
+        coreNeeds: prevWorld.schema?.coreNeeds,
+      });
+      for (const tt of thresholdToasts) {
+        toasts.push(tt);
       }
 
       const draftProfile: CharacterProfile = {
