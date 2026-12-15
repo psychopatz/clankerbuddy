@@ -31,7 +31,6 @@ import {
   useRpgStore,
 } from '../store/useRpgStore';
 import { AutoTextarea } from './AutoTextarea';
-import { getNodeKindStyle, NodeKindIcon } from './sidebar/SectorMapView';
 
 type IcKind = 'action' | 'dialogue';
 
@@ -71,9 +70,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   } | null>(null);
   const [judging, setJudging] = useState(false);
   const [composerMinimized, setComposerMinimized] = useState(false);
-  const [shelfExpanded, setShelfExpanded] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 640 : true
-  );
+  const [shelfExpanded, setShelfExpanded] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
 
@@ -214,7 +211,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     return opts;
   }, [participants, myAccountId, onlineAccountIds, world?.scene?.entities, world?.npcs, world?.campaignMap, myProfile?.currentNodeId]);
 
-  const atMatch = /(?:^|\s)@(walk(?:\s+[^@]*)?|[^\s@]*)$/i.exec(text);
+  const atMatch = /(?:^|\s)@((?:walk|search|scavenge|inspect)(?:\s+[^@]*)?|[^\s@]*)$/i.exec(text);
   const atSuggestions = useMemo(() => {
     if (!atMatch || icLocked) return [];
     return buildAtSuggestions({
@@ -566,12 +563,11 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                     Sector {world?.campaignMap?.sectorNumber ?? 1}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {availableNextNodes.map((node) => {
                     const currentNode = getPlayerNode(world?.campaignMap, myProfile);
                     const exitForNode = currentNode?.exits?.find((ex) => ex.toNodeId === node.id);
                     const fog = getFogSafeNodeDisplay(node, exitForNode);
-                    const st = getNodeKindStyle(node.kind);
                     const multiVote = onlineAccountIds.length > 1;
                     const voteCount = Object.values(world?.campaignMap?.pathVotes ?? {}).filter(
                       (id) => id === node.id
@@ -593,35 +589,21 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                             travelToMapNode(node.id);
                           }
                         }}
-                        className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-zinc-900/90 px-2.5 py-2 text-left transition hover:border-amber-400 hover:bg-amber-950/30 disabled:opacity-45"
+                        title={fog.subtitle}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-zinc-900/90 px-2.5 py-1 text-left text-[11px] font-semibold text-zinc-100 transition hover:border-amber-400 hover:bg-amber-950/35 disabled:opacity-45"
                       >
-                        {fog.revealed ? (
-                          <span
-                            className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
-                          >
-                            <NodeKindIcon kind={node.kind} className="h-2.5 w-2.5" />
-                            {st.label}
-                          </span>
-                        ) : (
-                          <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-zinc-600/60 bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-zinc-300">
-                            Unexplored
+                        <span className="text-amber-300">🚪</span>
+                        <span className="max-w-[180px] truncate">{fog.title}</span>
+                        {!fog.revealed && (
+                          <span className="rounded bg-zinc-800 px-1 font-mono text-[8px] uppercase text-zinc-400">
+                            unexplored
                           </span>
                         )}
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="truncate text-xs font-semibold text-zinc-100">
-                              {fog.title}
-                            </span>
-                            {multiVote && voteCount > 0 && (
-                              <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
-                                {voteCount}/{onlineAccountIds.length}
-                              </span>
-                            )}
-                          </div>
-                          <div className="truncate text-[10px] text-zinc-400">
-                            {fog.subtitle}
-                          </div>
-                        </div>
+                        {multiVote && voteCount > 0 && (
+                          <span className="rounded bg-emerald-500/20 px-1 font-mono text-[9px] font-bold text-emerald-200">
+                            {voteCount}/{onlineAccountIds.length}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -677,7 +659,9 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   {ruleset.resourceLabel} {myProfile.energy ?? 4}/{myProfile.maxEnergy ?? 4}
                 </span>
 
-                {myProfile.gear.map((item) => {
+                {myProfile.gear
+                  .filter((item) => !(item.clothing && item.equipped))
+                  .map((item) => {
                   const depleted = item.uses !== undefined && item.uses <= 0;
                   const active = selectedItemId === item.id;
                   return (
@@ -782,21 +766,27 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               </div>
             )}
 
-            {/* In-Room Contextual Quick Action Chips (NPCs here, Uninspected Objects, Scavenge) */}
+            {/* Slim Contextual Quick-Action Strip (NPCs here, Unsearched Spots, Uninspected Feature) */}
             {!icLocked && world && (() => {
               const curNodeId = myProfile?.currentNodeId || world.campaignMap?.activeNodeId;
               const curNode = world.campaignMap?.nodes.find((n) => n.id === curNodeId);
               const roomNpcs = (world.npcs ?? []).filter((n) => n.currentNodeId === curNodeId);
-              const uninspected = (curNode?.features ?? []).filter((f) => !f.inspected).slice(0, 2);
-              const canScavenge = Boolean(
-                curNode &&
-                  (curNode.scavengeResource ?? 50) > 5 &&
-                  !world.combat?.active
-              );
-              if (roomNpcs.length === 0 && uninspected.length === 0 && !canScavenge) return null;
+              const unsearchedSpots = (curNode?.spots ?? []).filter((s) => !s.searched).slice(0, 2);
+              const firstUninspected = (curNode?.features ?? []).find((f) => !f.inspected);
+              const canFallbackScavenge =
+                unsearchedSpots.length === 0 &&
+                Boolean(curNode && (curNode.scavengeResource ?? 50) > 5 && !world.combat?.active);
+              if (
+                roomNpcs.length === 0 &&
+                unsearchedSpots.length === 0 &&
+                !firstUninspected &&
+                !canFallbackScavenge
+              ) {
+                return null;
+              }
               return (
-                <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-[11px]">
-                  {roomNpcs.slice(0, 3).map((npc) => (
+                <div className="flex items-center gap-1.5 overflow-x-auto px-0.5 text-[11px] [scrollbar-width:none]">
+                  {roomNpcs.slice(0, 2).map((npc) => (
                     <button
                       key={`qnpc-${npc.id}`}
                       type="button"
@@ -805,35 +795,52 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                         setSelectedTarget({ label: npc.name });
                         textareaRef.current?.focus();
                       }}
-                      className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/40 px-2.5 py-0.5 font-medium text-sky-200 transition hover:border-sky-400 hover:bg-sky-900/50"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/40 px-2.5 py-0.5 font-medium text-sky-200 transition hover:border-sky-400 hover:bg-sky-900/50"
                       title={`Speak directly to ${npc.name} (${npc.role})`}
                     >
                       <span>💬</span>
                       <span>Talk to {npc.name}</span>
                     </button>
                   ))}
-                  {uninspected.map((feat) => (
+                  {!world.combat?.active &&
+                    unsearchedSpots.map((spot) => (
+                      <button
+                        key={`qspot-${spot.id}`}
+                        type="button"
+                        onClick={() =>
+                          submitEntry('action', `Search ${spot.name} for supplies`, {
+                            forceRoll: false,
+                          })
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
+                        title={`Search ${spot.name} (${spot.category}) for supplies`}
+                      >
+                        <span>🔎</span>
+                        <span>Search {spot.name}</span>
+                      </button>
+                    ))}
+                  {firstUninspected && (
                     <button
-                      key={`qfeat-${feat.id}`}
                       type="button"
                       onClick={() =>
-                        submitEntry('action', `Inspect ${feat.name}`, { forceRoll: false })
+                        submitEntry('action', `Inspect ${firstUninspected.name}`, {
+                          forceRoll: false,
+                        })
                       }
-                      className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-950/35 px-2.5 py-0.5 font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
-                      title={`Inspect ${feat.name} in this area (unified action turn + GM narration)`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-950/35 px-2.5 py-0.5 font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
+                      title={`Inspect ${firstUninspected.name} to uncover exits or clues`}
                     >
-                      <span>🔎</span>
-                      <span>Inspect {feat.name}</span>
+                      <span>👁️</span>
+                      <span>Inspect {firstUninspected.name}</span>
                     </button>
-                  ))}
-                  {canScavenge && (
+                  )}
+                  {canFallbackScavenge && (
                     <button
                       type="button"
                       onClick={() =>
                         submitEntry('action', 'Scavenge this area for supplies', { forceRoll: false })
                       }
-                      className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
-                      title="Search this area for supplies (unified action turn + GM narration)"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
                     >
                       <span>📦</span>
                       <span>Scavenge Area</span>
@@ -856,7 +863,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                       type="button"
                       onClick={() => {
                         setText((prev) =>
-                          prev.replace(/(?:^|\s)@(walk(?:\s+[^@]*)?|[^\s@]*)$/i, (m) =>
+                          prev.replace(/(?:^|\s)@((?:walk|search|scavenge|inspect)(?:\s+[^@]*)?|[^\s@]*)$/i, (m) =>
                             `${m.startsWith(' ') ? ' ' : ''}${sug.insertText}`
                           )
                         );
@@ -915,11 +922,21 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   </button>
                 </div>
 
-                {/* Mobile-friendly Gear Shelf Toggle + Hide Input Box Button */}
+                {/* Compact Vitals Pill + Toggleable Gear Drawer */}
+                {myProfile && (
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-zinc-900/80 px-2 py-1 font-mono text-[10px]"
+                    title="Overall Health & Stamina"
+                  >
+                    <span className="text-rose-300">❤️ {myProfile.hp}</span>
+                    <span className="text-zinc-600">·</span>
+                    <span className="text-sky-300">⚡ {myProfile.energy ?? 100}</span>
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => setShelfExpanded((v) => !v)}
-                  title={shelfExpanded ? 'Hide Gear & Loadout bar' : 'Show Gear & Loadout bar'}
+                  title={shelfExpanded ? 'Hide Loadout & Target bar' : 'Show Loadout & Target bar'}
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                     shelfExpanded
                       ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
@@ -927,7 +944,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   }`}
                 >
                   <Backpack className="h-3 w-3" />
-                  <span className="hidden sm:inline">Gear</span>
+                  <span className="hidden sm:inline">Loadout</span>
                 </button>
                 <button
                   type="button"

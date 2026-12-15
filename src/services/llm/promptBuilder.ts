@@ -682,6 +682,19 @@ export function buildLiveWorldTruthBlock(params: {
         );
       }
 
+      if (node.spots && node.spots.length > 0) {
+        const spotSummary = node.spots
+          .map((sp) =>
+            sp.searched
+              ? sp.foundItemNames && sp.foundItemNames.length > 0
+                ? `${sp.name} [Searched: found ${sp.foundItemNames.join(', ')}]`
+                : `${sp.name} [Picked Clean]`
+              : `${sp.name} [Unsearched]`
+          )
+          .join(', ');
+        lines.push(`  Searchable spots: ${spotSummary}`);
+      }
+
       const activeEnemies = (node.enemies ?? []).filter((e) => !e.defeated);
       if (activeEnemies.length > 0) {
         lines.push(
@@ -794,7 +807,9 @@ export function buildLiveWorldTruthBlock(params: {
   }
 
   if (recentDeltas.length > 0) {
-    lines.push('SETTLED THIS TURN (MUST HONOR — NEVER contradict these engine outcomes):');
+    lines.push(
+      'SETTLED THIS TURN (MUST HONOR — NEVER contradict these engine outcomes; if an item was found in a spot, narrate finding that exact item there and NEVER say "nothing left to loot"):'
+    );
     for (const d of recentDeltas) {
       lines.push(`- ${d.actorName}: ${d.summary}`);
       if (d.sceneEvent) {

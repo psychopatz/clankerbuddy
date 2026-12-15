@@ -633,38 +633,55 @@ export function compileAndExecuteTextIntents(params: {
     }
   }
 
-  // 7b. SCAVENGE ROOM FOR SUPPLIES (unified with Scavenge Area quick chip & natural language)
+  // 7b. SCAVENGE / SEARCH SPECIFIC ROOM SPOT (unified with @search <Spot>, Room Inspector & natural text)
   if (
     world.campaignMap &&
     !world.combat?.active &&
-    /\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|search.*suppl\w*)\b/.test(lower)
+    /\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|@search\b|search\s+(?:the\s+|this\s+|for\s+)?)/i.test(
+      lower
+    )
   ) {
     const map = ensureWorldGraph(world.campaignMap, world);
-    const daylight = getDaylightPhase(world.clock);
-    const res = scavengeCurrentRoom({
-      map,
-      actor,
-      participants: params.participants,
-      daylight,
-      currentMinute: world.clock?.totalMinutes ?? 510,
-      schema: world.schema,
+    const node = getPlayerNode(map, actor);
+    const spots = node?.spots ?? [];
+    const matchedSpot = spots.find((sp) => {
+      const spLow = sp.name.toLowerCase();
+      if (lower.includes(spLow)) return true;
+      return spLow
+        .split(/[^a-z0-9]+/)
+        .some((w) => w.length >= 4 && lower.includes(w));
     });
-    world = { ...world, campaignMap: res.map };
-    actor = res.actor;
-    const xpRes = awardSkillXp(
-      ensureCharacterSkills(actor.skills, actor.occupation),
-      'scavenging',
-      res.xpGained
+    const isExplicitScavenge = /\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|@search\b|search.*suppl\w*)\b/i.test(
+      lower
     );
-    actor.skills = xpRes.skills;
-    mutated = true;
-    extraMinutes += res.minutesSpent;
-    deltas.push({
-      actorAccountId: actor.accountId,
-      actorName: actor.name,
-      summary: res.summary,
-      ...(res.foundItem ? { itemGained: res.foundItem.name } : {}),
-    });
+    if (matchedSpot || isExplicitScavenge) {
+      const daylight = getDaylightPhase(world.clock);
+      const res = scavengeCurrentRoom({
+        map,
+        actor,
+        participants: params.participants,
+        daylight,
+        currentMinute: world.clock?.totalMinutes ?? 510,
+        schema: world.schema,
+        spotNameOrId: matchedSpot?.id,
+      });
+      world = { ...world, campaignMap: res.map };
+      actor = res.actor;
+      const xpRes = awardSkillXp(
+        ensureCharacterSkills(actor.skills, actor.occupation),
+        'scavenging',
+        res.xpGained
+      );
+      actor.skills = xpRes.skills;
+      mutated = true;
+      extraMinutes += res.minutesSpent;
+      deltas.push({
+        actorAccountId: actor.accountId,
+        actorName: actor.name,
+        summary: res.summary,
+        ...(res.foundItem ? { itemGained: res.foundItem.name } : {}),
+      });
+    }
   }
 
   // 8. UNLOCK SEALED DOOR / EXIT WITH PLANTED KEY ("I unlock the door with the key")

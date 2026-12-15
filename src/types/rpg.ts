@@ -1417,6 +1417,16 @@ export type ScavengeLootTag =
   | 'materials'
   | 'light';
 
+export interface RoomLootSpot {
+  id: string;
+  name: string;
+  /** Semantic loot hint (food, medical, tools, materials, gear). */
+  category: 'food' | 'medical' | 'tools' | 'materials' | 'gear';
+  searched: boolean;
+  foundItemNames?: string[];
+  pickedClean?: boolean;
+}
+
 export interface CampaignMapNode {
   id: string;
   layer: number; // 0 (Start) .. 3 (Final Goal / Boss)
@@ -1460,6 +1470,8 @@ export interface CampaignMapNode {
   exits?: RoomExit[];
   /** Inspectable physical features (containers, desks, doors, fuse boxes). */
   features?: RoomFeature[];
+  /** Abstracted searchable containers/spots (Kitchen Cabinets, Med Chest, Tool Drawer) for grounded looting. */
+  spots?: RoomLootSpot[];
   /** Persisted deceased characters & their recoverable gear/keys. */
   corpses?: RoomCorpse[];
   /** Optional claimed/rented safehouse & upgradeable building state (0 overhead on normal rooms). */

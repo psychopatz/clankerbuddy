@@ -502,6 +502,7 @@ export function App() {
                   onSelectTab={setSidebarTab}
                   oocCount={oocCount}
                   onClose={() => setSidebarOpen(false)}
+                  onOpenMapModal={() => setMapModalOpen(true)}
                 />
               </div>
             </>

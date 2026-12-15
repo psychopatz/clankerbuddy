@@ -1211,9 +1211,9 @@ export function parseGmResponseWithChoices(
     };
   }
 
-  // Match CHOICES block stopping before a trailing DIRECTOR / SCENE_UPDATE or headerless PHASE: metadata block
+  // Match CHOICES block (newline-delimited OR inline `CHOICES: 1. ...`) stopping before any trailing DIRECTOR/SCENE_UPDATE/PHASE block
   const headerRegex =
-    /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS|SUGGESTED\s+ACTIONS|WHAT\s+DO\s+YOU\s+DO\??)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE|PHASE)\b(?:\*{0,2})\s*:)|$)/i;
+    /(?:^|\n|\s+)(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS|SUGGESTED\s+ACTIONS|WHAT\s+DO\s+YOU\s+DO\??)(?:\*{0,2})\s*:\s*([\s\S]*?)(?=(?:(?:\n|\s+)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE|PHASE)\b(?:\*{0,2})\s*:)|$)/i;
 
   let narrative = sanitized;
   let choiceBlock: string | null = null;

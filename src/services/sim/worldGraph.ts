@@ -11,6 +11,7 @@ import type {
   RoomEnemy,
   RoomExit,
   RoomFeature,
+  RoomLootSpot,
   RoomShelterKind,
   ScavengeLootTag,
   WorldConfig,
@@ -197,6 +198,65 @@ function inferNodeLootTags(node: CampaignMapNode): ScavengeLootTag[] {
  * - Hidden regenerating `scavengeResource` pool per room
  * - Darkness, indoor shelter, heat source, noise level, room enemies & corpse storage
  */
+/**
+ * Deterministically builds 3–4 grounded searchable container spots for a room
+ * based on its place type so scavenging & GM narration always agree on WHERE items were found.
+ */
+export function generateRoomSpotsForNode(node: Pick<CampaignMapNode, 'id' | 'title' | 'kind'>): RoomLootSpot[] {
+  const hay = `${node.title} ${node.kind}`.toLowerCase();
+  let specs: Array<{ name: string; category: RoomLootSpot['category'] }>;
+
+  if (/\b(house|apartment|home|suburban|bedroom|kitchen|cabin|cottage|flat)\b/.test(hay)) {
+    specs = [
+      { name: 'Kitchen Cabinets', category: 'food' },
+      { name: 'Bathroom Medicine Chest', category: 'medical' },
+      { name: 'Hallway Linen Closet', category: 'materials' },
+      { name: 'Utility Drawer', category: 'tools' },
+    ];
+  } else if (/\b(pharmacy|clinic|hospital|ward|triage|apothecary|med)\b/.test(hay)) {
+    specs = [
+      { name: 'Pharmacy Shelving', category: 'medical' },
+      { name: 'Locked Med Cabinet', category: 'medical' },
+      { name: 'Triage Supply Cart', category: 'materials' },
+      { name: 'Staff Breakroom', category: 'food' },
+    ];
+  } else if (/\b(garage|warehouse|dock|workshop|shed|factory|depot|hangar)\b/.test(hay)) {
+    specs = [
+      { name: 'Metal Workbench', category: 'tools' },
+      { name: 'Rolling Tool Chest', category: 'tools' },
+      { name: 'Stacked Supply Crates', category: 'materials' },
+      { name: 'Storage Locker', category: 'gear' },
+    ];
+  } else if (/\b(basement|closet|cellar|vault|bunker|corridor|stairwell|tunnel|sewer)\b/.test(hay)) {
+    specs = [
+      { name: 'Metal Shelving', category: 'materials' },
+      { name: 'Dusty Footlocker', category: 'gear' },
+      { name: 'Utility Fuse Box', category: 'tools' },
+    ];
+  } else if (/\b(police|station|office|civic|school|library|store|shop|pawn|market|gas)\b/.test(hay)) {
+    specs = [
+      { name: 'Back Counter & Register', category: 'gear' },
+      { name: 'Storage Shelves', category: 'food' },
+      { name: 'Staff First-Aid Box', category: 'medical' },
+      { name: 'Supply Closet', category: 'tools' },
+    ];
+  } else {
+    specs = [
+      { name: 'Abandoned Pack', category: 'gear' },
+      { name: 'Rummaged Crates', category: 'materials' },
+      { name: 'Sheltered Alcove', category: 'food' },
+      { name: 'Salvage Pile', category: 'tools' },
+    ];
+  }
+
+  return specs.map((sp, i) => ({
+    id: `spot-${node.id}-${i}`,
+    name: sp.name,
+    category: sp.category,
+    searched: false,
+  }));
+}
+
 export function ensureWorldGraph(
   map: CampaignMap,
   world?: Pick<WorldConfig, 'title' | 'setting' | 'location' | 'sceneThreat' | 'ruleset' | 'schema'>
@@ -422,12 +482,16 @@ export function ensureWorldGraph(
           })()
         : []);
 
+    const spots: RoomLootSpot[] =
+      node.spots && node.spots.length > 0 ? node.spots : generateRoomSpotsForNode(node);
+
     return {
       ...node,
       indoor,
       shelter,
       roofIntact,
       windowsBroken: node.windowsBroken ?? false,
+      spots,
       roomFacts: node.roomFacts ?? [],
       heatSource,
       lightLevel,
@@ -903,6 +967,7 @@ export function scavengeCurrentRoom(params: {
   daylight: DaylightPhase;
   currentMinute: number;
   schema?: WorldSchema;
+  spotNameOrId?: string;
   rng?: () => number;
 }): ScavengeRoomResult {
   const rng = params.rng ?? Math.random;
@@ -910,6 +975,25 @@ export function scavengeCurrentRoom(params: {
   const nodeId = getPlayerNodeId(params.map, params.actor);
   const current = params.map.nodes.find((n) => n.id === nodeId) ?? params.map.nodes[0];
   const pool = current.scavengeResource ?? 0;
+  const spots: RoomLootSpot[] =
+    current.spots && current.spots.length > 0
+      ? current.spots.map((s) => ({ ...s, foundItemNames: s.foundItemNames ? [...s.foundItemNames] : undefined }))
+      : generateRoomSpotsForNode(current);
+
+  const qSpot = (params.spotNameOrId || '').trim().toLowerCase();
+  const targetSpot =
+    (qSpot
+      ? spots.find(
+          (s) =>
+            s.id === params.spotNameOrId ||
+            s.name.toLowerCase() === qSpot ||
+            s.name.toLowerCase().includes(qSpot) ||
+            qSpot.includes(s.name.toLowerCase())
+        )
+      : undefined) ?? spots.find((s) => !s.searched);
+  const spotLocationLabel = targetSpot
+    ? `${targetSpot.name} in ${current.title}`
+    : current.title;
 
   const { isDark, hasLight } = hasActiveLightInRoom(params.participants, current, params.daylight);
   const darkPenaltyDice = isDark && !hasLight ? 1 : 0;
@@ -966,13 +1050,29 @@ export function scavengeCurrentRoom(params: {
   let noiseAdd = 12;
   let summary = '';
 
-  if (pool <= 4) {
+  if (targetSpot && targetSpot.searched) {
     drain = 0;
-    summary = `${current.title} is completely picked clean — nothing salvageable remains right now.`;
+    noiseAdd = 2;
+    summary = `${targetSpot.name} in ${current.title} has already been searched (${
+      targetSpot.foundItemNames?.length
+        ? `previously yielded ${targetSpot.foundItemNames.join(', ')}`
+        : 'picked clean'
+    }).`;
+  } else if (pool <= 4) {
+    drain = 0;
+    if (targetSpot) {
+      targetSpot.searched = true;
+      targetSpot.pickedClean = true;
+    }
+    summary = `${spotLocationLabel} is completely picked clean — nothing salvageable remains right now.`;
   } else if (roll.band === 'hit' || roll.band === 'crit') {
     foundItem = drawRoomLootItem(true);
     nextActor.gear.push(foundItem);
     nextActor.inventory = nextActor.gear.map((g) => g.name);
+    if (targetSpot) {
+      targetSpot.searched = true;
+      targetSpot.foundItemNames = [...(targetSpot.foundItemNames ?? []), foundItem.name];
+    }
     drain = roll.band === 'crit' ? 18 : 24;
     noiseAdd = 8;
     const gmStyle = params.schema?.gmPersona?.style ?? 'balanced';
@@ -982,18 +1082,26 @@ export function scavengeCurrentRoom(params: {
     const fateName = params.schema?.fateToken?.name || 'Fate Token';
     if (curFate < maxFate && rng() < fateChance) {
       nextActor = { ...nextActor, fateTokens: curFate + 1 };
-      summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name} + 1 rare ${fateName}!`;
+      summary = `Searched ${spotLocationLabel} (${roll.label}) -> found ${foundItem.name} + 1 rare ${fateName}!`;
     } else {
-      summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}!`;
+      summary = `Searched ${spotLocationLabel} (${roll.label}) -> found ${foundItem.name}!`;
     }
   } else if (roll.band === 'mixed') {
     if (rng() * 100 < odds.scavengeFindChance) {
       foundItem = drawRoomLootItem(true);
       nextActor.gear.push(foundItem);
       nextActor.inventory = nextActor.gear.map((g) => g.name);
-      summary = `Scavenged ${current.title} (${roll.label}) -> found ${foundItem.name}, making noticeable noise.`;
+      if (targetSpot) {
+        targetSpot.searched = true;
+        targetSpot.foundItemNames = [...(targetSpot.foundItemNames ?? []), foundItem.name];
+      }
+      summary = `Searched ${spotLocationLabel} (${roll.label}) -> found ${foundItem.name}, making noticeable noise.`;
     } else {
-      summary = `Rummaged through ${current.title} (${roll.label}) — came up empty and stirred up noise.`;
+      if (targetSpot) {
+        targetSpot.searched = true;
+        targetSpot.pickedClean = true;
+      }
+      summary = `Rummaged through ${spotLocationLabel} (${roll.label}) — came up empty and stirred up noise.`;
     }
     drain = 26;
     noiseAdd = 22;
@@ -1055,6 +1163,7 @@ export function scavengeCurrentRoom(params: {
             ...n,
             scavengeResource: Math.max(0, (n.scavengeResource ?? 0) - drain),
             noiseLevel: Math.min(100, (n.noiseLevel ?? 0) + noiseAdd),
+            spots,
             ...(spawnedEnemy ? { enemies: [...(n.enemies ?? []), spawnedEnemy] } : {}),
           }
         : n

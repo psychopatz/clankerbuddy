@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { CharacterProfile, WorldConfig } from '../../types/rpg';
 import { auditNarrationConsistencyFast } from '../decision/client';
 import { buildLiveWorldTruthBlock } from '../llm/promptBuilder';
-import { resolveTurnConsequences } from '../rpg/director';
+import { extractGmSceneUpdate, resolveTurnConsequences } from '../rpg/director';
 import { inspectActionCapabilities } from '../rpg/loadout';
-import { computeCharacterRollModifiers, detectDeliberateHarmIntent } from '../rpg/mechanics';
+import { computeCharacterRollModifiers, detectDeliberateHarmIntent, parseGmResponseWithChoices } from '../rpg/mechanics';
 import { createHealthyBody, inflictWound } from './body';
 import { compileAndExecuteTextIntents } from './intentCompiler';
 import { createInitialNeeds } from './physiology';
 import { createInitialSkills } from './skills';
+import { generateRoomSpotsForNode } from './worldGraph';
 import { createDefaultWorldSchema } from './worldSchema';
 
 function makeActor(id: string, name: string, overrides: Partial<CharacterProfile> = {}): CharacterProfile {
@@ -284,5 +285,21 @@ describe('v0.23.5 Semantic Harm, Unified Primitives, Bandaging & Stamina Rest', 
     expect(compiled.mutated).toBe(true);
     expect(compiled.blockObjectiveProgress).toBe(true);
     expect(compiled.actor.hp).toBeLessThan(100);
+  });
+
+  it('generates grounded room loot spots and strips inline DIRECTOR/CHOICES leaks cleanly', () => {
+    const spots = generateRoomSpotsForNode({
+      id: 'node-house',
+      title: 'Quiet Suburban House, Elmwood Heights',
+      kind: 'start',
+    });
+    expect(spots.length).toBeGreaterThanOrEqual(3);
+    expect(spots.some((s) => s.name === 'Kitchen Cabinets')).toBe(true);
+
+    const leaked =
+      'The hatch slams shut behind him. Noise meter: +5. Stress: 21/100 — Lingering. DIRECTOR: PHASE: standard; MECHANIC: Noise +5. CHOICES: 1. Investigate stairwell; 2. Check elevator.';
+    const afterChoices = parseGmResponseWithChoices(leaked, ['bob']);
+    const afterDirector = extractGmSceneUpdate(afterChoices.content);
+    expect(afterDirector.cleanedProse).toBe('The hatch slams shut behind him.');
   });
 });

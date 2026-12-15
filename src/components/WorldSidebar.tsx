@@ -12,9 +12,16 @@ interface WorldSidebarProps {
   onSelectTab: (tab: SidebarTab) => void;
   oocCount: number;
   onClose?: () => void;
+  onOpenMapModal?: () => void;
 }
 
-export function WorldSidebar({ activeTab, onSelectTab, oocCount, onClose }: WorldSidebarProps) {
+export function WorldSidebar({
+  activeTab,
+  onSelectTab,
+  oocCount,
+  onClose,
+  onOpenMapModal,
+}: WorldSidebarProps) {
   const roomId = useRpgStore((s) => s.roomId);
   const role = useRpgStore((s) => s.role);
   const world = useRpgStore((s) => s.world);
@@ -117,7 +124,7 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount, onClose }: Worl
           ) : activeTab === 'party' ? (
             <PartyTab />
           ) : (
-            <WorldTab />
+            <WorldTab onOpenMapModal={onOpenMapModal} />
           )}
         </div>
       )}

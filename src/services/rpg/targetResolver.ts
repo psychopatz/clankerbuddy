@@ -241,15 +241,39 @@ export function buildAtSuggestions(params: {
   const q = params.query.trim().toLowerCase();
   const current = getPlayerNode(params.map ?? undefined, params.actor);
   const currentId = current?.id;
-  const items: AtSuggestionItem[] = [
-    { id: 'act-walk', insertText: '@walk ', label: '@walk <place>', sublabel: 'Follow connected map path', group: 'action', emoji: '👣' },
-    { id: 'act-scavenge', insertText: '@scavenge ', label: '@scavenge', sublabel: 'Search area for supplies', group: 'action', emoji: '🔎' },
-    { id: 'act-inspect', insertText: '@inspect ', label: '@inspect', sublabel: 'Examine objects or exits', group: 'action', emoji: '👁️' },
+  const items: AtSuggestionItem[] = [];
+  const templateItems: AtSuggestionItem[] = [
+    { id: 'act-walk', insertText: '@walk ', label: '@walk <place>', sublabel: 'Move to connected room', group: 'action', emoji: '👣' },
+    { id: 'act-search', insertText: '@search ', label: '@search <spot>', sublabel: 'Loot a room container', group: 'action', emoji: '🔎' },
+    { id: 'act-inspect', insertText: '@inspect ', label: '@inspect <object>', sublabel: 'Examine room features', group: 'action', emoji: '👁️' },
     { id: 'act-attack', insertText: '@attack ', label: '@attack <target>', sublabel: 'Engage a hostile', group: 'action', emoji: '⚔️' },
-    { id: 'act-rest', insertText: '@rest 1 hour', label: '@rest <duration>', sublabel: 'Rest & recover fatigue', group: 'action', emoji: '☕' },
+    { id: 'act-rest', insertText: '@rest 1 hour', label: '@rest <duration>', sublabel: 'Rest & recover', group: 'action', emoji: '☕' },
   ];
 
   if (current && params.map) {
+    // Concrete unsearched RoomLootSpots first so `@search` and `@` are immediately actionable!
+    for (const spot of (current.spots ?? []).filter((s) => !s.searched)) {
+      items.push({
+        id: `spot-${spot.id}`,
+        insertText: `Search ${spot.name} for supplies`,
+        label: `@search ${spot.name}`,
+        sublabel: `Unsearched · ${spot.category}`,
+        group: 'object',
+        emoji: '🔎',
+        targetLabel: spot.name,
+      });
+    }
+    for (const feat of (current.features ?? []).filter((f) => !f.inspected)) {
+      items.push({
+        id: `ft-${feat.id}`,
+        insertText: `Inspect ${feat.name}`,
+        label: `@inspect ${feat.name}`,
+        sublabel: 'Unchecked feature',
+        group: 'object',
+        emoji: '👁️',
+        targetLabel: feat.name,
+      });
+    }
     for (const npc of (params.npcs ?? []).filter((n) => n.currentNodeId === currentId)) {
       items.push({
         id: `npc-${npc.id}`,
@@ -286,17 +310,6 @@ export function buildAtSuggestions(params: {
         group: 'actor',
         emoji: '💀',
         targetLabel: enemy.name,
-      });
-    }
-    for (const feat of current.features ?? []) {
-      items.push({
-        id: `ft-${feat.id}`,
-        insertText: `@${feat.name} `,
-        label: feat.name,
-        sublabel: 'Room object',
-        group: 'object',
-        emoji: '📦',
-        targetLabel: feat.name,
       });
     }
     // Include direct discovered exits AND unlocked nextNodeIds when room is cleared (matches Path Unlocked!)
@@ -358,12 +371,14 @@ export function buildAtSuggestions(params: {
     }
   }
 
-  if (!q) return items.slice(0, 10);
+  const allItems = [...items, ...templateItems];
 
-  // When typing `@walk` or `@walk <place>`, prioritize reachable places directly!
+  if (!q) return allItems.slice(0, 10);
+
+  // When typing `@walk`, `@search`, or `@inspect`, prioritize concrete matching targets directly!
   if (/^walk(?:\s+(.*))?$/i.test(q)) {
     const placeQuery = (q.replace(/^walk\s*/i, '') || '').trim();
-    const places = items.filter((it) => it.group === 'place');
+    const places = allItems.filter((it) => it.group === 'place');
     const matchedPlaces = placeQuery
       ? places.filter(
           (p) =>
@@ -375,8 +390,24 @@ export function buildAtSuggestions(params: {
       return matchedPlaces.slice(0, 10);
     }
   }
+  if (/^(?:search|scavenge)(?:\s+(.*))?$/i.test(q)) {
+    const spotQuery = (q.replace(/^(?:search|scavenge)\s*/i, '') || '').trim();
+    const spots = allItems.filter((it) => it.id.startsWith('spot-'));
+    const matchedSpots = spotQuery
+      ? spots.filter((s) => s.label.toLowerCase().includes(spotQuery))
+      : spots;
+    if (matchedSpots.length > 0) return matchedSpots.slice(0, 8);
+  }
+  if (/^inspect(?:\s+(.*))?$/i.test(q)) {
+    const featQuery = (q.replace(/^inspect\s*/i, '') || '').trim();
+    const feats = allItems.filter((it) => it.id.startsWith('ft-'));
+    const matchedFeats = featQuery
+      ? feats.filter((f) => f.label.toLowerCase().includes(featQuery))
+      : feats;
+    if (matchedFeats.length > 0) return matchedFeats.slice(0, 8);
+  }
 
-  return items
+  return allItems
     .filter(
       (it) =>
         it.label.toLowerCase().includes(q) ||

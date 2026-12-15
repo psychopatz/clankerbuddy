@@ -807,8 +807,9 @@ function normalizePhaseToken(raw: string): SceneBeatPhase | undefined {
  * by the GM so raw schema keys NEVER leak into visible story prose.
  */
 export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
+  // Match both newline-delimited AND inline `DIRECTOR: PHASE: ...` blocks so schema keys NEVER leak!
   const explicitRx =
-    /(?:^|\n)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:?\s*\n([\s\S]*?)(?=(?:\n(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
+    /(?:^|\n|\s+)(?:\*{0,2}|#{1,3}\s*)(?:DIRECTOR|SCENE_UPDATE)(?:\*{0,2})\s*:\s*([\s\S]*?)(?=(?:(?:\n|\s+)(?:\*{0,2}|#{1,3}\s*)(?:CHOICES|OPTIONS)\b)|$)/i;
   // Also catch headerless blocks starting with PHASE: / LOCATION: / OBJECTIVE: / ROOM_CLEARED: / NPC_STANCE: / NPC_TRUST: / WOUND_DETAIL: / CRAFT: / TIME_MINS: / METER: / WEATHER:
   const headerlessRx =
     /(?:^|\n)((?:\s*(?:[-*•]\s*)?(?:\*{0,2})(?:PHASE|BEAT|NOTE|PROGRESS|ROOM_CLEARED|CLEARED|REWARD|LOOT|LOCATION|OBJECTIVE|THREAT|TARGETS?|NPC_STANCE|NPC_STATUS|NPC_TRUST|NPC_FEELING|NPC_INTRODUCED|NPC_SECRET_REVEALED|NPC|WOUND_DETAIL|CRAFT|TIME_MINS|METER|WEATHER|GOAL_ADD|GOAL_FLAG)(?:\*{0,2})\s*:\s*[^\n]+(?:\n|$))+)/i;
@@ -824,6 +825,10 @@ export function extractGmSceneUpdate(rawProse: string): ParsedSceneEvolution {
       '\n\n' +
       rawProse.slice(explicitMatch.index + explicitMatch[0].length).trimStart()
     ).trim();
+    // Also strip trailing inline mechanical echoes like "Noise meter: +5. Stress: 21/100 — ..."
+    cleanedProse = cleanedProse
+      .replace(/(?:\s+(?:Noise(?:\s+meter)?|Stress|Infection|Generator\s+Fuel|HP|Stamina)\s*:\s*[+-]?\d+(?:\/\d+)?(?:\s*[—-][^.]+)?\.?)+$/i, '')
+      .trim();
   } else {
     const hlMatch = headerlessRx.exec(rawProse);
     if (hlMatch && hlMatch.index >= Math.min(20, rawProse.length - 1)) {

@@ -59,9 +59,8 @@ import {
 } from '../../services/sim/worldGraph';
 import { estimateItemBaseValue } from '../../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../../store/useRpgStore';
-import { SectorMapView } from './SectorMapView';
 
-export function WorldTab() {
+export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
   const role = useRpgStore((s) => s.role);
   const selfPeerId = useRpgStore((s) => s.selfPeerId);
   const activeAccount = useRpgStore(getActiveAccount);
@@ -72,9 +71,7 @@ export function WorldTab() {
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const summarizeStoryToMemory = useRpgStore((s) => s.summarizeStoryToMemory);
   const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
-  const voteForMapNode = useRpgStore((s) => s.voteForMapNode);
-  const inspectRoomAction = useRpgStore((s) => s.inspectRoomAction);
-  const scavengeRoomAction = useRpgStore((s) => s.scavengeRoomAction);
+  const submitEntry = useRpgStore((s) => s.submitEntry);
   const lootCorpseAction = useRpgStore((s) => s.lootCorpseAction);
   const tradeWithNpcAction = useRpgStore((s) => s.tradeWithNpcAction);
   const recruitNpcAction = useRpgStore((s) => s.recruitNpcAction);
@@ -198,19 +195,30 @@ export function WorldTab() {
         </div>
       )}
 
-      {/* FTL / Binding of Isaac Branching Sector Map (Split-Party Player Pins & Backtracking) */}
+      {/* Dedicated Sector Map Shortcut (no duplicate mini-graph cluttering the sidebar!) */}
       {world.campaignMap && (
-        <SectorMapView
-          map={world.campaignMap}
-          onTravel={travelToMapNode}
-          onVote={voteForMapNode}
-          onlineCount={Math.max(1, onlineAccountIds.length)}
-          myAccountId={myAccountId}
-          playerNodeId={myNode?.id}
-          participants={participants}
-          isHost={isHost}
-          disabled={aiBusy || isDead}
-        />
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-zinc-900/65 px-3 py-2 text-xs">
+          <div className="min-w-0">
+            <div className="truncate font-semibold text-zinc-100">
+              {myNode?.title || world.location}
+            </div>
+            <div className="font-mono text-[10px] text-zinc-400">
+              Sector {world.campaignMap.sectorNumber ?? 1} · {world.campaignMap.nodes.filter((n) => n.visited).length}/
+              {world.campaignMap.nodes.length} explored · {myVisibleExits.length} known exit
+              {myVisibleExits.length === 1 ? '' : 's'}
+            </div>
+          </div>
+          {onOpenMapModal && (
+            <button
+              type="button"
+              onClick={onOpenMapModal}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
+            >
+              <Compass className="h-3.5 w-3.5" />
+              Open Map
+            </button>
+          )}
+        </div>
       )}
 
       {/* Animated DinoSystem-style Perceived Shelter & Climate HUD + Claimable Safehouse */}
@@ -261,31 +269,99 @@ export function WorldTab() {
             </div>
           </div>
 
-          {/* Primary Room Actions: Inspect & Risky Scavenge */}
+          {/* Primary Room Actions: Unified through submitEntry so GM always narrates & advances turn */}
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               disabled={aiBusy || isDead || uninspectedFeatures.length === 0}
-              onClick={() => inspectRoomAction(uninspectedFeatures[0]?.id)}
+              onClick={() =>
+                submitEntry(
+                  'action',
+                  `Inspect ${uninspectedFeatures[0]?.name || myNode.title}`,
+                  { forceRoll: false }
+                )
+              }
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/35 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-900/50 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Search room features to uncover hidden exits, keys, and clues (+12m)"
+              title="Inspect room features to uncover hidden exits, keys, and clues (+12m)"
             >
               <Eye className="h-3.5 w-3.5" />
               {uninspectedFeatures.length > 0
                 ? `Inspect (${uninspectedFeatures.length})`
-                : 'Searched'}
+                : 'Inspected'}
             </button>
             <button
               type="button"
               disabled={aiBusy || isDead}
-              onClick={() => scavengeRoomAction()}
+              onClick={() => {
+                const nextSpot = (myNode.spots ?? []).find((sp) => !sp.searched);
+                submitEntry(
+                  'action',
+                  nextSpot
+                    ? `Search ${nextSpot.name} for supplies`
+                    : `Scavenge ${myNode.title} for supplies`,
+                  { forceRoll: false }
+                );
+              }}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-900/45 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Rummage for supplies (Dice roll · +20m · risk of cuts or attracting encounters)"
+              title="Search grounded room containers for supplies (+20m)"
             >
               <PackageSearch className="h-3.5 w-3.5" />
-              Scavenge
+              Search Spot
             </button>
           </div>
+
+          {/* Abstracted Grounded Room Spots (Containers & Loot Locations) */}
+          {myNode.spots && myNode.spots.length > 0 && (
+            <div className="space-y-1 border-t border-zinc-800/75 pt-2">
+              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
+                <span>Searchable Spots</span>
+                <span className="font-mono text-[9px] text-zinc-400">
+                  {myNode.spots.filter((s) => !s.searched).length}/{myNode.spots.length} unchecked
+                </span>
+              </div>
+              {myNode.spots.map((spot) => (
+                <div
+                  key={spot.id}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-zinc-950/75 px-2 py-1 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div
+                      className={`truncate ${
+                        spot.searched ? 'text-zinc-500' : 'text-zinc-200'
+                      }`}
+                    >
+                      {spot.name}
+                    </div>
+                    {spot.searched && (
+                      <div className="truncate font-mono text-[9px] text-emerald-400/85">
+                        {spot.foundItemNames && spot.foundItemNames.length > 0
+                          ? `Found: ${spot.foundItemNames.join(', ')}`
+                          : 'Picked clean'}
+                      </div>
+                    )}
+                  </div>
+                  {!spot.searched ? (
+                    <button
+                      type="button"
+                      disabled={aiBusy || isDead}
+                      onClick={() =>
+                        submitEntry('action', `Search ${spot.name} for supplies`, {
+                          forceRoll: false,
+                        })
+                      }
+                      className="shrink-0 rounded border border-amber-500/35 bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-900/55 disabled:opacity-40"
+                    >
+                      Search
+                    </button>
+                  ) : (
+                    <span className="shrink-0 font-mono text-[9px] text-zinc-500">
+                      searched
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Inspectable Features */}
           {myNode.features && myNode.features.length > 0 && (
@@ -309,7 +385,9 @@ export function WorldTab() {
                     <button
                       type="button"
                       disabled={aiBusy || isDead}
-                      onClick={() => inspectRoomAction(feat.id)}
+                      onClick={() =>
+                        submitEntry('action', `Inspect ${feat.name}`, { forceRoll: false })
+                      }
                       className="shrink-0 rounded border border-sky-500/35 bg-sky-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-900/55 disabled:opacity-40"
                     >
                       Inspect
