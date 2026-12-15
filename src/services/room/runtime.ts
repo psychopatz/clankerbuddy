@@ -105,6 +105,7 @@ export class RoomSessionRuntime {
   processedClientMsgIds = new Set<string>();
   peerToAccountMap = new Map<string, string>();
   kickedAccountIds = new Set<string>();
+  prebakingNodeIds = new Set<string>();
 
   // App-scoped toast auto-dismiss timers
   toastTimers = new Map<string, number>();
@@ -176,6 +177,7 @@ export class RoomSessionRuntime {
     this.processedClientMsgIds.clear();
     this.peerToAccountMap.clear();
     this.kickedAccountIds.clear();
+    this.prebakingNodeIds.clear();
     this.guestHadSynced = false;
     this.guestLostHost = false;
     this.lastTypingBroadcastAt = 0;

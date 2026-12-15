@@ -402,7 +402,7 @@ export function syncBodySummary(body: BodyState): BodyState {
     ...body,
     overallHealth: deceased ? 0 : clamp(overallHealth, 0, 100),
     systemicDamage: Number(systemicDamage.toFixed(2)),
-    bleedingRate: Number(bleedingRate.toFixed(2)),
+    bleedingRate: Number(Math.min(28, bleedingRate).toFixed(2)),
     openWoundCount,
     bandagedWoundCount,
     incapacitated,
@@ -614,7 +614,10 @@ export function inflictWound(params: {
       params.contamination !== undefined ? params.contamination : tpl.defaultContamination ?? null,
     severity: effectiveSeverity,
     bleedingRate: Number(
-      (tpl.bleedPerHour * sevScale * partDef.bleedMultiplier * vitMods.bleedRateScale).toFixed(1)
+      Math.min(
+        effectiveSeverity <= 1 ? 4 : effectiveSeverity === 2 ? 9 : effectiveSeverity === 3 ? 16 : 24,
+        tpl.bleedPerHour * sevScale * partDef.bleedMultiplier * vitMods.bleedRateScale
+      ).toFixed(1)
     ),
     painLevel: clamp(Math.round(tpl.pain * sevScale), 5, 85),
     infectionLevel: tpl.defaultContamination || params.contamination ? 12 : 0,

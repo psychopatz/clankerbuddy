@@ -19,6 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getDaylightPhase, getLunarPhaseInfo } from '../services/sim/clock';
+import { SceneVignetteModal, type SceneVignetteState } from './stage/SceneVignetteModal';
 import { computeEnemyDangerTiles, type GridCoord } from '../services/sim/entityAi';
 import { getFollowersOfAccount } from '../services/sim/npcs';
 import {
@@ -67,9 +68,9 @@ const STANCE_CONFIG: Record<
   MoveStance,
   { label: string; interiorCost: number; overworldCost: number; steps: number; noise: number }
 > = {
-  sneak: { label: 'Sneak', interiorCost: 4, overworldCost: 8, steps: 1, noise: 0 },
-  walk: { label: 'Walk', interiorCost: 3, overworldCost: 6, steps: 1, noise: 2 },
-  sprint: { label: 'Sprint', interiorCost: 7, overworldCost: 12, steps: 2, noise: 12 },
+  sneak: { label: 'Sneak', interiorCost: 1, overworldCost: 3, steps: 1, noise: 0 },
+  walk: { label: 'Walk', interiorCost: 1, overworldCost: 3, steps: 1, noise: 0 },
+  sprint: { label: 'Sprint', interiorCost: 3, overworldCost: 6, steps: 2, noise: 8 },
 };
 
 interface WorldStageCanvasProps {
@@ -112,6 +113,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const voteTimeSkip = useRpgStore((s) => s.voteTimeSkip);
   const toggleSleepAction = useRpgStore((s) => s.toggleSleepAction);
   const advanceSleepingTick = useRpgStore((s) => s.advanceSleepingTick);
+  const imageStatus = useRpgStore((s) => s.imageStatus);
+  const requestSceneImage = useRpgStore((s) => s.requestSceneImage);
+  const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
+  const prebakeRoomVignettes = useRpgStore((s) => s.prebakeRoomVignettes);
+  const markRoomEntrySeen = useRpgStore((s) => s.markRoomEntrySeen);
 
   const myAccountId = activeAccount?.id || selfPeerId;
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
@@ -137,6 +143,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const [panel, setPanel] = useState<InteractionPanelMode>({ kind: 'closed' });
   const [promptTarget, setPromptTarget] = useState<SpatialEntityMarker | null>(null);
   const [promptPeerId, setPromptPeerId] = useState<string | null>(null);
+  const [sceneModal, setSceneModal] = useState<SceneVignetteState | null>(null);
+  const sleepStartMinRef = useRef<number | null>(null);
   const [hoveredEnemyId, setHoveredEnemyId] = useState<string | null>(null);
   const [ripples, setRipples] = useState<NoiseRipple[]>([]);
   const [hoverInfo, setHoverInfo] = useState<{ label: string; detail: string } | null>(null);
@@ -434,6 +442,110 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }, 120);
   }, []);
 
+  const openInteractionTarget = useCallback(
+    (target: SpatialEntityMarker) => {
+      if (target.kind === 'spot' || target.kind === 'feature') {
+        const spot = currentNode?.spots?.find((s) => s.id === target.refId);
+        const feat = currentNode?.features?.find((f) => f.id === target.refId);
+        const subRoom =
+          viewMode === 'interior' && interior
+            ? getSubRoomAt(interior, target.x, target.y)?.name
+            : undefined;
+        const vignette =
+          spot?.vignette ||
+          feat?.vignette ||
+          feat?.clueText ||
+          (target.kind === 'spot'
+            ? `You pause beside ${target.label}${subRoom ? ` in the ${subRoom}` : ''}, sizing up whatever usable supplies might still be tucked inside.`
+            : `You take a closer look at ${target.label}${subRoom ? ` in the ${subRoom}` : ''}, checking for hidden mechanisms, clues, or structural wear.`);
+        setPromptTarget(null);
+        setPromptPeerId(null);
+        setSceneModal({
+          kind: 'object',
+          entity: target,
+          vignette,
+          subRoomLabel: subRoom,
+          alreadyDone: Boolean(spot?.searched || feat?.inspected || target.searched),
+        });
+        return;
+      }
+      setSceneModal(null);
+      setPromptTarget(target);
+    },
+    [currentNode, viewMode, interior]
+  );
+
+  // Background LLM pre-bake + First-Visit Area Arrival Scene Card (once per player per interior landmark)
+  useEffect(() => {
+    if (!world || world.gameMode !== 'adventure' || !currentNode) return;
+    if (viewMode !== 'interior') return;
+    prebakeRoomVignettes(currentNode.id);
+    if (
+      !currentNode.entrySeenByAccountIds?.includes(myAccountId) &&
+      panel.kind === 'closed' &&
+      !combatActive
+    ) {
+      setSceneModal((prev) => {
+        if (prev?.kind === 'area_entry' && prev.node.id === currentNode.id) {
+          return {
+            ...prev,
+            node: currentNode,
+          };
+        }
+        if (prev) return prev;
+        return {
+          kind: 'area_entry',
+          node: currentNode,
+          weatherLabel: world.weather?.customLabel || world.weather?.kind || 'Clear',
+          tempC: world.weather?.ambientTempC ?? 17,
+        };
+      });
+    }
+  }, [
+    world?.gameMode,
+    currentNode?.id,
+    currentNode?.imageDataUrl,
+    currentNode?.entryVignette,
+    currentNode?.entrySeenByAccountIds,
+    viewMode,
+    myAccountId,
+    panel.kind,
+    combatActive,
+    prebakeRoomVignettes,
+  ]);
+
+  // Wake-Up Scene Card when waking after >= 60 minutes of sleep
+  useEffect(() => {
+    const nowMin = world?.clock?.totalMinutes ?? 0;
+    if (isMySleeping) {
+      if (sleepStartMinRef.current === null) {
+        sleepStartMinRef.current = nowMin;
+      }
+      return;
+    }
+    if (sleepStartMinRef.current !== null) {
+      const sleptMins = Math.max(0, nowMin - sleepStartMinRef.current);
+      sleepStartMinRef.current = null;
+      if (sleptMins >= 60 && world?.clock) {
+        const hrs = (sleptMins / 60).toFixed(1).replace(/\.0$/, '');
+        const h = world.clock.hour;
+        const m = String(world.clock.minute).padStart(2, '0');
+        const h12 = h % 12 === 0 ? 12 : h % 12;
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        const weatherLabel = world.weather?.customLabel || world.weather?.kind || 'Clear';
+        const tempC = world.weather?.ambientTempC ?? 17;
+        const tiredness = Math.round(myProfile?.needs?.fatigue ?? 0);
+        setSceneModal({
+          kind: 'wake_up',
+          timeLabel: `Day ${world.clock.day} · ${h12}:${m} ${ampm}`,
+          weatherLabel,
+          tempC,
+          summary: `You wake after ${hrs}h of rest in ${currentNode?.title || 'shelter'}. Fatigue now sits at ${tiredness}% as ${weatherLabel.toLowerCase()} settles outside (${Math.round(tempC)}°C).`,
+        });
+      }
+    }
+  }, [isMySleeping, world?.clock?.totalMinutes]);
+
   // Execute confirmed action from the Quick Interaction Prompt Modal
   const executeEntityAction = useCallback(
     (target: SpatialEntityMarker, overrideKind?: 'search' | 'inspect' | 'talk' | 'use' | 'attack') => {
@@ -545,8 +657,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               targetKind: 'npc',
             });
           } else if (!(bumpedEntity.kind === 'spot' && bumpedEntity.searched)) {
-            // Only auto-open Quick Prompt for unsearched containers, features & facilities (no spam on empty looted piles!)
-            setPromptTarget(bumpedEntity);
+            // Only auto-open Quick Prompt / Scene Card for unsearched containers, features & facilities (no spam on empty looted piles!)
+            openInteractionTarget(bumpedEntity);
           }
           return;
         }
@@ -653,6 +765,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     if (!world || world.gameMode !== 'adventure') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (sceneModal) {
+          if (sceneModal.kind === 'area_entry') markRoomEntrySeen(sceneModal.node.id);
+          setSceneModal(null);
+          return;
+        }
         if (promptTarget || promptPeerId) {
           setPromptTarget(null);
           setPromptPeerId(null);
@@ -667,27 +784,72 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (isDrawerOpen || isMySleeping) return;
 
-      // Walking away with WASD / Arrows automatically cancels any open Quick Prompt and moves immediately!
-      if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
-        e.preventDefault();
+      const dismissActiveOverlay = () => {
+        if (sceneModal) {
+          if (sceneModal.kind === 'area_entry') markRoomEntrySeen(sceneModal.node.id);
+          setSceneModal(null);
+        }
         if (promptTarget) setPromptTarget(null);
         if (promptPeerId) setPromptPeerId(null);
+      };
+
+      // Walking away with WASD / Arrows automatically cancels any open Quick Prompt / Scene Card and moves immediately!
+      if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        dismissActiveOverlay();
         stepBy(0, -1);
       } else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
         e.preventDefault();
-        if (promptTarget) setPromptTarget(null);
-        if (promptPeerId) setPromptPeerId(null);
+        dismissActiveOverlay();
         stepBy(0, 1);
       } else if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
         e.preventDefault();
-        if (promptTarget) setPromptTarget(null);
-        if (promptPeerId) setPromptPeerId(null);
+        dismissActiveOverlay();
         stepBy(-1, 0);
       } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
         e.preventDefault();
-        if (promptTarget) setPromptTarget(null);
-        if (promptPeerId) setPromptPeerId(null);
+        dismissActiveOverlay();
         stepBy(1, 0);
+      } else if ((e.key === 'Enter' || e.key === 'e' || e.key === 'E') && sceneModal) {
+        e.preventDefault();
+        if (sceneModal.kind === 'area_entry') {
+          markRoomEntrySeen(sceneModal.node.id);
+          setSceneModal(null);
+        } else if (sceneModal.kind === 'wake_up') {
+          setSceneModal(null);
+        } else if (sceneModal.kind === 'object') {
+          if (sceneModal.searchedNow || sceneModal.alreadyDone) {
+            setSceneModal(null);
+          } else {
+            const target = sceneModal.entity;
+            executeEntityAction(target, target.kind === 'spot' ? 'search' : 'inspect');
+            const freshState = useRpgStore.getState();
+            const freshNode = freshState.world?.campaignMap?.nodes.find((n) => n.id === currentNode?.id);
+            const freshSpot = freshNode?.spots?.find((s) => s.id === target.refId);
+            const freshGear = freshState.participants[myAccountId]?.gear ?? [];
+            const foundNames = freshSpot?.foundItemNames ?? [];
+            const usable =
+              freshGear.find(
+                (item) =>
+                  foundNames.includes(item.name) &&
+                  (item.kind === 'food' ||
+                    item.kind === 'water' ||
+                    item.kind === 'medical' ||
+                    item.kind === 'consumable')
+              ) ?? null;
+            setSceneModal((prev) =>
+              prev && prev.kind === 'object'
+                ? {
+                    ...prev,
+                    alreadyDone: true,
+                    searchedNow: true,
+                    foundItemNames: foundNames,
+                    usableItem: usable,
+                  }
+                : null
+            );
+          }
+        }
       } else if ((e.key === 'Enter' || e.key === 'e' || e.key === 'E') && promptTarget) {
         e.preventDefault();
         const act =
@@ -703,11 +865,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         executeEntityAction(promptTarget, act);
       } else if ((e.key === 'e' || e.key === 'E') && nearbyInteractables[0]) {
         e.preventDefault();
-        setPromptTarget(nearbyInteractables[0]);
+        openInteractionTarget(nearbyInteractables[0]);
       } else if (e.key === ' ') {
         e.preventDefault();
-        if (promptTarget) setPromptTarget(null);
-        if (promptPeerId) setPromptPeerId(null);
+        dismissActiveOverlay();
         proposeTimeSkip(15, 'End Turn');
       }
     };
@@ -718,6 +879,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     panel.kind,
     promptTarget,
     promptPeerId,
+    sceneModal,
+    openInteractionTarget,
+    markRoomEntrySeen,
+    currentNode?.id,
+    myAccountId,
     executeEntityAction,
     combatActive,
     isDrawerOpen,
@@ -821,7 +987,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           initiator: stance === 'sneak' ? 'player' : 'mutual',
         });
       } else {
-        setPromptTarget(clickedEnt);
+        openInteractionTarget(clickedEnt);
       }
       return;
     }
@@ -1650,8 +1816,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Auto-fading 3rd-Person Party Chronicle Ticker (bottom-left, non-intrusive visual storytelling) */}
-        {!isDrawerOpen && latestChronicleTicker && (
+        {/* Auto-fading 3rd-Person Party Chronicle Ticker (hidden whenever any modal/card is open — zero collisions!) */}
+        {!isDrawerOpen && !promptTarget && !sceneModal && latestChronicleTicker && (
           <div className="absolute bottom-16 left-3 z-10 max-w-md sm:bottom-14">
             <div className="flex items-start gap-2 rounded-xl border border-zinc-700/80 bg-zinc-950/88 px-3 py-2 text-[11px] leading-snug text-zinc-200 shadow-xl backdrop-blur-md">
               <button
@@ -1681,17 +1847,17 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Contextual Nearby [E] Action Pills (ONLY rendered when actually adjacent — zero clutter when exploring!) */}
-        {!isDrawerOpen && (
+        {/* Contextual Nearby [E] Action Pills (hidden whenever any modal/card is open — zero collisions!) */}
+        {!isDrawerOpen && !promptTarget && !sceneModal && (
           <div className="absolute right-3 bottom-16 flex w-64 flex-col gap-2 sm:bottom-14 sm:w-72">
-            {nearbyInteractables.length > 0 && !promptTarget && (
+            {nearbyInteractables.length > 0 && (
               <div className="rounded-xl border border-amber-500/35 bg-zinc-950/90 p-2 text-[11px] shadow-xl backdrop-blur-md">
                 <div className="space-y-1">
                   {nearbyInteractables.slice(0, 3).map((ent) => (
                     <button
                       key={ent.id}
                       type="button"
-                      onClick={() => setPromptTarget(ent)}
+                      onClick={() => openInteractionTarget(ent)}
                       className="flex w-full items-center justify-between gap-2 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1.5 text-left text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/25"
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
@@ -1748,6 +1914,58 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
       </div>
+
+      {/* Unified Scene Vignette Modal (First-Visit Area Arrival, Object/Container Story Card, Wake-Up Beat) */}
+      {!isDrawerOpen && sceneModal && (
+        <SceneVignetteModal
+          scene={sceneModal}
+          imageStatus={imageStatus}
+          biomeAccent={palette?.interiorAccent || '#38bdf8'}
+          onClose={() => {
+            if (sceneModal.kind === 'area_entry') {
+              markRoomEntrySeen(sceneModal.node.id);
+            }
+            setSceneModal(null);
+          }}
+          onPaintScene={(node) => {
+            const autoPrompt = `${node.title}, ${node.summary}, ${node.threatLabel}, grounded tabletop RPG environment, atmospheric wide shot`;
+            void requestSceneImage(autoPrompt);
+          }}
+          onExecuteObject={(target) => {
+            executeEntityAction(target, target.kind === 'spot' ? 'search' : 'inspect');
+            const freshState = useRpgStore.getState();
+            const freshNode = freshState.world?.campaignMap?.nodes.find(
+              (n) => n.id === currentNode?.id
+            );
+            const freshSpot = freshNode?.spots?.find((s) => s.id === target.refId);
+            const freshGear = freshState.participants[myAccountId]?.gear ?? [];
+            const foundNames = freshSpot?.foundItemNames ?? [];
+            const usable =
+              freshGear.find(
+                (item) =>
+                  foundNames.includes(item.name) &&
+                  (item.kind === 'food' ||
+                    item.kind === 'water' ||
+                    item.kind === 'medical' ||
+                    item.kind === 'consumable')
+              ) ?? null;
+            setSceneModal((prev) =>
+              prev && prev.kind === 'object'
+                ? {
+                    ...prev,
+                    alreadyDone: true,
+                    searchedNow: true,
+                    foundItemNames: foundNames,
+                    usableItem: usable,
+                  }
+                : null
+            );
+          }}
+          onUseFoundItem={(itemId) => {
+            consumeItemAction(itemId);
+          }}
+        />
+      )}
 
       {/* Properly Bounded, Scrollable Contextual Interaction / Pokémon Combat / Split-Pane NPC Dialogue / Chronicle Modal */}
       {isDrawerOpen && (

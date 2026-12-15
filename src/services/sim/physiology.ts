@@ -102,19 +102,19 @@ export function tickPhysiologyOverMinutes(params: {
   const capKg = getCarryCapacityKg(gear, skills);
   const encumbered = carryKg > capKg;
 
-  // 1. Hunger & Thirst progression (realistic 24h cycle: ~5.5 hunger/hr, ~7.5 thirst/hr)
+  // 1. Hunger & Thirst progression (balanced survival pace: ~3.2 hunger/hr, ~4.2 thirst/hr, 0.4x while sleeping)
   const activityMetab =
     thermal.activity === 'sleeping'
-      ? 0.55
+      ? 0.4
       : thermal.activity === 'heavy'
-        ? 1.55
+        ? 1.45
         : thermal.activity === 'moderate'
-          ? 1.2
+          ? 1.15
           : 1.0;
 
-  nextNeeds.hunger = clamp(nextNeeds.hunger + 5.2 * hours * activityMetab, 0, 100);
+  nextNeeds.hunger = clamp(nextNeeds.hunger + 3.2 * hours * activityMetab, 0, 100);
   nextNeeds.thirst = clamp(
-    nextNeeds.thirst + (7.0 * activityMetab + (params.bodyTempC > 37.8 ? 4.5 : 0)) * hours,
+    nextNeeds.thirst + (4.2 * activityMetab + (params.bodyTempC > 37.8 ? 3.5 : 0)) * hours,
     0,
     100
   );

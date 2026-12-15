@@ -1503,6 +1503,8 @@ export interface RoomFeature {
   /** Hidden exit revealed upon inspecting this feature. */
   revealsExitTo?: string;
   clueText?: string;
+  /** Pre-baked atmospheric LLM vignette describing this feature on first interaction. */
+  vignette?: string;
 }
 
 export interface RoomCorpse {
@@ -1601,6 +1603,8 @@ export interface RoomLootSpot {
   searched: boolean;
   foundItemNames?: string[];
   pickedClean?: boolean;
+  /** Pre-baked atmospheric LLM vignette describing this container/loot spot on interaction. */
+  vignette?: string;
 }
 
 export interface CampaignMapNode {
@@ -1624,6 +1628,10 @@ export interface CampaignMapNode {
   aiCharted?: boolean;
   /** Room-specific generated scene illustration bound strictly to this map node. */
   imageDataUrl?: string;
+  /** Pre-baked atmospheric LLM arrival story shown once on a player's first visit to this area. */
+  entryVignette?: string;
+  /** Account IDs that have already viewed this node's first-visit Scene Card. */
+  entrySeenByAccountIds?: string[];
   /** Grounded simulation properties for Phase R2 World Graph. */
   indoor?: boolean;
   /** Playful/atmospheric silhouette label shown on the Overworld before visited (e.g. "Mossy Cave Mouth", "Boarded-Up Shack"). */

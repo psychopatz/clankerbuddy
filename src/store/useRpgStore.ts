@@ -28,6 +28,11 @@ import {
   checkActorSleepEligibility,
   ensureOverworldNpcInRoster,
 } from './slices/adventureHelpers';
+import {
+  buildRoomPrebakePrompt,
+  nodeNeedsPrebake,
+  parseRoomPrebakeJson,
+} from './slices/prebakeHelpers';
 import { buildRagQueryText, splitRecentAndArchive } from '../services/rag/chunker';
 import {
   auditNarrationConsistencyFast,
@@ -651,6 +656,10 @@ interface RpgState {
   regenerateLastGm: () => Promise<void>;
   cancelGmGeneration: () => void;
   requestSceneImage: (customPrompt: string, targetEntryId?: string) => Promise<void>;
+  /** Background batched LLM pre-baker for room arrival story & object/container vignettes. */
+  prebakeRoomVignettes: (nodeId: string) => void;
+  /** Marks a map node's first-visit arrival Scene Card as seen by the active player. */
+  markRoomEntrySeen: (nodeId: string) => void;
   illustrateEntry: (entryId: string) => Promise<void>;
   cancelImageGeneration: () => void;
   commitInterruptedLlmDraft: () => void;
@@ -2534,6 +2543,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     const afterTravel = get();
+    afterTravel.prebakeRoomVignettes(moved.enteredNode.id);
     if (
       afterTravel.uiSettings.autoIllustrateRooms &&
       !moved.enteredNode.imageDataUrl &&
@@ -9772,6 +9782,110 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       const renderPrompt = buildSceneImagePrompt(state.world, '', clean);
       await dispatchImageJobAsHost(renderPrompt, clean, targetEntryId);
+    },
+
+    prebakeRoomVignettes: (nodeId) => {
+      const state = get();
+      if (state.role !== 'host' || !state.roomId || !state.world?.campaignMap) return;
+      if (state.llmSettings.provider === 'engine-only') return;
+      // Yield priority whenever an active Dialogue/Combat LLM turn is running
+      if (state.aiStatus.state !== 'idle') return;
+      const node = state.world.campaignMap.nodes.find((n) => n.id === nodeId);
+      if (!node || !nodeNeedsPrebake(node)) return;
+      if (roomRuntime.prebakingNodeIds.has(nodeId)) return;
+
+      roomRuntime.prebakingNodeIds.add(nodeId);
+      const curRoomId = state.roomId;
+      const { system, user } = buildRoomPrebakePrompt(state.world, node);
+      const prebakeSettings = {
+        ...state.llmSettings,
+        maxLength: Math.min(state.llmSettings.maxLength || 260, 260),
+      };
+
+      void generateGmResponse({
+        prompt: `${system}\n\n${user}`,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        stopSequences: [],
+        settings: prebakeSettings,
+        onStatus: () => {
+          // Silent background pre-bake; never blocks or flickers foreground aiStatus
+        },
+      })
+        .then((res) => {
+          const payload = parseRoomPrebakeJson(res.text);
+          if (!payload) return;
+          const fresh = get();
+          if (fresh.roomId !== curRoomId || !fresh.world?.campaignMap) return;
+          let changed = false;
+          const nextNodes = fresh.world.campaignMap.nodes.map((n) => {
+            if (n.id !== nodeId) return n;
+            const nextEntry = !n.entryVignette && payload.entry ? payload.entry : n.entryVignette;
+            if (nextEntry !== n.entryVignette) changed = true;
+            const nextSpots = (n.spots ?? []).map((s) => {
+              if (s.vignette || !payload.spots[s.id]) return s;
+              changed = true;
+              return { ...s, vignette: payload.spots[s.id] };
+            });
+            const nextFeatures = (n.features ?? []).map((f) => {
+              if (f.vignette || !payload.features[f.id]) return f;
+              changed = true;
+              return { ...f, vignette: payload.features[f.id] };
+            });
+            return {
+              ...n,
+              entryVignette: nextEntry,
+              spots: nextSpots,
+              features: nextFeatures,
+            };
+          });
+          if (!changed) return;
+          const patchedWorld: WorldConfig = {
+            ...fresh.world,
+            campaignMap: {
+              ...fresh.world.campaignMap,
+              nodes: nextNodes,
+            },
+          };
+          set({ world: patchedWorld });
+          persistCurrentRoom();
+          broadcast({ type: 'WORLD_UPDATE', world: patchedWorld });
+        })
+        .catch(() => {
+          // Non-fatal: grounded fallback summaries remain valid
+        })
+        .finally(() => {
+          roomRuntime.prebakingNodeIds.delete(nodeId);
+        });
+    },
+
+    markRoomEntrySeen: (nodeId) => {
+      const state = get();
+      if (!state.world?.campaignMap) return;
+      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
+      let changed = false;
+      const nextNodes = state.world.campaignMap.nodes.map((n) => {
+        if (n.id !== nodeId) return n;
+        const existing = n.entrySeenByAccountIds ?? [];
+        if (existing.includes(myAcctId)) return n;
+        changed = true;
+        return { ...n, entrySeenByAccountIds: [...existing, myAcctId] };
+      });
+      if (!changed) return;
+      const patchedWorld: WorldConfig = {
+        ...state.world,
+        campaignMap: {
+          ...state.world.campaignMap,
+          nodes: nextNodes,
+        },
+      };
+      set({ world: patchedWorld });
+      persistCurrentRoom();
+      if (state.role === 'host') {
+        broadcast({ type: 'WORLD_UPDATE', world: patchedWorld });
+      }
     },
 
     illustrateEntry: async (entryId) => {
