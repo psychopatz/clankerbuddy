@@ -264,7 +264,7 @@ export function ToastContainer() {
         <div className="cb-animate-toast pointer-events-auto shadow-xl">
           <JobProgressCard
             status={aiStatus}
-            titlePrefix="Game Master"
+            titlePrefix="Chronicle"
             onCancel={cancelGmGeneration}
             onRetry={isHost ? () => void triggerGm('respond') : undefined}
           />

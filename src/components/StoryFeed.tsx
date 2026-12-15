@@ -70,7 +70,7 @@ function RollResultCard({ roll }: { roll: DiceRoll }) {
         ? 'Clean success — you pull it off cleanly.'
         : roll.band === 'mixed'
           ? 'Partial success — you succeed, but with a cost or complication.'
-          : 'Fails or backfires — the Game Master introduces danger or setback.';
+          : 'Fails or backfires — introduces danger or a setback.';
 
   return (
     <div className={`mt-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${palette}`}>

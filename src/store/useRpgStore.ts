@@ -40,8 +40,6 @@ import {
 import {
   advanceTurnQueue,
   assessActionRisk,
-  buildFallbackChoices,
-  buildSuggestedChoices,
   computeCharacterRollModifiers,
   createInitialRoundState,
   detectDeliberateHarmIntent,
@@ -4307,18 +4305,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
         const isBoss = currentNodeBefore.kind === 'boss' || currentNodeBefore.nextNodeIds.length === 0;
         get().pushToast({
           variant: 'success',
-          title: isBoss ? 'Campaign Complete!' : `Room Cleared: ${currentNodeBefore.title}`,
+          title: isBoss ? 'Campaign Complete!' : `Area Secured: ${currentNodeBefore.title}`,
           description: isBoss
             ? 'Final campaign goal achieved!'
-            : 'New paths unlocked on the Sector Route — choose your next room!',
-          durationMs: 5200,
-        });
-      } else if (sceneEvo.phase && sceneEvo.phase !== 'standard') {
-        get().pushToast({
-          variant: 'info',
-          title: `Special Beat: ${sceneEvo.phase.replace('_', ' ').toUpperCase()}`,
-          description:
-            sceneEvo.phaseNote || 'The Game Master shifted the pacing of this round!',
+            : 'Location secured — explore the Overworld or check your Goals tab.',
           durationMs: 4200,
         });
       }
@@ -4581,9 +4571,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
               changed = true;
               get().pushToast({
                 variant: 'success',
-                title: `Room Cleared: ${curNode.title}`,
-                description: 'Path unlocked on the Sector Route — choose your next room!',
-                durationMs: 4800,
+                title: `Area Secured: ${curNode.title}`,
+                description: 'Location secured — explore the Overworld or check your Goals tab.',
+                durationMs: 4200,
               });
             }
 
@@ -4645,7 +4635,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const extraDelta: MechanicalDelta[] = directorRewardSummary
         ? [
             {
-              actorName: 'Game Master',
+              actorName: 'Chronicle',
               summary: directorRewardSummary,
               itemGained: sceneEvo.rewardItem,
             },
@@ -4699,7 +4689,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         ? {
             deltas: [
               {
-                actorName: 'Game Master',
+                actorName: 'Chronicle',
                 summary: directorRewardSummary,
                 itemGained: sceneEvo.rewardItem,
               },
@@ -7711,13 +7701,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
       });
     },
 
-    createRoom: ({ roomId, passphrase = '', world, openingChoices }) => {
+    createRoom: ({ roomId, passphrase = '', world }) => {
       const finalRoomId = (roomId?.trim() || generateRoomId()).toLowerCase();
       const now = Date.now();
       const opening = world.openingScene.trim();
-      const resolvedOpeningChoices = openingChoices
-        ? buildSuggestedChoices(openingChoices.concrete, openingChoices.openEndedHint)
-        : buildFallbackChoices(world.location, world.sceneThreat);
       const initialEntries: StoryEntry[] = opening
         ? [
             {
@@ -7725,12 +7712,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
               seq: 1,
               kind: 'gm',
               authorPeerId: 'gm',
-              authorName: 'Game Master',
+              authorName: 'Chronicle',
               content: opening,
               timestamp: now,
               model: 'Opening Scene',
               roundNumber: undefined,
-              choices: resolvedOpeningChoices,
             },
           ]
         : [];

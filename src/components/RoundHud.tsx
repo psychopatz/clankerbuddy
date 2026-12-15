@@ -2,12 +2,10 @@ import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CloudRain,
-  Flame,
   Lock,
   MapPin,
   Moon,
   Sun,
-  Target,
   Thermometer,
 } from 'lucide-react';
 import {
@@ -291,59 +289,11 @@ export function RoundHud() {
             )}
           </div>
 
-          {/* Inline Objective & Threat Clocks (Hover for full text; full codex in World tab) */}
-          {world.scene && (
-            <div className="flex shrink-0 flex-wrap items-center gap-3">
-              <div
-                className="inline-flex items-center gap-1.5"
-                title={`Scene ${world.scene.sceneNumber} Objective: ${world.scene.objectiveLabel}`}
-              >
-                <Target className="h-3 w-3 text-emerald-400" />
-                <div className="flex items-center gap-0.5">
-                  {Array.from({ length: world.scene.objectiveMax }).map((_, i) => (
-                    <span
-                      key={i}
-                      className={`h-1.5 w-3 rounded-xs ${
-                        i < world.scene!.objectiveProgress ? 'bg-emerald-400' : 'bg-zinc-800'
-                      }`}
-                    />
-                  ))}
-                </div>
-                <span className="font-mono text-[10px] text-emerald-300">
-                  {world.scene.objectiveProgress}/{world.scene.objectiveMax}
-                </span>
-              </div>
-
-              <div
-                className="inline-flex items-center gap-1.5"
-                title={`Threat: ${world.scene.threatLabel || world.sceneThreat}`}
-              >
-                <Flame className="h-3 w-3 text-rose-400" />
-                <div className="flex items-center gap-0.5">
-                  {Array.from({ length: world.scene.threatMax }).map((_, i) => (
-                    <span
-                      key={i}
-                      className={`h-1.5 w-2.5 rounded-xs ${
-                        i < world.scene!.threatProgress
-                          ? world.scene!.threatProgress >= 4
-                            ? 'bg-rose-500'
-                            : 'bg-amber-400'
-                          : 'bg-zinc-800'
-                      }`}
-                    />
-                  ))}
-                </div>
-                <span className="font-mono text-[10px] text-rose-300">
-                  {world.scene.threatProgress}/{world.scene.threatMax}
-                </span>
-              </div>
-            </div>
-          )}
           <button
             type="button"
             onClick={() => setHudExpanded((v) => !v)}
             className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-            title={hudExpanded ? 'Collapse Turn Order & Moodles' : 'Expand Turn Order & Moodles'}
+            title={hudExpanded ? 'Collapse Moodles' : 'Expand Moodles'}
           >
             {hudExpanded ? '▲' : '▼'}
           </button>

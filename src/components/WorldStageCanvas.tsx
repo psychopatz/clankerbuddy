@@ -36,13 +36,17 @@ import {
   resolveBiomePalette,
   type SpatialEntityMarker,
 } from '../services/sim/spatialWorld';
-import { getPlayerNode, hasActiveLightInRoom, inferNodeShelter } from '../services/sim/worldGraph';
+import {
+  getPlayerNode,
+  getVisibleMapNodeIds,
+  hasActiveLightInRoom,
+  inferNodeShelter,
+} from '../services/sim/worldGraph';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { CombatStageBanner } from './CombatStageBanner';
 import { Composer } from './Composer';
 import { StoryFeed } from './StoryFeed';
 import { WritingIndicatorBar } from './WritingIndicatorBar';
-import { getVisibleMapNodeIds } from './sidebar/SectorMapView';
 import { resolveAtmosphereVisuals, StageAtmosphereSvg } from './stage/StageAtmosphere';
 import { StaticInteriorLayer } from './stage/StaticInteriorLayer';
 import {

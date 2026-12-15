@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { useRpgStore } from '../../store/useRpgStore';
-import type { DicePresetId, GmTriggerMode } from '../../types/rpg';
+import type { DicePresetId } from '../../types/rpg';
 import { generatePassphrase, generateRoomId } from '../../utils/invite';
 import { ModelQuickPicker } from '../ModelQuickPicker';
 
@@ -19,8 +19,6 @@ interface HostSetupPanelProps {
   onDicePresetChange: (preset: DicePresetId) => void;
   maxTurnChars: number;
   onMaxTurnCharsChange: (chars: number) => void;
-  triggerMode: GmTriggerMode;
-  onTriggerModeChange: (mode: GmTriggerMode) => void;
   hostRoomId: string;
   onHostRoomIdChange: (id: string) => void;
   hostPassphrase: string;
@@ -36,8 +34,6 @@ export function HostSetupPanel({
   onDicePresetChange,
   maxTurnChars,
   onMaxTurnCharsChange,
-  triggerMode,
-  onTriggerModeChange,
   hostRoomId,
   onHostRoomIdChange,
   hostPassphrase,
@@ -72,32 +68,18 @@ export function HostSetupPanel({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="mb-1 block text-[11px] text-zinc-400">Turn Char Cap</label>
-            <select
-              value={maxTurnChars}
-              onChange={(e) => onMaxTurnCharsChange(Number(e.target.value))}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-            >
-              <option value={250}>250 chars</option>
-              <option value={350}>350 chars</option>
-              <option value={600}>600 chars</option>
-              <option value={0}>Unlimited</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-zinc-400">GM Trigger</label>
-            <select
-              value={triggerMode}
-              onChange={(e) => onTriggerModeChange(e.target.value as GmTriggerMode)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
-            >
-              <option value="all_acted">Auto after all online players act</option>
-              <option value="manual">Manual only (Ask GM button / /gm)</option>
-              <option value="every_turn">Auto after every player turn</option>
-            </select>
-          </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-zinc-400">Turn Char Cap</label>
+          <select
+            value={maxTurnChars}
+            onChange={(e) => onMaxTurnCharsChange(Number(e.target.value))}
+            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500 focus:outline-none"
+          >
+            <option value={250}>250 chars</option>
+            <option value={350}>350 chars</option>
+            <option value={600}>600 chars</option>
+            <option value={0}>Unlimited</option>
+          </select>
         </div>
 
         <div>

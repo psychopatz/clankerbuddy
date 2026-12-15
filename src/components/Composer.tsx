@@ -75,7 +75,6 @@ export function Composer({ mode = 'chronicle', lockedTarget = null }: ComposerPr
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const ruleset = world ? resolveWorldRuleset(world) : null;
   const activeDiceId = world?.dicePreset || '2d6';
-  const activeScenePhase = world?.scene?.phase || 'standard';
   const isDowned = Boolean(
     myProfile && (myProfile.hp <= 0 || myProfile.condition.toLowerCase() === 'downed')
   );
@@ -362,31 +361,6 @@ export function Composer({ mode = 'chronicle', lockedTarget = null }: ComposerPr
   return (
     <div className="pointer-events-none shrink-0 bg-transparent px-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1 sm:px-3.5">
       <div className="pointer-events-auto mx-auto max-w-6xl space-y-1.5">
-        {/* Special Round Beat Banner (Loot Round, Bonus Round, Breather, Ambush, Climax) */}
-            {!disconnectedGuest && activeScenePhase !== 'standard' && world?.scene?.phaseNote && (
-              <div
-                className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
-                  activeScenePhase === 'loot_round'
-                    ? 'border-amber-500/40 bg-amber-950/35 text-amber-200'
-                    : activeScenePhase === 'bonus_round'
-                      ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
-                      : activeScenePhase === 'breather'
-                        ? 'border-sky-500/40 bg-sky-950/35 text-sky-200'
-                        : activeScenePhase === 'climax'
-                          ? 'border-violet-500/45 bg-violet-950/35 text-violet-200'
-                          : 'border-rose-500/40 bg-rose-950/35 text-rose-200'
-                }`}
-              >
-                <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
-                <span className="shrink-0 font-mono text-[10px] font-bold uppercase">
-                  {activeScenePhase.replace('_', ' ')}:
-                </span>
-                <span className="min-w-0 whitespace-normal break-words">
-                  {world.scene.phaseNote}
-                </span>
-              </div>
-            )}
-
             {/* Downed Warning Banner (0 HP) */}
             {!disconnectedGuest && isDowned && (
               <div className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-950/85 px-3 py-2 text-xs text-rose-200 shadow-md backdrop-blur-md">

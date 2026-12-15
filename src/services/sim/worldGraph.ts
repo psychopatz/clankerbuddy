@@ -33,6 +33,37 @@ function makeUid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36).slice(-4)}-${Math.floor(Math.random() * 9999).toString(36)}`;
 }
 
+/**
+ * Computes Fog-of-War visibility for the World Map:
+ * Only explored (`visited` / `scouted`) nodes and discovered adjacent exits are revealed.
+ */
+export function getVisibleMapNodeIds(map: CampaignMap): Set<string> {
+  const visible = new Set<string>();
+  const byId = new Map(map.nodes.map((n) => [n.id, n]));
+  const active = map.nodes.find((n) => n.id === map.activeNodeId) ?? map.nodes[0];
+  for (const node of map.nodes) {
+    if (node.visited || node.scouted) {
+      visible.add(node.id);
+      for (const ex of node.exits ?? []) {
+        if (ex.discovered) {
+          visible.add(ex.toNodeId);
+        }
+      }
+    }
+  }
+  if (active) {
+    visible.add(active.id);
+    for (const nextId of active.nextNodeIds) {
+      const target = byId.get(nextId);
+      const ex = (active.exits ?? []).find((e) => e.toNodeId === nextId);
+      if (target?.visited || target?.scouted || ex?.discovered) {
+        visible.add(nextId);
+      }
+    }
+  }
+  return visible;
+}
+
 export function inferNodeShelter(node: CampaignMapNode): RoomShelterKind {
   if (node.shelter) return node.shelter;
   const titleLow = node.title.toLowerCase();

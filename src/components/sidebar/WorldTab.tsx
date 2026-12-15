@@ -920,11 +920,8 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
             <div className="flex items-start gap-2 border-t border-zinc-800/70 pt-2">
               <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
-                  <span>Scene {world.scene.sceneNumber} Objective</span>
-                  <span className="font-mono text-emerald-300">
-                    {world.scene.objectiveProgress}/{world.scene.objectiveMax}
-                  </span>
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                  Local Objective
                 </div>
                 <div className="font-medium text-emerald-100/90">{world.scene.objectiveLabel}</div>
               </div>
@@ -935,13 +932,8 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
             <div className="flex items-start gap-2 border-t border-zinc-800/70 pt-2">
               <Flame className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
-                  <span>Active Threat</span>
-                  {world.scene && (
-                    <span className="font-mono text-rose-300">
-                      {world.scene.threatProgress}/{world.scene.threatMax}
-                    </span>
-                  )}
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                  Active Threat
                 </div>
                 <div className="text-rose-200/90">
                   {world.scene?.threatLabel || world.sceneThreat}

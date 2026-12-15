@@ -32,7 +32,7 @@ import {
 } from '../services/storage/localStore';
 import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import type { DicePresetId, GmTriggerMode, WorldSchema } from '../types/rpg';
+import type { DicePresetId, WorldSchema } from '../types/rpg';
 import { generateRoomId } from '../utils/invite';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
@@ -74,7 +74,6 @@ export function LobbyView({
   // Host session config
   const [dicePreset, setDicePreset] = useState<DicePresetId>('2d6');
   const [maxTurnChars, setMaxTurnChars] = useState<number>(350);
-  const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
   const [showAdvancedStory, setShowAdvancedStory] = useState(false);
 
   // AI Scenario Builder (External AI Co-Designer) & Custom Presets
@@ -482,7 +481,7 @@ export function LobbyView({
         schema: ensureWorldSchema(worldSchema),
         gameMode: 'adventure',
         dicePreset,
-        triggerMode,
+        triggerMode: 'every_turn',
         turnTimerSec: 0,
         maxTurnChars,
         roomLocked: false,
@@ -1099,8 +1098,6 @@ export function LobbyView({
               onDicePresetChange={setDicePreset}
               maxTurnChars={maxTurnChars}
               onMaxTurnCharsChange={setMaxTurnChars}
-              triggerMode={triggerMode}
-              onTriggerModeChange={setTriggerMode}
               hostRoomId={hostRoomId}
               onHostRoomIdChange={setHostRoomId}
               hostPassphrase={hostPassphrase}

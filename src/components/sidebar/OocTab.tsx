@@ -54,7 +54,7 @@ export function OocTab() {
           Out-of-Character Chat
         </div>
         <p className="mt-0.5 text-[10px] text-zinc-500">
-          Hidden from the AI Game Master · Chat with your party anytime
+          Out-of-character party chat · Ignored by the Adventure Chronicle
         </p>
       </div>
 

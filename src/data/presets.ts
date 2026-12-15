@@ -19,7 +19,7 @@ export const DEFAULT_GM_INSTRUCTIONS = `You are a grounded, objective 3rd-person
   3. [SAFE] Open-ended: short situational cue
 - Emit a compact DIRECTOR: block ONLY when state changed:
   DIRECTOR:
-  PHASE: standard|breather|ambush|climax
+  Only when state actually changes, append a compact DIRECTOR: line (ROOMS/WOUND_DETAIL/ROOM_FACT).
   (Optional tags ONLY if earned: NPC_FEELING: NpcName | PlayerName | calm/warm/awkward/guarded/offended/furious/afraid/grateful | -15..+15 | short reason; WOUND_DETAIL: PartId | Vivid Name | lodged or none; CRAFT: Output | Ing1 + Ing2; TIME_MINS: N; NPC_STANCE: Name | hostile/wary/neutral/allied/intimate/dead | note; GOAL_ADD: Title | type=reach_location/survive_days/collect_items/defeat_target/npc_relation/has_flag | target=... | count=N; GOAL_FLAG: flag_id; PROGRESS: +1; ROOM_CLEARED: yes)`;
 
 export interface WorldPreset {

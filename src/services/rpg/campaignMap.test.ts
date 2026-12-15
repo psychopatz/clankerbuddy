@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getVisibleMapNodeIds } from '../../components/sidebar/SectorMapView';
+import { getVisibleMapNodeIds } from '../sim/worldGraph';
 import type { WorldConfig } from '../../types/rpg';
 import {
   attachImageToActiveNode,
