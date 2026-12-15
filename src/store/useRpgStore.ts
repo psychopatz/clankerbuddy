@@ -50,7 +50,6 @@ import {
   getDiceSpec,
   mergeContinuedProse,
   parseGmResponseWithChoices,
-  startNextRound,
   syncRoundQueue,
 } from '../services/rpg/mechanics';
 import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
@@ -274,7 +273,6 @@ import {
 import { applyRuleSpawnedEnemies, evaluateWorldRules } from '../services/sim/rules';
 import {
   awardCustomSkillXp,
-  buildSpeedByAccountMap,
   clampCharacterPrimitives,
   deriveLegacyStatsFromPrimitives,
   derivePrimitivesFromLegacyStats,
@@ -562,9 +560,6 @@ interface RpgState {
       >
     >
   ) => void;
-  skipActiveTurn: (reason?: string, isTimeout?: boolean) => void;
-  resumePausedRound: () => void;
-  forceResolveRound: () => void;
   summarizeStoryToMemory: () => Promise<void>;
   submitEntry: (
     kind: SubmitEntryKind,
@@ -592,7 +587,6 @@ interface RpgState {
   rewindFromSeq: (fromSeq: number) => void;
   updateWorld: (patch: Partial<WorldConfig>) => void;
   travelToMapNode: (nodeId: string) => void;
-  voteForMapNode: (nodeId: string) => void;
   assistAlly: (targetAccountId: string) => void;
   transferItemToAlly: (itemId: string, targetAccountId: string) => void;
   treatBodyWoundAction: (params: {
@@ -4596,59 +4590,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       void get().triggerGm('respond');
       return;
     }
-
-    if (false) {
-      const latest = get();
-      // Only advance to Round N+1 once every player in the round has acted (`phase === 'resolving'`).
-      // Mid-round P1 -> GM -> P2 beats keep the current round open with spotlight on the next player!
-      if (latest.roundState.phase !== 'resolving') {
-        return;
-      }
-      // Recover +1 Energy for standing players AND advance 3-tick Bleed-Out for Downed players
-      const changedProfiles: CharacterProfile[] = [];
-      const nextParticipants = { ...latest.participants };
-      for (const acctId of latest.onlineAccountIds) {
-        const p = nextParticipants[acctId];
-        if (!p) continue;
-        if (p.hp <= 0 || p.condition.toLowerCase() === 'downed') {
-          const nextTicks = Math.min(3, (p.bleedOutTicks ?? 0) + 1);
-          const updated = { ...p, condition: 'Downed', bleedOutTicks: nextTicks };
-          nextParticipants[acctId] = updated;
-          changedProfiles.push(updated);
-          get().pushToast({
-            variant: 'error',
-            title:
-              nextTicks >= 3
-                ? `${p.name} Critical Bleed-Out (3/3)!`
-                : `${p.name} Bleeding Out (${nextTicks}/3)`,
-            description:
-              nextTicks >= 3
-                ? 'Stabilize immediately or trigger Emergency Retreat to Camp under World tab!'
-                : 'Heal or stabilize this downed teammate before the clock hits 3/3.',
-            durationMs: 4800,
-          });
-        } else if (p.energy < p.maxEnergy) {
-          const updated = { ...p, energy: Math.min(p.maxEnergy, p.energy + 1), bleedOutTicks: 0 };
-          nextParticipants[acctId] = updated;
-          changedProfiles.push(updated);
-        }
-      }
-      if (changedProfiles.length > 0) {
-        set({ participants: nextParticipants });
-        for (const p of changedProfiles) {
-          broadcast({ type: 'PROFILE_UPDATE', profile: p });
-        }
-      }
-
-      const nextRound = startNextRound(
-        latest.roundState,
-        latest.onlineAccountIds,
-        latest.world!.turnTimerSec,
-        Date.now(),
-        buildSpeedByAccountMap(latest.participants, latest.onlineAccountIds)
-      );
-      setAndBroadcastRoundState(nextRound);
-    }
   };
 
   const finalizeImageOutputAsHost = (params: {
@@ -6643,7 +6584,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       case 'GM_REQUEST': {
         if (state.role === 'host') {
-          if (false) return;
           void get().triggerGm(message.mode);
         }
         break;
@@ -8254,17 +8194,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       broadcast({ type: 'PROFILE_UPDATE', profile: updated });
     },
 
-    skipActiveTurn: () => {},
-
-    resumePausedRound: () => {},
-
-    forceResolveRound: () => {
-      const state = get();
-      if (state.role !== 'host' || !state.world) return;
-      if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
-      void get().triggerGm('respond');
-    },
-
     summarizeStoryToMemory: async () => {
       const state = get();
       if (state.role !== 'host' || !state.roomId || !state.world) return;
@@ -8375,23 +8304,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const state = get();
       if (state.role !== 'host' || !state.world) return;
       const updated = normalizeWorldConfig({ ...state.world, ...patch });
-      const modeSwitched = updated.gameMode !== state.world.gameMode;
-      const timerChanged = updated.turnTimerSec !== state.world.turnTimerSec;
 
       set({ world: updated });
       persistCurrentRoom();
       broadcast({ type: 'WORLD_UPDATE', world: updated });
-
-      if (false && (modeSwitched || timerChanged)) {
-        const base = modeSwitched
-          ? createInitialRoundState(state.onlineAccountIds, updated.turnTimerSec)
-          : syncRoundQueue(state.roundState, state.onlineAccountIds, updated.turnTimerSec)
-              .roundState;
-        setAndBroadcastRoundState({
-          ...base,
-          roundNumber: Math.max(1, state.roundState.roundNumber),
-        });
-      }
     },
 
     travelToMapNode: (nodeId) => {
@@ -8408,21 +8324,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
       if (!myAcctId) return;
       applyPlayerTravelAsHost(myAcctId, nodeId);
-    },
-
-    voteForMapNode: (nodeId) => {
-      const state = get();
-      if (!state.roomId || !state.world?.campaignMap) return;
-      const aiBusy = state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating';
-      if (aiBusy) return;
-
-      if (state.role === 'guest') {
-        broadcast({ type: 'MAP_VOTE_REQUEST', nodeId }, state.hostPeerId ?? undefined);
-        return;
-      }
-      const myAcctId = getActiveAccount(state)?.id || state.selfPeerId;
-      if (!myAcctId) return;
-      recordMapVoteAsHost(myAcctId, nodeId);
     },
 
     assistAlly: (targetAccountId) => {
@@ -9411,14 +9312,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       if (!state.roomId || !state.role || !state.world) return;
 
       if (state.role === 'guest') {
-        if (false) {
-          get().pushToast({
-            variant: 'info',
-            title: 'Round-Robin pacing active',
-            description: 'The GM resolves automatically once every active player finishes their turn.',
-          });
-          return;
-        }
         broadcast({ type: 'GM_REQUEST', mode }, state.hostPeerId ?? undefined);
         return;
       }
@@ -9432,15 +9325,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const last = state.entries[state.entries.length - 1];
       if (last.kind === 'gm') {
         get().rewindFromSeq(last.seq);
-      }
-      if (false) {
-        setAndBroadcastRoundState({
-          ...get().roundState,
-          phase: 'resolving',
-          activeTurnAccountId: null,
-          turnStartedAt: null,
-          turnDeadlineAt: null,
-        });
       }
       await get().triggerGm('respond');
     },

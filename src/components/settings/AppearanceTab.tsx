@@ -202,7 +202,7 @@ export function AppearanceTab() {
             </div>
             <p className="text-[11px] leading-relaxed text-zinc-400">
               Automatically paint a bespoke room backdrop in the background whenever the party enters
-              an unillustrated FTL Sector Map node (stored in IndexedDB).
+              an unillustrated location (stored in IndexedDB).
             </p>
           </div>
           <button

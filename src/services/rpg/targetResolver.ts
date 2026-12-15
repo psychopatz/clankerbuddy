@@ -243,7 +243,6 @@ export function buildAtSuggestions(params: {
   const currentId = current?.id;
   const items: AtSuggestionItem[] = [];
   const templateItems: AtSuggestionItem[] = [
-    { id: 'act-walk', insertText: '@walk ', label: '@walk <place>', sublabel: 'Move to connected room', group: 'action', emoji: '👣' },
     { id: 'act-search', insertText: '@search ', label: '@search <spot>', sublabel: 'Loot a room container', group: 'action', emoji: '🔎' },
     { id: 'act-inspect', insertText: '@inspect ', label: '@inspect <object>', sublabel: 'Examine room features', group: 'action', emoji: '👁️' },
     { id: 'act-attack', insertText: '@attack ', label: '@attack <target>', sublabel: 'Engage a hostile', group: 'action', emoji: '⚔️' },
@@ -310,63 +309,6 @@ export function buildAtSuggestions(params: {
         group: 'actor',
         emoji: '💀',
         targetLabel: enemy.name,
-      });
-    }
-    // Include direct discovered exits AND unlocked nextNodeIds when room is cleared (matches Path Unlocked!)
-    const suggestedNodeIds = new Set<string>();
-    for (const ex of current.exits ?? []) {
-      if (!ex.discovered && !current.cleared) continue;
-      const destNode = params.map.nodes.find((n) => n.id === ex.toNodeId);
-      if (!destNode) continue;
-      suggestedNodeIds.add(destNode.id);
-      const label = destNode.visited
-        ? cleanRoomTitleForDisplay(destNode.title)
-        : ex.passageLabel || ex.label || 'Unknown Passage';
-      const isLocked = Boolean(ex.locked && !ex.unlocked);
-      items.push({
-        id: `exit-${ex.toNodeId}`,
-        insertText: `@walk ${label}`,
-        label,
-        sublabel: isLocked
-          ? `Locked · requires ${ex.requiredKeyName || 'key'}`
-          : `1 hop · ~12m`,
-        group: 'place',
-        emoji: isLocked ? '🔒' : '🚪',
-      });
-    }
-    if (current.cleared) {
-      for (const nextId of current.nextNodeIds ?? []) {
-        if (suggestedNodeIds.has(nextId)) continue;
-        const destNode = params.map.nodes.find((n) => n.id === nextId);
-        if (!destNode) continue;
-        suggestedNodeIds.add(destNode.id);
-        const ex = (current.exits ?? []).find((e) => e.toNodeId === nextId);
-        const label = destNode.visited
-          ? cleanRoomTitleForDisplay(destNode.title)
-          : ex?.passageLabel || cleanRoomTitleForDisplay(destNode.title);
-        items.push({
-          id: `next-${nextId}`,
-          insertText: `@walk ${label}`,
-          label,
-          sublabel: '1 hop · ~12m',
-          group: 'place',
-          emoji: '🚪',
-        });
-      }
-    }
-    for (const node of params.map.nodes) {
-      if (node.id === currentId || !node.visited || suggestedNodeIds.has(node.id)) continue;
-      const route = findShortestRoomPath(params.map, currentId!, node.id);
-      if (!route || route.length < 2) continue;
-      const title = cleanRoomTitleForDisplay(node.title);
-      const hops = route.length - 1;
-      items.push({
-        id: `loc-${node.id}`,
-        insertText: `@walk ${title}`,
-        label: title,
-        sublabel: `${hops} ${hops === 1 ? 'hop' : 'hops'} · ~${hops * 12}m`,
-        group: 'place',
-        emoji: '🗺️',
       });
     }
   }

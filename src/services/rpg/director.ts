@@ -693,7 +693,7 @@ export function resolveTurnConsequences(params: {
             }!`
           : `Room Cleared: "${activeNode.title}"!${
               bonusLoot ? ` Scavenged ${bonusLoot.name}.` : ''
-            } Choose your next branching path on the Sector Map.`;
+            } Step out the exit door to continue across the Overworld.`;
         sceneEvent = sceneEvent ? `${sceneEvent} | ${clearMsg}` : clearMsg;
         scene.lastEvent = clearMsg;
       }
