@@ -281,6 +281,7 @@ export function StageAtmosphereSvg({
               height={34}
               rx={17}
               fill={spec.particleColor}
+              fillOpacity={0.18}
               className="cr-fog"
               style={{ animationDelay: `${idx * 1.9}s` }}
             />
