@@ -1046,7 +1046,22 @@ export function markActiveNodeCleared(map: CampaignMap): CampaignMap {
   return {
     ...map,
     completed: map.completed || isBoss,
-    nodes: map.nodes.map((n) => (n.id === active.id ? { ...n, cleared: true } : n)),
+    nodes: map.nodes.map((n) =>
+      n.id === active.id
+        ? {
+            ...n,
+            cleared: true,
+            // Clearing a room uncovers its forward routes so "Path Unlocked" buttons are always clickable!
+            ...(n.exits
+              ? {
+                  exits: n.exits.map((ex) =>
+                    n.nextNodeIds.includes(ex.toNodeId) ? { ...ex, discovered: true } : ex
+                  ),
+                }
+              : {}),
+          }
+        : n
+    ),
   };
 }
 

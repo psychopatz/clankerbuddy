@@ -559,67 +559,85 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               </div>
             )}
 
-            {/* FTL Branching Path Selector — appears automatically when the current room is cleared (or at a Camp) */}
-            {!disconnectedGuest && availableNextNodes.length > 0 && (
-              <div className="cb-animate-card rounded-xl border border-emerald-500/45 bg-zinc-950/94 p-2.5 shadow-xl backdrop-blur-md">
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {onlineAccountIds.length > 1
-                      ? 'Path Unlocked — Vote Your Next Room'
-                      : 'Path Unlocked — Choose Your Next Room'}
-                  </span>
-                  <span className="font-mono text-[10px] text-zinc-400">
-                    Sector {world?.campaignMap?.sectorNumber ?? 1}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {availableNextNodes.map((node) => {
-                    const currentNode = getPlayerNode(world?.campaignMap, myProfile);
-                    const exitForNode = currentNode?.exits?.find((ex) => ex.toNodeId === node.id);
-                    const fog = getFogSafeNodeDisplay(node, exitForNode);
-                    const multiVote = onlineAccountIds.length > 1;
-                    const voteCount = Object.values(world?.campaignMap?.pathVotes ?? {}).filter(
-                      (id) => id === node.id
-                    ).length;
-                    return (
-                      <button
-                        key={node.id}
-                        type="button"
-                        disabled={aiBusy || diceRolling}
-                        onClick={() => {
-                          if (/^\s*@walk\b/i.test(text)) {
-                            setText(`@walk ${fog.title}`);
-                            textareaRef.current?.focus();
-                            return;
-                          }
-                          if (multiVote) {
-                            voteForMapNode(node.id);
-                          } else {
-                            travelToMapNode(node.id);
-                          }
-                        }}
-                        title={fog.subtitle}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-zinc-900/90 px-2.5 py-1 text-left text-[11px] font-semibold text-zinc-100 transition hover:border-amber-400 hover:bg-amber-950/35 disabled:opacity-45"
-                      >
-                        <span className="text-amber-300">🚪</span>
-                        <span className="max-w-[180px] truncate">{fog.title}</span>
-                        {!fog.revealed && (
-                          <span className="rounded bg-zinc-800 px-1 font-mono text-[8px] uppercase text-zinc-400">
-                            unexplored
-                          </span>
-                        )}
-                        {multiVote && voteCount > 0 && (
-                          <span className="rounded bg-emerald-500/20 px-1 font-mono text-[9px] font-bold text-emerald-200">
-                            {voteCount}/{onlineAccountIds.length}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            {/* Unified Branching Path Selector — only shows genuinely discovered & clickable exits for the player's current room */}
+            {!disconnectedGuest &&
+              (() => {
+                const currentNode = getPlayerNode(world?.campaignMap, myProfile);
+                if (!currentNode || (!currentNode.cleared && currentNode.kind !== 'camp')) {
+                  return null;
+                }
+                const clickableNextNodes = availableNextNodes.filter((node) => {
+                  const ex = currentNode.exits?.find((e) => e.toNodeId === node.id);
+                  return !ex || ex.discovered || node.visited;
+                });
+                if (clickableNextNodes.length === 0) return null;
+                return (
+                  <div className="cb-animate-card rounded-xl border border-emerald-500/45 bg-zinc-950/94 p-2.5 shadow-xl backdrop-blur-md">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {onlineAccountIds.length > 1
+                          ? 'Path Unlocked — Vote Your Next Room'
+                          : 'Path Unlocked — Choose Your Next Room'}
+                      </span>
+                      <span className="font-mono text-[10px] text-zinc-400">
+                        Sector {world?.campaignMap?.sectorNumber ?? 1}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {clickableNextNodes.map((node) => {
+                        const exitForNode = currentNode.exits?.find((ex) => ex.toNodeId === node.id);
+                        const isLockedExit = Boolean(exitForNode?.locked && !exitForNode?.unlocked);
+                        const fog = getFogSafeNodeDisplay(node, exitForNode);
+                        const multiVote = onlineAccountIds.length > 1;
+                        const voteCount = Object.values(world?.campaignMap?.pathVotes ?? {}).filter(
+                          (id) => id === node.id
+                        ).length;
+                        return (
+                          <button
+                            key={node.id}
+                            type="button"
+                            disabled={aiBusy || diceRolling}
+                            onClick={() => {
+                              if (/^\s*@walk\b/i.test(text)) {
+                                setText(`@walk ${fog.title}`);
+                                textareaRef.current?.focus();
+                                return;
+                              }
+                              if (multiVote) {
+                                voteForMapNode(node.id);
+                              } else {
+                                travelToMapNode(node.id);
+                              }
+                            }}
+                            title={isLockedExit ? exitForNode?.puzzleHint || 'Locked exit' : fog.subtitle}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px] font-semibold transition disabled:opacity-45 ${
+                              isLockedExit
+                                ? 'border-rose-500/45 bg-rose-950/25 text-rose-200 hover:border-rose-400'
+                                : 'border-amber-500/40 bg-zinc-900/90 text-zinc-100 hover:border-amber-400 hover:bg-amber-950/35'
+                            }`}
+                          >
+                            <span className={isLockedExit ? 'text-rose-300' : 'text-amber-300'}>
+                              {isLockedExit ? '🔒' : '🚪'}
+                            </span>
+                            <span className="max-w-[180px] truncate">{fog.title}</span>
+                            {!fog.revealed && (
+                              <span className="rounded bg-zinc-800 px-1 font-mono text-[8px] uppercase text-zinc-400">
+                                unexplored
+                              </span>
+                            )}
+                            {multiVote && voteCount > 0 && (
+                              <span className="rounded bg-emerald-500/20 px-1 font-mono text-[9px] font-bold text-emerald-200">
+                                {voteCount}/{onlineAccountIds.length}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
             {/* Special Round Beat Banner (Loot Round, Bonus Round, Breather, Ambush, Climax) */}
             {!disconnectedGuest && activeScenePhase !== 'standard' && world?.scene?.phaseNote && (
