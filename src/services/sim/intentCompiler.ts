@@ -519,6 +519,7 @@ export function compileAndExecuteTextIntents(params: {
       actor = res.actor;
       consumedItemId = consumable.id;
       skipMicroEvent = true;
+      blockObjectiveProgress = true;
       mutated = true;
       extraMinutes += 5;
       deltas.push({

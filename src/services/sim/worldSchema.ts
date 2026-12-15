@@ -1567,8 +1567,11 @@ export function sanitizeInhabitantDef(raw: Partial<WorldInhabitantDef>): WorldIn
  * Enforces max 2 per skill, max 4 total starting skill points, valid SkillIds only,
  * and max 3 starter items so external LLMs can never sneak in overpowered classes!
  */
-export function sanitizeOccupationDef(raw: Partial<WorldOccupationDef>): WorldOccupationDef | null {
-  const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 32) : '';
+export function sanitizeOccupationDef(
+  raw: Partial<WorldOccupationDef> & { name?: string; skills?: unknown }
+): WorldOccupationDef | null {
+  const rawLabel = typeof raw.label === 'string' && raw.label.trim() ? raw.label : raw.name;
+  const label = typeof rawLabel === 'string' ? rawLabel.trim().slice(0, 32) : '';
   if (!label || label.length < 2) return null;
   const id = slugifyMeterId(typeof raw.id === 'string' && raw.id.trim() ? raw.id : label) || `occ-${Date.now().toString(36).slice(-4)}`;
   const tagline =
@@ -1595,9 +1598,10 @@ export function sanitizeOccupationDef(raw: Partial<WorldOccupationDef>): WorldOc
 
   const startingSkills: Partial<Record<SkillId, number>> = {};
   let budgetLeft = 4;
-  if (Array.isArray(raw.startingSkills)) {
-    for (let i = 0; i < raw.startingSkills.length && budgetLeft > 0; i += 1) {
-      const s = raw.startingSkills[i];
+  const rawSkillsSource = raw.startingSkills ?? raw.skills;
+  if (Array.isArray(rawSkillsSource)) {
+    for (let i = 0; i < rawSkillsSource.length && budgetLeft > 0; i += 1) {
+      const s = rawSkillsSource[i];
       if (typeof s !== 'string') continue;
       const mapped = fuzzySkillId(s);
       if (!mapped || startingSkills[mapped]) continue;
@@ -1605,8 +1609,8 @@ export function sanitizeOccupationDef(raw: Partial<WorldOccupationDef>): WorldOc
       startingSkills[mapped] = pts;
       budgetLeft -= pts;
     }
-  } else if (raw.startingSkills && typeof raw.startingSkills === 'object') {
-    for (const [k, v] of Object.entries(raw.startingSkills)) {
+  } else if (rawSkillsSource && typeof rawSkillsSource === 'object') {
+    for (const [k, v] of Object.entries(rawSkillsSource as Record<string, unknown>)) {
       if (budgetLeft <= 0) break;
       const mapped = fuzzySkillId(k);
       if (!mapped) continue;

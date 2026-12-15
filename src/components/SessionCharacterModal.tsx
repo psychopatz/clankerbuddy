@@ -163,7 +163,7 @@ export function SessionCharacterModal() {
   const [gambleCall, setGambleCall] = useState<number | null>(null);
   const [gamblePlayback, setGamblePlayback] = useState<DiceTrayPlaybackSpec | null>(null);
   const [gambleResult, setGambleResult] = useState<PrimitiveGambleOutcome | null>(null);
-  const [gambleSettled, setGambleSettled] = useState(false);
+  const [, setGambleSettled] = useState(false);
   const gambleSweetSpot = useMemo<DiceSweetSpot>(
     () => createSweetSpot(generateRollSeed() ^ 0x51a7),
     []
@@ -981,7 +981,6 @@ export function SessionCharacterModal() {
                     }`}
                   >
                     {gambleResult.summary}
-                    {!gambleSettled && ' (rolling...)'}
                   </div>
                 )}
               </div>

@@ -80,6 +80,11 @@ export function stripTabletopSlop(text: string): string {
   let out = text.trim();
   // Remove leading "GM:" or "Narrator:" speaker prefix
   out = out.replace(/^(?:GM|Game Master|Narrator)\s*:\s*/i, '');
+  // Strip leaked system-prompt instruction tails echoed by smaller 7B-8B models
+  out = out.replace(
+    /(?:\n+\s*|\s+)(?:CONTENT NOTES\b|DIRECTOR RULES\b|NARRATIVE RULES\b|Choices leads grounded\b|[•*-]\s*Use the DIRECTOR block\b)[\s\S]*$/i,
+    ''
+  );
   // Remove trailing tabletop prompt clichés at the end of the response
   out = out.replace(
     /(?:\s*\n+\s*|\s+)(?:What (?:do|will) you do(?: next)?\??|How do you (?:respond|proceed)\??|Your move(?:, [^.!?\n]+)?[.!?]?)\s*$/i,

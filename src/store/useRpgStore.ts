@@ -44,6 +44,7 @@ import {
   buildSuggestedChoices,
   computeCharacterRollModifiers,
   createInitialRoundState,
+  detectDeliberateHarmIntent,
   evaluateDiceOutcome,
   generateRollSeed,
   getDiceSpec,
@@ -3341,6 +3342,59 @@ export const useRpgStore = create<RpgState>((set, get) => {
             }
           }
         }
+        // Non-combat wound trigger (self-harm / trap / PvP wounds must also fire scenario on_wound_inflicted rules!)
+        const prevOpenWounds = sender?.body?.openWoundCount ?? 0;
+        const nowOpenWounds = simActor.body?.openWoundCount ?? 0;
+        if (
+          !isPass &&
+          nowOpenWounds > prevOpenWounds &&
+          !nextWorld.combat?.active &&
+          nextWorld.schema &&
+          nextWorld.schema.rules.length > 0
+        ) {
+          const ruleRes = evaluateWorldRules({
+            trigger: 'on_wound_inflicted',
+            actor: simActor,
+            schema: nextWorld.schema,
+            room: activeNode,
+            clock: nextWorld.clock,
+            weather: nextWorld.weather,
+            aloneInRoom: activeNode
+              ? computeCoopRoomBonus(get().participants, activeNode.id, nextWorld.npcs).allyNames.length === 0
+              : true,
+            isDarkRoom: activeNode?.lightLevel === 'dark',
+            minutesElapsed: 5,
+            worldFlags: nextWorld.worldFlags,
+            inCombat: false,
+            woundArchetype: 'laceration',
+          });
+          simActor = ruleRes.actor;
+          if (ruleRes.flagsAdded || ruleRes.flagsRemoved) {
+            const flagSet = new Set(nextWorld.worldFlags ?? []);
+            for (const fl of ruleRes.flagsAdded ?? []) flagSet.add(fl);
+            for (const fl of ruleRes.flagsRemoved ?? []) flagSet.delete(fl);
+            nextWorld = { ...nextWorld, worldFlags: Array.from(flagSet) };
+          }
+          for (const t of ruleRes.toasts ?? []) {
+            get().pushToast({
+              variant: t.tone,
+              title: 'World Law Triggered',
+              description: t.text,
+              durationMs: 4400,
+            });
+          }
+          if (ruleRes.events.length > 0) {
+            entry.deltas = [
+              ...(entry.deltas ?? []),
+              {
+                actorAccountId: simActor.accountId,
+                actorName: simActor.name,
+                summary: ruleRes.events.join(' | '),
+              },
+            ];
+          }
+        }
+
         // World Event Director: grounded, shelter-aware stat micro-events (skip dialogue/pass/self-care/sleep turns!)
         if (!isPass && params.kind !== 'dialogue' && !compiledIntent?.skipMicroEvent && activeNode) {
           const micro = evaluateWorldMicroEvent({
@@ -3664,8 +3718,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     if (activeWorld.scene) {
       const nextTurnsInRoom = (activeWorld.scene.turnsInRoom ?? 0) + 1;
-      const objGain = sceneEvo.progressDelta ?? 0;
-      const nextObjProgress = sceneEvo.roomCleared
+      const lastHumanEntry = [...fresh.entries]
+        .reverse()
+        .find((e) => e.kind === 'action' || e.kind === 'dialogue' || e.kind === 'pass');
+      const lastActionWasSelfHarm = Boolean(
+        lastHumanEntry?.kind === 'action' &&
+          detectDeliberateHarmIntent({ text: lastHumanEntry.content }).kind !== 'none'
+      );
+      const objGain = lastActionWasSelfHarm ? 0 : (sceneEvo.progressDelta ?? 0);
+      const allowDirectorClear = !lastActionWasSelfHarm && Boolean(sceneEvo.roomCleared);
+      const nextObjProgress = allowDirectorClear
         ? activeWorld.scene.objectiveMax
         : Math.min(activeWorld.scene.objectiveMax, activeWorld.scene.objectiveProgress + objGain);
 
@@ -3675,7 +3737,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         nextMap &&
         currentNodeBefore &&
         !currentNodeBefore.cleared &&
-        (sceneEvo.roomCleared || nextObjProgress >= activeWorld.scene.objectiveMax)
+        (allowDirectorClear || (!lastActionWasSelfHarm && nextObjProgress >= activeWorld.scene.objectiveMax))
       ) {
         nextMap = markActiveNodeCleared(nextMap);
         justClearedByDirector = true;

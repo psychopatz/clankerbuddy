@@ -271,10 +271,18 @@ export function resolveTurnConsequences(params: {
     summaryParts.push(`used ${ability.name}`);
   }
 
-  // 2 & 3. Direct Heal / Consumable Item Usage (never double-consume if intentCompiler already consumed it!)
+  // 2 & 3. Direct Heal / Consumable Item Usage (never double-consume if intentCompiler already consumed a supply this turn!)
   const rawLinkedItem: GearItem | null = inspection.linkedItem;
   const item: GearItem | null =
-    rawLinkedItem && rawLinkedItem.id === params.alreadyConsumedItemId ? null : rawLinkedItem;
+    rawLinkedItem &&
+    (rawLinkedItem.id === params.alreadyConsumedItemId ||
+      (Boolean(params.alreadyConsumedItemId) &&
+        (isFoodOrDrinkItem(rawLinkedItem) ||
+          isPainkillerItem(rawLinkedItem) ||
+          isAntibioticItem(rawLinkedItem) ||
+          Boolean(rawLinkedItem.meterDeltas))))
+      ? null
+      : rawLinkedItem;
   const healTriggered = item?.effect === 'heal' || ability?.effect === 'heal';
   let skipItemConsumption = false;
 
