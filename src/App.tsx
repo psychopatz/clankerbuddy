@@ -13,6 +13,7 @@ import { CombatStageBanner } from './components/CombatStageBanner';
 import { StoryFeed } from './components/StoryFeed';
 import { ToastContainer } from './components/ToastContainer';
 import { WorldSidebar, type SidebarTab } from './components/WorldSidebar';
+import { WorldStageCanvas } from './components/WorldStageCanvas';
 import { WritingIndicatorBar } from './components/WritingIndicatorBar';
 import { roomAmbience } from './services/audio/ambience';
 import { primeAudioContext } from './services/audio/sfx';
@@ -477,6 +478,7 @@ export function App() {
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <main className="flex min-w-0 flex-1 flex-col">
+            <WorldStageCanvas />
             <CombatStageBanner />
             <StoryFeed />
             <WritingIndicatorBar />

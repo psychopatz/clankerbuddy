@@ -180,6 +180,7 @@ import type {
   SceneBeatPhase,
   SceneState,
   SemanticActionIntent,
+  SpatialPosition,
   StoryEntry,
   SubmitEntryKind,
   ToastItem,
@@ -535,6 +536,7 @@ interface RpgState {
 
   // In-room RPG, Image & moderation actions
   kickParticipant: (accountId: string) => void;
+  updateMySpatialPos: (pos: SpatialPosition) => void;
   updateCharacterSheet: (
     accountId: string,
     patch: Partial<
@@ -2710,7 +2712,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
   const maybeAutoTriggerFreeformGm = () => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
-    if (state.world.gameMode !== 'freeform') return;
+    if (state.world.gameMode !== 'freeform' && state.world.gameMode !== 'jrpg_world') return;
     if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
 
     const mode = state.world.triggerMode;
@@ -9732,6 +9734,32 @@ export const useRpgStore = create<RpgState>((set, get) => {
         name: myName,
         isTyping,
         channel,
+      });
+    },
+
+    updateMySpatialPos: (pos) => {
+      const state = get();
+      const acctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!acctId || !state.participants[acctId]) return;
+      const cur = state.participants[acctId];
+      if (
+        cur.spatialPos &&
+        cur.spatialPos.mode === pos.mode &&
+        cur.spatialPos.nodeId === pos.nodeId &&
+        cur.spatialPos.x === pos.x &&
+        cur.spatialPos.y === pos.y &&
+        cur.spatialPos.facing === pos.facing
+      ) {
+        return;
+      }
+      set({
+        participants: {
+          ...state.participants,
+          [acctId]: {
+            ...cur,
+            spatialPos: pos,
+          },
+        },
       });
     },
 

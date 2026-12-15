@@ -76,7 +76,7 @@ export function HostSetupPanel({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
           1. Mode &amp; Pacing
         </h2>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={() => onGameModeChange('round_robin')}
@@ -90,8 +90,8 @@ export function HostSetupPanel({
               <Swords className="h-3.5 w-3.5 text-amber-400" />
               Round-Robin
             </div>
-            <p className="mt-1 text-[11px] leading-snug text-zinc-400">
-              Turn queue + timer + auto risky checks.
+            <p className="mt-1 text-[10px] leading-snug text-zinc-400">
+              Turn queue + timer + auto checks.
             </p>
           </button>
 
@@ -108,8 +108,26 @@ export function HostSetupPanel({
               <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
               Freeform
             </div>
-            <p className="mt-1 text-[11px] leading-snug text-zinc-400">
-              Open chat flow with flexible GM triggers.
+            <p className="mt-1 text-[10px] leading-snug text-zinc-400">
+              Open chat flow with flexible GM.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onGameModeChange('jrpg_world')}
+            className={`rounded-xl border p-2.5 text-left transition ${
+              gameMode === 'jrpg_world'
+                ? 'border-emerald-500/70 bg-emerald-500/12'
+                : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+              <span className="text-emerald-400">🗺️</span>
+              JRPG World
+            </div>
+            <p className="mt-1 text-[10px] leading-snug text-zinc-400">
+              2D walkable Overworld ↔ Interiors.
             </p>
           </button>
         </div>
@@ -305,7 +323,7 @@ export function HostSetupPanel({
           className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-bold text-zinc-950 shadow-sm transition hover:bg-amber-400"
         >
           <Play className="h-4 w-4" />
-          Launch {gameMode === 'round_robin' ? 'Round-Robin' : 'Freeform'} Room
+          Launch {gameMode === 'round_robin' ? 'Round-Robin' : gameMode === 'jrpg_world' ? 'JRPG World' : 'Freeform'} Room
         </button>
       </div>
     </aside>

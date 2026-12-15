@@ -17,6 +17,7 @@ import { formatExceptionOnlyStatus } from '../sim/physiology';
 import { formatMetabolismSensoryCue } from '../sim/metabolism';
 import { formatSafehouseForPrompt, getActiveFacilityCatalog } from '../sim/safehouse';
 import { SKILL_CATALOG, SKILL_ORDER } from '../sim/skills';
+import { formatSpatialProjectionForPrompt } from '../sim/spatialWorld';
 import {
   getFogSafeNodeDisplay,
   getPlayerNodeId,
@@ -737,6 +738,15 @@ export function buildLiveWorldTruthBlock(params: {
         .slice(0, 6);
       if (absentNpcs.length > 0) {
         lines.push(`  NOT IN THIS ROOM (DO NOT NARRATE HERE): ${absentNpcs.join(', ')}`);
+      }
+
+      if (world.gameMode === 'jrpg_world') {
+        for (const rp of roomPlayers) {
+          const spatialLine = formatSpatialProjectionForPrompt(world, rp);
+          if (spatialLine) {
+            lines.push(spatialLine);
+          }
+        }
       }
 
       if (roomPlayers.length >= 2) {

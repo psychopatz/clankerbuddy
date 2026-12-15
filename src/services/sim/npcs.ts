@@ -1100,10 +1100,21 @@ export function formatRoomNpcsForPrompt(
     const traitTag =
       prof.traits.length > 0 ? ` | Traits: ${prof.traits.slice(0, 2).join(', ')}` : '';
     const skillTag = topSkills ? ` | Skills: ${topSkills}` : '';
+    const visibleWares = (n.stock ?? [])
+      .filter((s) => s.qty > 0)
+      .slice(0, 3)
+      .map((s) => s.item.name.toLowerCase())
+      .join(', ');
+    const visibleBits = [
+      n.note ? n.note.toLowerCase() : '',
+      visibleWares ? `carrying ${visibleWares}` : '',
+      n.mood && n.mood.mood !== 'calm' ? `looking ${n.mood.mood}` : '',
+    ].filter(Boolean);
+    const visibleCue = visibleBits.length > 0 ? ` | Visible: ${visibleBits.join('; ')}` : '';
     const driveTag = ` | Drive: ${prof.personalityProfile.motivation} (Line: ${prof.personalityProfile.moralLine})`;
     return `  NPC: ${displayName}${hiddenNameHint} (${genderTag}${n.role}${followTag}, ${n.stance.toUpperCase()} ${trust >= 0 ? `+${trust}` : trust}${moodTag}${
       !currency?.barterOnly && n.wallet !== undefined ? `, ${sym}${n.wallet}` : ''
-    })${relTag}${voiceTag}${traitTag}${skillTag}${driveTag}${perPlayerTag}${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
+    })${relTag}${visibleCue}${voiceTag}${traitTag}${skillTag}${driveTag}${perPlayerTag}${stockSummary ? ` sells: ${stockSummary}` : ''}${wanted ? ` | buys: ${wanted}` : ''}${
       memSummary ? ` | remembers: ${memSummary}` : ''
     }`;
   });
