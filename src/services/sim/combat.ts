@@ -485,6 +485,18 @@ export function resolveCombatTurn(params: {
 
   if (allDefeated) {
     nextWorld = exitCombat(nextWorld, 'victory');
+    if (nextWorld.scene) {
+      nextWorld = {
+        ...nextWorld,
+        scene: {
+          ...nextWorld.scene,
+          objectiveProgress: nextWorld.scene.objectiveMax,
+          threatProgress: Math.max(0, nextWorld.scene.threatProgress - 2),
+          phase: nextWorld.scene.phase === 'ambush' ? 'breather' : nextWorld.scene.phase,
+          phaseNote: nextWorld.scene.phase === 'ambush' ? undefined : nextWorld.scene.phaseNote,
+        },
+      };
+    }
     return {
       world: nextWorld,
       actor: nextActor,

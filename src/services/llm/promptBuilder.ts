@@ -29,7 +29,11 @@ import {
   isMeterVisibleToPlayer,
   resolveActiveWeatherDef,
 } from '../sim/worldSchema';
-import { getNpcMoodForActor, getNpcTrustForActor } from '../sim/socialFeelings';
+import {
+  getNpcMoodForActor,
+  getNpcTrustForActor,
+  isNpcNameKnownByActor,
+} from '../sim/socialFeelings';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -402,7 +406,8 @@ export function buildStaticSystemContext(
  */
 function buildPeripheralRadarLines(
   world: WorldConfig,
-  occupiedNodeIds: Set<string>
+  occupiedNodeIds: Set<string>,
+  participants: CharacterProfile[] = []
 ): string[] {
   const map = world.campaignMap;
   if (!map || map.nodes.length === 0 || occupiedNodeIds.size === 0) return [];
@@ -474,8 +479,10 @@ function buildPeripheralRadarLines(
         ? h >= s.startHour && h < s.endHour
         : h >= s.startHour || h < s.endHour;
     })?.activity;
+    const isKnown = participants.some((p) => isNpcNameKnownByActor(npc, p.accountId));
+    const radarNpcLabel = isKnown ? `${npc.name} (${npc.role})` : `Stranger (${npc.role})`;
     radar.push(
-      `Nearby NPC (1 hop): ${npc.name} (${npc.role}) at ${info.label}${activity ? ` — ${activity}` : ''}`
+      `Nearby NPC (1 hop): ${radarNpcLabel} at ${info.label}${activity ? ` — ${activity}` : ''}`
     );
     if (radar.length >= 3) return radar;
   }
@@ -755,7 +762,7 @@ export function buildLiveWorldTruthBlock(params: {
   // 1-Hop Peripheral Radar (adjacent NPCs, approaching pursuers, nearby noise — 0 tokens when empty)
   if (map && map.nodes.length > 0 && participants.length > 0) {
     const occupiedSet = new Set(participants.map((p) => getPlayerNodeId(map, p)));
-    const radarLines = buildPeripheralRadarLines(world, occupiedSet);
+    const radarLines = buildPeripheralRadarLines(world, occupiedSet, participants);
     if (radarLines.length > 0) {
       lines.push('NEARBY RADAR (1 hop away — weave naturally as sights/sounds, never spoil unvisited rooms):');
       for (const r of radarLines) {

@@ -338,7 +338,7 @@ describe('buildRpgPrompt', () => {
     });
 
     expect(built.prompt).toContain('NEARBY RADAR');
-    expect(built.prompt).toContain('Gus Dalton');
+    expect(built.prompt).toContain('Stranger (Trader)');
     expect(built.prompt).toContain('WORLD CUES: Dusk fell and shadows lengthened');
     expect(built.prompt).toContain('BEAT [EVENT]:');
     expect(built.prompt).toContain('strict 3rd-person by character name');

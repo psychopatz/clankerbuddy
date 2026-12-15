@@ -127,16 +127,17 @@ function pctToRgb(pct: number, mode: 'insulation' | 'wetness' | 'protection'): [
 }
 
 function findMedicalItem(gear: GearItem[], action: MedicalActionKind): GearItem | undefined {
-  return gear.find((g) => {
-    if (g.uses !== undefined && g.uses <= 0) return false;
-    if (g.medicalAction === action) return true;
+  const usable = gear.filter((g) => !g.clothing && (g.uses === undefined || g.uses > 0));
+  const exact = usable.find((g) => g.medicalAction === action);
+  if (exact) return exact;
+  return usable.find((g) => {
     const hay = `${g.name} ${g.tags.join(' ')}`.toLowerCase();
-    if (action === 'bandage') return /\b(bandage|rag|sheet|gauze|dressing|cloth)\b/.test(hay);
-    if (action === 'disinfect') return /\b(alcohol|antiseptic|wipe|disinfect|iodine|whiskey)\b/.test(hay);
-    if (action === 'extract') return /\b(tweezer|plier|knife|forceps|blade)\b/.test(hay);
+    if (action === 'bandage') return /\b(bandage|bandages|rag|rags|sheet|sheets|gauze|dressing)\b/.test(hay);
+    if (action === 'disinfect') return /\b(alcohol|antiseptic|wipe|wipes|disinfect|iodine|whiskey)\b/.test(hay);
+    if (action === 'extract') return /\b(tweezer|tweezers|plier|pliers|knife|forceps|blade)\b/.test(hay);
     if (action === 'stitch') return /\b(needle|suture|thread|stitch)\b/.test(hay);
     if (action === 'splint') return /\b(splint|plank|branch|brace)\b/.test(hay);
-    if (action === 'painkiller') return /\b(painkiller|pill|ibuprofen|morphine|analgesic)\b/.test(hay);
+    if (action === 'painkiller') return /\b(painkiller|painkillers|pill|pills|ibuprofen|morphine|analgesic)\b/.test(hay);
     return false;
   });
 }

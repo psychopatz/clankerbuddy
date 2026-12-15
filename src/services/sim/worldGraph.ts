@@ -259,6 +259,20 @@ export function generateRoomSpotsForNode(node: Pick<CampaignMapNode, 'id' | 'tit
       { name: 'Staff First-Aid Box', category: 'medical' },
       { name: 'Supply Closet', category: 'tools' },
     ];
+  } else if (/\b(grove|forest|woods|woodland|clearing|park|meadow|orchard|garden|jungle|swamp)\b/.test(hay)) {
+    specs = [
+      { name: 'Wild Herb Patch', category: 'medical' },
+      { name: 'Berry Thicket', category: 'food' },
+      { name: 'Fallen Hollow Log', category: 'materials' },
+      { name: 'Mossy Stump', category: 'tools' },
+    ];
+  } else if (/\b(grotto|cave|cavern|pit|crypt|catacomb|ruin|ruins|mine|chasm)\b/.test(hay)) {
+    specs = [
+      { name: 'Bone Pile', category: 'gear' },
+      { name: 'Stone Alcove', category: 'materials' },
+      { name: 'Rotted Explorer Pack', category: 'food' },
+      { name: 'Cracked Relic Urn', category: 'tools' },
+    ];
   } else {
     specs = [
       { name: 'Abandoned Pack', category: 'gear' },

@@ -526,10 +526,12 @@ export function compileAndExecuteTextIntents(params: {
           : 60;
     const isFullSleep = /\b(sleep|nap|doze|slumber)\b/i.test(lower) || sleepMins >= 120;
     const curNeeds = ensurePhysiologyNeeds(actor.needs);
-    const fatDrop = isFullSleep
-      ? Math.min(curNeeds.fatigue, Math.round((sleepMins / 60) * 11))
-      : Math.min(curNeeds.fatigue, Math.round((sleepMins / 60) * 4));
-    const exertDrop = Math.min(curNeeds.exertion, Math.round((sleepMins / 60) * 45));
+    const fatDrop = Math.round(
+      isFullSleep
+        ? Math.min(curNeeds.fatigue, (sleepMins / 60) * 11)
+        : Math.min(curNeeds.fatigue, (sleepMins / 60) * 4)
+    );
+    const exertDrop = Math.round(Math.min(curNeeds.exertion, (sleepMins / 60) * 45));
     actor = {
       ...actor,
       needs: {

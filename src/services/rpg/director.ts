@@ -435,7 +435,7 @@ export function resolveTurnConsequences(params: {
         if (actor.hp === 0) {
           actor.condition = 'Downed';
           conditionSet = 'Downed';
-          summaryParts.push(`took -${dmg} HP (0/${actor.maxHp} — DOWNED!)`);
+          summaryParts.push(`suffered severe trauma (DOWNED!)`);
         } else if (actor.condition === 'Healthy') {
           const nextCond = deriveContextualCondition(
             actionContent,
@@ -445,9 +445,9 @@ export function resolveTurnConsequences(params: {
           );
           actor.condition = nextCond;
           conditionSet = nextCond;
-          summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp}) and became ${nextCond}`);
+          summaryParts.push(`took a blow and became ${nextCond}`);
         } else {
-          summaryParts.push(`took -${dmg} HP (${actor.hp}/${actor.maxHp})`);
+          summaryParts.push(`took a painful blow`);
         }
       } else if (effectiveMissKind === 'social_fallout') {
         scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);

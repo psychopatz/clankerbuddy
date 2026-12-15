@@ -8770,7 +8770,30 @@ export const useRpgStore = create<RpgState>((set, get) => {
         get().pushToast({ variant: 'warning', title: 'Cannot Claim Safehouse', description: res.error || '', durationMs: 3600 });
         return;
       }
-      const nextWorld: WorldConfig = { ...state.world, campaignMap: res.map };
+      const claimedNode = res.map.nodes.find((n) => n.id === nodeId);
+      const completesBaseObj = Boolean(
+        state.world.scene &&
+          (/base|shelter|camp|establish|fortify/i.test(state.world.scene.objectiveLabel) ||
+            claimedNode?.kind === 'camp')
+      );
+      const finalMap = completesBaseObj
+        ? {
+            ...res.map,
+            nodes: res.map.nodes.map((n) => (n.id === nodeId ? { ...n, cleared: true } : n)),
+          }
+        : res.map;
+      const nextWorld: WorldConfig = {
+        ...state.world,
+        campaignMap: finalMap,
+        ...(completesBaseObj && state.world.scene
+          ? {
+              scene: {
+                ...state.world.scene,
+                objectiveProgress: state.world.scene.objectiveMax,
+              },
+            }
+          : {}),
+      };
       set({ world: nextWorld });
       broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
       persistCurrentRoom();

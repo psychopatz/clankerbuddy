@@ -139,12 +139,16 @@ export function isDrinkItem(item: Pick<GearItem, 'name' | 'kind' | 'tags' | 'nut
   );
 }
 
-/** True when an item is edible or drinkable (works for `food`, `water`, AND scenario `consumable` items). */
-export function isFoodOrDrinkItem(item: Pick<GearItem, 'name' | 'kind' | 'tags' | 'nutrition'>): boolean {
+/** True when an item is edible or drinkable (works for `food`, `water`, AND scenario `consumable` items; excludes medical wipes/bandages!). */
+export function isFoodOrDrinkItem(item: Pick<GearItem, 'name' | 'kind' | 'tags' | 'nutrition' | 'medicalAction'>): boolean {
   if (item.kind === 'food' || item.kind === 'water' || Boolean(item.nutrition)) return true;
-  if (isDrinkItem(item)) return true;
+  if (item.medicalAction) return false;
   const hay = `${item.name} ${(item.tags ?? []).join(' ')}`.toLowerCase();
-  return /\b(food|canned|beans|ration|rations|jerky|meat|bread|apple|orange|citrus|berry|berries|fruit|soup|stew|chocolate|snack|meal|biscuit|crackers|fish|venison|mushroom|whiskey|alcohol)\b/.test(
+  if (/\b(antiseptic|wipes?|bandage|bandages|gauze|splint|suture|needle|tourniquet|medkit|alcohol\s+pad|disinfectant)\b/.test(hay)) {
+    return false;
+  }
+  if (isDrinkItem(item)) return true;
+  return /\b(food|canned|beans|ration|rations|provisions|jerky|meat|bread|apple|orange|citrus|berry|berries|fruit|soup|stew|chocolate|snack|meal|biscuit|crackers|fish|venison|mushroom|whiskey)\b/.test(
     hay
   );
 }

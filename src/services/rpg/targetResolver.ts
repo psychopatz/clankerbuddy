@@ -326,7 +326,7 @@ export function buildAtSuggestions(params: {
       items.push({
         id: `exit-${ex.toNodeId}`,
         insertText: `@walk ${label}`,
-        label: isLocked ? `🔒 ${label}` : label,
+        label,
         sublabel: isLocked
           ? `Locked · requires ${ex.requiredKeyName || 'key'}`
           : `1 hop · ~12m`,

@@ -207,7 +207,7 @@ export function DebugPanel() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="fixed bottom-4 left-4 z-[60] inline-flex items-center gap-1.5 rounded-full border border-emerald-500/50 bg-zinc-950/95 px-3 py-1.5 font-mono text-xs font-semibold text-emerald-300 shadow-lg backdrop-blur-md transition hover:border-emerald-400 hover:bg-emerald-950/80"
+        className="fixed bottom-24 left-4 z-[60] inline-flex items-center gap-1.5 rounded-full border border-emerald-500/50 bg-zinc-950/95 px-3 py-1.5 font-mono text-xs font-semibold text-emerald-300 shadow-lg backdrop-blur-md transition hover:border-emerald-400 hover:bg-emerald-950/80"
         title="Open Hidden Debug Inspector (enabled via localStorage debug=true)"
       >
         <Bug className="h-3.5 w-3.5 text-emerald-400" />
