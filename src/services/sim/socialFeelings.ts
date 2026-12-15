@@ -307,6 +307,64 @@ export function evaluateSpeechSentiment(params: {
     };
   }
 
+  // 3a. Physical social / intimate / rough gestures in Act mode (spank, slap, grope, hug, kiss, shove)
+  if (/\b(spank|spanks|grope|gropes|pinch|pinches|smack|smacks)\b/.test(norm)) {
+    if (isRomantic && contentTone === 'mature_18') {
+      return {
+        mood: 'flattered',
+        trustDelta: 2,
+        reason: 'playful physical teasing with a close partner',
+        category: 'romance',
+        reactionDirective: 'reacts with a startled gasp or sharp teasing retort, matching their close dynamic',
+      };
+    }
+    if (isRomantic) {
+      return {
+        mood: 'awkward',
+        trustDelta: -4,
+        reason: 'sudden unwanted physical grab/spank during tense survival',
+        category: 'crude_advance',
+        reactionDirective:
+          'whips around startled and visibly annoyed, swatting their hand away and snapping at them to focus',
+      };
+    }
+    return {
+      mood: 'furious',
+      trustDelta: -18,
+      reason: 'unwanted physical groping/spanking by a non-partner',
+      category: 'crude_advance',
+      reactionDirective:
+        'recoils furiously, shoving them back or slapping their hand away with sharp anger and disgust',
+    };
+  }
+  if (/\b(slap|slaps|shove|shoves|push|pushes|punch|punches|kick|kicks)\b/.test(norm)) {
+    return {
+      mood: 'furious',
+      trustDelta: -16,
+      reason: 'physically struck or shoved',
+      category: 'threat',
+      reactionDirective: 'staggers back, glaring furiously and raising their guard against further aggression',
+    };
+  }
+  if (/\b(hug|hugs|embrace|embraces|kiss|kisses|hold|holds|comfort|comforts|pat|pats)\b/.test(norm)) {
+    if (isRomantic || trust >= 25) {
+      return {
+        mood: 'warm',
+        trustDelta: 4,
+        reason: 'warm physical affection or comfort',
+        category: 'kindness',
+        reactionDirective: 'accepts the gesture warmly, tension easing slightly with a genuine human reaction',
+      };
+    }
+    return {
+      mood: 'awkward',
+      trustDelta: -2,
+      reason: 'unexpected physical closeness from someone they barely know',
+      category: 'neutral',
+      reactionDirective: 'stiffens slightly and steps back, maintaining polite but guarded personal space',
+    };
+  }
+
   // 3. Crude / explicit sexual remarks (reacts very differently for strangers vs consented romantic partners!)
   if (
     /\b(sex|fuck|naked|sleep with me|bed me|horny|boobs|tits|dick|cock|pussy|blowjob|make out|lovelife|love life|hook up)\b/.test(

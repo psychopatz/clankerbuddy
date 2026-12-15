@@ -831,13 +831,13 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                       <button
                         key={`qspot-${spot.id}`}
                         type="button"
-                        onClick={() =>
-                          submitEntry('action', `Search ${spot.name} for supplies`, {
-                            forceRoll: false,
-                          })
-                        }
+                        onClick={() => {
+                          setKind('action');
+                          setText(`@search ${spot.name}`);
+                          textareaRef.current?.focus();
+                        }}
                         className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
-                        title={`Search ${spot.name} (${spot.category}) for supplies`}
+                        title={`Autofill @search ${spot.name} (${spot.category})`}
                       >
                         <span>🔎</span>
                         <span>Search {spot.name}</span>
@@ -846,13 +846,13 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   {firstUninspected && (
                     <button
                       type="button"
-                      onClick={() =>
-                        submitEntry('action', `Inspect ${firstUninspected.name}`, {
-                          forceRoll: false,
-                        })
-                      }
+                      onClick={() => {
+                        setKind('action');
+                        setText(`@inspect ${firstUninspected.name}`);
+                        textareaRef.current?.focus();
+                      }}
                       className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-950/35 px-2.5 py-0.5 font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
-                      title={`Inspect ${firstUninspected.name} to uncover exits or clues`}
+                      title={`Autofill @inspect ${firstUninspected.name} to uncover exits or clues`}
                     >
                       <span>👁️</span>
                       <span>Inspect {firstUninspected.name}</span>
@@ -861,9 +861,11 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   {canFallbackScavenge && (
                     <button
                       type="button"
-                      onClick={() =>
-                        submitEntry('action', 'Scavenge this area for supplies', { forceRoll: false })
-                      }
+                      onClick={() => {
+                        setKind('action');
+                        setText('Scavenge this area for supplies');
+                        textareaRef.current?.focus();
+                      }}
                       className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
                     >
                       <span>📦</span>

@@ -2937,11 +2937,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
         ? compiledIntent.updatedPeers[targetActor.accountId]
         : targetActor;
 
-    // Deterministic Pre-LLM Social Feelings Reaction when speaking directly to an NPC
+    // Deterministic Pre-LLM Social Feelings Reaction when speaking to OR physically acting upon an NPC
     const socialDeltas: MechanicalDelta[] = [];
+    let targetedFriendlyNpc = false;
     if (
       !isOoc &&
-      params.kind === 'dialogue' &&
+      (params.kind === 'dialogue' || params.kind === 'action') &&
       params.targetLabel &&
       !params.targetAccountId &&
       effectiveActorForTurn &&
@@ -2957,6 +2958,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         contentTone: effectiveWorldForTurn.schema?.contentTone,
       });
       if (socialRes.matchedNpc && socialRes.sentiment) {
+        targetedFriendlyNpc = socialRes.matchedNpc.stance !== 'hostile';
         effectiveWorldForTurn = { ...effectiveWorldForTurn, npcs: socialRes.npcs };
         const npcShownName = getNpcDisplayNameForActor(
           socialRes.matchedNpc,
@@ -2996,7 +2998,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
             inspection,
             isPass,
             isDialogue: params.kind === 'dialogue',
-            blockObjectiveProgress: Boolean(compiledIntent?.blockObjectiveProgress),
+            blockObjectiveProgress:
+              Boolean(compiledIntent?.blockObjectiveProgress) ||
+              (targetedFriendlyNpc && !roll && !compiledIntent?.mutated),
             alreadyConsumedItemId: compiledIntent?.consumedItemId,
           })
         : null;
@@ -3836,10 +3840,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
       };
 
       if (sceneEvo.timeMinutes && sceneEvo.timeMinutes >= 2) {
+        // Prevent LLM from accidentally jumping 2+ hours on short non-sleep/non-travel beats!
+        const lastActionText = lastHumanEntry?.content || '';
+        const isExplicitLongAct = /\b(sleep|nap|rest|hours?|travel|hike|march|camp|wait|craft|repair|build)\b/i.test(
+          lastActionText
+        );
+        const maxGmTimeJump = isExplicitLongAct ? 180 : 20;
         const simAdv = advanceSimulationTime({
           world: activeWorldDraft,
           participants: get().participants,
-          minutes: Math.min(sceneEvo.timeMinutes, 180),
+          minutes: Math.min(sceneEvo.timeMinutes, maxGmTimeJump),
         });
         activeWorldDraft = simAdv.world;
         if (simAdv.participants !== get().participants) {

@@ -130,16 +130,27 @@ function getNodePos(node: CampaignMapNode): { x: number; y: number } {
  */
 export function getVisibleMapNodeIds(map: CampaignMap): Set<string> {
   const visible = new Set<string>();
+  const byId = new Map(map.nodes.map((n) => [n.id, n]));
   const active = getActiveMapNode(map);
   for (const node of map.nodes) {
-    if (node.visited) {
+    if (node.visited || node.scouted) {
       visible.add(node.id);
+      // Only expose unvisited neighbors whose exit has actually been DISCOVERED (via Inspect or Room Clear)
+      for (const ex of node.exits ?? []) {
+        if (ex.discovered) {
+          visible.add(ex.toNodeId);
+        }
+      }
     }
   }
   if (active) {
     visible.add(active.id);
     for (const nextId of active.nextNodeIds) {
-      visible.add(nextId);
+      const target = byId.get(nextId);
+      const ex = (active.exits ?? []).find((e) => e.toNodeId === nextId);
+      if (target?.visited || target?.scouted || ex?.discovered) {
+        visible.add(nextId);
+      }
     }
   }
   return visible;

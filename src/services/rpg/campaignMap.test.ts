@@ -60,9 +60,10 @@ describe('FTL / Isaac Branching Campaign Map', () => {
       }
     }
 
-    // Fog of War: at Stage 1, ONLY node-start and its immediate next nodes (node-1a, node-1b) are visible!
+    // Strict Fog of War: at Stage 1 before inspecting/clearing, ONLY node-start is visible (connected paths stay hidden!)
     const stage1Visible = getVisibleMapNodeIds(map);
-    expect(Array.from(stage1Visible).sort()).toEqual(['node-1a', 'node-1b', 'node-start']);
+    expect(Array.from(stage1Visible).sort()).toEqual(['node-start']);
+    expect(stage1Visible.has('node-1a')).toBe(false);
     expect(stage1Visible.has('node-2a')).toBe(false);
     expect(stage1Visible.has('node-boss')).toBe(false);
 
@@ -86,14 +87,10 @@ describe('FTL / Isaac Branching Campaign Map', () => {
     expect(moved!.enteredNode.id).toBe('node-1b');
     expect(moved!.world.location).toBe(moved!.enteredNode.title);
     expect(moved!.world.scene?.phase).toBe('loot_round');
-    // Fog of War now reveals node-start (visited), node-1b (current), and node-2b/node-2c (immediate next) — still hides node-1a, node-2a, and node-boss!
+    // Strict Fog of War: upon entering node-1b before inspecting/clearing it, ONLY visited rooms (node-start, node-1b) are visible!
     const stage2Visible = getVisibleMapNodeIds(moved!.world.campaignMap!);
-    expect(Array.from(stage2Visible).sort()).toEqual([
-      'node-1b',
-      'node-2b',
-      'node-2c',
-      'node-start',
-    ]);
+    expect(Array.from(stage2Visible).sort()).toEqual(['node-1b', 'node-start']);
+    expect(stage2Visible.has('node-2b')).toBe(false);
     expect(stage2Visible.has('node-boss')).toBe(false);
     // New room has NO leaked artwork from node-start!
     expect(getActiveMapNode(moved!.world.campaignMap)?.imageDataUrl).toBeUndefined();

@@ -231,11 +231,13 @@ export function MapModal({ open, onClose }: MapModalProps) {
               role="img"
               aria-label="Full interactive world map"
             >
-              {/* Edges */}
+              {/* Edges — only draw paths that are visited, scouted, or explicitly discovered via Inspect */}
               {visibleNodes.map((from) =>
                 from.nextNodeIds.map((toId) => {
                   const to = nodeById.get(toId);
                   if (!to || !visibleIds.has(toId)) return null;
+                  const ex = (from.exits ?? []).find((e) => e.toNodeId === toId);
+                  if (!to.visited && !to.scouted && ex && !ex.discovered) return null;
                   const p1 = getPos(from);
                   const p2 = getPos(to);
                   const midX = (p1.x + p2.x) / 2;
