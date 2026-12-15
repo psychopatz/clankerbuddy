@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   Backpack,
   ChevronLeft,
+  Flame,
   Footprints,
   Heart,
+  MessageSquare,
   Send,
   Shield,
   Sparkles,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BODY_PART_CATALOG } from '../services/sim/body';
 import { getActiveRoomEnemies } from '../services/sim/combat';
+import { computeSkillCheckOdds } from '../services/sim/skillCheck';
 import { getFollowersOfAccount } from '../services/sim/npcs';
 import {
   computeEnemyInitiativeSpeed,
@@ -32,7 +35,7 @@ import {
   StageSpriteDefs,
 } from './stage/sprites';
 
-type DeckSubmenu = 'root' | 'attack' | 'stance' | 'item' | 'improvise';
+type DeckSubmenu = 'root' | 'attack' | 'env' | 'stance' | 'item' | 'improvise';
 type TargetZone = 'torso' | 'head' | 'limbs';
 
 const ZONE_META: Record<TargetZone, { label: string; hint: string }> = {
@@ -232,6 +235,13 @@ export function CombatStageBanner() {
               );
               const isSelected = enemy.id === activeTarget?.id;
               const isStaggered = enemy.stance === 'staggered';
+              const moraleVal = enemy.morale ?? (enemy.threatLevel === 3 ? 100 : enemy.threatLevel === 2 ? 85 : 75);
+              const moraleMax = enemy.maxMorale ?? 100;
+              const moralePct = Math.max(0, Math.min(100, Math.round((moraleVal / Math.max(1, moraleMax)) * 100)));
+              const isComboOpen =
+                combat.comboWindowTargetId === enemy.id ||
+                isStaggered ||
+                Boolean(enemy.statuses?.some((s) => s === 'staggered' || s === 'blinded' || s === 'exposed' || s === 'pinned'));
               return (
                 <button
                   key={enemy.id}
@@ -258,7 +268,12 @@ export function CombatStageBanner() {
                       </span>
                     )}
                   </div>
-                  <div className="min-w-[140px] space-y-1">
+                  <div className="min-w-[165px] space-y-1">
+                    {enemy.lastBark && (
+                      <div className="max-w-[210px] truncate rounded-md border border-rose-400/30 bg-zinc-950/90 px-2 py-0.5 text-[10px] italic text-rose-200">
+                        {enemy.lastBark}
+                      </div>
+                    )}
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-rose-100">{enemy.name}</span>
                       <span className="font-mono text-[10px] font-bold text-rose-300">
@@ -271,12 +286,33 @@ export function CombatStageBanner() {
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                      {isStaggered ? (
-                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-200">
-                          ⚡ STAGGERED
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[8.5px] uppercase text-amber-300/80">Morale</span>
+                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-zinc-900">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            moralePct <= 30 ? 'bg-amber-400' : 'bg-indigo-400'
+                          }`}
+                          style={{ width: `${moralePct}%` }}
+                        />
+                      </div>
+                      <span className="font-mono text-[8.5px] text-zinc-400">{moraleVal}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                      {isComboOpen && (
+                        <span className="rounded bg-amber-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-200">
+                          ⚡ COMBO OPEN (+18%)
                         </span>
-                      ) : enemy.intent ? (
+                      )}
+                      {(enemy.statuses ?? []).map((st) => (
+                        <span
+                          key={st}
+                          className="rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[8.5px] font-semibold uppercase text-violet-200"
+                        >
+                          {st}
+                        </span>
+                      ))}
+                      {!isStaggered && enemy.intent ? (
                         <span className="inline-flex items-center gap-1 rounded bg-rose-950/80 px-1.5 py-0.5 text-[9.5px] font-medium text-rose-200">
                           <AlertTriangle className="h-2.5 w-2.5 text-amber-400" />
                           Next: {enemy.intent.label}
@@ -406,57 +442,109 @@ export function CombatStageBanner() {
           </div>
         )}
 
-        {/* Pokémon-Style Tactical Command Deck + Make-Everything Attack Submenu */}
+        {/* Pokémon-Style Tactical Command Deck + Environment Props + Parley + Live RPG % Odds */}
         {submenu === 'root' ? (
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setSubmenu('attack')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/55 bg-rose-950/60 px-3 py-2 text-xs font-bold text-rose-100 transition hover:bg-rose-900/75 disabled:opacity-45"
-            >
-              <Swords className="h-3.5 w-3.5 text-rose-300" />
-              Attack
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setSubmenu('stance')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-950/50 px-3 py-2 text-xs font-bold text-amber-100 transition hover:bg-amber-900/65 disabled:opacity-45"
-            >
-              <Shield className="h-3.5 w-3.5 text-amber-300" />
-              Stance
-            </button>
-            <button
-              type="button"
-              disabled={busy || ownedCombatItems.length === 0}
-              onClick={() => setSubmenu('item')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-950/50 px-3 py-2 text-xs font-bold text-emerald-100 transition hover:bg-emerald-900/65 disabled:opacity-45"
-            >
-              <Backpack className="h-3.5 w-3.5 text-emerald-300" />
-              Item ({ownedCombatItems.length})
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setSubmenu('improvise')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-500/50 bg-violet-950/50 px-3 py-2 text-xs font-bold text-violet-100 transition hover:bg-violet-900/65 disabled:opacity-45"
-            >
-              <Wand2 className="h-3.5 w-3.5 text-violet-300" />
-              Improvise
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                dispatchBattleMove(`Disengage and flee from ${activeTarget.name} back toward safety`)
-              }
-              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/85 px-3 py-2 text-xs font-bold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-45 sm:col-span-1"
-            >
-              <Footprints className="h-3.5 w-3.5 text-zinc-400" />
-              Flee
-            </button>
-          </div>
+          (() => {
+            const unusedProps = (combat.props ?? []).filter((p) => !p.used);
+            const targetVuln = Boolean(
+              activeTarget.stance === 'staggered' ||
+                activeTarget.statuses?.some((s) => s === 'staggered' || s === 'blinded' || s === 'exposed' || s === 'pinned')
+            );
+            const atkOdds = myProfile
+              ? computeSkillCheckOdds({
+                  actor: myProfile,
+                  skillId: 'combat',
+                  schema: world.schema,
+                  extraMods: [
+                    ...(primaryWeapon?.bonus ? [{ label: primaryWeapon.name, delta: primaryWeapon.bonus * 7 }] : []),
+                    ...(targetVuln ? [{ label: 'Follow-Up Combo', delta: 18 }] : []),
+                  ],
+                }).chance
+              : 58;
+            const parleyOdds = myProfile
+              ? computeSkillCheckOdds({ actor: myProfile, skillId: 'persuasion', schema: world.schema }).chance
+              : 55;
+            const fleeOdds = myProfile
+              ? computeSkillCheckOdds({ actor: myProfile, skillId: 'stealth', schema: world.schema }).chance
+              : 58;
+            return (
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-6">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSubmenu('attack')}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/55 bg-rose-950/60 px-2.5 py-2 text-xs font-bold text-rose-100 transition hover:bg-rose-900/75 disabled:opacity-45"
+                >
+                  <Swords className="h-3.5 w-3.5 text-rose-300" />
+                  <span>Attack</span>
+                  <span className="font-mono text-[9.5px] text-rose-300/90">{atkOdds}%</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || unusedProps.length === 0}
+                  onClick={() => setSubmenu('env')}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-orange-500/50 bg-orange-950/50 px-2.5 py-2 text-xs font-bold text-orange-100 transition hover:bg-orange-900/65 disabled:opacity-45"
+                >
+                  <Flame className="h-3.5 w-3.5 text-orange-300" />
+                  <span>Props ({unusedProps.length})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    dispatchBattleMove(`@parley Intimidate and pressure ${activeTarget.name} to stand down`)
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-500/50 bg-sky-950/50 px-2.5 py-2 text-xs font-bold text-sky-100 transition hover:bg-sky-900/65 disabled:opacity-45"
+                >
+                  <MessageSquare className="h-3.5 w-3.5 text-sky-300" />
+                  <span>Parley</span>
+                  <span className="font-mono text-[9.5px] text-sky-300/90">{parleyOdds}%</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSubmenu('stance')}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-950/50 px-2.5 py-2 text-xs font-bold text-amber-100 transition hover:bg-amber-900/65 disabled:opacity-45"
+                >
+                  <Shield className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Stance</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSubmenu('improvise')}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-500/50 bg-violet-950/50 px-2.5 py-2 text-xs font-bold text-violet-100 transition hover:bg-violet-900/65 disabled:opacity-45"
+                >
+                  <Wand2 className="h-3.5 w-3.5 text-violet-300" />
+                  <span>Stunt</span>
+                </button>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    disabled={busy || ownedCombatItems.length === 0}
+                    onClick={() => setSubmenu('item')}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-500/50 bg-emerald-950/50 px-2 py-2 text-[11px] font-bold text-emerald-100 transition hover:bg-emerald-900/65 disabled:opacity-45"
+                    title="Use Combat Item"
+                  >
+                    <Backpack className="h-3.5 w-3.5 text-emerald-300" />
+                    <span>{ownedCombatItems.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      dispatchBattleMove(`Disengage and flee from ${activeTarget.name} back toward safety`)
+                    }
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-zinc-700 bg-zinc-900/85 px-2 py-2 text-[11px] font-bold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-45"
+                    title={`Flee (${fleeOdds}% odds)`}
+                  >
+                    <Footprints className="h-3.5 w-3.5 text-zinc-400" />
+                    <span className="font-mono text-[9.5px]">{fleeOdds}%</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()
         ) : (
           <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/90 p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -612,6 +700,29 @@ export function CombatStageBanner() {
               </div>
             )}
 
+            {submenu === 'env' && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(combat.props ?? [])
+                  .filter((p) => !p.used)
+                  .map((prop) => (
+                    <button
+                      key={prop.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        dispatchBattleMove(`@prop:${prop.id} ${prop.verb} ${prop.label} against ${activeTarget.name}`)
+                      }
+                      className="inline-flex flex-col items-start rounded-lg border border-orange-500/50 bg-orange-950/45 px-2.5 py-1.5 text-left transition hover:bg-orange-900/65 disabled:opacity-45"
+                    >
+                      <span className="text-[11px] font-bold text-orange-100">
+                        {prop.verb}: {prop.label}
+                      </span>
+                      <span className="text-[9.5px] text-orange-300/80">{prop.hint}</span>
+                    </button>
+                  ))}
+              </div>
+            )}
+
             {submenu === 'stance' && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -670,32 +781,50 @@ export function CombatStageBanner() {
             )}
 
             {submenu === 'improvise' && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const clean = improvDraft.trim();
-                  if (!clean || busy) return;
-                  dispatchBattleMove(clean);
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  type="text"
-                  value={improvDraft}
-                  onChange={(e) => setImprovDraft(e.target.value)}
-                  placeholder={`Describe any custom stunt, spell combo, or trick against ${activeTarget.name}...`}
-                  className="min-w-0 flex-1 rounded-lg border border-violet-500/45 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-violet-400 focus:outline-none"
-                  autoFocus
-                />
-                <button
-                  type="submit"
-                  disabled={busy || !improvDraft.trim()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
+              <div className="space-y-1.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const clean = improvDraft.trim();
+                    if (!clean || busy) return;
+                    dispatchBattleMove(`@stunt ${clean}`);
+                  }}
+                  className="flex items-center gap-2"
                 >
-                  <Send className="h-3 w-3" />
-                  Act
-                </button>
-              </form>
+                  <input
+                    type="text"
+                    value={improvDraft}
+                    onChange={(e) => setImprovDraft(e.target.value)}
+                    placeholder={`Agentic Stunt: kick crates, blind with dust, bluff/bribe ${activeTarget.name}...`}
+                    className="min-w-0 flex-1 rounded-lg border border-violet-500/45 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:border-violet-400 focus:outline-none"
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy || !improvDraft.trim()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-violet-400 disabled:opacity-40"
+                  >
+                    <Send className="h-3 w-3" />
+                    Execute Stunt
+                  </button>
+                </form>
+                <div className="flex flex-wrap gap-1 text-[10px]">
+                  {[
+                    `Kick debris into ${activeTarget.name}'s eyes`,
+                    `Bluff that armed reinforcements are outside`,
+                    `Shove ${activeTarget.name} off-balance into cover`,
+                  ].map((idea) => (
+                    <button
+                      key={idea}
+                      type="button"
+                      onClick={() => setImprovDraft(idea)}
+                      className="rounded-md border border-violet-500/30 bg-violet-950/35 px-2 py-0.5 text-violet-200 hover:bg-violet-900/50"
+                    >
+                      {idea}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         )}

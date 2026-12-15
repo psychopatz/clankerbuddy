@@ -82,12 +82,18 @@ import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { resolveWorldRuleset, upgradeLegacyInventory } from '../services/rpg/ruleset';
 import { validateGmOutput } from '../services/rpg/validator';
 import {
+  applyEnemyTacticianDirective,
   enterCombat,
   enterOverworldCombat,
   getActiveRoomEnemies,
   inferCombatActionKind,
   resolveCombatTurn,
 } from '../services/sim/combat';
+import {
+  buildDeterministicStuntPlan,
+  runAgenticEnemyTactician,
+} from '../services/sim/combatAgent';
+import { resolveSkillCheck, skillCheckToRollResult } from '../services/sim/skillCheck';
 import {
   collectWorldTransitionToasts,
   evaluateWorldMicroEvent,
@@ -122,7 +128,7 @@ import {
   saveSoundEnabled,
   saveUiSettings,
 } from '../services/storage/localStore';
-import { evaluateWorldGoals } from '../services/sim/goals';
+import { applyRuleGoalActions, evaluateWorldGoals } from '../services/sim/goals';
 import {
   buildStorybookImagePrompt,
   classifyActionBeat,
@@ -3689,19 +3695,89 @@ export const useRpgStore = create<RpgState>((set, get) => {
                 clean,
                 inspection.linkedItem?.effect === 'heal'
               );
+              const propMatch = clean.match(/^@prop:([^\s]+)/i);
+              const propId = propMatch?.[1];
+              const stuntText = clean.replace(/^@stunt\s*/i, '').trim();
+              const activeCombatEnemies = getActiveRoomEnemies(nextWorld, nextWorld.combat.nodeId);
+              const stuntPlan =
+                actionKind === 'stunt'
+                  ? buildDeterministicStuntPlan(stuntText || clean, nextWorld.combat, simActor, activeCombatEnemies)
+                  : null;
+              const checkSkill =
+                actionKind === 'parley'
+                  ? 'persuasion'
+                  : actionKind === 'flee'
+                    ? 'stealth'
+                    : actionKind === 'prop'
+                      ? 'perception'
+                      : actionKind === 'stunt' && stuntPlan
+                        ? stuntPlan.skill
+                        : 'combat';
+              const targetLead = activeCombatEnemies[0];
+              const targetVulnerable = Boolean(
+                targetLead?.stance === 'staggered' ||
+                  targetLead?.statuses?.some((st) => st === 'staggered' || st === 'blinded' || st === 'exposed' || st === 'pinned')
+              );
+              const extraCheckMods = [
+                ...(inspection.linkedItem?.bonus ? [{ label: inspection.linkedItem.name, delta: inspection.linkedItem.bonus * 7 }] : []),
+                ...(coop.bonus > 0 ? [{ label: 'Co-op Synergy', delta: coop.bonus * 8 }] : []),
+                ...(targetVulnerable && actionKind === 'strike' ? [{ label: 'Follow-Up Combo', delta: 18 }] : []),
+                ...(/target:\s*head/i.test(clean) ? [{ label: 'Head Precision', delta: -12 }] : []),
+              ];
+              const rpgCheck = resolveSkillCheck({
+                actor: simActor,
+                skillId: checkSkill,
+                difficulty: stuntPlan?.difficulty ?? (actionKind === 'parley' ? 'normal' : 'normal'),
+                schema: nextWorld.schema,
+                isDarkNoLight: !nextWorld.combat.isOverworld && activeNode.lightLevel === 'dark',
+                extraMods: extraCheckMods,
+              });
+              const combatRoll = skillCheckToRollResult(rpgCheck, checkSkill);
+              entry.roll = combatRoll;
+              const xpOut = awardSkillXp(
+                ensureCharacterSkills(simActor.skills, simActor.occupation),
+                checkSkill,
+                rpgCheck.xpGained
+              );
+              simActor = { ...simActor, skills: xpOut.skills };
               const combatRes = resolveCombatTurn({
                 world: nextWorld,
                 actor: simActor,
                 actionKind,
-                roll,
+                roll: combatRoll,
                 coopBonus: coop.bonus,
                 weaponBonus: inspection.linkedItem?.bonus ?? 0,
                 itemName: inspection.linkedItem?.name,
                 usedAbility: inspection.linkedAbility,
-                actionText: clean,
+                actionText: stuntText || clean,
+                propId,
+                stuntPlan,
               });
               nextWorld = combatRes.world;
               simActor = combatRes.actor;
+              // Tier-2 Async Agentic Enemy Tactician: adapts next intent + emits live in-character bark!
+              if (nextWorld.combat?.active) {
+                const tactRoomId = get().roomId;
+                const tactWorld = nextWorld;
+                const tactCombat = nextWorld.combat;
+                const tactActor = simActor;
+                const tactEnemies = getActiveRoomEnemies(tactWorld, tactCombat.nodeId);
+                void runAgenticEnemyTactician({
+                  world: tactWorld,
+                  combat: tactCombat,
+                  actor: tactActor,
+                  enemies: tactEnemies,
+                  settings: get().llmSettings,
+                }).then((directive) => {
+                  if (!directive) return;
+                  const live = get();
+                  if (live.roomId !== tactRoomId || !live.world?.combat?.active) return;
+                  const patched = applyEnemyTacticianDirective(live.world, directive);
+                  set({ world: patched });
+                  persistCurrentRoom();
+                  broadcast({ type: 'WORLD_UPDATE', world: patched });
+                });
+              }
               // Sync defeated hostile NPCs back to `world.npcs` so killed NPCs are truly dead & removed from the room
               const defeatedNpcIds = new Set(
                 (nextWorld.campaignMap?.nodes ?? [])
@@ -3744,6 +3820,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
                   for (const fl of ruleRes.flagsAdded ?? []) flagSet.add(fl);
                   for (const fl of ruleRes.flagsRemoved ?? []) flagSet.delete(fl);
                   nextWorld = { ...nextWorld, worldFlags: Array.from(flagSet) };
+                }
+                if (ruleRes.goalActions && ruleRes.goalActions.length > 0 && nextWorld.goals) {
+                  const gRes = applyRuleGoalActions(nextWorld.goals, ruleRes.goalActions);
+                  nextWorld = { ...nextWorld, goals: gRes.goals };
+                  for (const gt of gRes.toasts) {
+                    get().pushToast({
+                      variant: gt.variant,
+                      title: gt.title,
+                      description: gt.description,
+                      durationMs: 4800,
+                    });
+                  }
                 }
                 for (const t of ruleRes.toasts ?? []) {
                   get().pushToast({

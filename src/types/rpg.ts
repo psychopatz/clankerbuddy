@@ -1536,7 +1536,18 @@ export interface RoomCorpse {
 
 export type EnemyIntentKind = 'heavy' | 'quick' | 'prowl' | 'debuff';
 export type EnemyStance = 'aggressive' | 'guarding' | 'staggered';
-export type CombatActionKind = 'strike' | 'tactical' | 'guard' | 'item' | 'flee';
+export type EnemyStatusKind = 'staggered' | 'blinded' | 'pinned' | 'burning' | 'exposed' | 'panicked';
+export type CombatActionKind = 'strike' | 'tactical' | 'guard' | 'item' | 'flee' | 'prop' | 'parley' | 'stunt';
+export type TerrainTag = 'smoke_cover' | 'slick_ground' | 'burning_floor' | 'broken_cover' | 'pitch_dark';
+
+export interface CombatProp {
+  id: string;
+  label: string;
+  verb: string;
+  effectKind: 'cover' | 'topple' | 'hazard' | 'escape' | 'light';
+  used: boolean;
+  hint: string;
+}
 
 export interface EnemyIntent {
   label: string;
@@ -1579,6 +1590,15 @@ export interface RoomEnemy {
   intent?: EnemyIntent;
   /** Current tactical posture (staggered enemies deal reduced damage and lose heavy windups). */
   stance?: EnemyStance;
+  /** Live morale (0..100). At 0, non-mindless enemies break, flee, or surrender! */
+  morale?: number;
+  maxMorale?: number;
+  /** Active tactical status chips (staggered, blinded, pinned, burning, exposed, panicked). */
+  statuses?: EnemyStatusKind[];
+  /** Short 1-line in-character bark displayed above the enemy sprite. */
+  lastBark?: string;
+  /** True when the enemy broke morale and surrendered/disengaged peacefully. */
+  surrendered?: boolean;
 }
 
 export interface CombatEncounter {
@@ -1600,6 +1620,12 @@ export interface CombatEncounter {
   lastExchangeSummary?: string;
   /** Rolling 3rd-person log of exchanges from THIS battle only (max 6 lines). */
   combatLog?: string[];
+  /** Interactive physical props derived from the real room/weather for tactical combat moves. */
+  props?: CombatProp[];
+  /** Active battlefield terrain conditions (smoke_cover, slick_ground, burning_floor, pitch_dark). */
+  terrainTags?: TerrainTag[];
+  /** Enemy ID currently vulnerable to a Follow-Up Combo (+18% odds & +1 dmg) for the party. */
+  comboWindowTargetId?: string | null;
   startedAt: number;
 }
 

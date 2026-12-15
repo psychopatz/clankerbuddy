@@ -1,20 +1,26 @@
 import type {
+  CampaignMapNode,
   CharacterAbility,
   CharacterProfile,
   CombatActionKind,
   CombatEncounter,
+  CombatProp,
   DiceRoll,
   EnemyIntent,
+  EnemyStatusKind,
   GearItem,
   MechanicalDelta,
   OverworldEntity,
   RoomCorpse,
   RoomEnemy,
+  TerrainTag,
   WorldConfig,
   WoundArchetype,
 } from '../../types/rpg';
 import type { SoundEffectKind } from '../audio/audioEngine';
 import { ensureBodyState, inflictWound, selectContextualBodyPart } from './body';
+import type { AgenticEnemyDirective, AgenticStuntPlan } from './combatAgent';
+import { computeDerivedSkillPerks } from './skillCheck';
 import { appendRoomFact } from './worldGraph';
 import { adjustCharacterMeter, ensureCharacterMeters } from './worldSchema';
 
@@ -62,6 +68,129 @@ export function getActiveRoomEnemies(world: WorldConfig, nodeId: string): RoomEn
   return (node?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
 }
 
+function defaultEnemyMorale(threatLevel: 1 | 2 | 3): number {
+  return threatLevel === 3 ? 100 : threatLevel === 2 ? 85 : 75;
+}
+
+/**
+ * Derives 2–3 interactive physical battlefield props and terrain tags directly from the
+ * real room (`spots[]`, `features[]`, `weather`, `lightLevel`) so combat is grounded in the world.
+ */
+export function deriveCombatPropsFromRoom(
+  node: CampaignMapNode | undefined,
+  world: WorldConfig,
+  isOverworld = false
+): { props: CombatProp[]; terrainTags: TerrainTag[] } {
+  const props: CombatProp[] = [];
+  const terrainTags: TerrainTag[] = [];
+
+  const weatherKind = world.weather?.kind ?? 'overcast';
+  if (weatherKind === 'rain' || weatherKind === 'storm' || weatherKind === 'snow') {
+    terrainTags.push('slick_ground');
+  }
+  if (!isOverworld && node?.lightLevel === 'dark') {
+    terrainTags.push('pitch_dark');
+  }
+
+  if (!isOverworld && node) {
+    const toppleSpot =
+      (node.spots ?? []).find((s) =>
+        /\b(crate|shelf|shelving|cart|pile|locker|cabinet|stump|log)\b/i.test(s.name)
+      ) ?? node.spots?.[0];
+    if (toppleSpot) {
+      props.push({
+        id: `prop-topple-${toppleSpot.id}`,
+        label: toppleSpot.name,
+        verb: 'Topple / Shove',
+        effectKind: 'topple',
+        used: false,
+        hint: 'Staggers foe & opens Follow-Up Combo',
+      });
+    }
+    const escFeat = (node.features ?? []).find(
+      (f) => f.revealsExitTo || /\b(hatch|door|passage|window)\b/i.test(f.name)
+    );
+    if (escFeat) {
+      props.push({
+        id: `prop-esc-${escFeat.id}`,
+        label: escFeat.name,
+        verb: 'Slip Past / Escape',
+        effectKind: 'escape',
+        used: false,
+        hint: 'Clean tactical disengage route',
+      });
+    }
+  }
+
+  if (props.length < 2) {
+    props.push({
+      id: 'prop-cover-1',
+      label: isOverworld ? 'Fallen Timber & Brush' : 'Heavy Framing / Pillar',
+      verb: 'Take Cover',
+      effectKind: 'cover',
+      used: false,
+      hint: 'Halves incoming damage + builds counter-momentum',
+    });
+  }
+  if (props.length < 3) {
+    props.push({
+      id: 'prop-hazard-1',
+      label: terrainTags.includes('slick_ground') ? 'Muddy Slick' : 'Loose Debris & Dust',
+      verb: terrainTags.includes('slick_ground') ? 'Trip Into Mud' : 'Kick Up Dust',
+      effectKind: 'hazard',
+      used: false,
+      hint: 'Blinds/exposes target & drops morale',
+    });
+  }
+
+  return { props: props.slice(0, 3), terrainTags };
+}
+
+/**
+ * Applies a Tier-2 Agentic Enemy Tactician directive (reactive next intent + 1-line bark)
+ * cleanly onto the live combat encounter without touching deterministic HP/damage.
+ */
+export function applyEnemyTacticianDirective(
+  world: WorldConfig,
+  directive: AgenticEnemyDirective
+): WorldConfig {
+  if (!world.combat?.active) return world;
+  const patchEnemy = (e: RoomEnemy): RoomEnemy => {
+    if (e.id !== directive.enemyId || e.defeated) return e;
+    const dangerDice: 2 | 3 | 4 =
+      directive.nextIntentKind === 'heavy' ? 3 : directive.nextIntentKind === 'debuff' ? 3 : 2;
+    return {
+      ...e,
+      lastBark: directive.bark,
+      intent: {
+        label: directive.nextIntentLabel,
+        kind: directive.nextIntentKind,
+        dangerDice,
+      },
+    };
+  };
+
+  if (world.combat.isOverworld && world.combat.overworldEnemies) {
+    return {
+      ...world,
+      combat: {
+        ...world.combat,
+        overworldEnemies: world.combat.overworldEnemies.map(patchEnemy),
+      },
+    };
+  }
+  if (!world.campaignMap) return world;
+  return {
+    ...world,
+    campaignMap: {
+      ...world.campaignMap,
+      nodes: world.campaignMap.nodes.map((n) =>
+        n.id === world.combat?.nodeId ? { ...n, enemies: (n.enemies ?? []).map(patchEnemy) } : n
+      ),
+    },
+  };
+}
+
 /**
  * Enters unified tactical combat directly on the Overworld against persistent roaming `OverworldEntity` hostiles
  * (including any nearby packmates within 3 tiles).
@@ -93,6 +222,9 @@ export function enterOverworldCombat(
       threatLevel: inhDef?.threatLevel ?? 2,
       speed: inhDef?.speed ?? (ent.behavior === 'stalker' ? 4 : 3),
       stance: 'aggressive',
+      morale: defaultEnemyMorale(ent.maxHp >= 6 ? 3 : ent.maxHp >= 4 ? 2 : 1),
+      maxMorale: defaultEnemyMorale(ent.maxHp >= 6 ? 3 : ent.maxHp >= 4 ? 2 : 1),
+      statuses: [],
       defeated: false,
       ...(inhDef?.id ? { inhabitantId: inhDef.id } : {}),
       ...(inhDef?.drops ? { drops: inhDef.drops } : {}),
@@ -106,6 +238,7 @@ export function enterOverworldCombat(
     };
   });
 
+  const { props, terrainTags } = deriveCombatPropsFromRoom(undefined, world, true);
   const openerNote =
     initiator === 'player'
       ? `Surprise Ambush! Party catches ${owEnemies.map((e) => e.name).join(', ')} off-guard (+2 Round-1 Initiative).`
@@ -125,6 +258,9 @@ export function enterOverworldCombat(
     momentumByAccount: {},
     lastExchangeSummary: openerNote,
     combatLog: [openerNote],
+    props,
+    terrainTags,
+    comboWindowTargetId: null,
     startedAt: Date.now(),
   };
 
@@ -166,6 +302,9 @@ export function enterCombat(
                     : {
                         ...e,
                         stance: e.stance ?? 'aggressive',
+                        morale: e.morale ?? defaultEnemyMorale(e.threatLevel),
+                        maxMorale: e.maxMorale ?? defaultEnemyMorale(e.threatLevel),
+                        statuses: e.statuses ?? [],
                         intent: e.intent ?? rollNextEnemyIntent(e, 1),
                       }
                 ),
@@ -174,6 +313,9 @@ export function enterCombat(
         ),
       }
     : undefined;
+
+  const targetNode = seededMap?.nodes.find((n) => n.id === nodeId);
+  const { props, terrainTags } = deriveCombatPropsFromRoom(targetNode, world, false);
 
   const openerNote =
     initiator === 'player'
@@ -192,6 +334,9 @@ export function enterCombat(
     momentumByAccount: {},
     lastExchangeSummary: openerNote,
     combatLog: [openerNote],
+    props,
+    terrainTags,
+    comboWindowTargetId: null,
     startedAt: Date.now(),
   };
 
@@ -226,6 +371,11 @@ export function exitCombat(
 
 export function inferCombatActionKind(text: string, hasMedItem?: boolean): CombatActionKind {
   const lower = text.toLowerCase();
+  if (/^@prop\b/.test(lower)) return 'prop';
+  if (/^@stunt\b/.test(lower)) return 'stunt';
+  if (/^@parley\b|\b(parley|intimidate|threaten|surrender|truce|bribe|negotiate|stand down)\b/.test(lower)) {
+    return 'parley';
+  }
   if (/\b(flee|disengage|retreat|escape|fall back|run away)\b/.test(lower)) return 'flee';
   if (/\b(guard|brace|defend|shield|take cover|hold ground|parry)\b/.test(lower)) return 'guard';
   if (hasMedItem || /\b(bandage|medkit|heal|potion|stim|use item|patch up)\b/.test(lower)) return 'item';
@@ -259,6 +409,8 @@ export function resolveCombatTurn(params: {
   itemName?: string;
   usedAbility?: CharacterAbility | null;
   actionText?: string;
+  propId?: string;
+  stuntPlan?: AgenticStuntPlan | null;
   rng?: () => number;
 }): CombatTurnResult {
   const {
@@ -270,6 +422,8 @@ export function resolveCombatTurn(params: {
     itemName,
     usedAbility,
     actionText = '',
+    propId,
+    stuntPlan,
     rng = Math.random,
   } = params;
   const combat = params.world.combat;
@@ -303,9 +457,19 @@ export function resolveCombatTurn(params: {
 
   let enemyDamage = 0;
   let staggerEnemy = false;
+  let inflictedStatus: EnemyStatusKind | undefined;
+  let enemyMoraleDelta = 0;
+  let forceDeescalate = false;
+  let consumedPropId: string | undefined = propId;
+  let addedTerrainTag: TerrainTag | undefined;
   let fled = false;
   let sfxKind: SoundEffectKind = 'combat_hit';
   let summary = '';
+  const perks = computeDerivedSkillPerks(actor.skills);
+  const targetIsVulnerable = Boolean(
+    primaryEnemy.stance === 'staggered' ||
+      primaryEnemy.statuses?.some((s) => s === 'staggered' || s === 'blinded' || s === 'exposed' || s === 'pinned')
+  );
 
   // Deduct custom scenario meter cost (Mana, Ki, Battery, Sanity, etc.) when casting a custom ability!
   if (usedAbility?.meterId && usedAbility.meterCost && usedAbility.meterCost > 0 && params.world.schema) {
@@ -329,7 +493,106 @@ export function resolveCombatTurn(params: {
   const isAoeMove = usedAbility?.combatEffectKind === 'aoe';
   const isDrainMove = usedAbility?.combatEffectKind === 'drain';
 
-  if (actionKind === 'guard' || usedAbility?.combatEffectKind === 'guard_buff') {
+  if (actionKind === 'prop') {
+    const matchedProp =
+      (combat.props ?? []).find(
+        (p) => !p.used && (p.id === propId || actionText.toLowerCase().includes(p.label.toLowerCase()))
+      ) ?? (combat.props ?? []).find((p) => !p.used);
+    consumedPropId = matchedProp?.id;
+    if (matchedProp?.effectKind === 'escape') {
+      fled = band !== 'miss';
+      sfxKind = fled ? 'combat_flee' : 'dice_miss';
+      summary = fled
+        ? `${actor.name} slipped through ${matchedProp.label} and broke contact cleanly!`
+        : `${actor.name} lunged toward ${matchedProp.label}, but ${primaryEnemy.name} blocked the gap!`;
+    } else if (matchedProp?.effectKind === 'cover') {
+      nextGuarding.add(actor.accountId);
+      nextMomentumMap[actor.accountId] = Math.min(2, prevMomentum + 1);
+      addedTerrainTag = 'smoke_cover';
+      sfxKind = 'combat_guard';
+      summary = `${actor.name} ducked behind ${matchedProp.label} (Cover +1 momentum, incoming damage halved).`;
+    } else if (matchedProp?.effectKind === 'hazard') {
+      if (band === 'crit' || band === 'hit') {
+        enemyDamage = band === 'crit' ? 2 : 1;
+        inflictedStatus = 'blinded';
+        staggerEnemy = true;
+        enemyMoraleDelta = -18;
+        sfxKind = 'combat_hit';
+        summary = `${actor.name} used ${matchedProp.label} to BLIND & stagger ${primaryEnemy.name} (-${enemyDamage} Vit, -18 Morale)!`;
+      } else if (band === 'mixed') {
+        inflictedStatus = 'exposed';
+        enemyMoraleDelta = -10;
+        summary = `${actor.name} hurled ${matchedProp.label} — ${primaryEnemy.name} flinched, EXPOSED!`;
+      } else {
+        sfxKind = 'dice_miss';
+        summary = `${actor.name} fumbled with ${matchedProp.label} as ${primaryEnemy.name} closed in!`;
+      }
+    } else {
+      if (band === 'crit' || band === 'hit') {
+        enemyDamage = band === 'crit' ? 2 : 1;
+        staggerEnemy = true;
+        inflictedStatus = 'staggered';
+        enemyMoraleDelta = -16;
+        sfxKind = 'combat_hit';
+        summary = `${actor.name} toppled ${matchedProp?.label || 'debris'} onto ${primaryEnemy.name} (-${enemyDamage} Vit, STAGGERED — Follow-Up Combo open)!`;
+      } else if (band === 'mixed') {
+        staggerEnemy = true;
+        inflictedStatus = 'staggered';
+        enemyMoraleDelta = -8;
+        summary = `${actor.name} shoved ${matchedProp?.label || 'debris'} into ${primaryEnemy.name}'s path, staggering them at a cost!`;
+      } else {
+        sfxKind = 'dice_miss';
+        summary = `${primaryEnemy.name} sidestepped ${matchedProp?.label || 'the shove'} and countered!`;
+      }
+    }
+  } else if (actionKind === 'parley') {
+    const moraleHit = 26 + perks.parleyMoraleBonus + (band === 'crit' ? 16 : 0);
+    if (band === 'crit' || band === 'hit') {
+      enemyMoraleDelta = -moraleHit;
+      inflictedStatus = 'panicked';
+      const remainingMorale =
+        (primaryEnemy.morale ?? defaultEnemyMorale(primaryEnemy.threatLevel)) + enemyMoraleDelta;
+      if (remainingMorale <= 0) {
+        forceDeescalate = true;
+        sfxKind = 'combat_victory';
+        summary = `${actor.name}'s pressure broke ${primaryEnemy.name}'s nerve — they back down and surrender the fight!`;
+      } else {
+        sfxKind = 'combat_guard';
+        summary = `${actor.name} pressed ${primaryEnemy.name} with sharp words (-${moraleHit} Morale → ${remainingMorale}/100)!`;
+      }
+    } else if (band === 'mixed') {
+      enemyMoraleDelta = -Math.round(moraleHit * 0.5);
+      sfxKind = 'combat_guard';
+      summary = `${primaryEnemy.name} hesitated at ${actor.name}'s challenge (${enemyMoraleDelta} Morale), still hostile.`;
+    } else {
+      enemyMoraleDelta = 5;
+      sfxKind = 'dice_miss';
+      summary = `${primaryEnemy.name} snarled through ${actor.name}'s parley and lunged!`;
+    }
+  } else if (actionKind === 'stunt' && stuntPlan) {
+    const branch =
+      band === 'crit' || band === 'hit'
+        ? stuntPlan.onSuccess
+        : band === 'mixed'
+          ? stuntPlan.onMixed
+          : stuntPlan.onMiss;
+    enemyDamage =
+      (branch.enemyDamage ?? 0) + (band === 'crit' && (branch.enemyDamage ?? 0) > 0 ? 1 : 0);
+    if (branch.status) {
+      inflictedStatus = branch.status;
+      if (branch.status === 'staggered' || branch.status === 'blinded' || branch.status === 'pinned') {
+        staggerEnemy = true;
+      }
+    }
+    enemyMoraleDelta = branch.moraleDelta ?? 0;
+    if (branch.terrainTag) addedTerrainTag = branch.terrainTag;
+    if (branch.consumePropId) consumedPropId = branch.consumePropId;
+    if (branch.deescalate && (band === 'crit' || band === 'hit')) {
+      forceDeescalate = true;
+    }
+    sfxKind = band === 'miss' ? 'dice_miss' : forceDeescalate ? 'combat_victory' : 'combat_hit';
+    summary = branch.narrative;
+  } else if (actionKind === 'guard' || usedAbility?.combatEffectKind === 'guard_buff') {
     nextGuarding.add(actor.accountId);
     nextMomentumMap[actor.accountId] = Math.min(2, prevMomentum + 1);
     sfxKind = 'combat_guard';
@@ -372,26 +635,40 @@ export function resolveCombatTurn(params: {
     }
   } else {
     // Strike / Attack / Custom Spell or Technique
+    const comboBonusDmg = targetIsVulnerable ? 1 : 0;
     const bonusDmg =
       (prevMomentum > 0 || coopBonus > 0 || weaponBonus > 0 ? 1 : 0) +
-      (isHeavyMove ? 1 : 0);
+      (isHeavyMove ? 1 : 0) +
+      comboBonusDmg;
     if (band === 'crit') {
       enemyDamage = 2 + bonusDmg;
-      if (isLimbSweep) staggerEnemy = true;
+      enemyMoraleDelta = -22 - (targetIsVulnerable ? 10 : 0);
+      if (isLimbSweep) {
+        staggerEnemy = true;
+        inflictedStatus = 'staggered';
+      }
       nextMomentumMap[actor.accountId] = 0;
-      summary = `CRITICAL${usedAbility ? ` ${usedAbility.name.toUpperCase()}` : ' STRIKE'}! ${actor.name} hammered ${
+      summary = `${targetIsVulnerable ? '⚡ FOLLOW-UP ' : ''}CRITICAL${usedAbility ? ` ${usedAbility.name.toUpperCase()}` : ' STRIKE'}! ${actor.name} hammered ${
         isAoeMove ? 'all hostiles' : primaryEnemy.name
       } for ${enemyDamage} Vitality${staggerEnemy ? ' & STAGGERED!' : '!'}`;
     } else if (band === 'hit') {
       enemyDamage = 1 + bonusDmg;
-      if (isLimbSweep) staggerEnemy = true;
+      enemyMoraleDelta = -12 - (targetIsVulnerable ? 8 : 0);
+      if (isLimbSweep) {
+        staggerEnemy = true;
+        inflictedStatus = 'staggered';
+      }
       nextMomentumMap[actor.accountId] = 0;
-      summary = `${actor.name} ${usedAbility ? `cast ${usedAbility.name} on` : 'struck'} ${
+      summary = `${targetIsVulnerable ? '⚡ COMBO! ' : ''}${actor.name} ${usedAbility ? `cast ${usedAbility.name} on` : 'struck'} ${
         isAoeMove ? 'all hostiles' : primaryEnemy.name
       } cleanly (-${enemyDamage} Vitality${staggerEnemy ? ', STAGGERED' : ''}).`;
     } else if (band === 'mixed') {
       enemyDamage = 1;
-      if (isLimbSweep) staggerEnemy = true;
+      enemyMoraleDelta = -6;
+      if (isLimbSweep) {
+        staggerEnemy = true;
+        inflictedStatus = 'staggered';
+      }
       nextMomentumMap[actor.accountId] = 0;
       summary = `${actor.name} traded blows with ${primaryEnemy.name} (-1 Vitality, contested exchange).`;
     } else {
@@ -414,7 +691,13 @@ export function resolveCombatTurn(params: {
   // Unified Project Zomboid Anatomical Enemy Counter-Attack Pipeline:
   // ALWAYS fires when a living, un-staggered hostile catches the player on miss, mixed, or mid-combat item use!
   const isActorGuarding = nextGuarding.has(actor.accountId);
-  const enemyStillStanding = primaryEnemy.vitality - enemyDamage > 0 && primaryEnemy.stance !== 'staggered';
+  const enemyStillStanding =
+    !forceDeescalate &&
+    primaryEnemy.vitality - enemyDamage > 0 &&
+    primaryEnemy.stance !== 'staggered' &&
+    !staggerEnemy &&
+    !primaryEnemy.statuses?.includes('staggered') &&
+    !primaryEnemy.statuses?.includes('blinded');
   const enemyCanCounter =
     !fled &&
     actionKind !== 'guard' &&
@@ -573,31 +856,54 @@ export function resolveCombatTurn(params: {
   let updatedOverworldEnemies: RoomEnemy[] | undefined = combat.overworldEnemies;
   let updatedOverworldEntities = params.world.overworldEntities;
 
+  const applyEnemyUpdate = (e: RoomEnemy, isTarget: boolean): RoomEnemy => {
+    if (e.defeated) return e;
+    const wasBurning = Boolean(e.statuses?.includes('burning'));
+    const burnDmg = wasBurning ? 1 : 0;
+    const totalDmg = (isTarget ? enemyDamage : 0) + burnDmg;
+    const nextVit = Math.max(0, e.vitality - totalDmg);
+    const maxM = e.maxMorale ?? defaultEnemyMorale(e.threatLevel);
+    const curM = e.morale ?? maxM;
+    const nextMorale = Math.max(
+      0,
+      Math.min(maxM, curM + (isTarget ? enemyMoraleDelta : 0) - (burnDmg > 0 ? 8 : 0))
+    );
+    const brokeMorale = (isTarget && forceDeescalate) || nextMorale <= 0;
+    const defeated = nextVit <= 0 || brokeMorale;
+    if (!defeated) allDefeated = false;
+    const nextStatuses: EnemyStatusKind[] = [];
+    if (wasBurning && !defeated) nextStatuses.push('burning');
+    if (isTarget && inflictedStatus && !nextStatuses.includes(inflictedStatus) && !defeated) {
+      nextStatuses.push(inflictedStatus);
+    }
+    if (nextMorale <= 30 && nextMorale > 0 && !nextStatuses.includes('panicked') && !defeated) {
+      nextStatuses.push('panicked');
+    }
+    const nextStance =
+      isTarget && (staggerEnemy || inflictedStatus === 'staggered' || inflictedStatus === 'blinded')
+        ? 'staggered'
+        : 'aggressive';
+    const updatedEnemy: RoomEnemy = {
+      ...e,
+      vitality: nextVit,
+      morale: nextMorale,
+      maxMorale: maxM,
+      statuses: nextStatuses,
+      defeated,
+      ...(brokeMorale ? { surrendered: true } : {}),
+      stance: nextStance,
+      ...(defeated ? { chasingAccountId: null } : {}),
+    };
+    return {
+      ...updatedEnemy,
+      intent: defeated ? undefined : rollNextEnemyIntent(updatedEnemy, nextRound),
+    };
+  };
+
   if (combat.isOverworld && combat.overworldEnemies) {
-    updatedOverworldEnemies = combat.overworldEnemies.map((e) => {
-      if (e.defeated) return e;
-      if (e.id === primaryEnemy.id || (isAoeMove && enemyDamage > 0)) {
-        const nextVit = Math.max(0, e.vitality - enemyDamage);
-        const defeated = nextVit <= 0;
-        if (!defeated) allDefeated = false;
-        const nextStance = staggerEnemy ? 'staggered' : 'aggressive';
-        const updatedEnemy: RoomEnemy = {
-          ...e,
-          vitality: nextVit,
-          defeated,
-          stance: nextStance,
-        };
-        return {
-          ...updatedEnemy,
-          intent: defeated ? undefined : rollNextEnemyIntent(updatedEnemy, nextRound),
-        };
-      }
-      allDefeated = false;
-      return {
-        ...e,
-        intent: rollNextEnemyIntent(e, nextRound),
-      };
-    });
+    updatedOverworldEnemies = combat.overworldEnemies.map((e) =>
+      applyEnemyUpdate(e, e.id === primaryEnemy.id || (isAoeMove && enemyDamage > 0))
+    );
     const byId = new Map(updatedOverworldEnemies.map((e) => [e.id, e]));
     updatedOverworldEntities = (params.world.overworldEntities ?? []).map((ent) => {
       const match = byId.get(ent.id);
@@ -618,56 +924,37 @@ export function resolveCombatTurn(params: {
           if (n.id !== nodeId) return n;
           const nextEnemies = (n.enemies ?? []).map((e) => {
             if (e.defeated) return e;
-            if (e.id === primaryEnemy.id || (isAoeMove && enemyDamage > 0)) {
-              const nextVit = Math.max(0, e.vitality - enemyDamage);
-              const defeated = nextVit <= 0;
-              if (!defeated) allDefeated = false;
-              const nextStance = staggerEnemy ? 'staggered' : 'aggressive';
-              if (defeated) {
-                const inhDef = params.world.schema?.inhabitants?.find(
-                  (ih) =>
-                    (e.inhabitantId && ih.id === e.inhabitantId) ||
-                    ih.name.toLowerCase() === e.name.toLowerCase()
-                );
-                const drops = e.drops?.length ? e.drops : inhDef?.drops ?? [];
-                for (let di = 0; di < drops.length; di += 1) {
-                  const drop = drops[di];
-                  if (rng() * 100 <= drop.chancePercent) {
-                    if (drop.itemName) {
-                      droppedLootItems.push({
-                        id: `drop-${e.id}-${di}-${Date.now()}`,
-                        name: drop.itemName,
-                        kind: drop.kind ?? 'tool',
-                        effect: drop.effect ?? 'utility',
-                        tags: drop.tags ?? ['loot', 'salvage'],
-                        weightKg: 0.4,
-                      });
-                    }
-                    if (drop.moneyMax && drop.moneyMax > 0) {
-                      const lo = Math.max(0, drop.moneyMin ?? 0);
-                      const hi = Math.max(lo, drop.moneyMax);
-                      droppedMoney += lo + Math.floor(rng() * (hi - lo + 1));
-                    }
+            const isTarget = e.id === primaryEnemy.id || (isAoeMove && enemyDamage > 0);
+            const updatedEnemy = applyEnemyUpdate(e, isTarget);
+            if (updatedEnemy.defeated && !updatedEnemy.surrendered) {
+              const inhDef = params.world.schema?.inhabitants?.find(
+                (ih) =>
+                  (e.inhabitantId && ih.id === e.inhabitantId) ||
+                  ih.name.toLowerCase() === e.name.toLowerCase()
+              );
+              const drops = e.drops?.length ? e.drops : inhDef?.drops ?? [];
+              for (let di = 0; di < drops.length; di += 1) {
+                const drop = drops[di];
+                if (rng() * 100 <= drop.chancePercent) {
+                  if (drop.itemName) {
+                    droppedLootItems.push({
+                      id: `drop-${e.id}-${di}-${Date.now()}`,
+                      name: drop.itemName,
+                      kind: drop.kind ?? 'tool',
+                      effect: drop.effect ?? 'utility',
+                      tags: drop.tags ?? ['loot', 'salvage'],
+                      weightKg: 0.4,
+                    });
+                  }
+                  if (drop.moneyMax && drop.moneyMax > 0) {
+                    const lo = Math.max(0, drop.moneyMin ?? 0);
+                    const hi = Math.max(lo, drop.moneyMax);
+                    droppedMoney += lo + Math.floor(rng() * (hi - lo + 1));
                   }
                 }
               }
-              const updatedEnemy: RoomEnemy = {
-                ...e,
-                vitality: nextVit,
-                defeated,
-                stance: nextStance,
-                ...(defeated ? { chasingAccountId: null } : {}),
-              };
-              return {
-                ...updatedEnemy,
-                intent: defeated ? undefined : rollNextEnemyIntent(updatedEnemy, nextRound),
-              };
             }
-            allDefeated = false;
-            return {
-              ...e,
-              intent: rollNextEnemyIntent(e, nextRound),
-            };
+            return updatedEnemy;
           });
 
           const nextCorpses: RoomCorpse[] = [...(n.corpses ?? [])];
@@ -737,6 +1024,22 @@ export function resolveCombatTurn(params: {
     };
   }
 
+  const nextProps = (combat.props ?? []).map((p) =>
+    consumedPropId && p.id === consumedPropId ? { ...p, used: true } : p
+  );
+  const nextTerrainTags = addedTerrainTag
+    ? Array.from(new Set([...(combat.terrainTags ?? []), addedTerrainTag]))
+    : combat.terrainTags ?? [];
+  const survivingEnemiesAfter = combat.isOverworld
+    ? (updatedOverworldEnemies ?? []).filter((e) => !e.defeated)
+    : (updatedMap?.nodes.find((n) => n.id === nodeId)?.enemies ?? []).filter((e) => !e.defeated);
+  const comboWindowTargetId =
+    survivingEnemiesAfter.find(
+      (e) =>
+        e.stance === 'staggered' ||
+        e.statuses?.some((s) => s === 'staggered' || s === 'blinded' || s === 'exposed' || s === 'pinned')
+    )?.id ?? null;
+
   // Execute automatic Party Follower Combat Turns (medics heal wounded allies; fighters strike active enemies!)
   const nextCombatLog = [...(combat.combatLog ?? []).slice(-5), summary];
   const nextWorldWithOw: WorldConfig = combat.isOverworld
@@ -751,6 +1054,9 @@ export function resolveCombatTurn(params: {
           momentumByAccount: nextMomentumMap,
           lastExchangeSummary: summary,
           combatLog: nextCombatLog,
+          props: nextProps,
+          terrainTags: nextTerrainTags,
+          comboWindowTargetId,
         },
       }
     : {
@@ -762,6 +1068,9 @@ export function resolveCombatTurn(params: {
           momentumByAccount: nextMomentumMap,
           lastExchangeSummary: summary,
           combatLog: nextCombatLog,
+          props: nextProps,
+          terrainTags: nextTerrainTags,
+          comboWindowTargetId,
         },
       };
   const followerTurn = runFollowerCombatTurns({
