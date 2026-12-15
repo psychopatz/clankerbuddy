@@ -1,11 +1,12 @@
-import { BookMarked, MessageCircle, User, Users, X } from 'lucide-react';
+import { BookMarked, MessageCircle, Target, User, Users, X } from 'lucide-react';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { BodyInspectorPanel } from './sidebar/BodyInspectorPanel';
+import { GoalsTab } from './sidebar/GoalsTab';
 import { OocTab } from './sidebar/OocTab';
 import { PartyTab } from './sidebar/PartyTab';
 import { WorldTab } from './sidebar/WorldTab';
 
-export type SidebarTab = 'body' | 'party' | 'ooc' | 'world';
+export type SidebarTab = 'body' | 'party' | 'goals' | 'ooc' | 'world';
 
 interface WorldSidebarProps {
   activeTab: SidebarTab;
@@ -41,7 +42,7 @@ export function WorldSidebar({
     <aside className="flex h-full w-full flex-col border-l border-zinc-800/75 bg-zinc-950/68 backdrop-blur-md md:w-[22rem] lg:w-[25rem] xl:w-[27rem]">
       <div className="shrink-0 border-b border-zinc-800/70 bg-zinc-900/35 p-2">
         <div className="flex items-center gap-1.5">
-        <div className="grid flex-1 grid-cols-4 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[11px]">
+        <div className="grid flex-1 grid-cols-5 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-[10.5px]">
           <button
             type="button"
             onClick={() => onSelectTab('body')}
@@ -51,8 +52,8 @@ export function WorldSidebar({
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <User className="h-3 w-3" />
-            {world.schema?.uiTheme?.bodyTabLabel || 'Character'}
+            <User className="h-3 w-3 shrink-0" />
+            <span className="truncate">{world.schema?.uiTheme?.bodyTabLabel || 'Hero'}</span>
             {hasUrgentWound && (
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
             )}
@@ -66,25 +67,20 @@ export function WorldSidebar({
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Users className="h-3 w-3" />
+            <Users className="h-3 w-3 shrink-0" />
             Party
           </button>
           <button
             type="button"
-            onClick={() => onSelectTab('ooc')}
+            onClick={() => onSelectTab('goals')}
             className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
-              activeTab === 'ooc'
-                ? 'bg-sky-500/20 text-sky-200'
+              activeTab === 'goals'
+                ? 'bg-emerald-500/20 text-emerald-200'
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <MessageCircle className="h-3 w-3" />
-            OOC
-            {oocCount > 0 && (
-              <span className="rounded-full bg-sky-500/25 px-1 text-[9px] font-bold text-sky-200">
-                {oocCount}
-              </span>
-            )}
+            <Target className="h-3 w-3 shrink-0" />
+            Goals
           </button>
           <button
             type="button"
@@ -95,8 +91,25 @@ export function WorldSidebar({
                 : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <BookMarked className="h-3 w-3" />
+            <BookMarked className="h-3 w-3 shrink-0" />
             World
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectTab('ooc')}
+            className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 font-semibold transition ${
+              activeTab === 'ooc'
+                ? 'bg-sky-500/20 text-sky-200'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <MessageCircle className="h-3 w-3 shrink-0" />
+            OOC
+            {oocCount > 0 && (
+              <span className="rounded-full bg-sky-500/25 px-1 text-[9px] font-bold text-sky-200">
+                {oocCount}
+              </span>
+            )}
           </button>
         </div>
         {onClose && (
@@ -123,6 +136,8 @@ export function WorldSidebar({
             <BodyInspectorPanel />
           ) : activeTab === 'party' ? (
             <PartyTab />
+          ) : activeTab === 'goals' ? (
+            <GoalsTab />
           ) : (
             <WorldTab onOpenMapModal={onOpenMapModal} />
           )}

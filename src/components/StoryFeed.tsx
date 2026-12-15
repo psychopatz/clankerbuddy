@@ -777,7 +777,7 @@ export function StoryFeed({
           </div>
         )}
 
-        {storyEntries.length === 0 && (
+        {storyEntries.length === 0 && !filterThreadId && (
           <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-400">
             The chronicle is blank. Take your first turn below to begin the adventure.
           </div>

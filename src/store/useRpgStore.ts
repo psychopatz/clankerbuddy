@@ -4300,6 +4300,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     }
     if (npcSpeechSplit.npcReplies.length > 0) {
+      const latestPlayerTalkForThread = [...get().entries.slice(-6)]
+        .reverse()
+        .find((e) => e.kind === 'dialogue' && e.threadId);
+      const replyThreadId = latestPlayerTalkForThread?.threadId ?? get().activeThreadId ?? undefined;
+      const replyDay = fresh.world?.clock?.day ?? 1;
       for (const reply of npcSpeechSplit.npcReplies) {
         commitEntryAsHost({
           id: `npc-say-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -4310,6 +4315,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
           content: reply.text,
           timestamp: Date.now(),
           roundNumber: fresh.roundState.roundNumber,
+          dayNumber: replyDay,
+          ...(replyThreadId ? { threadId: replyThreadId } : {}),
           cardMeta: {
             cardType: 'action_beat',
             actionCategory: 'social',
@@ -9666,9 +9673,16 @@ export const useRpgStore = create<RpgState>((set, get) => {
           broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
         }
       }
-      // Lightweight throttled P2P broadcast so online teammates see real-time walking with 0ms lag
+      // Lightweight throttled P2P broadcast + local persistence so reloading restores exact tile & Overworld/Interior view!
       const now = Date.now();
-      if (state.roomId && now - lastSpatialBroadcastAt >= 90) {
+      const modeOrNodeChanged =
+        !cur.spatialPos ||
+        cur.spatialPos.mode !== pos.mode ||
+        cur.spatialPos.nodeId !== pos.nodeId;
+      if (modeOrNodeChanged || now - lastSpatialBroadcastAt >= 90) {
+        persistCurrentRoom();
+      }
+      if (state.roomId && (modeOrNodeChanged || now - lastSpatialBroadcastAt >= 90)) {
         lastSpatialBroadcastAt = now;
         broadcast({
           type: 'SPATIAL_POS',
@@ -9815,6 +9829,56 @@ export const useRpgStore = create<RpgState>((set, get) => {
         activeThreads: res.threads,
       };
       set({ world: nextWorld, activeThreadId: res.thread.id });
+
+      // Seed a grounded daily contextual NPC greeting if this is a brand-new conversation today
+      if (targetKind === 'npc' && state.role === 'host') {
+        const hasTodayEntries = state.entries.some(
+          (e) => e.threadId === res.thread.id && (e.dayNumber === undefined || e.dayNumber === day)
+        );
+        if (!hasTodayEntries) {
+          const npcObj = (state.world.npcs ?? []).find((n) => n.id === targetId);
+          const weatherKind = state.world.weather?.kind ?? 'overcast';
+          const daylight = getDaylightPhase(state.world.clock);
+          const actorName = state.participants[acctId]?.name || 'friend';
+          const weatherPhrase =
+            weatherKind === 'storm'
+              ? "That storm's tearing up the roads outside."
+              : weatherKind === 'rain'
+                ? 'Rain keeps everything on edge out there.'
+                : daylight === 'night'
+                  ? 'Late hour to be moving around.'
+                  : 'Quiet stretch so far today.';
+          const roleHook = npcObj?.isTrader
+            ? 'Looking to trade supplies or just passing through?'
+            : npcObj?.role?.toLowerCase().includes('medic')
+              ? 'Need patches or just checking in?'
+              : 'What brings you over here?';
+          const trustVal = npcObj?.trust ?? 0;
+          const greetingText =
+            trustVal >= 20
+              ? `Good to see you, ${actorName}. ${weatherPhrase} ${roleHook}`
+              : `${weatherPhrase} ${roleHook}`;
+          commitEntryAsHost({
+            id: `npc-greet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            seq: get().lastSeq + 1,
+            kind: 'dialogue',
+            authorPeerId: 'npc',
+            authorName: targetLabel,
+            content: greetingText,
+            timestamp: Date.now(),
+            dayNumber: day,
+            threadId: res.thread.id,
+            worldClockLabel: formatWorldClock(state.world.clock),
+            cardMeta: {
+              cardType: 'action_beat',
+              actionCategory: 'social',
+              emoji: '💬',
+            },
+          });
+        }
+      }
+
+      persistCurrentRoom();
       if (state.role === 'host') {
         broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
       }

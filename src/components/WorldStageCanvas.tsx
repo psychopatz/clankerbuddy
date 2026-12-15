@@ -51,6 +51,8 @@ import {
   HeadSpeechBubbleSvg,
   HeadTypingBubbleSvg,
   InConversationBadgeSvg,
+  InteriorCounterTileSvg,
+  InteriorWallTileSvg,
   PlayerTokenSvg,
   StageSpriteDefs,
 } from './stage/sprites';
@@ -109,11 +111,23 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const proposeTimeSkip = useRpgStore((s) => s.proposeTimeSkip);
   const voteTimeSkip = useRpgStore((s) => s.voteTimeSkip);
 
-  const [viewMode, setViewMode] = useState<'overworld' | 'interior'>('interior');
+  const myAccountId = activeAccount?.id || selfPeerId;
+  const myProfile = myAccountId ? participants[myAccountId] : undefined;
+  const savedSpatial = myProfile?.spatialPos;
+
+  const [viewMode, setViewMode] = useState<'overworld' | 'interior'>(
+    () => savedSpatial?.mode ?? 'interior'
+  );
   const [stance, setStance] = useState<MoveStance>('walk');
-  const [pos, setPos] = useState<GridCoord>({ x: 6, y: 8 });
-  const [followerPos, setFollowerPos] = useState<GridCoord>({ x: 5, y: 8 });
-  const [facing, setFacing] = useState<'up' | 'down' | 'left' | 'right'>('up');
+  const [pos, setPos] = useState<GridCoord>(() =>
+    savedSpatial ? { x: savedSpatial.x, y: savedSpatial.y } : { x: 6, y: 8 }
+  );
+  const [followerPos, setFollowerPos] = useState<GridCoord>(() =>
+    savedSpatial ? { x: savedSpatial.x - 1, y: savedSpatial.y } : { x: 5, y: 8 }
+  );
+  const [facing, setFacing] = useState<'up' | 'down' | 'left' | 'right'>(
+    () => savedSpatial?.facing ?? 'up'
+  );
   const [transitionFlash, setTransitionFlash] = useState(false);
   const [panel, setPanel] = useState<InteractionPanelMode>({ kind: 'closed' });
   const [promptTarget, setPromptTarget] = useState<SpatialEntityMarker | null>(null);
@@ -124,9 +138,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const [bubbleNow, setBubbleNow] = useState(() => Date.now());
   const [dismissedTickerId, setDismissedTickerId] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const prevTransitionKeyRef = useRef<string | null>(
+    savedSpatial ? `${savedSpatial.nodeId}:${savedSpatial.mode}` : null
+  );
 
-  const myAccountId = activeAccount?.id || selfPeerId;
-  const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const map = world?.campaignMap;
   const currentNode = useMemo(() => getPlayerNode(map, myProfile), [map, myProfile?.currentNodeId]);
   const combatActive = Boolean(world?.combat?.active);
@@ -258,9 +273,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }, 950);
   }, []);
 
-  // Sync spawn point when room or perspective changes
+  // Sync spawn point ONLY on genuine room or perspective transitions (never wipe saved position on reload!)
   useEffect(() => {
     if (!currentNode) return;
+    const transitionKey = `${currentNode.id}:${viewMode}`;
+    if (prevTransitionKeyRef.current === transitionKey) {
+      return;
+    }
+    prevTransitionKeyRef.current = transitionKey;
     setPromptTarget(null);
     if (viewMode === 'interior' && interior) {
       setPos({ x: interior.spawnX, y: interior.spawnY });
@@ -445,6 +465,43 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             ...(viewMode === 'overworld' ? { overworldEntityId: hitEnemy.refId } : {}),
             initiator: stance === 'sneak' ? 'player' : 'mutual',
           });
+          return;
+        }
+
+        // Solid collision + Bump-to-Interact for NPCs, Containers, Features & Facilities (no walking onto NPCs!)
+        const bumpedEntity = activeEntities.find(
+          (e) =>
+            e.x === nx &&
+            e.y === ny &&
+            e.kind !== 'exit_door' &&
+            e.kind !== 'landmark' &&
+            e.kind !== 'enemy'
+        );
+        if (bumpedEntity) {
+          if (bumpedEntity.kind === 'npc') {
+            openOrJoinConversation('npc', bumpedEntity.refId, bumpedEntity.label);
+            setPanel({
+              kind: 'dialogue',
+              title: bumpedEntity.label,
+              subtitle: bumpedEntity.sublabel || 'Conversation',
+              targetId: bumpedEntity.refId,
+              targetKind: 'npc',
+            });
+          } else {
+            setPromptTarget(bumpedEntity);
+          }
+          return;
+        }
+
+        // Solid collision + Bump-to-Interact for online Teammates
+        const bumpedPeer = visibleTeammates.find(
+          (p) =>
+            p.spatialPos?.mode === viewMode &&
+            p.spatialPos.x === nx &&
+            p.spatialPos.y === ny
+        );
+        if (bumpedPeer) {
+          setPromptPeerId(bumpedPeer.accountId);
           return;
         }
 
@@ -836,13 +893,27 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                               : pal.interiorFloorAlt;
                   return (
                     <g key={`in-${x}-${y}`} transform={`translate(${x * TILE_PX}, ${y * TILE_PX})`}>
-                      <rect
-                        width={TILE_PX}
-                        height={TILE_PX}
-                        fill={fill}
-                        stroke="rgba(255,255,255,0.03)"
-                        strokeWidth="0.6"
-                      />
+                      {tile === 'wall' ? (
+                        <InteriorWallTileSvg
+                          shelter={shelter}
+                          wallColor={pal.interiorWall}
+                          accent={pal.interiorAccent}
+                          seed={roomHash + x * 17 + y * 31}
+                        />
+                      ) : tile === 'counter' ? (
+                        <>
+                          <rect width={TILE_PX} height={TILE_PX} fill={pal.interiorFloor} />
+                          <InteriorCounterTileSvg accent={pal.interiorAccent} />
+                        </>
+                      ) : (
+                        <rect
+                          width={TILE_PX}
+                          height={TILE_PX}
+                          fill={fill}
+                          stroke="rgba(255,255,255,0.03)"
+                          strokeWidth="0.6"
+                        />
+                      )}
                       {tile === 'floor' && (
                         <FloorDecorSvg seed={roomHash + x * 13 + y * 29} accent={pal.interiorAccent} />
                       )}

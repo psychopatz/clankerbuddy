@@ -54,7 +54,71 @@ export function BiomePropSvg({
   );
 }
 
-/** Subtle deterministic interior floor details (cracks, scuffed patches, small stains) for room variety. */
+/** Architectural SVG wall tile adapted to shelter type (masonry, cave rock, or camp perimeter). */
+export function InteriorWallTileSvg({
+  shelter,
+  wallColor,
+  accent,
+  seed,
+}: {
+  shelter: string;
+  wallColor: string;
+  accent: string;
+  seed: number;
+}) {
+  if (shelter === 'underground_cave') {
+    return (
+      <g>
+        <rect width="36" height="36" fill="#18181b" />
+        <polygon points="0,36 4,10 18,4 32,12 36,36" fill={wallColor} opacity="0.88" />
+        <path d="M6 26 L14 16 L24 22 L30 14" stroke="#000" strokeOpacity="0.45" strokeWidth="1.4" fill="none" />
+        {seed % 3 === 0 && <circle cx="18" cy="14" r="1.8" fill={accent} opacity="0.28" />}
+      </g>
+    );
+  }
+  if (shelter === 'camp_shelter') {
+    return (
+      <g>
+        <rect width="36" height="36" fill="#142318" />
+        <rect x="4" y="8" width="28" height="20" rx="5" fill="#4a3525" stroke="#2c1d12" strokeWidth="1.4" />
+        <line x1="8" y1="14" x2="28" y2="14" stroke="#6b4c35" strokeWidth="1.1" opacity="0.7" />
+        <line x1="8" y1="22" x2="28" y2="22" stroke="#2c1d12" strokeWidth="1.1" opacity="0.7" />
+      </g>
+    );
+  }
+  return (
+    <g>
+      <rect width="36" height="36" fill={wallColor} />
+      {/* Top wall cap + mortar brick courses + baseboard shadow */}
+      <rect x="0" y="0" width="36" height="5" fill="rgba(255,255,255,0.08)" />
+      <path
+        d="M0 12 H36 M0 22 H36 M12 5 V12 M28 5 V12 M6 12 V22 M22 12 V22 M14 22 V31 M30 22 V31"
+        stroke="#000"
+        strokeOpacity="0.28"
+        strokeWidth="1"
+      />
+      <rect x="0" y="31" width="36" height="5" fill="rgba(0,0,0,0.42)" />
+      {seed % 5 === 0 && (
+        <path d="M10 14 L15 20 L13 26" stroke="#000" strokeOpacity="0.35" strokeWidth="1" fill="none" />
+      )}
+    </g>
+  );
+}
+
+/** Wooden counter / desk / workbench interior furniture tile. */
+export function InteriorCounterTileSvg({ accent }: { accent: string }) {
+  return (
+    <g>
+      <rect x="2" y="4" width="32" height="28" rx="3" fill="#5c422e" stroke="#2e1f14" strokeWidth="1.4" />
+      <rect x="4" y="6" width="28" height="10" rx="1.5" fill="#75543b" />
+      <line x1="6" y1="11" x2="30" y2="11" stroke="#4a3322" strokeWidth="0.9" opacity="0.65" />
+      <rect x="7" y="19" width="9" height="8" rx="1" fill="#3f2c1e" stroke={accent} strokeOpacity="0.25" strokeWidth="0.8" />
+      <rect x="20" y="19" width="9" height="8" rx="1" fill="#3f2c1e" stroke={accent} strokeOpacity="0.25" strokeWidth="0.8" />
+    </g>
+  );
+}
+
+/** Subtle deterministic interior floor details (cracks, scuffed patches, floorboards, small stains) for room variety. */
 export function FloorDecorSvg({ seed, accent }: { seed: number; accent: string }) {
   const variant = seed % 11;
   if (variant === 0) {
@@ -68,12 +132,20 @@ export function FloorDecorSvg({ seed, accent }: { seed: number; accent: string }
       />
     );
   }
+  if (variant === 2 || variant === 5) {
+    return (
+      <g opacity="0.14">
+        <line x1="2" y1="12" x2="34" y2="12" stroke="#000" strokeWidth="0.8" />
+        <line x1="2" y1="24" x2="34" y2="24" stroke="#000" strokeWidth="0.8" />
+      </g>
+    );
+  }
   if (variant === 3) {
     return <ellipse cx="18" cy="18" rx="7" ry="4" fill={accent} opacity="0.06" />;
   }
   if (variant === 7) {
     return (
-      <g opacity="0.22">
+      <g opacity="0.24">
         <circle cx="13" cy="15" r="1.4" fill="#a1a1aa" />
         <circle cx="22" cy="23" r="1.1" fill="#a1a1aa" />
       </g>
