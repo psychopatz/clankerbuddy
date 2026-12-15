@@ -230,6 +230,69 @@ export function InteriorWallTileSvg({
   );
 }
 
+/** Architectural SVG window embedded seamlessly inside an auto-tiled exterior wall. */
+export function InteriorWindowTileSvg({
+  wallColor,
+  accent,
+  daylight,
+  broken,
+}: {
+  wallColor: string;
+  accent: string;
+  daylight: string;
+  broken?: boolean;
+}) {
+  const glassFill = broken
+    ? '#18181b'
+    : daylight === 'night'
+      ? '#172554'
+      : daylight === 'dusk' || daylight === 'dawn'
+        ? '#78350f'
+        : '#0c4a6e';
+  const glassGlow = broken
+    ? '#f43f5e'
+    : daylight === 'night'
+      ? '#3b82f6'
+      : daylight === 'dusk' || daylight === 'dawn'
+        ? '#fbbf24'
+        : '#7dd3fc';
+
+  return (
+    <g>
+      {/* Continuous wall backdrop with top cap + south baseboard */}
+      <rect width="36" height="36" fill={wallColor} />
+      <rect x="0" y="0" width="36" height="3.5" fill={accent} opacity="0.28" />
+      <rect x="0" y="29" width="36" height="7" fill="rgba(0,0,0,0.44)" />
+      {/* Recessed window frame */}
+      <rect x="5" y="7" width="26" height="19" rx="2" fill="#1e293b" stroke="#0f172a" strokeWidth="1.5" />
+      {/* Glass pane */}
+      <rect x="7" y="9" width="22" height="15" rx="1" fill={glassFill} />
+      {/* Soft ambient glass reflection */}
+      {!broken ? (
+        <>
+          <polygon points="8,10 17,10 10,23 8,23" fill={glassGlow} opacity="0.28" />
+          {/* 4-pane window mullions */}
+          <line x1="18" y1="9" x2="18" y2="24" stroke="#334155" strokeWidth="1.4" />
+          <line x1="7" y1="16.5" x2="29" y2="16.5" stroke="#334155" strokeWidth="1.4" />
+        </>
+      ) : (
+        <>
+          <path
+            d="M8 10 L15 16 L11 23 M28 10 L21 15 L26 23 M15 16 L21 15"
+            stroke={glassGlow}
+            strokeOpacity="0.65"
+            strokeWidth="1.1"
+            fill="none"
+          />
+          <polygon points="15,16 21,15 18,22" fill="#09090b" />
+        </>
+      )}
+      {/* Bottom sill */}
+      <rect x="4" y="25" width="28" height="3" rx="1" fill="#475569" stroke="#0f172a" strokeWidth="0.8" />
+    </g>
+  );
+}
+
 /** Wooden counter / desk / workbench interior furniture tile. */
 export function InteriorCounterTileSvg({ accent }: { accent: string }) {
   return (

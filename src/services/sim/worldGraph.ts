@@ -35,6 +35,7 @@ function makeUid(prefix: string): string {
 
 export function inferNodeShelter(node: CampaignMapNode): RoomShelterKind {
   if (node.shelter) return node.shelter;
+  const titleLow = node.title.toLowerCase();
   const hay = `${node.title} ${node.summary}`.toLowerCase();
   if (
     /\b(cave|cavern|grotto|mine|mineshaft|tunnel|sewer|catacomb|crypt|dungeon|cellar|subway|bunker|vault)\b/.test(
@@ -49,6 +50,15 @@ export function inferNodeShelter(node: CampaignMapNode): RoomShelterKind {
   ) {
     return 'camp_shelter';
   }
+  // Nature/outdoor titles (Grove, Forest, Park, Alley, Street, Road, etc.) ALWAYS classify as outdoor
+  // even if their summary mentions "tree canopy" or "overhang".
+  if (
+    /\b(grove|forest|woods|clearing|meadow|park|marsh|swamp|shore|beach|cliff|trail|field|river|stream|creek|ridge|valley|courtyard|plaza|yard|street|alley|road|highway|bridge|convoy|helipad|roof)\b/.test(
+      titleLow
+    )
+  ) {
+    return 'outdoor';
+  }
   if (
     /\b(underpass|canopy|awning|porch|overhang|loading bay|bus shelter|gas station|pavilion|arcade|portico|dock shed|gazebo|carport)\b/.test(
       hay
@@ -60,7 +70,7 @@ export function inferNodeShelter(node: CampaignMapNode): RoomShelterKind {
     return 'outdoor';
   }
   if (
-    /\b(roof|helipad|bridge|courtyard|street|alley|convoy|road|crossing|cliff|deck|plaza|yard|highway|clearing|woods|forest|meadow|shore|beach|dock|trail)\b/.test(
+    /\b(roof|helipad|bridge|courtyard|street|alley|convoy|road|crossing|cliff|deck|plaza|yard|highway|clearing|woods|forest|grove|meadow|shore|beach|dock|trail)\b/.test(
       hay
     )
   ) {
@@ -1554,6 +1564,8 @@ export function movePlayerToRoom(params: {
   map: CampaignMap;
   actor: CharacterProfile;
   toNodeId: string;
+  /** True when the player physically walked up to this landmark on the 2D Overworld (no legacy graph-edge softlock). */
+  allowDirectOverworldEntry?: boolean;
 }): {
   ok: boolean;
   map: CampaignMap;
@@ -1614,51 +1626,59 @@ export function movePlayerToRoom(params: {
       };
     }
   }
-  if (directExit && !directExit.discovered && !target.visited) {
-    return {
-      ok: false,
-      map: params.map,
-      actor: params.actor,
-      minutesSpent: 0,
-      error: 'Inspect the current room first to uncover this route.',
-    };
-  }
-
-  const route = findShortestRoomPath(workingMap, fromId, params.toNodeId);
-  if (!route || route.length < 2) {
-    return {
-      ok: false,
-      map: workingMap,
-      actor: params.actor,
-      minutesSpent: 0,
-      error: 'No connected unlocked path to that area yet.',
-    };
-  }
-
-  const imp = computeBodyImpairment(params.actor.body, 'Athletics');
-  const minsPerHop = Math.max(6, Math.round(12 * imp.travelTimeMultiplier));
   const byId = new Map(workingMap.nodes.map((n) => [n.id, n]));
-
-  // Walk hop-by-hop along the route; stop early if an intermediate hop has active hostiles
-  const walkedIds: string[] = [fromId];
+  let walkedIds: string[] = [fromId];
   let haltedReason: string | undefined;
   let finalNodeId = fromId;
+  let minutesSpent = 2;
 
-  for (let i = 1; i < route.length; i += 1) {
-    const hopId = route[i];
-    const hopNode = byId.get(hopId);
-    if (!hopNode) break;
-    walkedIds.push(hopId);
-    finalNodeId = hopId;
-    const activeHostiles = (hopNode.enemies ?? []).filter((e) => !e.defeated);
-    if (i < route.length - 1 && activeHostiles.length > 0) {
-      haltedReason = `Stopped at ${hopNode.title} — hostile threat blocks the way!`;
-      break;
+  if (params.allowDirectOverworldEntry) {
+    // Adventure Mode physical Overworld entry: player already walked here on foot — enter directly with zero softlocks!
+    walkedIds = [fromId, params.toNodeId];
+    finalNodeId = params.toNodeId;
+    minutesSpent = 2;
+  } else {
+    if (directExit && !directExit.discovered && !target.visited) {
+      return {
+        ok: false,
+        map: params.map,
+        actor: params.actor,
+        minutesSpent: 0,
+        error: 'Inspect the current room first to uncover this route.',
+      };
     }
-  }
 
-  const hopsTaken = Math.max(1, walkedIds.length - 1);
-  const minutesSpent = hopsTaken * minsPerHop;
+    const route = findShortestRoomPath(workingMap, fromId, params.toNodeId);
+    if (!route || route.length < 2) {
+      return {
+        ok: false,
+        map: workingMap,
+        actor: params.actor,
+        minutesSpent: 0,
+        error: 'No connected unlocked path to that area yet.',
+      };
+    }
+
+    const imp = computeBodyImpairment(params.actor.body, 'Athletics');
+    const minsPerHop = Math.max(6, Math.round(12 * imp.travelTimeMultiplier));
+
+    // Walk hop-by-hop along the route; stop early if an intermediate hop has active hostiles
+    for (let i = 1; i < route.length; i += 1) {
+      const hopId = route[i];
+      const hopNode = byId.get(hopId);
+      if (!hopNode) break;
+      walkedIds.push(hopId);
+      finalNodeId = hopId;
+      const activeHostiles = (hopNode.enemies ?? []).filter((e) => !e.defeated);
+      if (i < route.length - 1 && activeHostiles.length > 0) {
+        haltedReason = `Stopped at ${hopNode.title} — hostile threat blocks the way!`;
+        break;
+      }
+    }
+
+    const hopsTaken = Math.max(1, walkedIds.length - 1);
+    minutesSpent = hopsTaken * minsPerHop;
+  }
   const walkedSet = new Set(walkedIds);
 
   const nextMap: CampaignMap = {

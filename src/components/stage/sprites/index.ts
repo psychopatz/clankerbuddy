@@ -9,4 +9,5 @@ export {
   FloorDecorSvg,
   InteriorCounterTileSvg,
   InteriorWallTileSvg,
+  InteriorWindowTileSvg,
 } from './environment';

@@ -486,7 +486,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               targetId: bumpedEntity.refId,
               targetKind: 'npc',
             });
-          } else {
+          } else if (!(bumpedEntity.kind === 'spot' && bumpedEntity.searched)) {
+            // Only auto-open Quick Prompt for unsearched containers, features & facilities (no spam on empty looted piles!)
             setPromptTarget(bumpedEntity);
           }
           return;
@@ -528,7 +529,15 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       const staminaCost = viewMode === 'overworld' ? cfg.overworldCost : cfg.interiorCost;
       const mins = viewMode === 'overworld' ? 10 : 1;
       const ok = spendAdventureStep(staminaCost, mins, cfg.noise);
-      if (!ok) return;
+      if (!ok) {
+        useRpgStore.getState().pushToast({
+          variant: 'warning',
+          title: 'Low Stamina',
+          description: `Need ${staminaCost} Stamina to ${cfg.label} — press [Space] to End Turn & recover.`,
+          durationMs: 2600,
+        });
+        return;
+      }
 
       if (cfg.noise >= 10) {
         emitNoiseRipple(targetX, targetY, '#f59e0b');
@@ -584,8 +593,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     if (!world || world.gameMode !== 'adventure') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (promptTarget) {
+        if (promptTarget || promptPeerId) {
           setPromptTarget(null);
+          setPromptPeerId(null);
           return;
         }
         if (panel.kind !== 'closed' && !combatActive) {
@@ -597,23 +607,47 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (isDrawerOpen) return;
 
+      // Walking away with WASD / Arrows automatically cancels any open Quick Prompt and moves immediately!
       if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
         e.preventDefault();
+        if (promptTarget) setPromptTarget(null);
+        if (promptPeerId) setPromptPeerId(null);
         stepBy(0, -1);
       } else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
         e.preventDefault();
+        if (promptTarget) setPromptTarget(null);
+        if (promptPeerId) setPromptPeerId(null);
         stepBy(0, 1);
       } else if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
         e.preventDefault();
+        if (promptTarget) setPromptTarget(null);
+        if (promptPeerId) setPromptPeerId(null);
         stepBy(-1, 0);
       } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
         e.preventDefault();
+        if (promptTarget) setPromptTarget(null);
+        if (promptPeerId) setPromptPeerId(null);
         stepBy(1, 0);
+      } else if ((e.key === 'Enter' || e.key === 'e' || e.key === 'E') && promptTarget) {
+        e.preventDefault();
+        const act =
+          promptTarget.kind === 'spot'
+            ? 'search'
+            : promptTarget.kind === 'feature'
+              ? 'inspect'
+              : promptTarget.kind === 'npc'
+                ? 'talk'
+                : promptTarget.kind === 'facility'
+                  ? 'use'
+                  : 'attack';
+        executeEntityAction(promptTarget, act);
       } else if ((e.key === 'e' || e.key === 'E') && nearbyInteractables[0]) {
         e.preventDefault();
         setPromptTarget(nearbyInteractables[0]);
-      } else if (e.key === ' ' && !promptTarget) {
+      } else if (e.key === ' ') {
         e.preventDefault();
+        if (promptTarget) setPromptTarget(null);
+        if (promptPeerId) setPromptPeerId(null);
         proposeTimeSkip(15, 'End Turn');
       }
     };
@@ -623,6 +657,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     world?.gameMode,
     panel.kind,
     promptTarget,
+    promptPeerId,
+    executeEntityAction,
     combatActive,
     isDrawerOpen,
     stepBy,
@@ -1346,10 +1382,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           );
         })()}
 
-        {/* Clean Centered Quick Object/NPC Interaction Prompt Modal */}
+        {/* Non-Blocking Docked Quick Object/NPC Interaction Card (Walk away with WASD to auto-cancel!) */}
         {!isDrawerOpen && promptTarget && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-3 backdrop-blur-[1px]">
-            <div className="w-full max-w-sm rounded-2xl border border-amber-500/45 bg-zinc-950/95 p-4 shadow-2xl">
+          <div className="pointer-events-none absolute right-3 bottom-16 left-3 z-20 flex justify-center sm:bottom-16">
+            <div className="pointer-events-auto w-full max-w-sm rounded-2xl border border-amber-500/45 bg-zinc-950/95 p-3.5 shadow-2xl backdrop-blur-md">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900">
@@ -1537,7 +1573,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         {/* Contextual Nearby [E] Action Pills (ONLY rendered when actually adjacent — zero clutter when exploring!) */}
         {!isDrawerOpen && (
           <div className="absolute right-3 bottom-16 flex w-64 flex-col gap-2 sm:bottom-14 sm:w-72">
-            {nearbyInteractables.length > 0 && (
+            {nearbyInteractables.length > 0 && !promptTarget && (
               <div className="rounded-xl border border-amber-500/35 bg-zinc-950/90 p-2 text-[11px] shadow-xl backdrop-blur-md">
                 <div className="space-y-1">
                   {nearbyInteractables.slice(0, 3).map((ent) => (

@@ -4,6 +4,7 @@ import {
   FloorDecorSvg,
   InteriorCounterTileSvg,
   InteriorWallTileSvg,
+  InteriorWindowTileSvg,
 } from './sprites';
 
 interface StaticInteriorLayerProps {
@@ -27,7 +28,6 @@ export const StaticInteriorLayer = memo(function StaticInteriorLayer({
   interior,
   roomHash,
   daylight,
-  particleColor,
   tilePx,
 }: StaticInteriorLayerProps) {
   const pal = interior.palette;
@@ -68,6 +68,13 @@ export const StaticInteriorLayer = memo(function StaticInteriorLayer({
                   hasE={hasE}
                   hasW={hasW}
                 />
+              ) : tile === 'window' || tile === 'window_broken' ? (
+                <InteriorWindowTileSvg
+                  wallColor={interior.wallColor}
+                  accent={interior.wallAccentColor}
+                  daylight={daylight}
+                  broken={tile === 'window_broken'}
+                />
               ) : tile === 'counter' ? (
                 <>
                   <rect width={tilePx} height={tilePx} fill={pal.interiorFloor} />
@@ -84,25 +91,6 @@ export const StaticInteriorLayer = memo(function StaticInteriorLayer({
               )}
               {tile === 'floor' && (
                 <FloorDecorSvg seed={roomHash + x * 13 + y * 29} accent={interior.wallAccentColor} />
-              )}
-              {(tile === 'window' || tile === 'window_broken') && (
-                <rect
-                  x="6"
-                  y="13"
-                  width={tilePx - 12}
-                  height="6"
-                  rx="1.5"
-                  fill={
-                    tile === 'window_broken'
-                      ? '#f43f5e'
-                      : daylight === 'night'
-                        ? '#1d4ed8'
-                        : daylight === 'dusk' || daylight === 'dawn'
-                          ? '#f59e0b'
-                          : particleColor
-                  }
-                  className="cr-flicker"
-                />
               )}
             </g>
           );

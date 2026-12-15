@@ -6,7 +6,6 @@ import {
   Lock,
   MapPin,
   Moon,
-  Sparkles,
   Sun,
   Target,
   Thermometer,
@@ -288,26 +287,6 @@ export function RoundHud() {
               >
                 <MapPin className="h-3 w-3 shrink-0 text-amber-400/80" />
                 <span className="truncate">{cleanRoomTitleForDisplay(world.location)}</span>
-              </span>
-            )}
-
-            {world.scene?.phase && world.scene.phase !== 'standard' && (
-              <span
-                title={world.scene.phaseNote || `Special round beat: ${world.scene.phase}`}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide ${
-                  world.scene.phase === 'loot_round'
-                    ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                    : world.scene.phase === 'bonus_round'
-                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                      : world.scene.phase === 'breather'
-                        ? 'border-sky-400/55 bg-sky-500/20 text-sky-200'
-                        : world.scene.phase === 'climax'
-                          ? 'border-violet-400/65 bg-violet-500/20 text-violet-200'
-                          : 'border-rose-400/60 bg-rose-500/20 text-rose-200'
-                }`}
-              >
-                <Sparkles className="h-2.5 w-2.5" />
-                {world.scene.phase.replace('_', ' ')}
               </span>
             )}
           </div>

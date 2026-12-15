@@ -394,9 +394,10 @@ export function generateInteriorLayout(
     interiorAccent: theme.wallAccentColor,
   };
   const shelter = inferNodeShelter(node);
-  const isOpenOutdoor = shelter === 'outdoor' || shelter === 'camp_shelter';
+  const isOpenOutdoor =
+    shelter === 'outdoor' || shelter === 'camp_shelter' || shelter === 'covered_open';
   const isCave = shelter === 'underground_cave';
-  const isPartitionedIndoor = !isOpenOutdoor && !isCave;
+  const isPartitionedIndoor = shelter === 'indoor_sealed';
   const width = isOpenOutdoor ? 18 : 16;
   const height = isOpenOutdoor ? 12 : 12;
   const doorLeftX = Math.floor(width / 2) - 1;
@@ -421,9 +422,21 @@ export function generateInteriorLayout(
   const [nameMain, nameNW, nameNE, nameSide] = pickSubRoomNames(node.title, shelter);
 
   if (isOpenOutdoor) {
+    if (shelter === 'covered_open') {
+      // Open-sided overhang / underpass with 4 structural support pillars (no indoor Kitchen walls!)
+      tiles[2][3] = 'wall';
+      tiles[2][width - 4] = 'wall';
+      tiles[height - 4][3] = 'wall';
+      tiles[height - 4][width - 4] = 'wall';
+    }
     subRooms.push({
       id: `${node.id}:open`,
-      name: shelter === 'camp_shelter' ? 'Campgrounds' : 'Open Clearing',
+      name:
+        shelter === 'camp_shelter'
+          ? 'Campgrounds'
+          : shelter === 'covered_open'
+            ? 'Sheltered Bay'
+            : 'Open Clearing',
       x: 1,
       y: 1,
       w: width - 2,
@@ -617,24 +630,26 @@ export function generateInteriorLayout(
     const anchorY = targetRoom ? targetRoom.y + 1 : 2;
     const pos = reserve(anchorX, anchorY, targetRoom);
     const displayName = viewerAccountId ? getNpcDisplayNameForActor(npc, viewerAccountId) : npc.name;
+    const isHostileNpc = npc.stance === 'hostile';
     entities.push({
       id: `npc:${npc.id}`,
-      kind: 'npc',
+      kind: isHostileNpc ? 'enemy' : 'npc',
       x: pos.x,
       y: pos.y,
       label: displayName,
-      sublabel: npc.role,
-      glyph:
-        npc.role === 'trader'
+      sublabel: isHostileNpc ? `Hostile ${npc.role}` : npc.role,
+      glyph: isHostileNpc
+        ? '⚔️'
+        : npc.role === 'trader'
           ? '🧳'
           : npc.role === 'medic'
             ? '🩺'
             : npc.role === 'guard' || npc.role === 'companion'
               ? '🛡️'
               : '🧑',
-      color: '#38bdf8',
+      color: isHostileNpc ? '#f43f5e' : '#38bdf8',
       refId: npc.id,
-      interactAction: 'talk_npc',
+      interactAction: isHostileNpc ? 'engage_enemy' : 'talk_npc',
     });
   });
 

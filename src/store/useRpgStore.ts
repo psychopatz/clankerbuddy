@@ -2195,7 +2195,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (!actor || actor.body?.deceased) return;
 
     const baseMap = ensureWorldGraph(state.world.campaignMap, state.world);
-    const moved = movePlayerToRoom({ map: baseMap, actor, toNodeId: nodeId });
+    const moved = movePlayerToRoom({
+      map: baseMap,
+      actor,
+      toNodeId: nodeId,
+      allowDirectOverworldEntry: state.world.gameMode === 'adventure',
+    });
 
     if (!moved.ok || !moved.enteredNode) {
       get().pushToast({
@@ -3079,10 +3084,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
     // Deterministic Pre-LLM Social Feelings Reaction when speaking to OR physically acting upon an NPC
     const socialDeltas: MechanicalDelta[] = [];
     let targetedFriendlyNpc = false;
+    // Auto-bind active Dialogue NPC target when acting inside an open NPC conversation
+    let resolvedTargetLabel = params.targetLabel;
+    if (!resolvedTargetLabel && !params.targetAccountId && state.activeThreadId) {
+      const thread = (effectiveWorldForTurn.activeThreads ?? []).find(
+        (t) => t.id === state.activeThreadId
+      );
+      const npcKey = thread?.participantIds.find((k) => k.startsWith('npc:'));
+      if (npcKey) {
+        const npcIdFromThread = npcKey.slice(4);
+        const npcFromThread = (effectiveWorldForTurn.npcs ?? []).find(
+          (n) => n.id === npcIdFromThread && n.alive
+        );
+        if (npcFromThread) {
+          resolvedTargetLabel = npcFromThread.name;
+        }
+      }
+    }
+
     if (
       !isOoc &&
+      !isPass &&
       (params.kind === 'dialogue' || params.kind === 'action') &&
-      params.targetLabel &&
+      resolvedTargetLabel &&
       !params.targetAccountId &&
       effectiveActorForTurn &&
       effectiveWorldForTurn.npcs &&
@@ -3090,27 +3114,91 @@ export const useRpgStore = create<RpgState>((set, get) => {
     ) {
       const socialRes = applyNpcSocialReaction({
         npcs: effectiveWorldForTurn.npcs,
-        targetNameOrId: params.targetLabel,
+        targetNameOrId: resolvedTargetLabel,
         actor: effectiveActorForTurn,
         text: clean,
         clockTotalMinutes: effectiveWorldForTurn.clock?.totalMinutes ?? 0,
         contentTone: effectiveWorldForTurn.schema?.contentTone,
       });
       if (socialRes.matchedNpc && socialRes.sentiment) {
-        targetedFriendlyNpc = socialRes.matchedNpc.stance !== 'hostile';
-        effectiveWorldForTurn = { ...effectiveWorldForTurn, npcs: socialRes.npcs };
+        const isPhysicalAssault =
+          params.kind !== 'dialogue' &&
+          (socialRes.sentiment.category === 'threat' ||
+            roll?.category === 'Combat' ||
+            /\b(punch|hit|strike|attack|kick|stab|shoot|slash|kill|choke|assault|shove)\b/i.test(
+              clean
+            ));
+
+        let nextNpcs = socialRes.npcs;
+        let matchedNpcNow = socialRes.matchedNpc;
+        if (isPhysicalAssault && matchedNpcNow.alive) {
+          // Unified NPC Hostility -> Combat pipeline: physical assault turns NPC immediately hostile & combat-eligible!
+          const curTrust = matchedNpcNow.trust ?? 0;
+          const nextTrust = Math.min(curTrust - 35, -45);
+          matchedNpcNow = {
+            ...matchedNpcNow,
+            stance: 'hostile',
+            trust: nextTrust,
+            followingAccountId: null,
+          };
+          nextNpcs = nextNpcs.map((n) => (n.id === matchedNpcNow.id ? matchedNpcNow : n));
+
+          const activeNodeIdForHostile =
+            effectiveActorForTurn.currentNodeId || effectiveWorldForTurn.campaignMap?.activeNodeId;
+          if (effectiveWorldForTurn.campaignMap && activeNodeIdForHostile) {
+            const hostileEnemyId = `npc-hostile-${matchedNpcNow.id}`;
+            const displayHostileName = getNpcDisplayNameForActor(
+              matchedNpcNow,
+              effectiveActorForTurn.accountId
+            );
+            effectiveWorldForTurn = {
+              ...effectiveWorldForTurn,
+              campaignMap: {
+                ...effectiveWorldForTurn.campaignMap,
+                nodes: effectiveWorldForTurn.campaignMap.nodes.map((n) => {
+                  if (n.id !== activeNodeIdForHostile) return n;
+                  const existingEnemies = n.enemies ?? [];
+                  if (existingEnemies.some((e) => e.id === hostileEnemyId && !e.defeated)) return n;
+                  return {
+                    ...n,
+                    enemies: [
+                      ...existingEnemies.filter((e) => e.id !== hostileEnemyId),
+                      {
+                        id: hostileEnemyId,
+                        name: displayHostileName,
+                        threatLevel: 2,
+                        vitality: 4,
+                        maxVitality: 4,
+                        defeated: false,
+                      },
+                    ],
+                  };
+                }),
+              },
+            };
+          }
+        }
+
+        targetedFriendlyNpc = matchedNpcNow.stance !== 'hostile';
+        effectiveWorldForTurn = { ...effectiveWorldForTurn, npcs: nextNpcs };
         const npcShownName = getNpcDisplayNameForActor(
-          socialRes.matchedNpc,
+          matchedNpcNow,
           effectiveActorForTurn.accountId
         );
         if (socialRes.nameRevealed) {
           socialDeltas.push({
             actorAccountId: effectiveActorForTurn.accountId,
-            actorName: socialRes.matchedNpc.name,
-            summary: `Introduced themselves as ${socialRes.matchedNpc.name} (${socialRes.matchedNpc.role}).`,
+            actorName: matchedNpcNow.name,
+            summary: `Introduced themselves as ${matchedNpcNow.name} (${matchedNpcNow.role}).`,
           });
         }
-        if (socialRes.sentiment.category !== 'neutral') {
+        if (isPhysicalAssault) {
+          socialDeltas.push({
+            actorAccountId: effectiveActorForTurn.accountId,
+            actorName: npcShownName,
+            summary: `TURNED HOSTILE against ${effectiveActorForTurn.name}! Draws weapon and enters combat.`,
+          });
+        } else if (socialRes.sentiment.category !== 'neutral') {
           const dStr =
             socialRes.sentiment.trustDelta >= 0
               ? `+${socialRes.sentiment.trustDelta}`
@@ -3118,7 +3206,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           socialDeltas.push({
             actorAccountId: effectiveActorForTurn.accountId,
             actorName: npcShownName,
-            summary: `${socialRes.sentiment.mood.toUpperCase()} toward ${effectiveActorForTurn.name} (Trust ${dStr} → ${socialRes.matchedNpc.stance}) — ${socialRes.sentiment.reactionDirective}`,
+            summary: `${socialRes.sentiment.mood.toUpperCase()} toward ${effectiveActorForTurn.name} (Trust ${dStr} → ${matchedNpcNow.stance}) — ${socialRes.sentiment.reactionDirective}`,
           });
         }
       }
@@ -3423,6 +3511,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
               });
               nextWorld = combatRes.world;
               simActor = combatRes.actor;
+              // Sync defeated hostile NPCs back to `world.npcs` so killed NPCs are truly dead & removed from the room
+              const defeatedNpcIds = new Set(
+                (nextWorld.campaignMap?.nodes ?? [])
+                  .flatMap((n) => n.enemies ?? [])
+                  .filter((e) => e.defeated && e.id.startsWith('npc-hostile-'))
+                  .map((e) => e.id.slice('npc-hostile-'.length))
+              );
+              if (defeatedNpcIds.size > 0 && nextWorld.npcs) {
+                nextWorld = {
+                  ...nextWorld,
+                  npcs: nextWorld.npcs.map((n) =>
+                    defeatedNpcIds.has(n.id) ? { ...n, alive: false, followingAccountId: null } : n
+                  ),
+                };
+              }
               if (combatRes.flagsAdded && combatRes.flagsAdded.length > 0) {
                 const flagSet = new Set(nextWorld.worldFlags ?? []);
                 for (const fl of combatRes.flagsAdded) flagSet.add(fl);
@@ -9846,9 +9949,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
               ? "That storm's tearing up the roads outside."
               : weatherKind === 'rain'
                 ? 'Rain keeps everything on edge out there.'
-                : daylight === 'night'
-                  ? 'Late hour to be moving around.'
-                  : 'Quiet stretch so far today.';
+                : weatherKind === 'fog'
+                  ? 'Thick fog out there — hard to see what is coming.'
+                  : weatherKind === 'snow'
+                    ? 'Freezing snow out there — stay warm.'
+                    : weatherKind === 'heatwave'
+                      ? 'Heat is brutal out there today.'
+                      : daylight === 'night'
+                        ? 'Late hour to be moving around.'
+                        : 'Quiet stretch so far today.';
           const roleHook = npcObj?.isTrader
             ? 'Looking to trade supplies or just passing through?'
             : npcObj?.role?.toLowerCase().includes('medic')
