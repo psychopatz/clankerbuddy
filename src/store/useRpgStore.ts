@@ -75,6 +75,7 @@ import { resolveWorldRuleset, upgradeLegacyInventory } from '../services/rpg/rul
 import { validateGmOutput } from '../services/rpg/validator';
 import {
   enterCombat,
+  enterOverworldCombat,
   getActiveRoomEnemies,
   inferCombatActionKind,
   resolveCombatTurn,
@@ -546,7 +547,10 @@ interface RpgState {
   kickParticipant: (accountId: string) => void;
   updateMySpatialPos: (pos: SpatialPosition) => void;
   spendAdventureStep: (staminaCost: number, minutes: number, noiseDelta?: number) => boolean;
-  triggerTouchCombat: (enemyName?: string) => void;
+  triggerTouchCombat: (
+    enemyName?: string,
+    options?: { overworldEntityId?: string; initiator?: 'player' | 'enemy_ambush' | 'mutual' }
+  ) => void;
   activeThreadId: string | null;
   setActiveThreadId: (threadId: string | null) => void;
   openOrJoinConversation: (
@@ -9713,7 +9717,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         };
       }
 
-      let engagedOverworldHostile: string | null = null;
+      let engagedOverworldHostile: { name: string; id: string } | null = null;
       if (state.role === 'host' && mins > 0 && (nextWorld.overworldEntities?.length ?? 0) > 0) {
         const owPlayers = Object.values(state.participants)
           .filter((p) => p.spatialPos?.mode === 'overworld')
@@ -9721,7 +9725,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
         const ticked = tickOverworldEntities(nextWorld, owPlayers);
         nextWorld = { ...nextWorld, overworldEntities: ticked.nextEntities };
         if (ticked.engagedHostile) {
-          engagedOverworldHostile = ticked.engagedHostile.entity.name;
+          engagedOverworldHostile = {
+            name: ticked.engagedHostile.entity.name,
+            id: ticked.engagedHostile.entity.id,
+          };
         }
       }
 
@@ -9739,7 +9746,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
       }
       if (engagedOverworldHostile) {
-        get().triggerTouchCombat(engagedOverworldHostile);
+        get().triggerTouchCombat(engagedOverworldHostile.name, {
+          overworldEntityId: engagedOverworldHostile.id,
+          initiator: 'enemy_ambush',
+        });
       }
       return true;
     },
@@ -9840,13 +9850,49 @@ export const useRpgStore = create<RpgState>((set, get) => {
       });
     },
 
-    triggerTouchCombat: (enemyName) => {
+    triggerTouchCombat: (enemyName, options) => {
       const state = get();
       if (!state.world?.campaignMap || state.world.combat?.active) return;
       const acctId = getActiveAccount(state)?.id || state.selfPeerId;
       const actor = acctId ? state.participants[acctId] : undefined;
+      const initiator = options?.initiator ?? 'mutual';
+
+      // 1. Overworld Roaming Hostile Combat (persistent OverworldEntity!)
+      if (options?.overworldEntityId || actor?.spatialPos?.mode === 'overworld') {
+        const owEnt =
+          (state.world.overworldEntities ?? []).find(
+            (e) => !e.defeated && e.hp > 0 && e.id === options?.overworldEntityId
+          ) ??
+          (state.world.overworldEntities ?? []).find(
+            (e) =>
+              !e.defeated &&
+              e.hp > 0 &&
+              e.kind === 'hostile' &&
+              (!enemyName || e.name.toLowerCase() === enemyName.toLowerCase())
+          );
+        if (owEnt) {
+          const entered = enterOverworldCombat(state.world, owEnt, initiator);
+          if (!entered.entered) return;
+          set({ world: entered.world });
+          if (state.role === 'host') {
+            broadcast({ type: 'WORLD_UPDATE', world: entered.world });
+            persistCurrentRoom();
+          }
+          get().pushToast({
+            title:
+              initiator === 'player'
+                ? `Surprise Ambush: ${owEnt.name}!`
+                : `Engaged ${owEnt.name}!`,
+            description: 'Overworld tactical combat started.',
+            variant: 'warning',
+          });
+          return;
+        }
+      }
+
+      // 2. Interior Room Combat
       const nodeId = actor?.currentNodeId || state.world.campaignMap.activeNodeId;
-      const entered = enterCombat(state.world, nodeId);
+      const entered = enterCombat(state.world, nodeId, initiator);
       if (!entered.entered) return;
       set({ world: entered.world });
       if (state.role === 'host') {
@@ -9854,7 +9900,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
         persistCurrentRoom();
       }
       get().pushToast({
-        title: `Engaged ${enemyName || 'Hostiles'}!`,
+        title:
+          initiator === 'player'
+            ? `Surprise Ambush: ${enemyName || 'Hostiles'}!`
+            : `Engaged ${enemyName || 'Hostiles'}!`,
         description: 'Tactical combat started.',
         variant: 'warning',
       });

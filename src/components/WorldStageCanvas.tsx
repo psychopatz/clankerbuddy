@@ -406,7 +406,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       }
       if (act === 'attack') {
         emitNoiseRipple(target.x, target.y, '#f43f5e');
-        triggerTouchCombat(target.label);
+        triggerTouchCombat(target.label, {
+          ...(viewMode === 'overworld' ? { overworldEntityId: target.refId } : {}),
+          initiator: stance === 'sneak' ? 'player' : 'mutual',
+        });
       }
     },
     [submitEntry, emitNoiseRipple, triggerTouchCombat]
@@ -429,13 +432,19 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         const nx = targetX + dx;
         const ny = targetY + dy;
 
-        // Auto-Combat when touching a hostile enemy (Interior OR Overworld roaming pack!)
+        // Auto-Combat when stepping onto a hostile OR stepping adjacent while NOT sneaking!
         const hitEnemy = activeEntities.find(
-          (e) => e.kind === 'enemy' && e.x === nx && e.y === ny
+          (e) =>
+            e.kind === 'enemy' &&
+            ((e.x === nx && e.y === ny) ||
+              (stance !== 'sneak' && Math.abs(e.x - nx) + Math.abs(e.y - ny) <= 1))
         );
         if (hitEnemy) {
-          emitNoiseRipple(nx, ny, '#f43f5e');
-          triggerTouchCombat(hitEnemy.label);
+          emitNoiseRipple(hitEnemy.x, hitEnemy.y, '#f43f5e');
+          triggerTouchCombat(hitEnemy.label, {
+            ...(viewMode === 'overworld' ? { overworldEntityId: hitEnemy.refId } : {}),
+            initiator: stance === 'sneak' ? 'player' : 'mutual',
+          });
           return;
         }
 
@@ -654,7 +663,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       Math.abs(clickedEnt.x - pos.x) + Math.abs(clickedEnt.y - pos.y) <= 1
     ) {
       if (clickedEnt.kind === 'enemy') {
-        triggerTouchCombat(clickedEnt.label);
+        triggerTouchCombat(clickedEnt.label, {
+          ...(viewMode === 'overworld' ? { overworldEntityId: clickedEnt.refId } : {}),
+          initiator: stance === 'sneak' ? 'player' : 'mutual',
+        });
       } else {
         setPromptTarget(clickedEnt);
       }

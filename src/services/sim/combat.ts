@@ -6,6 +6,7 @@ import type {
   EnemyIntent,
   GearItem,
   MechanicalDelta,
+  OverworldEntity,
   RoomCorpse,
   RoomEnemy,
   WorldConfig,
@@ -53,8 +54,82 @@ export function rollNextEnemyIntent(enemy: RoomEnemy, round: number): EnemyInten
 }
 
 export function getActiveRoomEnemies(world: WorldConfig, nodeId: string): RoomEnemy[] {
+  if (world.combat?.active && world.combat.isOverworld && world.combat.overworldEnemies) {
+    return world.combat.overworldEnemies.filter((e) => !e.defeated && e.vitality > 0);
+  }
   const node = world.campaignMap?.nodes.find((n) => n.id === nodeId);
   return (node?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
+}
+
+/**
+ * Enters unified tactical combat directly on the Overworld against persistent roaming `OverworldEntity` hostiles
+ * (including any nearby packmates within 3 tiles).
+ */
+export function enterOverworldCombat(
+  world: WorldConfig,
+  primary: OverworldEntity,
+  initiator: 'player' | 'enemy_ambush' | 'mutual' = 'mutual'
+): { world: WorldConfig; entered: boolean } {
+  if (world.combat?.active) return { world, entered: false };
+  const nearbyPack = (world.overworldEntities ?? []).filter(
+    (e) =>
+      !e.defeated &&
+      e.hp > 0 &&
+      e.kind === 'hostile' &&
+      (e.id === primary.id || Math.abs(e.x - primary.x) + Math.abs(e.y - primary.y) <= 3)
+  );
+  const targets = nearbyPack.length > 0 ? nearbyPack : [primary];
+
+  const owEnemies: RoomEnemy[] = targets.map((ent) => {
+    const inhDef = world.schema?.inhabitants?.find(
+      (ih) => ih.name.toLowerCase() === ent.name.toLowerCase()
+    );
+    const baseEnemy: RoomEnemy = {
+      id: ent.id,
+      name: ent.name,
+      vitality: Math.max(1, ent.hp),
+      maxVitality: Math.max(1, ent.maxHp),
+      threatLevel: inhDef?.threatLevel ?? 2,
+      speed: inhDef?.speed ?? (ent.behavior === 'stalker' ? 4 : 3),
+      stance: 'aggressive',
+      defeated: false,
+      ...(inhDef?.id ? { inhabitantId: inhDef.id } : {}),
+      ...(inhDef?.drops ? { drops: inhDef.drops } : {}),
+      ...(inhDef?.signatureMoves ? { signatureMoves: inhDef.signatureMoves } : {}),
+      ...(inhDef?.attackEffects ? { attackEffects: inhDef.attackEffects } : {}),
+      ...(inhDef?.icon ? { icon: inhDef.icon } : {}),
+    };
+    return {
+      ...baseEnemy,
+      intent: rollNextEnemyIntent(baseEnemy, 1),
+    };
+  });
+
+  const openerNote =
+    initiator === 'player'
+      ? `Surprise Ambush! Party catches ${owEnemies.map((e) => e.name).join(', ')} off-guard (+2 Round-1 Initiative).`
+      : initiator === 'enemy_ambush'
+        ? `OVERWORLD AMBUSH! ${owEnemies.map((e) => e.name).join(', ')} lunge out (+2 Round-1 Initiative).`
+        : `Overworld Clash! Party engages ${owEnemies.map((e) => e.name).join(', ')}.`;
+
+  const combat: CombatEncounter = {
+    active: true,
+    nodeId: 'overworld',
+    isOverworld: true,
+    overworldEnemies: owEnemies,
+    round: 1,
+    initiator,
+    enemyIds: owEnemies.map((e) => e.id),
+    guardingAccountIds: [],
+    momentumByAccount: {},
+    lastExchangeSummary: openerNote,
+    startedAt: Date.now(),
+  };
+
+  return {
+    world: { ...world, combat },
+    entered: true,
+  };
 }
 
 /**
@@ -345,6 +420,29 @@ export function resolveCombatTurn(params: {
   }
 
   if (fled) {
+    if (combat.isOverworld) {
+      // Push engaged Overworld hostiles 2 tiles away from player so fleeing doesn't immediately re-trigger aggro!
+      const px = actor.spatialPos?.x ?? 0;
+      const py = actor.spatialPos?.y ?? 0;
+      const pushedEntities = (params.world.overworldEntities ?? []).map((ent) => {
+        if (!combat.enemyIds.includes(ent.id)) return ent;
+        const dx = ent.x >= px ? 2 : -2;
+        const dy = ent.y >= py ? 2 : -2;
+        return { ...ent, x: ent.x + dx, y: ent.y + dy };
+      });
+      return {
+        world: exitCombat({ ...params.world, overworldEntities: pushedEntities }, 'fled'),
+        actor: nextActor,
+        delta: {
+          actorAccountId: actor.accountId,
+          actorName: actor.name,
+          summary,
+        },
+        victory: false,
+        fled: true,
+        sfxKind,
+      };
+    }
     // Surviving enemies latch onto the fleeing player so they can pursue across rooms over time!
     const mapWithPursuit = params.world.campaignMap
       ? {
@@ -389,7 +487,48 @@ export function resolveCombatTurn(params: {
   const droppedLootItems: GearItem[] = [];
   let droppedMoney = 0;
 
-  const updatedMap = params.world.campaignMap
+  let updatedOverworldEnemies: RoomEnemy[] | undefined = combat.overworldEnemies;
+  let updatedOverworldEntities = params.world.overworldEntities;
+
+  if (combat.isOverworld && combat.overworldEnemies) {
+    updatedOverworldEnemies = combat.overworldEnemies.map((e) => {
+      if (e.defeated) return e;
+      if (e.id === primaryEnemy.id) {
+        const nextVit = Math.max(0, e.vitality - enemyDamage);
+        const defeated = nextVit <= 0;
+        if (!defeated) allDefeated = false;
+        const nextStance = staggerEnemy ? 'staggered' : 'aggressive';
+        const updatedEnemy: RoomEnemy = {
+          ...e,
+          vitality: nextVit,
+          defeated,
+          stance: nextStance,
+        };
+        return {
+          ...updatedEnemy,
+          intent: defeated ? undefined : rollNextEnemyIntent(updatedEnemy, nextRound),
+        };
+      }
+      allDefeated = false;
+      return {
+        ...e,
+        intent: rollNextEnemyIntent(e, nextRound),
+      };
+    });
+    const byId = new Map(updatedOverworldEnemies.map((e) => [e.id, e]));
+    updatedOverworldEntities = (params.world.overworldEntities ?? []).map((ent) => {
+      const match = byId.get(ent.id);
+      if (!match) return ent;
+      return {
+        ...ent,
+        hp: match.vitality,
+        defeated: match.defeated,
+      };
+    });
+  }
+
+  const updatedMap =
+    !combat.isOverworld && params.world.campaignMap
     ? {
         ...params.world.campaignMap,
         nodes: params.world.campaignMap.nodes.map((n) => {
@@ -472,6 +611,7 @@ export function resolveCombatTurn(params: {
   let nextWorld: WorldConfig = {
     ...params.world,
     ...(updatedMap ? { campaignMap: updatedMap } : {}),
+    ...(combat.isOverworld ? { overworldEntities: updatedOverworldEntities } : {}),
   };
 
   if (droppedMoney > 0) {
@@ -515,17 +655,31 @@ export function resolveCombatTurn(params: {
   }
 
   // Execute automatic Party Follower Combat Turns (medics heal wounded allies; fighters strike active enemies!)
+  const nextWorldWithOw: WorldConfig = combat.isOverworld
+    ? {
+        ...nextWorld,
+        overworldEntities: updatedOverworldEntities,
+        combat: {
+          ...combat,
+          overworldEnemies: updatedOverworldEnemies,
+          round: nextRound,
+          guardingAccountIds: Array.from(nextGuarding),
+          momentumByAccount: nextMomentumMap,
+          lastExchangeSummary: summary,
+        },
+      }
+    : {
+        ...nextWorld,
+        combat: {
+          ...combat,
+          round: nextRound,
+          guardingAccountIds: Array.from(nextGuarding),
+          momentumByAccount: nextMomentumMap,
+          lastExchangeSummary: summary,
+        },
+      };
   const followerTurn = runFollowerCombatTurns({
-    world: {
-      ...nextWorld,
-      combat: {
-        ...combat,
-        round: nextRound,
-        guardingAccountIds: Array.from(nextGuarding),
-        momentumByAccount: nextMomentumMap,
-        lastExchangeSummary: summary,
-      },
-    },
+    world: nextWorldWithOw,
     nodeId,
     actor: nextActor,
   });

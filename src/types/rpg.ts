@@ -1493,6 +1493,10 @@ export interface RoomEnemy {
 export interface CombatEncounter {
   active: boolean;
   nodeId: string;
+  /** True when this battle takes place on the seamless Overworld against persistent OverworldEntity hostiles. */
+  isOverworld?: boolean;
+  /** Active Overworld combatants mapped to RoomEnemy so the unified Battle Arena & resolver handle both seamlessly. */
+  overworldEnemies?: RoomEnemy[];
   round: number;
   /** Who triggered the battle — grants Round-1 Initiative Speed advantage (+2) to the initiator! */
   initiator?: 'player' | 'enemy_ambush' | 'mutual';

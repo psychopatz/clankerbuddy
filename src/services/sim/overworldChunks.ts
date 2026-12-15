@@ -586,8 +586,7 @@ export function tickOverworldEntities(
       !engagedHostile &&
       moved.kind === 'hostile' &&
       nearestPlayer &&
-      moved.x === nearestPlayer.x &&
-      moved.y === nearestPlayer.y
+      Math.abs(moved.x - nearestPlayer.x) + Math.abs(moved.y - nearestPlayer.y) <= 1
     ) {
       engagedHostile = { entity: moved, targetAccountId: nearestPlayer.accountId };
     }
