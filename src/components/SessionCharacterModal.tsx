@@ -22,7 +22,6 @@ import {
   auditCharacterSetupLocal,
   auditCharacterSetupWithAi,
   clampCharacterStats,
-  deriveCharacterPools,
   STAT_PRESETS,
 } from '../services/rpg/aiAdjudicator';
 import { createSweetSpot, simulateDiceToRest } from '../services/rpg/dicePhysics';
@@ -39,6 +38,7 @@ import {
   clampCharacterPrimitives,
   computeVitalityBodyModifiers,
   deriveLegacyStatsFromPrimitives,
+  deriveMaxStaminaFromVitality,
   derivePrimitivesFromLegacyStats,
   PRIMITIVE_CATALOG,
   PRIMITIVE_CREATION_BUDGET,
@@ -331,7 +331,10 @@ export function SessionCharacterModal() {
   const primitiveSum =
     primitives.vitality + primitives.speed + primitives.charisma + primitives.perception;
   const remainingPts = Math.max(0, effectivePrimitiveBudget - primitiveSum);
-  const derivedPools = useMemo(() => deriveCharacterPools(stats), [stats]);
+  const derivedMaxStamina = useMemo(
+    () => deriveMaxStaminaFromVitality(primitives.vitality),
+    [primitives.vitality]
+  );
   const vitMods = useMemo(
     () => computeVitalityBodyModifiers(primitives.vitality),
     [primitives.vitality]
@@ -917,8 +920,8 @@ export function SessionCharacterModal() {
                   ⚡ Init {derivedInitSpeed}
                 </span>
                 <span className="text-zinc-600">·</span>
-                <span className="text-sky-300">
-                  {ruleset.resourceLabel} {derivedPools.maxEnergy}
+                <span className="text-sky-300" title="Max Stamina derived from Vitality (80–130)">
+                  💧 Stamina {derivedMaxStamina}
                 </span>
               </div>
             </div>

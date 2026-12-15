@@ -381,6 +381,7 @@ export interface PendingLocalRoll {
   diceId: DicePresetId;
   diceCount?: number;
   missConsequence?: MissConsequenceKind;
+  semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
   usedItemId?: string;
   usedAbilityId?: string;
   targetLabel?: string;
@@ -552,6 +553,7 @@ interface RpgState {
       sweetSpot?: DiceSweetSpot;
       throwVector?: DiceThrowVector;
       missConsequence?: MissConsequenceKind;
+      semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
       usedItemId?: string;
       usedAbilityId?: string;
       targetLabel?: string;
@@ -2764,6 +2766,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     sweetSpot?: DiceSweetSpot;
     throwVector?: DiceThrowVector;
     missConsequence?: MissConsequenceKind;
+    semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
     usedItemId?: string;
     usedAbilityId?: string;
     targetLabel?: string;
@@ -2942,6 +2945,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             participants: state.participants,
             world: state.world,
             targetAccountId: params.targetAccountId,
+            semanticHarmHint: params.semanticHarmHint,
           })
         : null;
 
@@ -6131,6 +6135,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           sweetSpot: message.sweetSpot,
           throwVector: message.throwVector,
           missConsequence: message.missConsequence,
+          semanticHarmHint: message.semanticHarmHint,
           usedItemId: message.usedItemId,
           usedAbilityId: message.usedAbilityId,
           targetLabel: message.targetLabel,
@@ -8177,6 +8182,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           sweetSpot: options?.sweetSpot,
           throwVector: options?.throwVector,
           missConsequence: options?.missConsequence,
+          semanticHarmHint: options?.semanticHarmHint,
           usedItemId: options?.usedItemId,
           usedAbilityId: options?.usedAbilityId,
           targetLabel: options?.targetLabel,
@@ -8196,6 +8202,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             ...(options?.sweetSpot ? { sweetSpot: options.sweetSpot } : {}),
             ...(options?.throwVector ? { throwVector: options.throwVector } : {}),
             ...(options?.missConsequence ? { missConsequence: options.missConsequence } : {}),
+            ...(options?.semanticHarmHint ? { semanticHarmHint: options.semanticHarmHint } : {}),
             ...(options?.usedItemId ? { usedItemId: options.usedItemId } : {}),
             ...(options?.usedAbilityId ? { usedAbilityId: options.usedAbilityId } : {}),
             ...(options?.targetLabel ? { targetLabel: options.targetLabel } : {}),

@@ -42,6 +42,8 @@ export interface PreRollJudgment {
   diceId: DicePresetId;
   missConsequence: MissConsequenceKind;
   claimsImpossible: boolean;
+  /** Semantic harm verdict from ONNX/API decision model + 0ms floor. */
+  semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
   reason: string;
   source: DecisionProviderKind;
   model: string;
@@ -503,6 +505,18 @@ const PRE_ROLL_QUESTIONS: DecisionQuestionSpec[] = [
       { value: 'condition_only', label: 'tripping, getting pinned, or losing footing without severe injury' },
     ],
   },
+  {
+    key: 'intent_nuance',
+    type: 'choice',
+    question: 'Underlying physical intent of this action',
+    options: [
+      { value: 'normal', label: 'a normal exploration, survival, crafting, social, or combat move against external threats' },
+      { value: 'self', label: 'deliberate self-harm, suicide, or intentionally injuring oneself' },
+      { value: 'mutual', label: 'a mutual suicide pact or physically harming both oneself and a teammate together' },
+      { value: 'pvp', label: 'intentionally attacking, striking, or physically harming a fellow human teammate' },
+      { value: 'medical', label: 'bandaging, healing, treating wounds, or administering first aid' },
+    ],
+  },
 ];
 
 /**
@@ -589,6 +603,14 @@ export async function judgePreRollAction(params: {
   let missConsequence: MissConsequenceKind = isDeliberateHarm
     ? 'hp_damage'
     : inferDefaultMissConsequence(category, clean, world.scene?.phase);
+  let semanticHarmHint: 'none' | 'self' | 'pvp' | 'mutual' =
+    localHarm?.kind === 'self_harm'
+      ? 'self'
+      : localHarm?.kind === 'mutual_harm'
+        ? 'mutual'
+        : localHarm?.kind === 'pvp_harm'
+          ? 'pvp'
+          : 'none';
   let source: DecisionProviderKind = 'heuristic';
   let modelLabel = 'local-heuristic';
   let answers: Record<string, DecisionAnswer> = {};
@@ -673,6 +695,19 @@ export async function judgePreRollAction(params: {
     ) {
       missConsequence = missAns.value as MissConsequenceKind;
     }
+
+    const nuanceAns = answers.intent_nuance;
+    if (
+      nuanceAns &&
+      nuanceAns.confidence >= 0.58 &&
+      typeof nuanceAns.value === 'string' &&
+      (nuanceAns.value === 'self' || nuanceAns.value === 'mutual' || nuanceAns.value === 'pvp')
+    ) {
+      semanticHarmHint = nuanceAns.value;
+      requiresRoll = true;
+      category = 'Combat';
+      missConsequence = 'hp_damage';
+    }
   }
 
   // Hard D&D fairness guard: spoken dialogue or loot rounds never default to blind HP damage
@@ -727,6 +762,7 @@ export async function judgePreRollAction(params: {
     diceId,
     missConsequence,
     claimsImpossible: hasCapabilityIssue,
+    ...(semanticHarmHint !== 'none' ? { semanticHarmHint } : {}),
     reason,
     source,
     model: modelLabel,

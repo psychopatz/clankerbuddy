@@ -166,6 +166,7 @@ export function compileAndExecuteTextIntents(params: {
   participants: Record<string, CharacterProfile>;
   world: WorldConfig;
   targetAccountId?: string;
+  semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
 }): CompiledIntentResult {
   const { text, kind } = params;
   let actor: CharacterProfile = { ...params.actor, gear: params.actor.gear.map((g) => ({ ...g })) };
@@ -203,6 +204,7 @@ export function compileAndExecuteTextIntents(params: {
     const harm = detectDeliberateHarmIntent({
       text,
       targetIsAlly: Boolean(harmAlly),
+      semanticHarmHint: params.semanticHarmHint,
     });
 
     if (harm.kind !== 'none') {

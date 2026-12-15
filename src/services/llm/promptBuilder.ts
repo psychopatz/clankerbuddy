@@ -8,6 +8,7 @@ import type {
 } from '../../types/rpg';
 import { getActiveMapNode } from '../rpg/campaignMap';
 import { resolveWorldRuleset } from '../rpg/ruleset';
+import { BODY_PART_CATALOG } from '../sim/body';
 import { formatWorldClock, getDaylightPhase } from '../sim/clock';
 import { formatRoomPopulationHint } from '../sim/ecosystem';
 import { formatActiveGoalsForPrompt } from '../sim/goals';
@@ -498,10 +499,23 @@ function buildSensoryAnchors(participants: CharacterProfile[], world: WorldConfi
   const cues: string[] = [];
   for (const p of participants) {
     if (p.body) {
-      const bleeding = Object.values(p.body.parts).some((pt) => pt.wounds.some((w) => w.bleedingRate > 0 && !w.bandaged));
-      if (bleeding) cues.push(`${p.name}: open wound bleeding`);
-      const severe = Object.values(p.body.parts).some((pt) => pt.wounds.some((w) => w.severity >= 2));
-      if (severe && !bleeding) cues.push(`${p.name}: aching injury slows movement`);
+      const woundDetails: string[] = [];
+      for (const pt of Object.values(p.body.parts)) {
+        for (const w of pt.wounds) {
+          const partLabel = BODY_PART_CATALOG[pt.partId]?.label ?? pt.partId;
+          const flags = [
+            w.bandaged ? (w.bandageDirty ? 'dirty bandage' : 'bandaged') : w.bleedingRate > 0 ? 'bleeding, unbandaged' : 'unbandaged',
+            w.lodgedObject ? `lodged: ${w.lodgedObject}` : '',
+            w.stitched ? 'stitched' : '',
+            w.splinted ? 'splinted' : '',
+            w.infectionLevel >= 25 ? 'infected' : '',
+          ].filter(Boolean);
+          woundDetails.push(`${partLabel}: ${w.displayName} (${flags.join(', ')})`);
+        }
+      }
+      if (woundDetails.length > 0) {
+        cues.push(`${p.name} wounds: ${woundDetails.slice(0, 3).join('; ')}`);
+      }
     }
     if (typeof p.bodyTempC === 'number') {
       if (p.bodyTempC <= 35.6) cues.push(`${p.name}: shivering from cold`);
@@ -510,8 +524,6 @@ function buildSensoryAnchors(participants: CharacterProfile[], world: WorldConfi
     if (p.needs) {
       if (p.needs.wetness >= 60) cues.push(`${p.name}: soaked clothes clinging`);
       if (p.needs.fatigue >= 75) cues.push(`${p.name}: heavy exhaustion`);
-      else if (p.needs.thirst >= 75) cues.push(`${p.name}: parched throat`);
-      else if (p.needs.hunger >= 75) cues.push(`${p.name}: hollow hunger`);
       if (world.schema?.coreNeeds?.hunger !== false || world.schema?.coreNeeds?.thirst !== false) {
         const metaCue = formatMetabolismSensoryCue(p.needs);
         if (metaCue) cues.push(`${p.name}: ${metaCue}`);
@@ -526,7 +538,7 @@ function buildSensoryAnchors(participants: CharacterProfile[], world: WorldConfi
     cues.push('distant thunder rattles glass');
   }
   if (cues.length === 0) return null;
-  return `SENSORY: ${cues.slice(0, 4).join('; ')}`;
+  return `SENSORY: ${cues.slice(0, 5).join('; ')}`;
 }
 
 /**

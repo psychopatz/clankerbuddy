@@ -315,6 +315,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
             diceId: judgment.diceId,
             diceCount: judgment.diceCount,
             missConsequence: judgment.missConsequence,
+            semanticHarmHint: judgment.semanticHarmHint,
             usedItemId: selectedItemId ?? undefined,
             usedAbilityId: selectedAbilityId ?? undefined,
             targetLabel: finalTargetLabel,
@@ -322,6 +323,20 @@ export function Composer({ onOpenOoc }: ComposerProps) {
           });
           return;
         }
+        submitEntry(kind, clean, {
+          forceRoll: false,
+          semanticHarmHint: judgment.semanticHarmHint,
+          usedItemId: selectedItemId ?? undefined,
+          usedAbilityId: selectedAbilityId ?? undefined,
+          targetLabel: finalTargetLabel,
+          targetAccountId: finalTargetAccountId,
+        });
+        setText('');
+        setForceRoll(false);
+        setSelectedItemId(null);
+        setSelectedAbilityId(null);
+        setSelectedTarget(null);
+        return;
       } finally {
         setJudging(false);
       }

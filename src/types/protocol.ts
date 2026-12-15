@@ -98,6 +98,7 @@ export type WireMessage =
       sweetSpot?: DiceSweetSpot;
       throwVector?: DiceThrowVector;
       missConsequence?: MissConsequenceKind;
+      semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
       usedItemId?: string;
       usedAbilityId?: string;
       targetLabel?: string;

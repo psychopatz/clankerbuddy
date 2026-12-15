@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CharacterProfile, WorldConfig } from '../../types/rpg';
 import { auditNarrationConsistencyFast } from '../decision/client';
+import { buildLiveWorldTruthBlock } from '../llm/promptBuilder';
 import { resolveTurnConsequences } from '../rpg/director';
 import { inspectActionCapabilities } from '../rpg/loadout';
 import { computeCharacterRollModifiers, detectDeliberateHarmIntent } from '../rpg/mechanics';
@@ -224,5 +225,64 @@ describe('v0.23.5 Semantic Harm, Unified Primitives, Bandaging & Stamina Rest', 
     });
     expect(audit.hasDrift).toBe(true);
     expect(audit.correctionNote).toContain('ALIVE at 100/100 HP');
+  });
+
+  it('gives GM exact wound type, body part, and item used during healing & sensory prompt', () => {
+    const world = makeWorld();
+    const healer = makeActor('a1', 'Roberta');
+    const woundedBody = inflictWound({
+      body: createHealthyBody(),
+      partId: 'ForeArm_L',
+      baseType: 'laceration',
+      severity: 2,
+      cause: 'Broken glass',
+    }).body;
+    const wounded = makeActor('a2', 'Dddadad', {
+      body: woundedBody,
+      hp: Math.round(woundedBody.overallHealth),
+      condition: 'Wounded',
+    });
+
+    const truthBefore = buildLiveWorldTruthBlock({
+      world,
+      participants: [healer, wounded],
+      speakerMap: new Map(),
+      recentDeltas: [],
+    });
+    expect(truthBefore).toContain('Left Forearm: Jagged Laceration');
+    expect(truthBefore).toContain('bleeding, unbandaged');
+
+    const insp = inspectActionCapabilities({
+      content: 'bandage Dddadad',
+      player: healer,
+      world,
+      usedItemId: 'item-bandage',
+    });
+    const res = resolveTurnConsequences({
+      actor: healer,
+      targetActor: wounded,
+      world,
+      actionContent: 'bandage Dddadad',
+      inspection: insp,
+    });
+    expect(res.deltas[0].summary).toContain('Jagged Laceration');
+    expect(res.deltas[0].summary).toContain('Left Forearm');
+    expect(res.deltas[0].summary).toContain('Clean Bandages');
+  });
+
+  it('honors decision-model semanticHarmHint even when phrasing has no hardcoded harm keywords', () => {
+    const world = makeWorld();
+    const actor = makeActor('a1', 'Dddadad');
+    const compiled = compileAndExecuteTextIntents({
+      text: '*leans quietly into the spinning industrial blades*',
+      kind: 'action',
+      actor,
+      participants: { a1: actor },
+      world,
+      semanticHarmHint: 'self',
+    });
+    expect(compiled.mutated).toBe(true);
+    expect(compiled.blockObjectiveProgress).toBe(true);
+    expect(compiled.actor.hp).toBeLessThan(100);
   });
 });

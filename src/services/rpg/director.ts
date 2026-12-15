@@ -20,7 +20,7 @@ import type {
 import { sanitizeGoalDef } from '../sim/goals';
 import { slugifyMeterId } from '../sim/worldSchema';
 import { BODY_PART_ORDER, ensureBodyState, treatBodyWound } from '../sim/body';
-import { recoverActorStamina } from '../sim/primitives';
+import { recoverActorStamina, spendActorStamina } from '../sim/primitives';
 import { inferDefaultMissConsequence } from '../decision/client';
 import { getActiveMapNode, markActiveNodeCleared } from './campaignMap';
 import { inspectActionCapabilities, type CapabilityInspection } from './loadout';
@@ -238,13 +238,26 @@ export function resolveTurnConsequences(params: {
   let threatDelta = 0;
   const summaryParts: string[] = [];
 
-  // 1. Spend linked ability resource cost
+  // 1. Spend linked ability resource cost (unified 0–100 Stamina primitive; legacy <50 pool fallback for unit fixtures)
   const ability: CharacterAbility | null = inspection.linkedAbility;
-  if (ability && ability.cost > 0 && actor.energy >= ability.cost) {
-    actor.energy = Math.max(0, actor.energy - ability.cost);
-    energyDelta -= ability.cost;
-    abilityUsed = ability.name;
-    summaryParts.push(`used ${ability.name} (-${ability.cost} ${ruleset.resourceLabel})`);
+  if (ability && ability.cost > 0) {
+    if (actor.maxEnergy >= 50) {
+      const staminaCost = Math.min(40, ability.cost * 10);
+      const spent = spendActorStamina(actor, staminaCost);
+      actor.needs = spent.actor.needs;
+      actor.energy = spent.actor.energy;
+      energyDelta -= spent.spent;
+      abilityUsed = ability.name;
+      summaryParts.push(`used ${ability.name} (-${spent.spent} Stamina)`);
+    } else if (actor.energy >= ability.cost) {
+      actor.energy = Math.max(0, actor.energy - ability.cost);
+      energyDelta -= ability.cost;
+      abilityUsed = ability.name;
+      summaryParts.push(`used ${ability.name} (-${ability.cost} ${ruleset.resourceLabel})`);
+    } else {
+      abilityUsed = ability.name;
+      summaryParts.push(`used ${ability.name}`);
+    }
   } else if (ability) {
     abilityUsed = ability.name;
     summaryParts.push(`used ${ability.name}`);
@@ -408,15 +421,27 @@ export function resolveTurnConsequences(params: {
           `social fallout — lost leverage/trust (0 HP lost, Threat -> ${scene.threatProgress}/${scene.threatMax})`
         );
       } else if (effectiveMissKind === 'resource_drain') {
-        if (actor.energy > 0) {
-          actor.energy = Math.max(0, actor.energy - 1);
-          energyDelta -= 1;
+        if (actor.maxEnergy >= 50) {
+          const drained = spendActorStamina(actor, 12);
+          actor.needs = drained.actor.needs;
+          actor.energy = drained.actor.energy;
+          energyDelta -= drained.spent;
+          scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
+          threatDelta += scene.threatProgress - prevThreat;
+          summaryParts.push(
+            `attempt fizzled (-${drained.spent} Stamina, 0 HP lost, Threat -> ${scene.threatProgress}/${scene.threatMax})`
+          );
+        } else {
+          if (actor.energy > 0) {
+            actor.energy = Math.max(0, actor.energy - 1);
+            energyDelta -= 1;
+          }
+          scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
+          threatDelta += scene.threatProgress - prevThreat;
+          summaryParts.push(
+            `attempt fizzled (-1 ${ruleset.resourceLabel}, 0 HP lost, Threat -> ${scene.threatProgress}/${scene.threatMax})`
+          );
         }
-        scene.threatProgress = Math.min(scene.threatMax, scene.threatProgress + 1);
-        threatDelta += scene.threatProgress - prevThreat;
-        summaryParts.push(
-          `attempt fizzled (-1 ${ruleset.resourceLabel}, 0 HP lost, Threat -> ${scene.threatProgress}/${scene.threatMax})`
-        );
       } else if (effectiveMissKind === 'condition_only') {
         const nextCond = deriveContextualCondition(
           actionContent,
@@ -482,8 +507,13 @@ export function resolveTurnConsequences(params: {
       const objGain = ability?.effect === 'progress' || isBonusRound || isClimax ? 2 : 1;
       scene.objectiveProgress = Math.min(scene.objectiveMax, scene.objectiveProgress + objGain);
       objectiveDelta += objGain;
-      // Strong Hit restores +1 momentum/energy with ZERO Threat added (distinctly better than Mixed!)
-      if (actor.energy < actor.maxEnergy) {
+      // Strong Hit restores momentum/Stamina with ZERO Threat added (distinctly better than Mixed!)
+      if (actor.maxEnergy >= 50) {
+        const rec = recoverActorStamina(actor, 10);
+        actor.needs = rec.actor.needs;
+        actor.energy = rec.actor.energy;
+        energyDelta += rec.gained;
+      } else if (actor.energy < actor.maxEnergy) {
         actor.energy = Math.min(actor.maxEnergy, actor.energy + 1);
         energyDelta += 1;
       }
@@ -515,7 +545,12 @@ export function resolveTurnConsequences(params: {
         scene.threatProgress = Math.max(0, scene.threatProgress - 1);
         threatDelta -= 1;
       }
-      if (actor.energy < actor.maxEnergy) {
+      if (actor.maxEnergy >= 50) {
+        const rec = recoverActorStamina(actor, 15);
+        actor.needs = rec.actor.needs;
+        actor.energy = rec.actor.energy;
+        energyDelta += rec.gained;
+      } else if (actor.energy < actor.maxEnergy) {
         actor.energy = Math.min(actor.maxEnergy, actor.energy + 1);
         energyDelta += 1;
       }

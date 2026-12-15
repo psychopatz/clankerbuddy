@@ -111,6 +111,7 @@ export function DiceRollModal() {
         sweetSpot: aimSweetSpot,
         throwVector: vector,
         missConsequence: pendingLocalRoll.missConsequence,
+        semanticHarmHint: pendingLocalRoll.semanticHarmHint,
         usedItemId: pendingLocalRoll.usedItemId,
         usedAbilityId: pendingLocalRoll.usedAbilityId,
         targetLabel: pendingLocalRoll.targetLabel,

@@ -727,6 +727,8 @@ export function treatBodyWound(params: {
   let minutesSpent = 8;
   let summary = '';
 
+  const itemTag = params.item?.name ? ` using ${params.item.name}` : '';
+
   switch (params.action) {
     case 'bandage': {
       const wasDirty = target.bandaged && target.bandageDirty;
@@ -742,8 +744,8 @@ export function treatBodyWound(params: {
       }
       minutesSpent = Math.max(4, 9 - aidBonus);
       summary = wasDirty
-        ? `Replaced dirty dressing on ${partDef.label} (${target.displayName}).`
-        : `Bandaged ${target.displayName} on ${partDef.label} (bleeding stopped).`;
+        ? `Replaced dirty dressing on ${partDef.label} (${target.displayName})${itemTag}.`
+        : `Bandaged ${target.displayName} on ${partDef.label}${itemTag} (bleeding stopped).`;
       break;
     }
     case 'disinfect': {
@@ -751,7 +753,7 @@ export function treatBodyWound(params: {
       target.contamination = null;
       target.infectionLevel = Math.max(0, target.infectionLevel - (35 + aidBonus * 8));
       minutesSpent = 5;
-      summary = `Disinfected ${target.displayName} on ${partDef.label}.`;
+      summary = `Disinfected ${target.displayName} on ${partDef.label}${itemTag}.`;
       break;
     }
     case 'extract': {
@@ -760,7 +762,7 @@ export function treatBodyWound(params: {
       target.bandaged = false; // Must re-bandage after extraction
       target.painLevel = clamp(target.painLevel + 6, 0, 90);
       minutesSpent = Math.max(6, 14 - aidBonus);
-      summary = `Extracted ${obj} from ${partDef.label} — ready to disinfect & bandage.`;
+      summary = `Extracted ${obj} from ${target.displayName} on ${partDef.label}${itemTag} — ready to disinfect & bandage.`;
       break;
     }
     case 'stitch': {
@@ -768,14 +770,14 @@ export function treatBodyWound(params: {
       target.bleedingRate = Math.max(0, Number((target.bleedingRate * 0.15).toFixed(1)));
       target.hoursToHeal = Math.max(8, Math.round(target.hoursToHeal * 0.65));
       minutesSpent = Math.max(10, 18 - aidBonus * 2);
-      summary = `Stitched ${target.displayName} on ${partDef.label}.`;
+      summary = `Stitched ${target.displayName} on ${partDef.label}${itemTag}.`;
       break;
     }
     case 'splint': {
       target.splinted = true;
       target.hoursToHeal = Math.max(24, Math.round(target.hoursToHeal * 0.72));
       minutesSpent = Math.max(8, 15 - aidBonus);
-      summary = `Splinted ${target.displayName} on ${partDef.label}.`;
+      summary = `Splinted ${target.displayName} on ${partDef.label}${itemTag}.`;
       break;
     }
     case 'painkiller': {
@@ -785,7 +787,7 @@ export function treatBodyWound(params: {
         }
       }
       minutesSpent = 2;
-      summary = 'Took painkillers — throbbing wound pain dulled.';
+      summary = `Took ${params.item?.name || 'painkillers'} — throbbing wound pain dulled.`;
       break;
     }
   }
