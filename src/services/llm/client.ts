@@ -8,6 +8,7 @@ import type { ChatMessage } from './promptBuilder';
 import { extractReasoningAndContent } from './reasoning';
 
 const HORDE_OAI_BASE = 'https://oai.aihorde.net/v1';
+let hordeOaiCooldownUntil = 0;
 const POLL_INTERVAL_MS = 2500;
 const MAX_WAIT_MS = 180_000;
 const OPENAI_TIMEOUT_MS = 120_000;
@@ -673,8 +674,8 @@ async function generateViaHorde({
     timeoutMs: MAX_WAIT_MS,
   });
 
-  // Primary AI Horde path: official OpenAI-compatible SSE streaming endpoint (native chat templates + include_reasoning: false)
-  if (messages && messages.length > 0) {
+  // Primary AI Horde path: official OpenAI-compatible SSE streaming endpoint (skip for 10m if it recently rejected with 4xx)
+  if (messages && messages.length > 0 && Date.now() >= hordeOaiCooldownUntil) {
     try {
       return await generateViaHordeOaiStream({
         messages,
@@ -692,6 +693,8 @@ async function generateViaHorde({
       if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
         throw new DOMException('Cancelled', 'AbortError');
       }
+      // Back off from oai.aihorde.net for 10 minutes after a rejection so we don't spam HTTP 400s on every call
+      hordeOaiCooldownUntil = Date.now() + 10 * 60 * 1000;
       // Transparent fallback to legacy v2 async polling if oai.aihorde.net is unreachable or rejects
       onStatus({
         state: 'queued',

@@ -695,6 +695,13 @@ export function evaluateDiceOutcome(params: {
       : '';
 
   let label: string;
+  const shiftNote =
+    cleanCalled !== undefined && total !== rawTotal
+      ? Math.abs(total - cleanCalled) > Math.abs(rawTotal - cleanCalled)
+        ? `Rolled ${rawTotal} → ${total}, pushed further from #${cleanCalled}`
+        : `Rolled ${rawTotal} → ${total}, nudged toward #${cleanCalled}`
+      : `Rolled ${rawTotal}`;
+
   let explanation: string;
   if (band === 'crit') {
     label = 'Critical Bullseye!';
@@ -714,13 +721,13 @@ export function evaluateDiceOutcome(params: {
     label = 'Mixed Success';
     explanation =
       cleanCalled !== undefined
-        ? `Off by ${proximityDistance} from Call #${cleanCalled} (Rolled ${rawTotal} → ${total})${modSummary} — succeeds with a cost or complication.`
+        ? `Off by ${proximityDistance} from Call #${cleanCalled} (${shiftNote})${modSummary} — succeeds with a cost or complication.`
         : `Partial success${modSummary} — you succeed, but with a cost, noise, or new complication.`;
   } else {
     label = 'Miss';
     explanation =
       cleanCalled !== undefined
-        ? `Far off by ${proximityDistance} from Call #${cleanCalled} (Rolled ${rawTotal} → ${total})${modSummary} — fails or backfires!`
+        ? `Far off by ${proximityDistance} from Call #${cleanCalled} (${shiftNote})${modSummary} — fails or backfires!`
         : `Fails or backfires${modSummary} — the Game Master introduces concrete danger or setback.`;
   }
 

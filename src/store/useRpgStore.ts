@@ -6743,6 +6743,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
           ) {
             return;
           }
+          // Never time out a player who is still finishing Character Setup!
+          const activeTurnPlayer = cur.participants[cur.roundState.activeTurnAccountId];
+          if (activeTurnPlayer && !activeTurnPlayer.setupComplete) {
+            set((s) => ({
+              roundState: {
+                ...s.roundState,
+                turnDeadlineAt: Date.now() + (s.world?.turnTimerSec ?? 90) * 1000,
+              },
+            }));
+            return;
+          }
           if (Date.now() >= cur.roundState.turnDeadlineAt) {
             get().skipActiveTurn('Turn timer expired — held position.', true);
           }
@@ -6907,13 +6918,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
     },
 
     pushToast: ({ variant, title, description, durationMs = 4500 }) => {
+      const now = Date.now();
+      const existingDup = get().toasts.find(
+        (t) => t.title === title && t.description === description && now - t.createdAt < 3500
+      );
+      if (existingDup) return;
       const id = createId();
       const toast: ToastItem = {
         id,
         variant,
         title,
         description,
-        createdAt: Date.now(),
+        createdAt: now,
       };
       set((s) => ({
         toasts: [...s.toasts.slice(-4), toast],

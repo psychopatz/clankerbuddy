@@ -718,7 +718,12 @@ export async function judgePreRollAction(params: {
     }
 
     const catAns = answers.action_category;
-    if (!selectedChoice?.rollCategory && catAns && catAns.confidence >= 0.36 && typeof catAns.value === 'string') {
+    const isActiveCombatStrike =
+      Boolean(world.combat?.active) &&
+      /\b(strike|attack|slash|stab|shoot|swing|bash|hit|punch|kick|fight|guard|defend|flee|retreat)\b/i.test(clean);
+    if (isActiveCombatStrike) {
+      category = 'Combat';
+    } else if (!selectedChoice?.rollCategory && catAns && catAns.confidence >= 0.36 && typeof catAns.value === 'string') {
       category = mapCategorySlugToLabel(catAns.value);
     }
 

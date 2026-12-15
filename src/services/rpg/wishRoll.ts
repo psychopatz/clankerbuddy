@@ -280,8 +280,10 @@ export function resolveWishLoadout(params: {
         condition: 55,
         name: `Worn ${starter.gear[0].name}`,
       });
+      const wornName = `Worn ${starter.gear[0].name}`;
+      const article = /s$/i.test(wornName) ? '' : 'a ';
       rejectedNotes.push(
-        `Greed backfired (Miss) — wished haul fell through, leaving you with a Worn ${starter.gear[0].name}.`
+        `Greed backfired (Miss) — wished haul fell through, leaving you with ${article}${wornName}.`
       );
     } else if (maxKept < validCandidates.length) {
       const skipped = validCandidates.slice(maxKept).map((c) => c.raw);
