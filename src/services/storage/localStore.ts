@@ -110,6 +110,35 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     scene: raw?.scene,
     campaignMap: raw?.campaignMap,
     ...(Array.isArray(raw?.npcs) ? { npcs: raw.npcs } : {}),
+    ...(typeof raw?.weatherSeed === 'number' && Number.isFinite(raw.weatherSeed)
+      ? { weatherSeed: raw.weatherSeed }
+      : {}),
+    ...(typeof raw?.overworldSeed === 'number' && Number.isFinite(raw.overworldSeed)
+      ? { overworldSeed: raw.overworldSeed }
+      : {}),
+    ...(raw?.overworldFog && typeof raw.overworldFog === 'object'
+      ? { overworldFog: { ...raw.overworldFog } }
+      : {}),
+    ...(Array.isArray(raw?.overworldSpawnedChunks)
+      ? { overworldSpawnedChunks: [...raw.overworldSpawnedChunks] }
+      : {}),
+    ...(Array.isArray(raw?.overworldEntities)
+      ? { overworldEntities: raw.overworldEntities }
+      : {}),
+    ...(raw?.combat !== undefined ? { combat: raw.combat } : {}),
+    ...(Array.isArray(raw?.worldFlags) ? { worldFlags: [...raw.worldFlags] } : {}),
+    ...(Array.isArray(raw?.goals) ? { goals: raw.goals } : {}),
+    ...(Array.isArray(raw?.recurringBills) ? { recurringBills: raw.recurringBills } : {}),
+    ...(typeof raw?.publicListing === 'boolean' ? { publicListing: raw.publicListing } : {}),
+    ...(raw?.defeatedTargets && typeof raw.defeatedTargets === 'object'
+      ? { defeatedTargets: { ...raw.defeatedTargets } }
+      : {}),
+    ...(typeof raw?.turnsSinceLastEvent === 'number' && Number.isFinite(raw.turnsSinceLastEvent)
+      ? { turnsSinceLastEvent: raw.turnsSinceLastEvent }
+      : {}),
+    ...(Array.isArray(raw?.pendingWorldCues) ? { pendingWorldCues: [...raw.pendingWorldCues] } : {}),
+    ...(raw?.pendingTimeSkip !== undefined ? { pendingTimeSkip: raw.pendingTimeSkip } : {}),
+    ...(Array.isArray(raw?.activeThreads) ? { activeThreads: raw.activeThreads } : {}),
     activeModelLabel: typeof raw?.activeModelLabel === 'string' ? raw.activeModelLabel : undefined,
   };
 
@@ -243,6 +272,38 @@ export function normalizeParticipantsMap(
       ...(occupation ? { occupation } : {}),
       ...(typeof item.currentNodeId === 'string' && item.currentNodeId.trim()
         ? { currentNodeId: item.currentNodeId.trim() }
+        : {}),
+      ...(item.spatialPos &&
+      typeof item.spatialPos === 'object' &&
+      (item.spatialPos.mode === 'overworld' || item.spatialPos.mode === 'interior') &&
+      typeof item.spatialPos.x === 'number' &&
+      Number.isFinite(item.spatialPos.x) &&
+      typeof item.spatialPos.y === 'number' &&
+      Number.isFinite(item.spatialPos.y)
+        ? {
+            spatialPos: {
+              mode: item.spatialPos.mode,
+              nodeId:
+                typeof item.spatialPos.nodeId === 'string'
+                  ? item.spatialPos.nodeId
+                  : item.currentNodeId || '',
+              x: item.spatialPos.x,
+              y: item.spatialPos.y,
+              facing:
+                item.spatialPos.facing === 'up' ||
+                item.spatialPos.facing === 'down' ||
+                item.spatialPos.facing === 'left' ||
+                item.spatialPos.facing === 'right'
+                  ? item.spatialPos.facing
+                  : 'down',
+              ...(typeof item.spatialPos.activeConversationId === 'string'
+                ? { activeConversationId: item.spatialPos.activeConversationId }
+                : {}),
+              ...(typeof item.spatialPos.talkingTargetId === 'string'
+                ? { talkingTargetId: item.spatialPos.talkingTargetId }
+                : {}),
+            },
+          }
         : {}),
       role: item.role === 'host' ? 'host' : 'guest',
       color: typeof item.color === 'string' && item.color ? item.color : '#38bdf8',
