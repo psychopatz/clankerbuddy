@@ -296,6 +296,21 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }
   }, [currentNode?.id, viewMode]);
 
+  // Auto-close Dialogue drawer if Combat erupts or the target NPC dies/turns hostile
+  useEffect(() => {
+    if (panel.kind !== 'dialogue') return;
+    if (combatActive) {
+      setPanel({ kind: 'closed' });
+      return;
+    }
+    if (panel.targetKind === 'npc' && panel.targetId) {
+      const npc = (world?.npcs ?? []).find((n) => n.id === panel.targetId);
+      if (npc && (!npc.alive || npc.stance === 'hostile')) {
+        setPanel({ kind: 'closed' });
+      }
+    }
+  }, [combatActive, panel, world?.npcs]);
+
   // Persist & broadcast spatialPos + active conversation presence for multiplayer + LLM projection
   const talkingTargetId = panel.kind === 'dialogue' ? (panel.targetId ?? null) : null;
   const activeConvoIdForSync = panel.kind === 'dialogue' ? activeThreadId : null;
