@@ -1293,7 +1293,7 @@ export function BodyInspectorPanel() {
       {/* Grounded Crafting Bench (uses real owned items + room heat source) */}
       {mode === 'craft' && (() => {
         const myNode = getPlayerNode(world?.campaignMap, myProfile);
-        const recipes = listCraftableRecipes(actorGear, myProfile?.skills, myNode);
+        const recipes = listCraftableRecipes(actorGear, myProfile?.skills, myNode, world?.schema);
         return (
           <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3">
             <div className="flex items-center justify-between gap-2 text-[11px]">

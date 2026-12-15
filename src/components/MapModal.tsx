@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { cleanRoomTitleForDisplay } from '../services/rpg/storybook';
 import { buildWeatherForecast, deriveWeatherSeed, formatWorldClock } from '../services/sim/clock';
+import { checkForecastAccess } from '../services/sim/worldSchema';
 import { getNpcDisplayNameForActor } from '../services/sim/socialFeelings';
 import {
   findShortestRoomPath,
@@ -64,16 +65,25 @@ export function MapModal({ open, onClose }: MapModalProps) {
     return findShortestRoomPath(map, myNode.id, selectedNodeId);
   }, [map, myNode?.id, selectedNodeId]);
 
+  const forecastAccess = useMemo(
+    () => (world ? checkForecastAccess(world, myProfile, myNode) : null),
+    [world, myProfile, myNode]
+  );
+
   const forecast = useMemo(() => {
     if (!world) return [];
+    const unlocked = Boolean(forecastAccess?.unlocked);
+    const maxSlots = unlocked
+      ? Math.max(2, Math.min(8, Math.ceil((forecastAccess?.config.horizonHours ?? 24) / 6) + 1))
+      : 1;
     return buildWeatherForecast({
       weatherSeed: deriveWeatherSeed(world),
       clock: world.clock,
       baseWeather: world.weather,
       schema: world.schema,
-      slots: 6,
+      slots: maxSlots,
     });
-  }, [world?.weatherSeed, world?.clock?.totalMinutes, world?.weather, world?.schema]);
+  }, [world?.weatherSeed, world?.clock?.totalMinutes, world?.weather, world?.schema, forecastAccess]);
 
   if (!open || !world || !map) return null;
 
@@ -194,6 +204,14 @@ export function MapModal({ open, onClose }: MapModalProps) {
                 <span className="font-mono text-sky-300">{Math.round(slot.ambientTempC)}°C</span>
               </div>
             ))}
+            {forecastAccess && !forecastAccess.unlocked && (
+              <span
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2 py-1 text-[10px] text-zinc-400"
+                title={forecastAccess.config.lockedHint}
+              >
+                🔒 {forecastAccess.config.label}: {forecastAccess.config.lockedHint}
+              </span>
+            )}
           </div>
         )}
 

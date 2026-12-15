@@ -244,19 +244,19 @@ export function generateRoomSpotsForNode(node: Pick<CampaignMapNode, 'id' | 'tit
   const hay = `${node.title} ${node.kind}`.toLowerCase();
   let specs: Array<{ name: string; category: RoomLootSpot['category'] }>;
 
-  if (/\b(house|apartment|home|suburban|bedroom|kitchen|cabin|cottage|flat)\b/.test(hay)) {
-    specs = [
-      { name: 'Kitchen Cabinets', category: 'food' },
-      { name: 'Bathroom Medicine Chest', category: 'medical' },
-      { name: 'Hallway Linen Closet', category: 'materials' },
-      { name: 'Utility Drawer', category: 'tools' },
-    ];
-  } else if (/\b(pharmacy|clinic|hospital|ward|triage|apothecary|med)\b/.test(hay)) {
+  if (/\b(pharmacy|clinic|hospital|ward|triage|apothecary|med)\b/.test(hay)) {
     specs = [
       { name: 'Pharmacy Shelving', category: 'medical' },
       { name: 'Locked Med Cabinet', category: 'medical' },
       { name: 'Triage Supply Cart', category: 'materials' },
       { name: 'Staff Breakroom', category: 'food' },
+    ];
+  } else if (/\b(house|apartment|home|suburban|bedroom|kitchen|cabin|cottage|flat)\b/.test(hay)) {
+    specs = [
+      { name: 'Kitchen Cabinets', category: 'food' },
+      { name: 'Bathroom Medicine Chest', category: 'medical' },
+      { name: 'Hallway Linen Closet', category: 'materials' },
+      { name: 'Utility Drawer', category: 'tools' },
     ];
   } else if (/\b(garage|warehouse|dock|workshop|shed|factory|depot|hangar)\b/.test(hay)) {
     specs = [
@@ -471,7 +471,8 @@ export function ensureWorldGraph(
             const isValidPhysicalFeature =
               rawEntName.length >= 3 &&
               rawEntName.toLowerCase() !== node.title.trim().toLowerCase() &&
-              !/^(break through|escape|survive|find|secure|reach|defeat|clear|conquer|claim|explore|investigate|decode|override|hijack|extract|recharge|disable|salvage|locate|stabilize|unlock|hack|immediate stakes|day \d+)/i.test(
+              !/\b(is an|is a|are the|tend wounds)\b/i.test(rawEntName) &&
+              !/^(break through|escape|survive|find|secure|reach|defeat|clear|conquer|claim|explore|investigate|decode|override|hijack|extract|recharge|disable|salvage|locate|stabilize|unlock|hack|catch your breath|hold out|immediate stakes|day \d+)/i.test(
                 rawEntName
               );
             list.push({

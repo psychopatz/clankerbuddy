@@ -3,6 +3,7 @@ import type {
   CharacterSkills,
   GearItem,
   SkillId,
+  WorldSchema,
 } from '../../types/rpg';
 
 export interface CraftIngredientSpec {
@@ -221,12 +222,41 @@ export function evaluateCraftRecipe(
   };
 }
 
+export function getAllCraftRecipes(schema?: WorldSchema | null): CraftRecipe[] {
+  const custom = (schema?.customRecipes ?? []).map<CraftRecipe>((cr) => ({
+    id: cr.id,
+    name: cr.name,
+    description: cr.description || `Craft ${cr.outputItem.name}.`,
+    minutesSpent: cr.minutesSpent ?? 10,
+    xpSkill: 'mechanics',
+    xpReward: 16,
+    requiresHeat: Boolean(cr.requiresHeat),
+    ingredients: (cr.ingredientTags ?? []).map((tag) => ({
+      label: tag.charAt(0).toUpperCase() + tag.slice(1).replace(/[-_]/g, ' '),
+      matchTags: [tag],
+    })),
+    buildOutput: () => ({
+      id: makeUid(`craft-${cr.id.slice(0, 8)}`),
+      name: cr.outputItem.name,
+      kind: cr.outputItem.kind,
+      effect: cr.outputItem.effect,
+      uses: cr.outputItem.uses,
+      weightKg: cr.outputItem.weightKg ?? 0.3,
+      tags: [...(cr.outputItem.tags ?? [])],
+      ...(cr.outputItem.meterDeltas ? { meterDeltas: { ...cr.outputItem.meterDeltas } } : {}),
+    }),
+  }));
+  const seen = new Set(custom.map((c) => c.id));
+  return [...custom, ...CRAFT_RECIPES.filter((r) => !seen.has(r.id))];
+}
+
 export function listCraftableRecipes(
   gear: GearItem[],
   skills?: CharacterSkills | null,
-  room?: Pick<CampaignMapNode, 'heatSource'> | null
+  room?: Pick<CampaignMapNode, 'heatSource'> | null,
+  schema?: WorldSchema | null
 ): RecipeEvaluation[] {
-  return CRAFT_RECIPES.map((r) => evaluateCraftRecipe(r, gear, skills, room));
+  return getAllCraftRecipes(schema).map((r) => evaluateCraftRecipe(r, gear, skills, room));
 }
 
 export interface CraftExecutionResult {
@@ -251,8 +281,9 @@ export function executeCraftRecipe(params: {
   gear: GearItem[];
   skills?: CharacterSkills | null;
   room?: Pick<CampaignMapNode, 'heatSource'> | null;
+  schema?: WorldSchema | null;
 }): CraftExecutionResult {
-  const recipe = CRAFT_RECIPES.find((r) => r.id === params.recipeId);
+  const recipe = getAllCraftRecipes(params.schema).find((r) => r.id === params.recipeId);
   if (!recipe) {
     return {
       ok: false,

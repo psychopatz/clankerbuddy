@@ -1681,6 +1681,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       gear: actor.gear,
       skills: actor.skills,
       room: myNode,
+      schema: state.world.schema,
     });
     if (!res.ok) {
       get().pushToast({

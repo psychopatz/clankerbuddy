@@ -42,11 +42,61 @@ export function SystemTab() {
     void getMediaDbStats().then(setIdbStats);
   }, [entries.length, savedRooms]);
 
-  if (!roomId || !world || !role) return null;
-
-  const isHost = role === 'host';
   const storageKb = Math.round(getStorageUsageBytes() / 1024);
   const storagePct = Math.min(100, Math.round((storageKb / 5120) * 100));
+
+  if (!roomId || !world || !role) {
+    return (
+      <div className="space-y-3">
+        <div className="space-y-1.5 rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-200">
+              <Bug className="h-3.5 w-3.5 text-emerald-400" />
+              Debug &amp; Benchmark Panel
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !debugOn;
+                setDebugModeEnabled(next);
+                setDebugOn(next);
+                window.dispatchEvent(new CustomEvent('cr:debug-mode-changed', { detail: next }));
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                debugOn
+                  ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+                  : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-emerald-500/40'
+              }`}
+            >
+              {debugOn ? 'Debug ON' : 'Enable Debug'}
+            </button>
+          </div>
+          <p className="text-[11px] text-zinc-400">
+            Enables the floating Debug &amp; Benchmark drawer (Prompt Inspector, Decision log, Rule
+            Trace, Wire P2P events, and 8-Invariant Lifecycle Benchmark).
+          </p>
+        </div>
+
+        <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 text-xs">
+          <div className="flex items-center justify-between text-zinc-300">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <HardDrive className="h-3.5 w-3.5 text-zinc-400" />
+              localStorage Used
+            </span>
+            <span className="font-mono text-[11px] text-zinc-400">{storageKb} KB / 5120 KB</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
+            <div className="h-full bg-amber-500 transition-all" style={{ width: `${storagePct}%` }} />
+          </div>
+          <p className="text-[10px] text-zinc-500">
+            Join or create a room to access campaign export, chronicle download, and room-specific compute controls.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const isHost = role === 'host';
 
   const roomImgStats = getRoomImageStats({ entries, world });
   const allImgStats = getAllSavedImagesStats(savedRooms);

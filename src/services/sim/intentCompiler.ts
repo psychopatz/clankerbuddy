@@ -16,7 +16,7 @@ import {
   treatBodyWound,
 } from './body';
 import { getDaylightPhase } from './clock';
-import { CRAFT_RECIPES, executeCraftRecipe } from './crafting';
+import { executeCraftRecipe, getAllCraftRecipes } from './crafting';
 import { getPartClothingProtection, tearClothingToRags, toggleEquipItem } from './equipment';
 import { detectDeliberateHarmIntent } from '../rpg/mechanics';
 import {
@@ -632,9 +632,9 @@ export function compileAndExecuteTextIntents(params: {
     }
   }
 
-  // 6. CRAFT RECIPE ("I craft a splint", "make sterilized bandage", "boil water", "patch jacket")
+  // 6. CRAFT RECIPE ("I craft a splint", "make sterilized bandage", "boil water", "patch jacket", or scenario customRecipes)
   if (/\b(craft|make|build|fashion|assemble|sterilize|boil|patch|repair)\b/.test(lower)) {
-    const matchedRecipe = CRAFT_RECIPES.find((r) => {
+    const matchedRecipe = getAllCraftRecipes(world.schema).find((r) => {
       if (lower.includes(r.name.toLowerCase())) return true;
       if (r.id === 'sterilized-bandage' && /\b(steril|alcohol)\b/.test(lower) && /\b(bandage|rag|sheet)\b/.test(lower)) return true;
       if (r.id === 'makeshift-splint' && /\bsplint\b/.test(lower)) return true;
@@ -652,6 +652,7 @@ export function compileAndExecuteTextIntents(params: {
         gear: actor.gear,
         skills: actor.skills,
         room: node,
+        schema: world.schema,
       });
       if (res.ok) {
         actor.gear = res.gear;
