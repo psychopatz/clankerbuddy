@@ -331,6 +331,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     });
   }, [
     world?.gameMode,
+    myProfile?.accountId,
     currentNode?.id,
     viewMode,
     pos.x,
