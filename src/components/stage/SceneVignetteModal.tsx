@@ -213,7 +213,7 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-2xl border border-amber-500/35 bg-[#0d111a]/96 shadow-2xl p-4 space-y-3 text-slate-100"
+        className="w-full max-w-md rounded-2xl border border-amber-500/35 bg-[#0d111a]/96 shadow-2xl p-4 space-y-3 text-slate-100"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -277,11 +277,11 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <span className="text-[10px] text-slate-400">
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <span className="text-[10px] text-slate-400 whitespace-nowrap">
             Walk away (<kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">WASD</kbd>) to cancel
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {searchedNow ? (
               <>
                 {usableItem && onUseFoundItem && (
@@ -318,7 +318,7 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
                     type="button"
                     disabled={alreadyDone}
                     onClick={() => onExecuteObject(entity)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-semibold text-xs px-3.5 py-1.5 transition"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-semibold text-xs px-3.5 py-1.5 transition"
                   >
                     {isContainer ? (
                       <>

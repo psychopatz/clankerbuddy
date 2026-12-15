@@ -136,7 +136,7 @@ export function ToastContainer() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed top-14 left-1/2 z-[60] flex w-[22rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-1.5"
+      className="pointer-events-none fixed top-[7.25rem] left-1/2 z-[60] flex w-[22rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-1.5"
     >
       {/* Transient Notifications (errors, weather, joins, saves, etc.) */}
       {toasts.map((toast) => {
