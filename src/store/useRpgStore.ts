@@ -218,6 +218,8 @@ import {
   tickCharacterSimulation,
 } from '../services/sim/clock';
 import { applyImprovisedCraft, executeCraftRecipe } from '../services/sim/crafting';
+import { stepRoomEntitiesAi } from '../services/sim/entityAi';
+import { generateInteriorLayout } from '../services/sim/spatialWorld';
 import {
   damageClothingOnPart,
   getPartClothingProtection,
@@ -538,6 +540,7 @@ interface RpgState {
   kickParticipant: (accountId: string) => void;
   updateMySpatialPos: (pos: SpatialPosition) => void;
   spendAdventureStep: (staminaCost: number, minutes: number, noiseDelta?: number) => boolean;
+  triggerTouchCombat: (enemyName?: string) => void;
   proposeTimeSkip: (minutes: number, reason?: string) => void;
   voteTimeSkip: (action: 'ready' | 'cancel' | 'force') => void;
   updateCharacterSheet: (
@@ -2734,23 +2737,75 @@ export const useRpgStore = create<RpgState>((set, get) => {
         energy: Math.min(p.maxEnergy, p.energy + staminaGain),
       };
     }
-    // Decay room noise slightly on each world turn / rest
+    // Decay room noise slightly on each world turn / rest AND step Host-authoritative Entity AI!
+    let autoCombatNodeId: string | null = null;
     const nextMap = state.world.campaignMap
       ? {
           ...state.world.campaignMap,
-          nodes: state.world.campaignMap.nodes.map((n) => ({
-            ...n,
-            noiseLevel: Math.max(0, (n.noiseLevel ?? 0) - 10),
-          })),
+          nodes: state.world.campaignMap.nodes.map((n) => {
+            let nextEntityGridPos = n.entityGridPos;
+            const roomPlayers = Object.values(nextParticipants).filter(
+              (p) => !p.body?.deceased && (p.currentNodeId || state.world!.campaignMap!.activeNodeId) === n.id
+            );
+            if (state.world!.gameMode === 'adventure' && roomPlayers.length > 0) {
+              const layout = generateInteriorLayout(n, state.world!);
+              const targetPlayer = roomPlayers[0];
+              const pPos =
+                targetPlayer.spatialPos?.nodeId === n.id
+                  ? { x: targetPlayer.spatialPos.x, y: targetPlayer.spatialPos.y }
+                  : { x: layout.spawnX, y: layout.spawnY };
+              const dl = getDaylightPhase(nextClock);
+              const lt = hasActiveLightInRoom(nextParticipants, n, dl, {
+                moonlightFactor: nextWeather.moonlightFactor,
+                darknessMode: state.world!.schema?.darknessMode,
+              });
+              const aiRes = stepRoomEntitiesAi({
+                layout,
+                entities: layout.entities,
+                currentPositions: n.entityGridPos ?? {},
+                playerPos: pPos,
+                playerSneaking: false,
+                isDarkUnlit: lt.isDark && !lt.hasLight && !lt.moonlightLit,
+                lastNoisePos: (n.noiseLevel ?? 0) >= 25 ? pPos : null,
+                tickSeed: nextClock.totalMinutes,
+              });
+              nextEntityGridPos = aiRes.nextPositions;
+              // If any hostile reached adjacent to a player in this room, queue unified Combat!
+              for (const ent of layout.entities) {
+                if (ent.kind !== 'enemy') continue;
+                const ep = aiRes.nextPositions[ent.id] ?? { x: ent.x, y: ent.y };
+                if (Math.abs(ep.x - pPos.x) + Math.abs(ep.y - pPos.y) <= 1) {
+                  autoCombatNodeId = n.id;
+                  break;
+                }
+              }
+            }
+            return {
+              ...n,
+              noiseLevel: Math.max(0, (n.noiseLevel ?? 0) - 10),
+              entityGridPos: nextEntityGridPos,
+            };
+          }),
         }
       : undefined;
-    const nextWorld: WorldConfig = {
+    let nextWorld: WorldConfig = {
       ...state.world,
       clock: nextClock,
       weather: nextWeather,
       campaignMap: nextMap,
       pendingTimeSkip: null,
     };
+    if (autoCombatNodeId && !nextWorld.combat?.active) {
+      const entered = enterCombat(nextWorld, autoCombatNodeId);
+      if (entered.entered) {
+        nextWorld = entered.world;
+        get().pushToast({
+          title: 'Hostile Contact — Combat Started!',
+          description: 'An enemy closed in on your position!',
+          variant: 'warning',
+        });
+      }
+    }
     set({ world: nextWorld, participants: nextParticipants });
     if (state.role === 'host') {
       broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
@@ -9952,6 +10007,26 @@ export const useRpgStore = create<RpgState>((set, get) => {
         broadcast({ type: 'PROFILE_UPDATE', profile: nextActor });
       }
       return true;
+    },
+
+    triggerTouchCombat: (enemyName) => {
+      const state = get();
+      if (!state.world?.campaignMap || state.world.combat?.active) return;
+      const acctId = getActiveAccount(state)?.id || state.selfPeerId;
+      const actor = acctId ? state.participants[acctId] : undefined;
+      const nodeId = actor?.currentNodeId || state.world.campaignMap.activeNodeId;
+      const entered = enterCombat(state.world, nodeId);
+      if (!entered.entered) return;
+      set({ world: entered.world });
+      if (state.role === 'host') {
+        broadcast({ type: 'WORLD_UPDATE', world: entered.world });
+        persistCurrentRoom();
+      }
+      get().pushToast({
+        title: `Engaged ${enemyName || 'Hostiles'}!`,
+        description: 'Tactical combat started.',
+        variant: 'warning',
+      });
     },
 
     proposeTimeSkip: (minutes, reason = 'Rest & recover') => {

@@ -203,8 +203,8 @@ export function generateOverworldLayout(
   world: WorldConfig,
   visibleNodeIds: Set<string>
 ): OverworldLayout {
-  const width = 18;
-  const height = 12;
+  const width = 28;
+  const height = 18;
   const palette = resolveBiomePalette(world);
   const seed = hashStr(world.title || 'clankersrealm');
   const tiles: OverworldTileKind[][] = Array.from({ length: height }, (_, y) =>
@@ -304,19 +304,21 @@ export function generateInteriorLayout(
   world: WorldConfig,
   viewerAccountId?: string
 ): InteriorLayout {
-  const width = 14;
-  const height = 10;
   const palette = resolveBiomePalette(world);
   const shelter = inferNodeShelter(node);
   const isOutdoor = shelter !== 'indoor_sealed';
+  const width = isOutdoor ? 18 : 14;
+  const height = isOutdoor ? 12 : 10;
+  const doorLeftX = Math.floor(width / 2) - 1;
+  const doorRightX = doorLeftX + 1;
 
   const tiles: InteriorTileKind[][] = Array.from({ length: height }, (_, y) =>
     Array.from({ length: width }, (_, x) => {
       const onBorder = x === 0 || x === width - 1 || y === 0 || y === height - 1;
       if (!onBorder) return 'floor';
-      if (y === height - 1 && (x === 6 || x === 7)) return 'door_exit';
+      if (y === height - 1 && (x === doorLeftX || x === doorRightX)) return 'door_exit';
       if (isOutdoor) return 'floor';
-      if (y === 0 && (x === 4 || x === 9)) {
+      if (y === 0 && (x === 4 || x === width - 5)) {
         return node.windowsBroken ? 'window_broken' : 'window';
       }
       return 'wall';
@@ -332,7 +334,12 @@ export function generateInteriorLayout(
   }
 
   const entities: SpatialEntityMarker[] = [];
-  const used = new Set<string>(['6,8', '7,8', '6,7', '7,7']);
+  const used = new Set<string>([
+    `${doorLeftX},${height - 2}`,
+    `${doorRightX},${height - 2}`,
+    `${doorLeftX},${height - 3}`,
+    `${doorRightX},${height - 3}`,
+  ]);
 
   const reserve = (x: number, y: number): { x: number; y: number } => {
     const key = `${x},${y}`;
@@ -352,14 +359,14 @@ export function generateInteriorLayout(
     return { x: 2, y: 2 };
   };
 
-  // Exit door marker
+  // Exit door marker (step onto it to physically walk back out to the Overworld)
   entities.push({
     id: `exit:${node.id}`,
     kind: 'exit_door',
-    x: 6,
+    x: doorLeftX,
     y: height - 1,
     label: 'Exit to Overworld',
-    sublabel: 'Step out to World Map',
+    sublabel: 'Step here to leave',
     glyph: '🚪',
     color: '#38bdf8',
     refId: node.id,
@@ -473,14 +480,25 @@ export function generateInteriorLayout(
     });
   });
 
+  // Apply Host-authoritative live grid coordinates (synced across all multiplayer clients)
+  const syncedEntities = node.entityGridPos
+    ? entities.map((ent) => {
+        const live = node.entityGridPos?.[ent.id];
+        if (live && live.x >= 0 && live.x < width && live.y >= 0 && live.y < height) {
+          return { ...ent, x: live.x, y: live.y };
+        }
+        return ent;
+      })
+    : entities;
+
   return {
     nodeId: node.id,
     title: node.title,
     width,
     height,
     tiles,
-    entities,
-    spawnX: 6,
+    entities: syncedEntities,
+    spawnX: doorLeftX,
     spawnY: height - 2,
     palette,
   };

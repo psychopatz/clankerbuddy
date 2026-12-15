@@ -22,6 +22,7 @@ import {
   getFogSafeNodeDisplay,
   getPlayerNode,
 } from '../services/sim/worldGraph';
+import { resolveBiomePalette } from '../services/sim/spatialWorld';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { CampaignMapNode } from '../types/rpg';
 import { getNodeKindStyle, getVisibleMapNodeIds, NodeKindIcon } from './sidebar/SectorMapView';
@@ -218,8 +219,13 @@ export function MapModal({ open, onClose }: MapModalProps) {
           </div>
         )}
 
-        {/* Interactive Graph Canvas */}
-        <div className="min-h-[300px] flex-1 overflow-auto bg-zinc-950/95 p-4">
+        {/* Interactive Graph Canvas (Harmonized with Adventure Biome Palette) */}
+        <div
+          className="min-h-[300px] flex-1 overflow-auto p-4"
+          style={{
+            background: `radial-gradient(circle at center, ${resolveBiomePalette(world).overworldGround}88, #09090b 85%)`,
+          }}
+        >
           <div
             style={{
               width: `${Math.round(svgW * zoom)}px`,
@@ -445,15 +451,22 @@ export function MapModal({ open, onClose }: MapModalProps) {
 
           <div className="flex shrink-0 items-center gap-2">
             {selectedPath && selectedPath.length >= 2 && (
-              <button
-                type="button"
-                disabled={aiBusy || isDead}
-                onClick={handleConfirmTravel}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-zinc-950 shadow-lg transition hover:bg-amber-400 disabled:opacity-45"
-              >
-                <Footprints className="h-3.5 w-3.5" />
-                Walk Path ({selectedPath.length - 1} {selectedPath.length - 1 === 1 ? 'hop' : 'hops'})
-              </button>
+              world.gameMode === 'adventure' ? (
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-3 py-2 text-[11px] font-medium text-emerald-200">
+                  <Footprints className="h-3.5 w-3.5 text-emerald-400" />
+                  Walk out the Exit Door &amp; across the Overworld to travel here
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={aiBusy || isDead}
+                  onClick={handleConfirmTravel}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-zinc-950 shadow-lg transition hover:bg-amber-400 disabled:opacity-45"
+                >
+                  <Footprints className="h-3.5 w-3.5" />
+                  Walk Path ({selectedPath.length - 1} {selectedPath.length - 1 === 1 ? 'hop' : 'hops'})
+                </button>
+              )
             )}
           </div>
         </div>

@@ -30,6 +30,28 @@ function manhattan(a: GridCoord, b: GridCoord): number {
 }
 
 /**
+ * Computes Terminus-style Danger / Aggro Tiles around a hostile entity
+ * so players can hover an enemy and see exactly which tiles trigger chase/combat.
+ */
+export function computeEnemyDangerTiles(
+  layout: InteriorLayout,
+  enemyPos: GridCoord,
+  sightRange: number
+): GridCoord[] {
+  const tiles: GridCoord[] = [];
+  const r = Math.max(1, Math.min(6, Math.round(sightRange)));
+  for (let y = Math.max(0, enemyPos.y - r); y <= Math.min(layout.height - 1, enemyPos.y + r); y += 1) {
+    for (let x = Math.max(0, enemyPos.x - r); x <= Math.min(layout.width - 1, enemyPos.x + r); x += 1) {
+      const d = Math.abs(x - enemyPos.x) + Math.abs(y - enemyPos.y);
+      if (d >= 1 && d <= r && isInteriorWalkable(layout, x, y)) {
+        tiles.push({ x, y });
+      }
+    }
+  }
+  return tiles;
+}
+
+/**
  * Pure, deterministic <1ms step for all mobile room entities (enemies & NPCs) on the 2D grid.
  * Respects Sneak stance, darkness/moonlight visibility, and recent noise ripples.
  */

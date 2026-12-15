@@ -5,19 +5,21 @@ import {
   Clock,
   CloudRain,
   Compass,
-  DoorOpen,
+  Eye,
   FastForward,
   Footprints,
   MapPin,
   MessageSquare,
   RotateCw,
+  Search,
   Swords,
   Users,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import { getDaylightPhase, getLunarPhaseInfo } from '../services/sim/clock';
-import { stepRoomEntitiesAi, type GridCoord } from '../services/sim/entityAi';
+import { computeEnemyDangerTiles, type GridCoord } from '../services/sim/entityAi';
 import { getFollowersOfAccount } from '../services/sim/npcs';
 import {
   findAdjacentInteractables,
@@ -45,6 +47,8 @@ import {
 } from './stage/sprites';
 
 const TILE_PX = 36;
+const CAM_TILES_W = 14;
+const CAM_TILES_H = 10;
 
 type MoveStance = 'sneak' | 'walk' | 'sprint';
 
@@ -86,21 +90,21 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const submitEntry = useRpgStore((s) => s.submitEntry);
   const updateMySpatialPos = useRpgStore((s) => s.updateMySpatialPos);
   const spendAdventureStep = useRpgStore((s) => s.spendAdventureStep);
+  const triggerTouchCombat = useRpgStore((s) => s.triggerTouchCombat);
   const proposeTimeSkip = useRpgStore((s) => s.proposeTimeSkip);
   const voteTimeSkip = useRpgStore((s) => s.voteTimeSkip);
 
   const [viewMode, setViewMode] = useState<'overworld' | 'interior'>('interior');
   const [stance, setStance] = useState<MoveStance>('walk');
-  const [pos, setPos] = useState<{ x: number; y: number }>({ x: 6, y: 8 });
-  const [followerPos, setFollowerPos] = useState<{ x: number; y: number }>({ x: 5, y: 8 });
+  const [pos, setPos] = useState<GridCoord>({ x: 6, y: 8 });
+  const [followerPos, setFollowerPos] = useState<GridCoord>({ x: 5, y: 8 });
   const [facing, setFacing] = useState<'up' | 'down' | 'left' | 'right'>('up');
   const [transitionFlash, setTransitionFlash] = useState(false);
   const [panel, setPanel] = useState<InteractionPanelMode>({ kind: 'closed' });
+  const [promptTarget, setPromptTarget] = useState<SpatialEntityMarker | null>(null);
+  const [hoveredEnemyId, setHoveredEnemyId] = useState<string | null>(null);
   const [ripples, setRipples] = useState<NoiseRipple[]>([]);
   const [hoverInfo, setHoverInfo] = useState<{ label: string; detail: string } | null>(null);
-  const [entityPosOverrides, setEntityPosOverrides] = useState<Record<string, GridCoord>>({});
-  const [lastNoisePos, setLastNoisePos] = useState<GridCoord | null>(null);
-  const lastClockMinsRef = useRef<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const myAccountId = activeAccount?.id || selfPeerId;
@@ -129,6 +133,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     [world?.npcs, myAccountId]
   );
 
+  // Online teammates in the SAME room (strict split-party isolation) or on Overworld
   const visibleTeammates = useMemo(() => {
     if (!currentNode) return [];
     const onlineSet = new Set(onlineAccountIds);
@@ -158,7 +163,6 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   }, [entries]);
 
   const emitNoiseRipple = useCallback((x: number, y: number, color = '#f59e0b') => {
-    setLastNoisePos({ x, y });
     const id = Date.now() + Math.random();
     setRipples((prev) => [...prev.slice(-3), { id, x, y, color }]);
     window.setTimeout(() => {
@@ -166,56 +170,24 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }, 950);
   }, []);
 
-  // Sync spawn point and reset entity AI overrides when room changes
+  // Sync spawn point when room or perspective changes
   useEffect(() => {
     if (!currentNode) return;
-    setEntityPosOverrides({});
-    setLastNoisePos(null);
+    setPromptTarget(null);
     if (viewMode === 'interior' && interior) {
       setPos({ x: interior.spawnX, y: interior.spawnY });
       setFollowerPos({ x: Math.max(1, interior.spawnX - 1), y: interior.spawnY });
     } else if (viewMode === 'overworld' && overworld) {
       const lm = overworld.landmarks.find((l) => l.refId === currentNode.id);
       if (lm) {
-        setPos({ x: lm.x, y: lm.y });
-        setFollowerPos({ x: Math.max(1, lm.x - 1), y: lm.y });
+        // Spawn 1 tile below the landmark so the player doesn't instantly re-trigger auto-enter
+        const exitY = Math.min(overworld.height - 1, lm.y + 1);
+        const safeY = isOverworldWalkable(overworld, lm.x, exitY) ? exitY : lm.y;
+        setPos({ x: lm.x, y: safeY });
+        setFollowerPos({ x: Math.max(1, lm.x - 1), y: safeY });
       }
     }
   }, [currentNode?.id, viewMode]);
-
-  // Step recipe-driven Entity AI whenever the World Clock advances (End Turn / Action / Movement)
-  useEffect(() => {
-    const mins = world?.clock?.totalMinutes ?? 0;
-    if (lastClockMinsRef.current === null) {
-      lastClockMinsRef.current = mins;
-      return;
-    }
-    if (mins <= lastClockMinsRef.current) return;
-    const delta = mins - lastClockMinsRef.current;
-    lastClockMinsRef.current = mins;
-    if (viewMode !== 'interior' || !interior || !currentNode || !world) return;
-    // Only step AI on turns/meaningful ticks (>= 3m) or loud noise
-    if (delta < 3 && !lastNoisePos) return;
-
-    const dl = getDaylightPhase(world.clock);
-    const lt = hasActiveLightInRoom(participants, currentNode, dl, {
-      moonlightFactor: world.weather?.moonlightFactor,
-      darknessMode: world.schema?.darknessMode,
-    });
-    setEntityPosOverrides((prev) => {
-      const res = stepRoomEntitiesAi({
-        layout: interior,
-        entities: interior.entities,
-        currentPositions: prev,
-        playerPos: pos,
-        playerSneaking: stance === 'sneak',
-        isDarkUnlit: lt.isDark && !lt.hasLight && !lt.moonlightLit,
-        lastNoisePos,
-        tickSeed: mins,
-      });
-      return res.nextPositions;
-    });
-  }, [world?.clock?.totalMinutes, viewMode, interior, currentNode?.id]);
 
   // Persist & broadcast spatialPos for multiplayer + LLM projection
   useEffect(() => {
@@ -231,18 +203,20 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
   const activeEntities: SpatialEntityMarker[] = useMemo(() => {
     if (viewMode === 'overworld') return overworld?.landmarks ?? [];
-    return (interior?.entities ?? []).map((ent) => {
-      const ov = entityPosOverrides[ent.id];
-      return ov ? { ...ent, x: ov.x, y: ov.y } : ent;
-    });
-  }, [viewMode, overworld, interior, entityPosOverrides]);
+    return interior?.entities ?? [];
+  }, [viewMode, overworld, interior]);
 
+  // Exclude exit_door & landmark from manual [E] list since stepping onto them auto-transitions!
   const nearbyInteractables = useMemo(
-    () => findAdjacentInteractables(pos.x, pos.y, activeEntities, 1),
+    () =>
+      findAdjacentInteractables(pos.x, pos.y, activeEntities, 1).filter(
+        (e) => e.kind !== 'exit_door' && e.kind !== 'landmark'
+      ),
     [pos.x, pos.y, activeEntities]
   );
 
   const triggerPerspectiveShift = useCallback((nextMode: 'overworld' | 'interior') => {
+    setPromptTarget(null);
     setTransitionFlash(true);
     window.setTimeout(() => {
       setViewMode(nextMode);
@@ -250,7 +224,56 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }, 120);
   }, []);
 
-  // Terminus-style AP/Stamina movement step
+  // Execute confirmed action from the Quick Interaction Prompt Modal
+  const executeEntityAction = useCallback(
+    (target: SpatialEntityMarker, overrideKind?: 'search' | 'inspect' | 'talk' | 'use' | 'attack') => {
+      setPromptTarget(null);
+      const act = overrideKind ?? (
+        target.interactAction === 'search_spot'
+          ? 'search'
+          : target.interactAction === 'inspect_feature'
+            ? 'inspect'
+            : target.interactAction === 'talk_npc'
+              ? 'talk'
+              : target.interactAction === 'use_facility'
+                ? 'use'
+                : 'attack'
+      );
+
+      if (act === 'search') {
+        emitNoiseRipple(target.x, target.y, '#34d399');
+        setPanel({ kind: 'action', title: `Searching ${target.label}`, subtitle: 'Container' });
+        submitEntry('action', `@search ${target.label}`, { forceRoll: false });
+        return;
+      }
+      if (act === 'inspect') {
+        setPanel({ kind: 'action', title: `Inspecting ${target.label}`, subtitle: 'Examine' });
+        submitEntry('action', `@inspect ${target.label}`, { forceRoll: false });
+        return;
+      }
+      if (act === 'talk') {
+        setPanel({
+          kind: 'dialogue',
+          title: target.label,
+          subtitle: target.sublabel ? `Conversation · ${target.sublabel}` : 'Conversation',
+        });
+        submitEntry('dialogue', `Hey, got a minute?`, { targetLabel: target.label });
+        return;
+      }
+      if (act === 'use') {
+        setPanel({ kind: 'action', title: target.label, subtitle: 'Safehouse Facility' });
+        submitEntry('action', `Use ${target.label}`, { forceRoll: false });
+        return;
+      }
+      if (act === 'attack') {
+        emitNoiseRipple(target.x, target.y, '#f43f5e');
+        triggerTouchCombat(target.label);
+      }
+    },
+    [submitEntry, emitNoiseRipple, triggerTouchCombat]
+  );
+
+  // Terminus AP/Stamina movement step + Auto-Enter Landmark + Auto-Exit Door + Auto-Combat on Enemy Touch!
   const stepBy = useCallback(
     (dx: number, dy: number) => {
       if (dx < 0) setFacing('left');
@@ -266,6 +289,19 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       for (let s = 0; s < cfg.steps; s += 1) {
         const nx = targetX + dx;
         const ny = targetY + dy;
+
+        // Auto-Combat when touching a hostile enemy in the room!
+        if (viewMode === 'interior' && interior) {
+          const hitEnemy = interior.entities.find(
+            (e) => e.kind === 'enemy' && e.x === nx && e.y === ny
+          );
+          if (hitEnemy) {
+            emitNoiseRipple(nx, ny, '#f43f5e');
+            triggerTouchCombat(hitEnemy.label);
+            return;
+          }
+        }
+
         const walkable =
           viewMode === 'overworld'
             ? Boolean(overworld && isOverworldWalkable(overworld, nx, ny))
@@ -274,6 +310,15 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         targetX = nx;
         targetY = ny;
         movedSteps += 1;
+
+        // Stop stepping immediately upon hitting an exit door or landmark
+        if (viewMode === 'interior' && interior?.tiles[ny]?.[nx] === 'door_exit') break;
+        if (
+          viewMode === 'overworld' &&
+          overworld?.landmarks.some((lm) => lm.x === nx && lm.y === ny)
+        ) {
+          break;
+        }
       }
 
       if (movedSteps === 0) return;
@@ -287,76 +332,67 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         emitNoiseRipple(targetX, targetY, '#f59e0b');
       }
 
+      setPromptTarget(null);
       setFollowerPos(pos);
       setPos({ x: targetX, y: targetY });
-    },
-    [pos, stance, viewMode, overworld, interior, spendAdventureStep, emitNoiseRipple]
-  );
 
-  const handleInteract = useCallback(
-    (target: SpatialEntityMarker) => {
-      if (target.interactAction === 'enter_landmark') {
-        if (currentNode && target.refId !== currentNode.id) {
-          travelToMapNode(target.refId);
-          const after = useRpgStore.getState();
-          const acctId = getActiveAccount(after)?.id || after.selfPeerId;
-          const movedNodeId = acctId ? after.participants[acctId]?.currentNodeId : undefined;
-          if (movedNodeId !== target.refId) return;
-        }
-        triggerPerspectiveShift('interior');
-        return;
-      }
-      if (target.interactAction === 'exit_overworld') {
+      // 1. Auto-Exit to Overworld when physically stepping onto the Exit Door tile!
+      if (viewMode === 'interior' && interior?.tiles[targetY]?.[targetX] === 'door_exit') {
         setPanel({ kind: 'closed' });
         triggerPerspectiveShift('overworld');
         return;
       }
-      if (target.interactAction === 'search_spot') {
-        emitNoiseRipple(target.x, target.y, '#34d399');
-        setPanel({ kind: 'action', title: `Searching ${target.label}`, subtitle: 'Container' });
-        submitEntry('action', `@search ${target.label}`, { forceRoll: false });
-        return;
-      }
-      if (target.interactAction === 'inspect_feature') {
-        setPanel({ kind: 'action', title: `Inspecting ${target.label}`, subtitle: 'Room Feature' });
-        submitEntry('action', `@inspect ${target.label}`, { forceRoll: false });
-        return;
-      }
-      if (target.interactAction === 'talk_npc') {
-        setPanel({
-          kind: 'dialogue',
-          title: target.label,
-          subtitle: target.sublabel ? `Conversation · ${target.sublabel}` : 'Conversation',
-        });
-        submitEntry('dialogue', `Hey, got a minute?`, { targetLabel: target.label });
-        return;
-      }
-      if (target.interactAction === 'use_facility') {
-        setPanel({ kind: 'action', title: target.label, subtitle: 'Safehouse Facility' });
-        submitEntry('action', `Use ${target.label}`, { forceRoll: false });
-        return;
-      }
-      if (target.interactAction === 'engage_enemy') {
-        emitNoiseRipple(target.x, target.y, '#f43f5e');
-        setPanel({ kind: 'action', title: `Combat · ${target.label}`, subtitle: 'Hostile Encounter' });
-        submitEntry('action', `Strike ${target.label}`, { targetLabel: target.label });
+
+      // 2. Auto-Enter Landmark when physically stepping onto it on the Overworld!
+      if (viewMode === 'overworld' && overworld) {
+        const lm = overworld.landmarks.find((l) => l.x === targetX && l.y === targetY);
+        if (lm) {
+          if (currentNode && lm.refId !== currentNode.id) {
+            travelToMapNode(lm.refId);
+            const after = useRpgStore.getState();
+            const acctId = getActiveAccount(after)?.id || after.selfPeerId;
+            const movedNodeId = acctId ? after.participants[acctId]?.currentNodeId : undefined;
+            if (movedNodeId !== lm.refId) return;
+          }
+          triggerPerspectiveShift('interior');
+        }
       }
     },
-    [currentNode, travelToMapNode, triggerPerspectiveShift, submitEntry, emitNoiseRipple]
+    [
+      pos,
+      stance,
+      viewMode,
+      overworld,
+      interior,
+      currentNode,
+      spendAdventureStep,
+      emitNoiseRipple,
+      triggerTouchCombat,
+      triggerPerspectiveShift,
+      travelToMapNode,
+    ]
   );
 
   const isDrawerOpen = combatActive || panel.kind !== 'closed';
 
-  // WASD / Arrow Keys + E to interact + Space to End Turn + Esc to close drawer
+  // WASD / Arrow Keys + E to open Prompt Modal + Space to End Turn + Esc to close
   useEffect(() => {
     if (!world || world.gameMode !== 'adventure') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && panel.kind !== 'closed' && !combatActive) {
-        setPanel({ kind: 'closed' });
-        return;
+      if (e.key === 'Escape') {
+        if (promptTarget) {
+          setPromptTarget(null);
+          return;
+        }
+        if (panel.kind !== 'closed' && !combatActive) {
+          setPanel({ kind: 'closed' });
+          return;
+        }
       }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (isDrawerOpen) return;
+
       if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
         e.preventDefault();
         stepBy(0, -1);
@@ -371,8 +407,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         stepBy(1, 0);
       } else if ((e.key === 'e' || e.key === 'E') && nearbyInteractables[0]) {
         e.preventDefault();
-        handleInteract(nearbyInteractables[0]);
-      } else if (e.key === ' ' && !isDrawerOpen) {
+        setPromptTarget(nearbyInteractables[0]);
+      } else if (e.key === ' ' && !promptTarget) {
         e.preventDefault();
         proposeTimeSkip(15, 'End Turn');
       }
@@ -382,21 +418,29 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   }, [
     world?.gameMode,
     panel.kind,
+    promptTarget,
     combatActive,
     isDrawerOpen,
     stepBy,
     nearbyInteractables,
-    handleInteract,
     proposeTimeSkip,
   ]);
 
   if (!world || world.gameMode !== 'adventure' || !currentNode) return null;
 
-  const gridW = viewMode === 'overworld' ? (overworld?.width ?? 18) : (interior?.width ?? 14);
-  const gridH = viewMode === 'overworld' ? (overworld?.height ?? 12) : (interior?.height ?? 10);
-  const viewW = gridW * TILE_PX;
-  const viewH = gridH * TILE_PX;
+  const gridW = viewMode === 'overworld' ? (overworld?.width ?? 28) : (interior?.width ?? 14);
+  const gridH = viewMode === 'overworld' ? (overworld?.height ?? 18) : (interior?.height ?? 10);
   const palette = viewMode === 'overworld' ? overworld?.palette : interior?.palette;
+
+  // Smooth player-centered camera viewport (14x10 window) with tile culling for locked 60fps!
+  const camW = Math.min(gridW, CAM_TILES_W);
+  const camH = Math.min(gridH, CAM_TILES_H);
+  const camTileX = Math.max(0, Math.min(gridW - camW, Math.round(pos.x - camW / 2)));
+  const camTileY = Math.max(0, Math.min(gridH - camH, Math.round(pos.y - camH / 2)));
+  const viewX = camTileX * TILE_PX;
+  const viewY = camTileY * TILE_PX;
+  const viewW = camW * TILE_PX;
+  const viewH = camH * TILE_PX;
 
   const daylight = getDaylightPhase(world.clock);
   const lunarInfo = getLunarPhaseInfo(world.clock?.day);
@@ -420,12 +464,30 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           visionRadiusTiles: daylight === 'night' ? 5.2 : 8,
         };
 
+  const isHardcorePitchDark =
+    lightInfo.isDark &&
+    !lightInfo.hasLight &&
+    !lightInfo.moonlightLit &&
+    (world.schema?.darknessMode === 'hardcore' || currentNode.lightSource === 'none');
+
+  // Terminus-style Danger Tiles when hovering a hostile enemy
+  const dangerTiles: GridCoord[] = useMemo(() => {
+    if (viewMode !== 'interior' || !interior || !hoveredEnemyId) return [];
+    const enemy = activeEntities.find((e) => e.id === hoveredEnemyId && e.kind === 'enemy');
+    if (!enemy) return [];
+    const sightRange = Math.max(
+      1,
+      (stance === 'sneak' ? 2 : 5) - (lightInfo.isDark && !lightInfo.hasLight ? 2 : 0)
+    );
+    return computeEnemyDangerTiles(interior, { x: enemy.x, y: enemy.y }, sightRange);
+  }, [viewMode, interior, hoveredEnemyId, activeEntities, stance, lightInfo.isDark, lightInfo.hasLight]);
+
   const getGridCoords = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     if (!svg) return null;
     const rect = svg.getBoundingClientRect();
-    const tx = Math.floor(((e.clientX - rect.left) / rect.width) * gridW);
-    const ty = Math.floor(((e.clientY - rect.top) / rect.height) * gridH);
+    const tx = camTileX + Math.floor(((e.clientX - rect.left) / rect.width) * camW);
+    const ty = camTileY + Math.floor(((e.clientY - rect.top) / rect.height) * camH);
     return { tx, ty };
   };
 
@@ -435,8 +497,17 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     const { tx, ty } = coords;
 
     const clickedEnt = activeEntities.find((ent) => ent.x === tx && ent.y === ty);
-    if (clickedEnt && Math.abs(clickedEnt.x - pos.x) + Math.abs(clickedEnt.y - pos.y) <= 1) {
-      handleInteract(clickedEnt);
+    if (
+      clickedEnt &&
+      clickedEnt.kind !== 'exit_door' &&
+      clickedEnt.kind !== 'landmark' &&
+      Math.abs(clickedEnt.x - pos.x) + Math.abs(clickedEnt.y - pos.y) <= 1
+    ) {
+      if (clickedEnt.kind === 'enemy') {
+        triggerTouchCombat(clickedEnt.label);
+      } else {
+        setPromptTarget(clickedEnt);
+      }
       return;
     }
     const dx = tx === pos.x ? 0 : tx > pos.x ? 1 : -1;
@@ -454,20 +525,28 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     const { tx, ty } = coords;
     const ent = activeEntities.find((item) => item.x === tx && item.y === ty);
     if (ent) {
+      setHoveredEnemyId(ent.kind === 'enemy' ? ent.id : null);
       const dist = Math.abs(ent.x - pos.x) + Math.abs(ent.y - pos.y);
       setHoverInfo({
         label: ent.label,
         detail:
-          ent.kind === 'spot'
-            ? ent.searched
-              ? 'Searched · Picked clean'
-              : dist <= 1
-                ? 'Click or [E] to Search'
-                : 'Walk adjacent to Search'
-            : ent.sublabel || (dist <= 1 ? 'Click or [E] to Interact' : 'Walk adjacent'),
+          ent.kind === 'enemy'
+            ? `${ent.sublabel || 'Hostile'} · Red tiles = danger zone`
+            : ent.kind === 'landmark'
+              ? 'Walk onto landmark to enter'
+              : ent.kind === 'exit_door'
+                ? 'Walk onto exit to step outside'
+                : ent.kind === 'spot'
+                  ? ent.searched
+                    ? 'Searched · Picked clean'
+                    : dist <= 1
+                      ? 'Click or [E] to Search'
+                      : 'Walk adjacent to Search'
+                  : ent.sublabel || (dist <= 1 ? 'Click or [E] to Interact' : 'Walk adjacent'),
       });
       return;
     }
+    setHoveredEnemyId(null);
     const cfg = STANCE_CONFIG[stance];
     const stepCost = viewMode === 'overworld' ? cfg.overworldCost : cfg.interiorCost;
     setHoverInfo({
@@ -486,22 +565,31 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const staminaPct = Math.round((curStamina / maxStamina) * 100);
   const roomHash = currentNode.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
+  // Viewport culling bounds (60fps on large maps!)
+  const minTileX = Math.max(0, camTileX - 1);
+  const maxTileX = Math.min(gridW - 1, camTileX + camW);
+  const minTileY = Math.max(0, camTileY - 1);
+  const maxTileY = Math.min(gridH - 1, camTileY + camH);
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-zinc-950">
       {/* Fullscreen Interactive 2D Animated SVG World Viewport */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_center,rgba(24,24,27,0.9),rgba(9,9,11,1))] p-2 sm:p-3">
         <svg
           ref={svgRef}
-          viewBox={`0 0 ${viewW} ${viewH}`}
+          viewBox={`${viewX} ${viewY} ${viewW} ${viewH}`}
           preserveAspectRatio="xMidYMid meet"
           onClick={handleStageClick}
           onMouseMove={handleStageMouseMove}
-          onMouseLeave={() => setHoverInfo(null)}
+          onMouseLeave={() => {
+            setHoverInfo(null);
+            setHoveredEnemyId(null);
+          }}
           role="img"
           aria-label={
             viewMode === 'overworld'
               ? `Adventure Overworld: ${overworld?.palette.label}`
-              : `Adventure Interior: ${currentNode.title}`
+              : `Adventure Area: ${currentNode.title}`
           }
           className={`h-full w-full max-h-full max-w-full cursor-pointer select-none rounded-2xl border border-zinc-800/90 bg-black shadow-2xl transition-opacity duration-150 ${
             transitionFlash ? 'opacity-20' : 'opacity-100'
@@ -509,10 +597,12 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         >
           <StageSpriteDefs />
 
-          {/* 1. Tile Grid Layer */}
+          {/* 1. Viewport-Culled Tile Grid Layer */}
           {viewMode === 'overworld' && overworld
-            ? overworld.tiles.map((row, y) =>
-                row.map((tile, x) => {
+            ? overworld.tiles.slice(minTileY, maxTileY + 1).map((row, rIdx) => {
+                const y = minTileY + rIdx;
+                return row.slice(minTileX, maxTileX + 1).map((tile, cIdx) => {
+                  const x = minTileX + cIdx;
                   const pal = overworld.palette;
                   const fill =
                     tile === 'water'
@@ -534,10 +624,12 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                       )}
                     </g>
                   );
-                })
-              )
-            : interior?.tiles.map((row, y) =>
-                row.map((tile, x) => {
+                });
+              })
+            : interior?.tiles.slice(minTileY, maxTileY + 1).map((row, rIdx) => {
+                const y = minTileY + rIdx;
+                return row.slice(minTileX, maxTileX + 1).map((tile, cIdx) => {
+                  const x = minTileX + cIdx;
                   const pal = interior.palette;
                   const fill =
                     tile === 'wall'
@@ -584,40 +676,74 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                       )}
                     </g>
                   );
-                })
-              )}
+                });
+              })}
 
-          {/* 2. Interactive Entities Layer (Modular Semantic Animated SVGs with smooth AI slide) */}
-          {activeEntities.map((ent) => (
-            <g
-              key={ent.id}
-              style={{
-                transform: `translate(${ent.x * TILE_PX}px, ${ent.y * TILE_PX}px)`,
-                transition: 'transform 220ms ease-out',
-              }}
-            >
-              <EntityMarkerSvg
-                entity={ent}
-                biomeAccent={palette?.interiorAccent || '#38bdf8'}
-              />
-              {(ent.kind === 'landmark' || ent.kind === 'npc' || ent.kind === 'enemy') && (
-                <text
-                  x={TILE_PX / 2}
-                  y={TILE_PX + 1}
-                  textAnchor="middle"
-                  fontSize="8.5"
-                  fontWeight="700"
-                  fontFamily="monospace"
-                  fill="#f4f4f5"
-                  stroke="#09090b"
-                  strokeWidth="2.4"
-                  paintOrder="stroke"
-                >
-                  {ent.label.replace(/\s*\([^)]*\)\s*$/, '').slice(0, 14)}
-                </text>
-              )}
-            </g>
+          {/* 1b. Terminus-Style Hover Danger Tiles */}
+          {dangerTiles.map((dt) => (
+            <rect
+              key={`dt-${dt.x}-${dt.y}`}
+              x={dt.x * TILE_PX + 2}
+              y={dt.y * TILE_PX + 2}
+              width={TILE_PX - 4}
+              height={TILE_PX - 4}
+              rx={4}
+              fill="rgba(244, 63, 94, 0.24)"
+              stroke="rgba(251, 113, 133, 0.65)"
+              strokeWidth="1.2"
+              className="cr-pulse"
+              pointerEvents="none"
+            />
           ))}
+
+          {/* 2. Interactive Entities Layer (Respects Pitch-Black Darkness & Viewport Culling) */}
+          {activeEntities.map((ent) => {
+            if (ent.x < minTileX || ent.x > maxTileX || ent.y < minTileY || ent.y > maxTileY) {
+              return null;
+            }
+            // In true pitch darkness without light, hide distant enemies/objects outside vision cone!
+            const distFromPlayer = Math.hypot(ent.x - pos.x, ent.y - pos.y);
+            if (
+              viewMode === 'interior' &&
+              lightInfo.isDark &&
+              !lightInfo.hasLight &&
+              !lightInfo.moonlightLit &&
+              ent.kind !== 'exit_door' &&
+              distFromPlayer > lightInfo.visionRadiusTiles + (isHardcorePitchDark ? 0.2 : 1.0)
+            ) {
+              return null;
+            }
+            return (
+              <g
+                key={ent.id}
+                style={{
+                  transform: `translate(${ent.x * TILE_PX}px, ${ent.y * TILE_PX}px)`,
+                  transition: 'transform 220ms ease-out',
+                }}
+              >
+                <EntityMarkerSvg
+                  entity={ent}
+                  biomeAccent={palette?.interiorAccent || '#38bdf8'}
+                />
+                {(ent.kind === 'landmark' || ent.kind === 'npc' || ent.kind === 'enemy') && (
+                  <text
+                    x={TILE_PX / 2}
+                    y={TILE_PX + 1}
+                    textAnchor="middle"
+                    fontSize="8.5"
+                    fontWeight="700"
+                    fontFamily="monospace"
+                    fill="#f4f4f5"
+                    stroke="#09090b"
+                    strokeWidth="2.4"
+                    paintOrder="stroke"
+                  >
+                    {ent.label.replace(/\s*\([^)]*\)\s*$/, '').slice(0, 14)}
+                  </text>
+                )}
+              </g>
+            );
+          })}
 
           {/* 3. Live Multiplayer Teammates */}
           {visibleTeammates.map((peer, idx) => {
@@ -689,7 +815,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             />
           </g>
 
-          {/* 6. Animated SVG Noise Ripples (Sprint / Noisy Actions) */}
+          {/* 6. Animated SVG Noise Ripples */}
           {ripples.map((r) => (
             <circle
               key={r.id}
@@ -705,15 +831,17 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           ))}
 
           {/* 7. Dynamic Reactive Weather + Time-of-Day + Custom Hue Tinting Atmosphere */}
-          <StageAtmosphereSvg
-            width={viewW}
-            height={viewH}
-            weather={world.weather}
-            daylight={daylight}
-            isExposed={isExposed}
-          />
+          <g transform={`translate(${viewX}, ${viewY})`}>
+            <StageAtmosphereSvg
+              width={viewW}
+              height={viewH}
+              weather={world.weather}
+              daylight={daylight}
+              isExposed={isExposed}
+            />
+          </g>
 
-          {/* 8. Dynamic Darkness / Flashlight Vignette */}
+          {/* 8. Dynamic Pitch-Black / Flashlight / Moonlight Vignette */}
           {lightInfo.isDark && (
             <>
               <defs>
@@ -733,14 +861,16 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                         ? '0.46'
                         : lightInfo.hasLight
                           ? '0.58'
-                          : world.schema?.darknessMode === 'hardcore'
-                            ? '0.96'
-                            : '0.86'
+                          : isHardcorePitchDark
+                            ? '0.99'
+                            : '0.94'
                     }
                   />
                 </radialGradient>
               </defs>
               <rect
+                x={viewX}
+                y={viewY}
                 width={viewW}
                 height={viewH}
                 fill="url(#cr-darkness-mask)"
@@ -750,7 +880,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           )}
         </svg>
 
-        {/* Top Floating HUD Bar */}
+        {/* Top Floating HUD Bar (No Overworld Teleport Cheese Button!) */}
         <div className="pointer-events-none absolute top-3 right-3 left-3 flex flex-wrap items-center justify-between gap-2">
           <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/90 bg-zinc-950/85 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-md">
             <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-200">
@@ -801,23 +931,6 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             <button
               type="button"
               onClick={() =>
-                triggerPerspectiveShift(viewMode === 'overworld' ? 'interior' : 'overworld')
-              }
-              className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-950/50 px-2 py-1 text-[10px] font-semibold text-sky-200 transition hover:border-sky-400"
-            >
-              {viewMode === 'overworld' ? (
-                <>
-                  <DoorOpen className="h-3 w-3" /> Zoom Into {currentNode.title.slice(0, 16)}
-                </>
-              ) : (
-                <>
-                  <Compass className="h-3 w-3" /> Overworld
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
                 setPanel((cur) => (cur.kind === 'log' ? { kind: 'closed' } : { kind: 'log' }))
               }
               className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
@@ -832,7 +945,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         </div>
 
-        {/* Hover Tile / Entity Cost & Risk Preview Pill */}
+        {/* Hover Tile / Entity Cost & Danger Preview Pill */}
         {!isDrawerOpen && hoverInfo && (
           <div className="pointer-events-none absolute top-16 right-4 hidden rounded-lg border border-zinc-800/90 bg-zinc-950/90 px-2.5 py-1 text-[10px] text-zinc-200 shadow-lg backdrop-blur-md sm:block">
             <span className="font-semibold text-amber-200">{hoverInfo.label}</span>
@@ -891,6 +1004,100 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
+        {/* Clean Centered Quick Object/NPC Interaction Prompt Modal */}
+        {!isDrawerOpen && promptTarget && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-3 backdrop-blur-[1px]">
+            <div className="w-full max-w-sm rounded-2xl border border-amber-500/45 bg-zinc-950/95 p-4 shadow-2xl">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900">
+                    <svg viewBox="0 0 36 36" className="h-10 w-10">
+                      <StageSpriteDefs />
+                      <EntityMarkerSvg
+                        entity={promptTarget}
+                        biomeAccent={palette?.interiorAccent || '#38bdf8'}
+                      />
+                    </svg>
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-zinc-100">{promptTarget.label}</h3>
+                    {promptTarget.sublabel && (
+                      <p className="mt-0.5 text-xs text-zinc-400">{promptTarget.sublabel}</p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPromptTarget(null)}
+                  className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                {promptTarget.kind === 'spot' && (
+                  <button
+                    type="button"
+                    onClick={() => executeEntityAction(promptTarget, 'search')}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-emerald-400"
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    {promptTarget.searched ? 'Search Again' : 'Scavenge / Search'}
+                  </button>
+                )}
+                {promptTarget.kind === 'feature' && (
+                  <button
+                    type="button"
+                    onClick={() => executeEntityAction(promptTarget, 'inspect')}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-amber-400"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Inspect Feature
+                  </button>
+                )}
+                {promptTarget.kind === 'npc' && (
+                  <button
+                    type="button"
+                    onClick={() => executeEntityAction(promptTarget, 'talk')}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-sky-400"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    Talk to {promptTarget.label.replace(/\s*\([^)]*\)\s*$/, '')}
+                  </button>
+                )}
+                {promptTarget.kind === 'facility' && (
+                  <button
+                    type="button"
+                    onClick={() => executeEntityAction(promptTarget, 'use')}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-violet-400"
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    Use Facility
+                  </button>
+                )}
+                {promptTarget.kind === 'enemy' && (
+                  <button
+                    type="button"
+                    onClick={() => executeEntityAction(promptTarget, 'attack')}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-rose-400"
+                  >
+                    <Swords className="h-3.5 w-3.5" />
+                    Engage Combat
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPromptTarget(null)}
+                  className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Bottom-Left Subtle Exploration Whisper */}
         {!isDrawerOpen && latestGmSnippet && (
           <button
@@ -908,7 +1115,6 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         {/* Bottom-Center Terminus AP/Stamina Stance & End Turn Bar */}
         {!isDrawerOpen && (
           <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
-            {/* Live Stamina Gauge */}
             <div className="flex items-center gap-1.5" title="Stamina / Action Points">
               <Zap className="h-3.5 w-3.5 text-sky-400" />
               <div className="w-16 overflow-hidden rounded-full bg-zinc-800">
@@ -926,7 +1132,6 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
             <div className="h-4 w-px bg-zinc-800" />
 
-            {/* Stance Pills */}
             <div className="flex items-center gap-1">
               {(['sneak', 'walk', 'sprint'] as MoveStance[]).map((s) => {
                 const cfg = STANCE_CONFIG[s];
@@ -955,12 +1160,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
             <div className="h-4 w-px bg-zinc-800" />
 
-            {/* Terminus End Turn [Space] */}
             <button
               type="button"
               onClick={() => proposeTimeSkip(15, 'End Turn')}
               className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 transition hover:bg-amber-500/25"
-              title="End Turn (+15m world tick, recover Stamina)"
+              title="End Turn (+15m world tick, enemies move, recover Stamina)"
             >
               <RotateCw className="h-3 w-3" />
               End Turn
@@ -971,9 +1175,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Bottom-Right Floating Nearby [E] Interactables & Mobile D-Pad */}
+        {/* Bottom-Right Wide Untruncated Nearby [E] Pill & Mobile D-Pad */}
         {!isDrawerOpen && (
-          <div className="absolute right-3 bottom-16 flex w-56 flex-col gap-2 sm:bottom-14">
+          <div className="absolute right-3 bottom-16 flex w-64 flex-col gap-2 sm:bottom-14 sm:w-72">
             <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-2.5 text-[11px] shadow-xl backdrop-blur-md">
               <div className="mb-1.5 flex items-center justify-between font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-400">
                 <span className="flex items-center gap-1">
@@ -984,7 +1188,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               </div>
               {nearbyInteractables.length === 0 ? (
                 <p className="text-[10px] text-zinc-500">
-                  Walk next to a {viewMode === 'overworld' ? 'landmark' : 'door, object, or person'} to interact.
+                  {viewMode === 'overworld'
+                    ? 'Walk onto a landmark to step inside.'
+                    : 'Walk onto the exit door to leave, or approach an object/person.'}
                 </p>
               ) : (
                 <div className="space-y-1">
@@ -992,17 +1198,17 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     <button
                       key={ent.id}
                       type="button"
-                      onClick={() => handleInteract(ent)}
-                      className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1.5 text-left text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/25"
+                      onClick={() => setPromptTarget(ent)}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-amber-500/45 bg-amber-500/15 px-2.5 py-1.5 text-left text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/25"
                     >
-                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                      <span className="flex min-w-0 items-center gap-1.5">
                         <svg viewBox="0 0 36 36" className="h-4 w-4 shrink-0">
                           <EntityMarkerSvg
                             entity={ent}
                             biomeAccent={palette?.interiorAccent || '#38bdf8'}
                           />
                         </svg>
-                        <span className="truncate">{ent.label}</span>
+                        <span className="leading-tight">{ent.label}</span>
                       </span>
                       <span className="shrink-0 rounded bg-amber-500/25 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
                         [E]
@@ -1050,10 +1256,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         )}
       </div>
 
-      {/* Properly Bounded, Scrollable Contextual Interaction / Combat / Story Modal Sheet */}
+      {/* Properly Bounded, Scrollable Contextual Interaction / Pokémon Combat / Story Modal Sheet */}
       {isDrawerOpen && (
-        <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/45 p-2 backdrop-blur-[2px] sm:items-center sm:p-4">
-          <div className="flex h-[82%] max-h-[760px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl">
+        <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4">
+          <div className="flex h-[84%] max-h-[780px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-2.5">
               <div className="flex items-center gap-2 text-xs">
                 {combatActive ? (

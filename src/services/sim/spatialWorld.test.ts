@@ -8,7 +8,7 @@ import {
   formatWorldClock,
   getLunarPhaseInfo,
 } from './clock';
-import { stepRoomEntitiesAi } from './entityAi';
+import { computeEnemyDangerTiles, stepRoomEntitiesAi } from './entityAi';
 import { formatRoomNpcsForPrompt } from './npcs';
 import { hasActiveLightInRoom } from './worldGraph';
 import {
@@ -330,5 +330,29 @@ describe('spatialWorld (adventure 2D Overworld <-> Interior engine)', () => {
     const moved = res.nextPositions[enemy.id];
     expect(moved).toBeTruthy();
     expect(Math.abs(moved.x - playerPos.x) + Math.abs(moved.y - playerPos.y)).toBeLessThan(3);
+
+    const danger = computeEnemyDangerTiles(interior, { x: enemy.x, y: enemy.y }, 3);
+    expect(danger.length).toBeGreaterThan(4);
+  });
+
+  it('lights a pitch-dark room automatically when a Safehouse Generator facility is built', () => {
+    const world = makeTestWorld();
+    const actor = makeTestActor();
+    const generatorRoom = {
+      ...world.campaignMap!.nodes[0],
+      lightSource: 'none' as const,
+      base: {
+        ownership: 'owned' as const,
+        condition: 100,
+        barricade: 1,
+        stash: [],
+        facilities: [{ facilityId: 'generator', name: 'Generator', level: 1 as const, condition: 100, builtAtMinute: 510 }],
+      },
+    };
+    const res = hasActiveLightInRoom({ [actor.accountId]: actor }, generatorRoom, 'night', {
+      darknessMode: 'hardcore',
+    });
+    expect(res.isDark).toBe(false);
+    expect(res.hasLight).toBe(true);
   });
 });

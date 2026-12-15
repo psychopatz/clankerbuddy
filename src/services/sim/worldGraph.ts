@@ -613,7 +613,15 @@ export function hasActiveLightInRoom(
 ): { isDark: boolean; hasLight: boolean; moonlightLit: boolean; visionRadiusTiles: number } {
   const mode = options?.darknessMode ?? 'standard';
   if (!node) return { isDark: false, hasLight: true, moonlightLit: false, visionRadiusTiles: 6 };
-  if (node.lightSource === 'lit') {
+  // Built safehouse power/lighting facilities (Generator, Solar Array, Hearth, Lamp, Reactor) light the building!
+  const hasFacilityLight = (node.base?.facilities ?? []).some(
+    (f) =>
+      f.level > 0 &&
+      /(generator|solar|power|light|lamp|hearth|fireplace|reactor|lantern|torch|floodlight)/i.test(
+        f.facilityId
+      )
+  );
+  if (node.lightSource === 'lit' || hasFacilityLight) {
     return { isDark: false, hasLight: true, moonlightLit: false, visionRadiusTiles: 6 };
   }
 

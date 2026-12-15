@@ -1515,6 +1515,8 @@ export interface CampaignMapNode {
    * - 'none': explicitly pitch-dark (never procedurally spawns a light source)
    */
   lightSource?: 'lit' | 'unlit' | 'none';
+  /** Host-authoritative live 2D grid coordinates for room enemies & NPCs (synced in multiplayer). */
+  entityGridPos?: Record<string, { x: number; y: number }>;
   /** True when windows/shutters are broken (cold drafts / rain spray near openings). */
   windowsBroken?: boolean;
   /** Bounded list (max 4) of settled physical continuity facts inside this room. */
