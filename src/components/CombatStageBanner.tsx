@@ -157,7 +157,7 @@ export function CombatStageBanner() {
     opts?: { usedItemId?: string; usedAbilityId?: string; forceRoll?: boolean }
   ) => {
     submitEntry('action', text, {
-      forceRoll: opts?.forceRoll ?? true,
+      forceRoll: opts?.forceRoll ?? false,
       targetLabel: activeTarget?.name,
       ...(opts?.usedItemId ? { usedItemId: opts.usedItemId } : {}),
       ...(opts?.usedAbilityId ? { usedAbilityId: opts.usedAbilityId } : {}),
