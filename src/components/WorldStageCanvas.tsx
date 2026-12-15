@@ -861,7 +861,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   <button
                     key={s}
                     type="button"
-                    onClick={() => setStance(s)}
+                    onClick={(e) => {
+                      setStance(s);
+                      e.currentTarget.blur();
+                    }}
                     className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
                       active
                         ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
@@ -895,7 +898,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
         {/* Bottom-Right Floating Nearby [E] Interactables & Mobile D-Pad */}
         {!isDrawerOpen && (
-          <div className="absolute right-3 bottom-16 flex w-56 flex-col gap-2 sm:bottom-3">
+          <div className="absolute right-3 bottom-16 flex w-56 flex-col gap-2 sm:bottom-14">
             <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-2.5 text-[11px] shadow-xl backdrop-blur-md">
               <div className="mb-1.5 flex items-center justify-between font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-400">
                 <span className="flex items-center gap-1">
