@@ -945,6 +945,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const abilities = existing?.abilities ?? [];
 
     return {
+      ...(existing ?? {}),
       accountId,
       peerId,
       handle: acct?.handle.trim() || (role === 'host' ? 'host' : 'player'),
