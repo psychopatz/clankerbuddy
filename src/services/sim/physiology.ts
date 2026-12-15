@@ -11,6 +11,7 @@ import type {
 } from '../../types/rpg';
 import { BODY_PART_ORDER, getTotalWoundPain } from './body';
 import { getCarryCapacityKg, getPartThermalGear, getTotalCarryWeightKg } from './equipment';
+import { createInitialMetabolism } from './metabolism';
 import {
   DEFAULT_CORE_NEEDS,
   ensureCharacterMeters,
@@ -35,6 +36,7 @@ export function createInitialNeeds(): PhysiologyNeeds {
     pain: 0,
     wetness: 0,
     sickness: 0,
+    metabolism: createInitialMetabolism(),
   };
 }
 

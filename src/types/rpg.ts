@@ -15,7 +15,7 @@ export type SubmitEntryKind = 'action' | 'dialogue' | 'pass' | 'ooc';
 
 export type GmTriggerMode = 'manual' | 'all_acted' | 'every_turn';
 
-export type LlmProviderKind = 'horde' | 'openai-compat' | 'onnx';
+export type LlmProviderKind = 'horde' | 'openai-compat' | 'onnx' | 'engine-only';
 
 export type OnnxDtype = 'q4f16' | 'q4' | 'q8';
 

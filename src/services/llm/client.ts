@@ -2,6 +2,7 @@ import { ONNX_LLM_MODEL_PRESETS } from '../../data/presets';
 import type { AiJobStatus, LlmSettings, ModelOption } from '../../types/rpg';
 import { HORDE_API_BASE, HORDE_CLIENT_AGENT, normalizeHordeApiKey } from '../horde/auth';
 import { isOnnxModelCached } from '../storage/onnxCache';
+import { synthesizeEngineOnlyNarration } from './engineOnlyNarrator';
 import { generateViaOnnxLlm } from './onnxClient';
 import type { ChatMessage } from './promptBuilder';
 import { extractReasoningAndContent } from './reasoning';
@@ -140,6 +141,9 @@ export function normalizeBaseUrl(baseUrl: string): string {
 }
 
 export function getActiveModelLabel(settings: LlmSettings): string {
+  if (settings.provider === 'engine-only') {
+    return 'Engine Only (No LLM)';
+  }
   if (settings.provider === 'onnx') {
     const model = settings.onnxModel.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
     const short = model.includes('/') ? model.split('/').pop()! : model;
@@ -158,6 +162,16 @@ export function getActiveModelLabel(settings: LlmSettings): string {
 }
 
 export async function fetchAvailableModels(settings: LlmSettings): Promise<ModelOption[]> {
+  if (settings.provider === 'engine-only') {
+    return [
+      {
+        id: 'engine-only',
+        label: 'Engine Only (No LLM · 0ms)',
+        provider: 'engine-only',
+        meta: '0ms deterministic benchmark narrator',
+      },
+    ];
+  }
   if (settings.provider === 'onnx') {
     return ONNX_LLM_MODEL_PRESETS.map((m) => ({
       id: m.id,
@@ -979,6 +993,23 @@ async function generateViaOpenAiCompat({
 }
 
 export async function generateGmResponse(params: GenerateGmParams): Promise<GenerateGmResult> {
+  if (params.settings.provider === 'engine-only') {
+    const startedAt = Date.now();
+    const res = synthesizeEngineOnlyNarration(params.messages);
+    params.onStatus({
+      state: 'generating',
+      model: res.model,
+      provider: 'engine-only',
+      phaseLabel: `Pure Engine Beat (~${res.estimatedPromptTokens} tok · 0ms)`,
+      progress: 100,
+      startedAt,
+      timeoutMs: 5_000,
+    });
+    return {
+      text: res.text,
+      model: res.model,
+    };
+  }
   if (params.settings.provider === 'onnx') {
     const modelId = params.settings.onnxModel.trim() || 'onnx-community/Qwen2.5-0.5B-Instruct';
     const shortName = modelId.split('/').pop() || modelId;

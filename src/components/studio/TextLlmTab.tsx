@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
+  Cpu,
   Download,
   Eye,
   EyeOff,
@@ -48,6 +49,7 @@ export function TextLlmTab({ cachedModels, onDeleteCachedModel }: TextLlmTabProp
   const isHordeText = llmSettings.provider === 'horde';
   const isOnnxText = llmSettings.provider === 'onnx';
   const isOpenAiText = llmSettings.provider === 'openai-compat';
+  const isEngineOnlyText = llmSettings.provider === 'engine-only';
   const isAiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
 
   const handleSwitchLlmProvider = async (nextProvider: LlmProviderKind) => {
@@ -110,8 +112,8 @@ export function TextLlmTab({ cachedModels, onDeleteCachedModel }: TextLlmTabProp
 
   return (
     <>
-      {/* 3-Way Text Provider Switcher */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
+      {/* 4-Way Text Provider Switcher */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1 sm:grid-cols-4">
         <button
           type="button"
           onClick={() => void handleSwitchLlmProvider('horde')}
@@ -142,7 +144,32 @@ export function TextLlmTab({ cachedModels, onDeleteCachedModel }: TextLlmTabProp
           <Server className="h-3.5 w-3.5" />
           Local ONNX
         </button>
+        <button
+          type="button"
+          onClick={() => void handleSwitchLlmProvider('engine-only')}
+          className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+            isEngineOnlyText ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
+          }`}
+        >
+          <Cpu className="h-3.5 w-3.5" />
+          Engine Only
+        </button>
       </div>
+
+      {/* Pure Engine (No-LLM) Benchmark Mode Info */}
+      {isEngineOnlyText && (
+        <div className="space-y-1.5 rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3.5 text-xs text-emerald-100">
+          <div className="font-semibold text-emerald-200">
+            ⚙️ Pure Engine / No-LLM Benchmark Mode Active (0ms · 0 tokens)
+          </div>
+          <p className="text-[11px] leading-relaxed text-emerald-200/80">
+            Runs the exact production pipeline (intent compiler, 3D dice, PZ wounds, stomach &amp;
+            nutrients, combat, weather, NPC feelings, and prompt builder) without calling any
+            external or local LLM. Every turn outputs the exact settled state &amp; prompt token
+            count so you can stress-test mechanics instantly.
+          </p>
+        </div>
+      )}
 
       {/* AI Horde Key + Fast Mode (Strictly contained in AI Horde provider) */}
       {isHordeText && <HordeKeyCard accent="amber" showFastModeToggle />}

@@ -29,6 +29,10 @@ import {
   subscribeWireEvents,
 } from '../services/debug/debugMode';
 import { clearRuleTraceLog, getRuleTraceLog } from '../services/sim/rulesEngine';
+import {
+  runSimulationLifecycleBenchmark,
+  type SimBenchmarkReport,
+} from '../services/sim/simBenchmark';
 import { getStorageBreakdown } from '../services/storage/localStore';
 import {
   getActiveAccount,
@@ -66,9 +70,10 @@ function formatClock(ts: number): string {
 export function DebugPanel() {
   const [enabled, setEnabled] = useState<boolean>(() => isDebugModeEnabled());
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'payload' | 'decisions' | 'rules' | 'network' | 'wire'>(
-    'overview'
-  );
+  const [tab, setTab] = useState<
+    'overview' | 'payload' | 'decisions' | 'rules' | 'network' | 'wire' | 'benchmark'
+  >('overview');
+  const [benchReport, setBenchReport] = useState<SimBenchmarkReport | null>(null);
   const [ruleTraces, setRuleTraces] = useState(() => getRuleTraceLog());
   const [relays, setRelays] = useState<RelaySocketDetail[]>([]);
   const [peerStats, setPeerStats] = useState<PeerNetworkStats[]>([]);
@@ -86,6 +91,8 @@ export function DebugPanel() {
   const [copiedPayload, setCopiedPayload] = useState(false);
 
   const roomId = useRpgStore((s) => s.roomId);
+  const world = useRpgStore((s) => s.world);
+  const llmSettings = useRpgStore((s) => s.llmSettings);
   const role = useRpgStore((s) => s.role);
   const selfPeerId = useRpgStore((s) => s.selfPeerId);
   const hostPeerId = useRpgStore((s) => s.hostPeerId);
@@ -330,10 +337,113 @@ export function DebugPanel() {
           <Activity className="h-3 w-3" />
           Wire ({wireEvents.length})
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab('benchmark');
+            if (!benchReport) {
+              setBenchReport(runSimulationLifecycleBenchmark(world));
+            }
+          }}
+          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+            tab === 'benchmark'
+              ? 'bg-emerald-500/25 text-emerald-200'
+              : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Gauge className="h-3 w-3" />
+          Benchmark
+        </button>
       </div>
 
       {/* Content */}
       <div className="flex-1 space-y-3 overflow-y-auto p-3.5">
+        {tab === 'benchmark' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-950/20 p-2.5">
+              <div>
+                <div className="text-xs font-semibold text-emerald-200">
+                  Pure Engine Lifecycle Benchmark (0ms · No LLM)
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  Tests the exact production modules end-to-end against{' '}
+                  <span className="text-zinc-200">{world?.title || 'Default Sandbox'}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    useRpgStore
+                      .getState()
+                      .updateLlmSettings({
+                        provider:
+                          useRpgStore.getState().llmSettings.provider === 'engine-only'
+                            ? 'horde'
+                            : 'engine-only',
+                      })
+                  }
+                  className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                >
+                  {llmSettings.provider === 'engine-only'
+                    ? 'Engine Only: ON'
+                    : 'Enable Engine-Only Mode'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBenchReport(runSimulationLifecycleBenchmark(world))}
+                  className="rounded-md border border-amber-500/45 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                >
+                  Run Benchmark
+                </button>
+              </div>
+            </div>
+
+            {benchReport && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-2 font-mono text-[11px]">
+                  <span
+                    className={
+                      benchReport.passedCount === benchReport.totalCount
+                        ? 'font-bold text-emerald-300'
+                        : 'font-bold text-rose-300'
+                    }
+                  >
+                    {benchReport.passedCount}/{benchReport.totalCount} INVARIANTS PASSED
+                  </span>
+                  <span className="text-zinc-400">
+                    Total {benchReport.totalDurationMs}ms · Prompt ~{benchReport.estimatedPromptTokens}{' '}
+                    tok
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {benchReport.checks.map((chk) => (
+                    <div
+                      key={chk.id}
+                      className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                        chk.passed
+                          ? 'border-emerald-500/25 bg-emerald-950/15'
+                          : 'border-rose-500/40 bg-rose-950/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-zinc-100">
+                          {chk.passed ? '✅' : '❌'} {chk.label}
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          {chk.durationMs}ms
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-zinc-300/90">
+                        {chk.detail}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {tab === 'overview' && (
           <>
             {/* Session & Local Node */}

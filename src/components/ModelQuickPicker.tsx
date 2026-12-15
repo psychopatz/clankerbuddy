@@ -49,6 +49,7 @@ export function ModelQuickPicker({
 
   const isHorde = llmSettings.provider === 'horde';
   const isOnnx = llmSettings.provider === 'onnx';
+  const isEngineOnly = llmSettings.provider === 'engine-only';
   const activeLabel = getActiveModelLabel(llmSettings);
 
   const filtered = availableModels.filter(
@@ -70,7 +71,13 @@ export function ModelQuickPicker({
         <span className="flex min-w-0 items-center gap-1.5">
           <Cpu
             className={`h-3.5 w-3.5 shrink-0 ${
-              isOnnx ? 'text-violet-400' : isHorde ? 'text-amber-400' : 'text-sky-400'
+              isEngineOnly
+                ? 'text-emerald-400'
+                : isOnnx
+                  ? 'text-violet-400'
+                  : isHorde
+                    ? 'text-amber-400'
+                    : 'text-sky-400'
             }`}
           />
           <span className="truncate font-mono text-[11px]">{activeLabel}</span>
@@ -80,13 +87,34 @@ export function ModelQuickPicker({
 
       {open && (
         <div className="absolute right-0 z-40 mt-1.5 w-80 max-w-[90vw] rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 shadow-2xl">
+          {/* 1-Click Pure Engine (No-LLM) Benchmark Mode Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              updateLlmSettings({ provider: isEngineOnly ? 'horde' : 'engine-only' });
+              setOpen(false);
+            }}
+            className={`mb-2 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition ${
+              isEngineOnly
+                ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
+                : 'border-zinc-800 bg-zinc-900/75 text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-200'
+            }`}
+          >
+            <span>⚙️ Engine Only (No LLM · 0ms)</span>
+            <span className="font-mono text-[9px] uppercase">
+              {isEngineOnly ? 'ACTIVE · Click for AI' : 'Benchmark'}
+            </span>
+          </button>
+
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-              {isOnnx
-                ? 'Local Browser ONNX LLMs'
-                : isHorde
-                  ? 'AI Horde Models'
-                  : 'OpenAI-Compat Models'}
+              {isEngineOnly
+                ? 'Pure Engine Mode (No LLM)'
+                : isOnnx
+                  ? 'Local Browser ONNX LLMs'
+                  : isHorde
+                    ? 'AI Horde Models'
+                    : 'OpenAI-Compat Models'}
             </span>
             <div className="flex items-center gap-1">
               <button

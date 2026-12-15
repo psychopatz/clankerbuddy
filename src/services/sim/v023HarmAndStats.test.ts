@@ -9,6 +9,7 @@ import { createHealthyBody, inflictWound } from './body';
 import { compileAndExecuteTextIntents } from './intentCompiler';
 import { executeConsumableItemEffect } from './metabolism';
 import { createInitialNeeds } from './physiology';
+import { runSimulationLifecycleBenchmark } from './simBenchmark';
 import { createInitialSkills } from './skills';
 import { generateRoomSpotsForNode, inferNodeRenewable, regenWorldGraphOverMinutes } from './worldGraph';
 import { createDefaultWorldSchema } from './worldSchema';
@@ -467,5 +468,13 @@ describe('v0.23.5 Semantic Harm, Unified Primitives, Bandaging & Stamina Rest', 
     );
     expect(regened.nodes[0].spots![0].searched).toBe(false);
     expect(regened.nodes[1].spots![0].searched).toBe(true);
+  });
+
+  it('passes all 8 invariants in the Pure Engine (No-LLM) Lifecycle Benchmark', () => {
+    const report = runSimulationLifecycleBenchmark(makeWorld());
+    expect(report.totalCount).toBe(8);
+    expect(report.checks.filter((c) => !c.passed)).toEqual([]);
+    expect(report.passedCount).toBe(8);
+    expect(report.estimatedPromptTokens).toBeGreaterThan(20);
   });
 });

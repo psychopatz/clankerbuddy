@@ -1140,6 +1140,10 @@ export function scavengeCurrentRoom(params: {
     // Miss! Tunable wound chance vs random encounter chance from `schema.odds`
     drain = 14;
     noiseAdd = 35;
+    if (targetSpot) {
+      targetSpot.searched = true;
+      targetSpot.pickedClean = true;
+    }
     if (rng() * 100 < odds.scavengeWoundChance) {
       const partId = selectContextualBodyPart('scavenge reach broken glass', rng);
       const prot = getPartClothingProtection(nextActor.gear, partId);

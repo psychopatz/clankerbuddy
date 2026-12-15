@@ -115,13 +115,15 @@ export function JobProgressCard({
         : `${runnerTag}Submitting request...`);
 
   const providerBadge =
-    status.provider === 'onnx'
-      ? 'Local ONNX'
-      : status.provider === 'openai-compat'
-        ? 'OpenAI-Compat'
-        : status.provider === 'horde'
-          ? 'AI Horde'
-          : null;
+    status.provider === 'engine-only'
+      ? 'Engine Only (0ms)'
+      : status.provider === 'onnx'
+        ? 'Local ONNX'
+        : status.provider === 'openai-compat'
+          ? 'OpenAI-Compat'
+          : status.provider === 'horde'
+            ? 'AI Horde'
+            : null;
 
   const hasLiveText = Boolean(status.partialText && status.partialText.trim().length > 0);
 
