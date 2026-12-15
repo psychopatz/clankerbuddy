@@ -409,7 +409,7 @@ export function resolveTurnConsequences(params: {
   }
 
   // 5. Resolve dice roll band consequences (phase-aware: loot_round, bonus_round, climax, ambush, breather)
-  if (roll) {
+  if (roll && !params.blockObjectiveProgress) {
     if (actor.assistFrom) {
       actor.assistFrom = null;
     }

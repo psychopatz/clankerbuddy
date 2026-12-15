@@ -55,18 +55,23 @@ export function synthesizeEngineOnlyNarration(messages: ChatMessage[]): EngineOn
     }
   }
 
-  // Detect if the prompt requested a direct [NPC_REPLY: <Name>] for a Say turn
-  const npcReplyHint = /\[NPC_REPLY:\s*([^\]\n]+)\]/i.exec(fullText);
+  // Detect if the user turn explicitly addressed a real NPC in Say mode (never match prompt template `<NpcName>`!)
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+  const directTargetMatch =
+    /(?:spoke directly to|speaking to|addressed|DIRECT SPEECH[^\n]*?to)\s+([A-Z][A-Za-z0-9' -]{1,30})/i.exec(
+      lastUserMsg
+    );
+  const directNpcName = directTargetMatch?.[1]?.trim();
+  const isRealNpcName =
+    Boolean(directNpcName) && !/[<>]|^name$|^npc/i.test(directNpcName!);
   const mandatoryBeat = /\[MANDATORY BEAT TO NARRATE\][^\n]*\n([^\n]+)/i.exec(lastUserMsg)?.[1]?.trim();
 
   const out: string[] = [];
 
-  if (npcReplyHint && /\bSay\b|spoke directly|DIRECT SPEECH/i.test(lastUserMsg)) {
-    const npcName = npcReplyHint[1].trim();
-    const moodNote = settledLines.find((s) => s.toLowerCase().includes(npcName.toLowerCase()));
+  if (isRealNpcName && directNpcName) {
+    const moodNote = settledLines.find((s) => s.toLowerCase().includes(directNpcName.toLowerCase()));
     out.push(
-      `[NPC_REPLY: ${npcName}] "${moodNote ? `(${moodNote})` : 'Understood.'} — [Engine-Only Mode]"`
+      `[NPC_REPLY: ${directNpcName}] "${moodNote ? `(${moodNote})` : 'Understood.'} — [Engine-Only Mode]"`
     );
   }
 

@@ -86,7 +86,7 @@ export function ModelQuickPicker({
       </button>
 
       {open && (
-        <div className="absolute right-0 z-40 mt-1.5 w-80 max-w-[90vw] rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 shadow-2xl">
+        <div className="absolute right-0 z-50 mt-1.5 w-80 max-w-[90vw] rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 shadow-2xl">
           {/* 1-Click Pure Engine (No-LLM) Benchmark Mode Toggle */}
           <button
             type="button"

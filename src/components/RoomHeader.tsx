@@ -113,7 +113,7 @@ export function RoomHeader({
   };
 
   return (
-    <header className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/75 bg-zinc-950/68 px-2.5 py-1.5 backdrop-blur-md sm:gap-3 sm:px-4 sm:py-2.5">
+    <header className="relative z-30 shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/75 bg-zinc-950/68 px-2.5 py-1.5 backdrop-blur-md sm:gap-3 sm:px-4 sm:py-2.5">
       {/* Left: Clickable Brand Logo (returns to Lobby with warning) + Campaign Title */}
       <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
         <button

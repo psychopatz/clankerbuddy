@@ -53,6 +53,7 @@ import {
 import { ensureCharacterSkills } from '../../services/sim/skills';
 import {
   computeCoopRoomBonus,
+  getFogSafeNodeDisplay,
   getPlayerNode,
   getPlayerVisibleExits,
   hasActiveLightInRoom,
@@ -418,6 +419,7 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
               </div>
               {myVisibleExits.map((ex) => {
                 const isLocked = Boolean(ex.locked && !ex.unlocked);
+                const fogExit = getFogSafeNodeDisplay(ex.targetNode, ex);
                 return (
                   <div
                     key={ex.toNodeId}
@@ -430,7 +432,7 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
                         ) : (
                           <DoorOpen className="h-3 w-3 shrink-0 text-emerald-400" />
                         )}
-                        <span className="truncate">{ex.targetNode.title}</span>
+                        <span className="truncate">{fogExit.title}</span>
                         {ex.isBacktrack && (
                           <span className="rounded bg-zinc-800 px-1 font-mono text-[9px] text-zinc-400">
                             back

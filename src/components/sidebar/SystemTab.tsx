@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Brain, Download, FileText, HardDrive, ImageOff, Trash2, Zap } from 'lucide-react';
+import { BookOpen, Brain, Bug, Download, FileText, HardDrive, ImageOff, Trash2, Zap } from 'lucide-react';
+import { isDebugModeEnabled, setDebugModeEnabled } from '../../services/debug/debugMode';
 import {
   exportRoomToJson,
   getAllSavedImagesStats,
@@ -35,6 +36,7 @@ export function SystemTab() {
     count: 0,
     bytes: 0,
   });
+  const [debugOn, setDebugOn] = useState<boolean>(() => isDebugModeEnabled());
 
   useEffect(() => {
     void getMediaDbStats().then(setIdbStats);
@@ -124,6 +126,36 @@ export function SystemTab() {
 
   return (
     <>
+      {/* Developer Debug Mode & 8-Invariant Benchmark Panel Toggle */}
+      <div className="space-y-1.5 rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-200">
+            <Bug className="h-3.5 w-3.5 text-emerald-400" />
+            Debug &amp; Benchmark Panel
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !debugOn;
+              setDebugModeEnabled(next);
+              setDebugOn(next);
+              window.dispatchEvent(new CustomEvent('cr:debug-mode-changed', { detail: next }));
+            }}
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+              debugOn
+                ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-emerald-500/40'
+            }`}
+          >
+            {debugOn ? 'Debug ON' : 'Enable Debug'}
+          </button>
+        </div>
+        <p className="text-[11px] text-zinc-400">
+          Enables the floating Debug &amp; Benchmark drawer (Prompt Inspector, Decision log, Rule
+          Trace, Wire P2P events, and 8-Invariant Lifecycle Benchmark).
+        </p>
+      </div>
+
       {/* Compute Balancing Mode */}
       <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-900/50 p-3 text-xs">
         <div className="flex items-center justify-between gap-2">

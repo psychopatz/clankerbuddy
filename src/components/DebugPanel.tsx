@@ -121,9 +121,11 @@ export function DebugPanel() {
       if (!next) setOpen(false);
     };
     window.addEventListener('storage', check);
+    window.addEventListener('cr:debug-mode-changed', check);
     const id = window.setInterval(check, 2000);
     return () => {
       window.removeEventListener('storage', check);
+      window.removeEventListener('cr:debug-mode-changed', check);
       window.clearInterval(id);
     };
   }, []);

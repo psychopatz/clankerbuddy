@@ -363,7 +363,9 @@ export function loadLlmSettings(): LlmSettings {
     if (!raw) return { ...DEFAULT_LLM_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<LlmSettings>;
     const provider =
-      parsed.provider === 'openai-compat' || parsed.provider === 'onnx'
+      parsed.provider === 'openai-compat' ||
+      parsed.provider === 'onnx' ||
+      parsed.provider === 'engine-only'
         ? parsed.provider
         : 'horde';
     const onnxDtype =

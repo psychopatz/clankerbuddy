@@ -433,7 +433,7 @@ export function ensureWorldGraph(
             const isValidPhysicalFeature =
               rawEntName.length >= 3 &&
               rawEntName.toLowerCase() !== node.title.trim().toLowerCase() &&
-              !/^(break through|escape|survive|find|secure|reach|defeat|clear|immediate stakes|day \d+)/i.test(
+              !/^(break through|escape|survive|find|secure|reach|defeat|clear|conquer|claim|explore|investigate|immediate stakes|day \d+)/i.test(
                 rawEntName
               );
             list.push({

@@ -32,6 +32,12 @@ import { ensurePhysiologyNeeds } from '../../services/sim/physiology';
 import { StomachMetabolismWidget } from '../SurvivalPerceptionHud';
 import { computeReactiveUiOverrides } from '../../services/sim/rules';
 import {
+  isAntibioticItem,
+  isDrinkItem,
+  isFoodOrDrinkItem,
+  isPainkillerItem,
+} from '../../services/sim/metabolism';
+import {
   computeEffectivePrimitives,
   getActorStaminaState,
   PRIMITIVE_CATALOG,
@@ -1112,14 +1118,23 @@ export function BodyInspectorPanel() {
                           {item.equipped ? 'Remove' : item.kind === 'light' ? 'Switch On' : 'Wear'}
                         </button>
                       )}
-                      {(item.kind === 'food' || item.kind === 'water' || Boolean(item.meterDeltas)) && (
+                      {(isFoodOrDrinkItem(item) ||
+                        isPainkillerItem(item) ||
+                        isAntibioticItem(item) ||
+                        Boolean(item.meterDeltas)) && (
                         <button
                           type="button"
                           onClick={() => consumeItemAction(item.id)}
                           className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-900/55"
                         >
                           <Utensils className="h-2.5 w-2.5" />
-                          {item.kind === 'water' ? 'Drink' : item.kind === 'food' ? 'Eat' : 'Use'}
+                          {isDrinkItem(item)
+                            ? 'Drink'
+                            : isFoodOrDrinkItem(item)
+                              ? 'Eat'
+                              : isPainkillerItem(item) || isAntibioticItem(item)
+                                ? 'Take'
+                                : 'Use'}
                         </button>
                       )}
                       {item.clothing &&

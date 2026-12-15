@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { cleanRoomTitleForDisplay } from '../services/rpg/storybook';
 import { buildWeatherForecast, deriveWeatherSeed, formatWorldClock } from '../services/sim/clock';
+import { getNpcDisplayNameForActor } from '../services/sim/socialFeelings';
 import {
   findShortestRoomPath,
   getFogSafeNodeDisplay,
@@ -383,7 +384,7 @@ export function MapModal({ open, onClose }: MapModalProps) {
                       <Users className="h-3 w-3" />{' '}
                       {(world.npcs ?? [])
                         .filter((n) => n.currentNodeId === selectedNode.id)
-                        .map((n) => n.name)
+                        .map((n) => getNpcDisplayNameForActor(n, myAccountId || ''))
                         .join(', ')}
                     </span>
                   )}

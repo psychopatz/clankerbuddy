@@ -366,7 +366,7 @@ const RISK_RULES: RiskRule[] = [
   {
     category: 'Combat',
     pattern:
-      /\b(attacks?|strikes?|slash(?:es|ing)?|stabs?|stabbing|shoots?|shooting|fire at|open fire|aim at|snipe|punch(?:es|ing)?|kicks?|tackle|grapple|wrestle|shove|bash(?:es|ing)?|smash(?:es|ing)?|ambush|swing at|parry|block|dodge|duck under|throw|hurl|blast|knock out|subdue|restrain|disarm|draw (?:my )?(?:blade|sword|gun|weapon|pistol|dagger)|charge at|lunge|counterattack|kills?|killing|execute|suicide|self[- ]?harm|slit(?:s|ting)?|strangle|chok(?:e|es|ing)|bludgeon|bang(?:s|ing)?\s+(?:my|our|his|her|their)\s+heads?)\b/i,
+      /\b(attacks?|strikes?|slash(?:es|ing)?|stabs?|stabbing|shoots?|shooting|fire at|open fire|aim at|snipe|punch(?:es|ing)?|kicks?|tackle|grapple|wrestle|shove|bash(?:es|ing)?|smash(?:es|ing)?|ambush|swing at|parry|block|dodge|duck under|throw|hurl|blast|knock out|subdue|restrain|disarm|draw (?:my )?(?:blade|sword|gun|weapon|pistol|dagger)|charge at|lunge|counterattack|kills?|killing|execute|suicide|self[- ]?harm|slit(?:s|ting)?|strangle|chok(?:e|es|ing)|bludgeon|bang(?:s|ing)?\s+(?:(?:my|our|his|her|their)\s+)?heads?)\b/i,
   },
   {
     category: 'Stealth',

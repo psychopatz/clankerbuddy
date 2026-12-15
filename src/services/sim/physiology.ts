@@ -11,7 +11,7 @@ import type {
 } from '../../types/rpg';
 import { BODY_PART_ORDER, getTotalWoundPain } from './body';
 import { getCarryCapacityKg, getPartThermalGear, getTotalCarryWeightKg } from './equipment';
-import { createInitialMetabolism } from './metabolism';
+import { createInitialMetabolism, ensureMetabolismState } from './metabolism';
 import {
   DEFAULT_CORE_NEEDS,
   ensureCharacterMeters,
@@ -53,6 +53,7 @@ export function ensurePhysiologyNeeds(needs: PhysiologyNeeds | undefined | null)
     pain: clamp(Number(needs.pain ?? base.pain), 0, 100),
     wetness: clamp(Number(needs.wetness ?? base.wetness), 0, 100),
     sickness: clamp(Number(needs.sickness ?? base.sickness), 0, 100),
+    metabolism: ensureMetabolismState(needs.metabolism),
   };
 }
 
