@@ -2735,16 +2735,42 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
     const nextClock = sim.world.clock!;
     const nextWeather = sim.world.weather!;
-    const staminaGain = Math.max(12, Math.round((clampedMins / 60) * 24 + (clampedMins <= 20 ? 18 : 0)));
+    const isSleepSkip = /^sleep/i.test(reason);
+    const hrs = clampedMins / 60;
+    const staminaGain = isSleepSkip
+      ? 100
+      : Math.max(12, Math.round(hrs * 24 + (clampedMins <= 20 ? 18 : 0)));
     const nextParticipants: Record<string, CharacterProfile> = {};
     for (const [id, p] of Object.entries(sim.participants)) {
       const nextEnergy = Math.min(p.maxEnergy, p.energy + staminaGain);
       const nextExertion = Math.max(0, Math.min(100, Math.round(100 - (nextEnergy / Math.max(1, p.maxEnergy)) * 100)));
-      nextParticipants[id] = {
-        ...p,
-        energy: nextEnergy,
-        ...(p.needs ? { needs: { ...p.needs, exertion: nextExertion } } : {}),
-      };
+      if (isSleepSkip && p.needs) {
+        const pNodeId = p.currentNodeId || sim.world.campaignMap?.activeNodeId;
+        const pNode = sim.world.campaignMap?.nodes.find((n) => n.id === pNodeId);
+        const effShelter = resolvePlayerEffectiveShelter(sim.world, p, pNode);
+        const sleepRes = evaluateSleepEligibility({
+          ambientTempC: nextWeather.ambientTempC,
+          shelter: effShelter.shelter,
+          heatSource: effShelter.heatSource,
+          hasSafehouse: Boolean(pNode?.base),
+          gear: p.gear,
+          wetness: p.needs.wetness ?? 0,
+          sleepComfortRangeC: sim.world.schema?.geography?.sleepComfortRangeC,
+        });
+        const sleepMult = sleepRes.allowed ? sleepRes.qualityMult : 0.25;
+        const nextFatigue = Math.max(0, Math.round(p.needs.fatigue - 16 * hrs * sleepMult));
+        nextParticipants[id] = {
+          ...p,
+          energy: nextEnergy,
+          needs: { ...p.needs, fatigue: nextFatigue, exertion: nextExertion },
+        };
+      } else {
+        nextParticipants[id] = {
+          ...p,
+          energy: nextEnergy,
+          ...(p.needs ? { needs: { ...p.needs, exertion: nextExertion } } : {}),
+        };
+      }
     }
     // Decay room noise slightly on each world turn / rest AND step Host-authoritative Entity AI!
     let autoCombatNodeId: string | null = null;
@@ -6786,6 +6812,37 @@ export const useRpgStore = create<RpgState>((set, get) => {
         applyHostTimeSkipVote(voterId, message.skipId, message.action);
         break;
       }
+
+      case 'OPEN_CONVERSATION_REQUEST': {
+        if (get().role !== 'host') break;
+        get().openOrJoinConversation(message.targetKind, message.targetId, message.targetLabel);
+        break;
+      }
+
+      case 'NPC_PORTRAIT_UPDATE': {
+        if (get().role !== 'host') break;
+        const curWorld = get().world;
+        if (!curWorld || !message.avatarDataUrl.startsWith('data:image/')) break;
+        const nextWorld: WorldConfig = {
+          ...curWorld,
+          npcs: (curWorld.npcs ?? []).map((n) =>
+            n.id === message.npcId ? { ...n, avatarDataUrl: message.avatarDataUrl } : n
+          ),
+        };
+        set({ world: nextWorld });
+        broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+        persistCurrentRoom();
+        break;
+      }
+
+      case 'TRIGGER_COMBAT_REQUEST': {
+        if (get().role !== 'host') break;
+        get().triggerTouchCombat(message.enemyName, {
+          overworldEntityId: message.overworldEntityId,
+          initiator: message.initiator,
+        });
+        break;
+      }
     }
   };
 
@@ -9185,6 +9242,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
         return;
       }
 
+      // Multiplayer-safe co-op sleep: when Guest or 2+ players are online, route through Host-authoritative Ready Check!
+      const onlinePlayersCount = state.onlineAccountIds.filter((id) =>
+        Boolean(state.participants[id])
+      ).length;
+      if (state.role === 'guest' || onlinePlayersCount > 1) {
+        get().proposeTimeSkip(hours * 60, `Sleep (${hours}h)`);
+        return;
+      }
+
       const catalog = getActiveFacilityCatalog(state.world.schema);
       let curWorld = state.world;
       let curParticipants = { ...state.participants };
@@ -9866,35 +9932,38 @@ export const useRpgStore = create<RpgState>((set, get) => {
       };
       const mins = Math.max(0, Math.round(minutes));
       let nextWorld = state.world;
-      if (mins >= 5) {
-        const simStep = advanceSimulationTime({
-          world: state.world,
-          participants: { [acctId]: nextActor },
-          minutes: mins,
-        });
-        nextWorld = simStep.world;
-        nextActor = {
-          ...(simStep.participants[acctId] ?? nextActor),
-          energy: nextEnergy,
-          ...(simStep.participants[acctId]?.needs
-            ? {
-                needs: {
-                  ...simStep.participants[acctId].needs!,
-                  exertion: syncedExertion,
-                },
-              }
-            : {}),
-        };
-      } else if (mins > 0) {
-        const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
-          state.world.clock,
-          state.world.weather,
-          mins,
-          Math.random,
-          state.world.schema,
-          deriveWeatherSeed(state.world)
-        );
-        nextWorld = { ...nextWorld, clock: nextClock, weather: nextWeather };
+      // Only Host advances authoritative world clock & simulation; Guests update stamina/profile cleanly!
+      if (state.role === 'host') {
+        if (mins >= 5) {
+          const simStep = advanceSimulationTime({
+            world: state.world,
+            participants: { [acctId]: nextActor },
+            minutes: mins,
+          });
+          nextWorld = simStep.world;
+          nextActor = {
+            ...(simStep.participants[acctId] ?? nextActor),
+            energy: nextEnergy,
+            ...(simStep.participants[acctId]?.needs
+              ? {
+                  needs: {
+                    ...simStep.participants[acctId].needs!,
+                    exertion: syncedExertion,
+                  },
+                }
+              : {}),
+          };
+        } else if (mins > 0) {
+          const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+            state.world.clock,
+            state.world.weather,
+            mins,
+            Math.random,
+            state.world.schema,
+            deriveWeatherSeed(state.world)
+          );
+          nextWorld = { ...nextWorld, clock: nextClock, weather: nextWeather };
+        }
       }
       if (noiseDelta > 0 && nextWorld.campaignMap) {
         const curNodeId = actor.currentNodeId || nextWorld.campaignMap.activeNodeId;
@@ -10074,6 +10143,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
       persistCurrentRoom();
       if (state.role === 'host') {
         broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      } else {
+        broadcast(
+          {
+            type: 'OPEN_CONVERSATION_REQUEST',
+            accountId: acctId,
+            targetKind,
+            targetId,
+            targetLabel: resolvedTitle,
+          },
+          state.hostPeerId ?? undefined
+        );
       }
       return res.thread.id;
     },
@@ -10117,7 +10197,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
           ),
         };
         set({ world: nextWorld, imageStatus: IDLE_IMAGE });
-        broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+        if (cur.role === 'host') {
+          broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+        } else {
+          broadcast(
+            { type: 'NPC_PORTRAIT_UPDATE', npcId, avatarDataUrl: res.imageDataUrl },
+            cur.hostPeerId ?? undefined
+          );
+        }
         persistCurrentRoom();
         get().pushToast({
           variant: 'success',
@@ -10206,6 +10293,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const acctId = getActiveAccount(state)?.id || state.selfPeerId;
       const actor = acctId ? state.participants[acctId] : undefined;
       const initiator = options?.initiator ?? 'mutual';
+
+      // Guests delegate combat start to Host so every online peer enters the exact same encounter!
+      if (state.role === 'guest') {
+        broadcast(
+          {
+            type: 'TRIGGER_COMBAT_REQUEST',
+            accountId: acctId || state.selfPeerId || '',
+            enemyName,
+            overworldEntityId: options?.overworldEntityId,
+            initiator,
+          },
+          state.hostPeerId ?? undefined
+        );
+        return;
+      }
 
       // 1. Overworld Roaming Hostile Combat (persistent OverworldEntity!)
       if (options?.overworldEntityId || actor?.spatialPos?.mode === 'overworld') {

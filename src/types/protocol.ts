@@ -370,6 +370,25 @@ export type WireMessage =
       accountId: string;
       skipId: string;
       action: 'ready' | 'cancel' | 'force';
+    }
+  | {
+      type: 'OPEN_CONVERSATION_REQUEST';
+      accountId: string;
+      targetKind: 'npc' | 'player';
+      targetId: string;
+      targetLabel: string;
+    }
+  | {
+      type: 'NPC_PORTRAIT_UPDATE';
+      npcId: string;
+      avatarDataUrl: string;
+    }
+  | {
+      type: 'TRIGGER_COMBAT_REQUEST';
+      accountId: string;
+      enemyName?: string;
+      overworldEntityId?: string;
+      initiator?: 'player' | 'enemy_ambush' | 'mutual';
     };
 
 export interface ChunkFrame {
