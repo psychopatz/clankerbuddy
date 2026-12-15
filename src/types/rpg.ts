@@ -448,8 +448,10 @@ export interface BodyPartState {
 }
 
 export interface BodyState {
-  /** 0..100 derived aggregate health across all 17 parts. */
+  /** 0..100 derived aggregate health across all 17 parts minus systemic physiological damage. */
   overallHealth: number;
+  /** Persistent 0..100 systemic damage from dehydration, starvation, hypothermia, heatstroke, or severe sickness. */
+  systemicDamage?: number;
   /** Current total bleeding rate (health/hour across open wounds). */
   bleedingRate: number;
   openWoundCount: number;
@@ -1927,6 +1929,8 @@ export interface CharacterProfile {
   setupComplete?: boolean;
   /** Optional 2D tile coordinate in `adventure` mode (Overworld or zoomed-in Interior). */
   spatialPos?: SpatialPosition;
+  /** True when the player has toggled dynamic Sleep mode (auto-skips turns & recovers until Wake Up). */
+  isSleeping?: boolean;
   /** Display names kept in sync with `gear` for backward compatibility. */
   inventory: string[];
   gear: GearItem[];

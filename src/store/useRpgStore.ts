@@ -23,6 +23,11 @@ import {
   warmupOnnxLlmModel,
 } from '../services/llm/onnxClient';
 import { buildDigestPrompt, buildRpgPrompt } from '../services/llm/promptBuilder';
+import {
+  buildNpcPortraitPrompt,
+  checkActorSleepEligibility,
+  ensureOverworldNpcInRoster,
+} from './slices/adventureHelpers';
 import { buildRagQueryText, splitRecentAndArchive } from '../services/rag/chunker';
 import {
   auditNarrationConsistencyFast,
@@ -634,6 +639,10 @@ interface RpgState {
   stashDepositAction: (nodeId: string, itemId: string) => void;
   stashWithdrawAction: (nodeId: string, itemId: string) => void;
   stashAllMaterialsAction: (nodeId: string) => void;
+  /** Dynamic non-blocking Sleep / Wake Up toggle (auto-skips turns in co-op, auto-ticks when all online players sleep). */
+  toggleSleepAction: (forceWake?: boolean) => void;
+  /** Host-authoritative +30m continuous sleep pulse when Solo or all online players are sleeping. */
+  advanceSleepingTick: (minutes?: number) => void;
   sleepInSafehouseAction: (hours: 2 | 4 | 8) => void;
   advanceToNextSector: () => void;
   retreatToCamp: () => void;
@@ -2879,7 +2888,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
       return;
     }
     const nextReady = Array.from(new Set([...pending.readyAccountIds, voterId]));
-    const onlineIds = state.onlineAccountIds.filter((id) => Boolean(state.participants[id]));
+    const onlineIds = state.onlineAccountIds.filter(
+      (id) => Boolean(state.participants[id]) && !state.participants[id]?.isSleeping
+    );
     const allReady = onlineIds.length === 0 || onlineIds.every((id) => nextReady.includes(id));
     if (allReady) {
       executeApprovedTimeSkip(pending.minutes, pending.reason);
@@ -6843,6 +6854,28 @@ export const useRpgStore = create<RpgState>((set, get) => {
         });
         break;
       }
+
+      case 'SLEEP_TOGGLE': {
+        const key = message.accountId || fromPeerId;
+        set((s) => {
+          const target = s.participants[key];
+          if (!target) return s;
+          return {
+            participants: {
+              ...s.participants,
+              [key]: { ...target, isSleeping: message.isSleeping },
+            },
+          };
+        });
+        if (get().role === 'host') {
+          const updated = get().participants[key];
+          if (updated) {
+            broadcast({ type: 'PROFILE_UPDATE', profile: updated });
+            persistCurrentRoom();
+          }
+        }
+        break;
+      }
     }
   };
 
@@ -9212,6 +9245,83 @@ export const useRpgStore = create<RpgState>((set, get) => {
       });
     },
 
+    toggleSleepAction: (forceWake = false) => {
+      const state = get();
+      if (!state.world) return;
+      const myAccId = getActiveAccount(state)?.id || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!myAccId || !actor || actor.body?.deceased) return;
+
+      const currentlySleeping = Boolean(actor.isSleeping);
+      const nextSleeping = forceWake ? false : !currentlySleeping;
+
+      if (nextSleeping) {
+        const sleepCheck = checkActorSleepEligibility(state.world, actor);
+        if (!sleepCheck.allowed) {
+          get().pushToast({
+            variant: 'warning',
+            title: 'Cannot Sleep Here',
+            description: sleepCheck.reason || 'Find indoor shelter and manageable temperature first.',
+            durationMs: 4200,
+          });
+          return;
+        }
+        get().pushToast({
+          variant: 'info',
+          title: 'Sleeping 💤',
+          description: `${sleepCheck.qualityLabel} — recovering automatically until you click Wake Up.`,
+          durationMs: 3200,
+        });
+      }
+
+      const nextProfile: CharacterProfile = { ...actor, isSleeping: nextSleeping };
+      set((s) => ({
+        participants: {
+          ...s.participants,
+          [myAccId]: nextProfile,
+        },
+      }));
+      broadcast({ type: 'SLEEP_TOGGLE', accountId: myAccId, isSleeping: nextSleeping });
+      if (state.role === 'host') {
+        broadcast({ type: 'PROFILE_UPDATE', profile: nextProfile });
+        persistCurrentRoom();
+      }
+    },
+
+    advanceSleepingTick: (minutes = 30) => {
+      const state = get();
+      if (state.role !== 'host' || !state.world || state.world.combat?.active) return;
+      const onlineIds = state.onlineAccountIds.filter((id) => Boolean(state.participants[id]));
+      const activeIds = onlineIds.length > 0 ? onlineIds : Object.keys(state.participants);
+      const anySleeping = activeIds.some((id) => Boolean(state.participants[id]?.isSleeping));
+      const allSleeping = activeIds.length > 0 && activeIds.every((id) => Boolean(state.participants[id]?.isSleeping));
+      if (!anySleeping || !allSleeping) return;
+
+      const sim = advanceSimulationTime({
+        world: state.world,
+        participants: state.participants,
+        minutes: Math.max(10, Math.min(60, Math.round(minutes))),
+      });
+      let nextParticipants = sim.participants;
+      if (sim.interruptedByAmbush) {
+        // Wake everyone immediately if an ambush occurs!
+        const woken: Record<string, CharacterProfile> = {};
+        for (const [id, p] of Object.entries(nextParticipants)) {
+          woken[id] = p.isSleeping ? { ...p, isSleeping: false } : p;
+        }
+        nextParticipants = woken;
+      }
+      set({ world: sim.world, participants: nextParticipants });
+      broadcast({ type: 'WORLD_UPDATE', world: sim.world });
+      for (const p of Object.values(nextParticipants)) {
+        broadcast({ type: 'PROFILE_UPDATE', profile: p });
+      }
+      persistCurrentRoom();
+      for (const t of sim.toasts.slice(0, 2)) {
+        get().pushToast(t);
+      }
+    },
+
     sleepInSafehouseAction: (hours) => {
       const state = get();
       const myAccId = state.activeAccountId || state.selfPeerId;
@@ -10031,34 +10141,13 @@ export const useRpgStore = create<RpgState>((set, get) => {
         state.world.campaignMap?.activeNodeId ||
         'node-start';
       const day = state.world.clock?.day ?? 1;
-      // Unify Overworld roaming NPCs into `world.npcs` so Knowledge ("Stranger" until introduced),
-      // trust, trading, and hostility work identically on both Overworld and Interiors!
       let workingNpcs = state.world.npcs ?? [];
       let resolvedTitle = targetLabel;
       if (targetKind === 'npc') {
-        let existingNpc = workingNpcs.find((n) => n.id === targetId);
-        if (!existingNpc) {
-          const owEnt = (state.world.overworldEntities ?? []).find((e) => e.id === targetId);
-          if (owEnt && owEnt.kind !== 'hostile') {
-            const isTrader = owEnt.kind === 'trader' || /trader|merchant/i.test(owEnt.role);
-            const createdNpc: NonNullable<WorldConfig['npcs']>[number] = {
-              id: owEnt.id,
-              name: owEnt.name,
-              role: owEnt.role || (isTrader ? 'Trader' : 'Scout'),
-              stance: 'neutral',
-              trust: 0,
-              alive: true,
-              note: `${owEnt.role || 'Traveler'} moving cautiously through the region.`,
-              homeNodeId: nodeId,
-              currentNodeId: nodeId,
-              isTrader,
-            };
-            existingNpc = createdNpc;
-            workingNpcs = [...workingNpcs, createdNpc];
-          }
-        }
-        if (existingNpc) {
-          resolvedTitle = getNpcDisplayNameForActor(existingNpc, acctId);
+        const reg = ensureOverworldNpcInRoster(state.world, targetId, nodeId);
+        workingNpcs = reg.npcs;
+        if (reg.matched) {
+          resolvedTitle = getNpcDisplayNameForActor(reg.matched, acctId);
         }
       }
 
@@ -10172,8 +10261,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         });
         return;
       }
-      const appearanceCue = npc.appearance || npc.note || `${npc.role}`;
-      const prompt = `Close-up RPG character portrait of a ${npc.role}, ${appearanceCue}, world setting: ${state.world.title} (${state.world.setting.slice(0, 120)}), expressive face, moody atmospheric lighting, painterly concept art, no text, no watermark`;
+      const prompt = buildNpcPortraitPrompt(npc, state.world);
       set({
         imageStatus: { state: 'generating' },
       });
@@ -10367,7 +10455,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const acctId = getActiveAccount(state)?.id || state.selfPeerId;
       if (!acctId) return;
       const actorName = state.participants[acctId]?.name || 'Player';
-      const onlineIds = state.onlineAccountIds.filter((id) => Boolean(state.participants[id]));
+      const onlineIds = state.onlineAccountIds.filter(
+      (id) => Boolean(state.participants[id]) && !state.participants[id]?.isSleeping
+    );
       // Solo or single online player: skip immediately without a ready-check modal
       if (onlineIds.length <= 1) {
         executeApprovedTimeSkip(minutes, reason);

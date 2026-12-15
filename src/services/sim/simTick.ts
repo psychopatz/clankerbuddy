@@ -19,7 +19,12 @@ import {
 import { ensureBodyState, tickBodyOverMinutes } from './body';
 import { evaluateWorldRules } from './rules';
 import { tickMetabolismOverMinutes } from './metabolism';
-import { ensurePhysiologyNeeds, tickPhysiologyOverMinutes } from './physiology';
+import {
+  deriveCharacterCondition,
+  ensurePhysiologyNeeds,
+  evaluateSleepEligibility,
+  tickPhysiologyOverMinutes,
+} from './physiology';
 import { coolNpcMoodsOverMinutes } from './socialFeelings';
 import {
   getActiveFacilityCatalog,
@@ -215,6 +220,34 @@ export function advanceSimulationTime(
         { campaignMap: nextMap },
         p
       );
+      const pNode = nextMap?.nodes.find(
+        (n) => n.id === (p.currentNodeId || nextMap?.activeNodeId)
+      );
+      let stillSleeping = Boolean(p.isSleeping);
+      let sleepQualityMult = 0;
+      if (stillSleeping) {
+        const sleepChk = evaluateSleepEligibility({
+          ambientTempC: nextWeather.ambientTempC,
+          shelter: effShelter.shelter,
+          heatSource: effShelter.heatSource,
+          hasSafehouse: Boolean(pNode?.base),
+          gear: p.gear ?? [],
+          wetness: curNeeds.wetness ?? 0,
+          sleepComfortRangeC: prevWorld.schema?.geography?.sleepComfortRangeC,
+        });
+        if (!sleepChk.allowed) {
+          stillSleeping = false;
+          toasts.push({
+            variant: 'warning',
+            title: `${p.name} Woke Up`,
+            description: sleepChk.reason || 'Conditions became unsuitable for sleep.',
+            durationMs: 4000,
+          });
+        } else {
+          sleepQualityMult = sleepChk.qualityMult;
+        }
+      }
+
       const pTick = tickPhysiologyOverMinutes({
         needs: curNeeds,
         body: curBody,
@@ -229,12 +262,35 @@ export function advanceSimulationTime(
           shelter: effShelter.shelter,
           roofIntact: effShelter.roofIntact,
           heatSource: effShelter.heatSource,
-          activity: p.spatialPos?.mode === 'overworld' ? 'moderate' : 'idle',
+          activity: stillSleeping
+            ? 'sleeping'
+            : p.spatialPos?.mode === 'overworld'
+              ? 'moderate'
+              : 'idle',
         },
       });
       curNeeds = pTick.needs;
       curBody = pTick.body;
       curTemp = pTick.bodyTempC;
+
+      // Dynamic continuous sleep recovery (non-blocking in multiplayer!)
+      let nextEnergy = p.energy;
+      if (stillSleeping) {
+        const hrs = safeMinutes / 60;
+        const nextFatigue = Math.max(0, Math.round(curNeeds.fatigue - 16 * sleepQualityMult * hrs));
+        const nextExertion = Math.max(0, Math.round(curNeeds.exertion - 55 * sleepQualityMult * hrs));
+        curNeeds = { ...curNeeds, fatigue: nextFatigue, exertion: nextExertion };
+        nextEnergy = Math.min(p.maxEnergy, Math.max(0, Math.round(100 - nextExertion)));
+        if (nextFatigue <= 0) {
+          stillSleeping = false;
+          toasts.push({
+            variant: 'success',
+            title: `${p.name} Fully Rested 🌅`,
+            description: 'Woke up refreshed with 0% Tiredness.',
+            durationMs: 3600,
+          });
+        }
+      }
 
       // 3. Stomach & Nutrient digestion tick
       if (hungerOrThirstOn) {
@@ -256,8 +312,11 @@ export function advanceSimulationTime(
         body: curBody,
         hp: Math.round(curBody.overallHealth),
         maxHp: 100,
+        energy: nextEnergy,
+        condition: deriveCharacterCondition(curBody, curNeeds, curTemp),
         bodyTempC: curTemp,
         needs: curNeeds,
+        isSleeping: stillSleeping,
       };
     }
     nextParticipants = updatedParticipants;

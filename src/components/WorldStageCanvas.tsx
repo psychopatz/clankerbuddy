@@ -110,6 +110,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const giveItemToPlayer = useRpgStore((s) => s.giveItemToPlayer);
   const proposeTimeSkip = useRpgStore((s) => s.proposeTimeSkip);
   const voteTimeSkip = useRpgStore((s) => s.voteTimeSkip);
+  const toggleSleepAction = useRpgStore((s) => s.toggleSleepAction);
+  const advanceSleepingTick = useRpgStore((s) => s.advanceSleepingTick);
 
   const myAccountId = activeAccount?.id || selfPeerId;
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
@@ -314,6 +316,25 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       }
     }
   }, [combatActive, panel, world?.npcs]);
+
+  // Auto-advance continuous +30m sleep ticks when Solo or all online players are sleeping (Host-authoritative!)
+  const isMySleeping = Boolean(myProfile?.isSleeping);
+  const allOnlineSleeping = useMemo(() => {
+    const onlineIds = onlineAccountIds.filter((id) => Boolean(participants[id]));
+    const activeIds = onlineIds.length > 0 ? onlineIds : Object.keys(participants);
+    return (
+      activeIds.length > 0 &&
+      activeIds.every((id) => Boolean(participants[id]?.isSleeping))
+    );
+  }, [onlineAccountIds, participants]);
+
+  useEffect(() => {
+    if (role !== 'host' || !allOnlineSleeping || combatActive) return;
+    const timer = window.setInterval(() => {
+      advanceSleepingTick(30);
+    }, 900);
+    return () => window.clearInterval(timer);
+  }, [role, allOnlineSleeping, combatActive, advanceSleepingTick]);
 
   // Persist & broadcast spatialPos + active conversation presence for multiplayer + LLM projection
   const talkingTargetId = panel.kind === 'dialogue' ? (panel.targetId ?? null) : null;
@@ -637,7 +658,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (isDrawerOpen) return;
+      if (isDrawerOpen || isMySleeping) return;
 
       // Walking away with WASD / Arrows automatically cancels any open Quick Prompt and moves immediately!
       if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
@@ -693,6 +714,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     executeEntityAction,
     combatActive,
     isDrawerOpen,
+    isMySleeping,
     stepBy,
     nearbyInteractables,
     proposeTimeSkip,
@@ -1117,6 +1139,18 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               facing={facing}
               sneaking={stance === 'sneak'}
             />
+            {isMySleeping && (
+              <text
+                x={TILE_PX / 2}
+                y={-4}
+                textAnchor="middle"
+                fontSize="12"
+                className="cr-bob"
+                pointerEvents="none"
+              >
+                💤
+              </text>
+            )}
             {viewMode === 'interior' && myAccountId && recentSpeechBySpeaker.get(`acc:${myAccountId}`) ? (
               <HeadSpeechBubbleSvg
                 text={recentSpeechBySpeaker.get(`acc:${myAccountId}`)!}
@@ -1244,22 +1278,22 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               <Clock className="h-3 w-3" />
               Rest 1h
             </button>
-            <div className="inline-flex items-center overflow-hidden rounded-md border border-violet-500/40 bg-violet-500/10 text-[10px] font-semibold text-violet-200">
-              <span className="px-1.5 py-1 text-violet-300" title="Sleep to clear Tiredness (shelter-aware)">
-                🌙
-              </span>
-              {([2, 4, 8] as const).map((hrs) => (
-                <button
-                  key={hrs}
-                  type="button"
-                  onClick={() => useRpgStore.getState().sleepInSafehouseAction(hrs)}
-                  title={`Sleep ${hrs} hours (${shelter === 'indoor_sealed' ? 'Indoor 85%' : 'Outdoor 60%'} recovery)`}
-                  className="border-l border-violet-500/30 px-1.5 py-1 font-mono transition hover:bg-violet-500/25"
-                >
-                  {hrs}h
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => toggleSleepAction()}
+              title={
+                isMySleeping
+                  ? 'Wake up immediately'
+                  : 'Sleep dynamically (auto-skips turns in multiplayer without blocking others; recovers until you Wake Up)'
+              }
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
+                isMySleeping
+                  ? 'border-amber-400/70 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                  : 'border-violet-500/45 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25'
+              }`}
+            >
+              {isMySleeping ? '☀️ Wake Up' : '🌙 Sleep'}
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -1524,8 +1558,30 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Bottom-Center Terminus AP/Stamina Stance & End Turn Bar */}
-        {!isDrawerOpen && (
+        {/* Bottom-Center Terminus AP/Stamina Stance & End Turn Bar (or Dynamic Sleeping Banner) */}
+        {!isDrawerOpen && isMySleeping && (
+          <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-violet-500/55 bg-zinc-950/95 px-4 py-2 text-xs text-violet-100 shadow-2xl backdrop-blur-md">
+            <span className="text-base">💤</span>
+            <div className="min-w-0">
+              <div className="font-bold text-violet-200">
+                Sleeping · {Math.round(myProfile?.needs?.fatigue ?? 0)}% Tiredness
+              </div>
+              <div className="text-[10px] text-zinc-400">
+                {allOnlineSleeping
+                  ? 'Time advancing automatically — click Wake Up anytime.'
+                  : 'Auto-skipping turns while teammates explore.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleSleepAction(true)}
+              className="shrink-0 rounded-xl bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-zinc-950 transition hover:bg-amber-300"
+            >
+              ☀️ Wake Up
+            </button>
+          </div>
+        )}
+        {!isDrawerOpen && !isMySleeping && (
           <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
             <div className="flex items-center gap-1.5" title="Stamina / Action Points">
               <Zap className="h-3.5 w-3.5 text-sky-400" />

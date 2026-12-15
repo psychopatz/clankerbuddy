@@ -390,15 +390,18 @@ export function syncBodySummary(body: BodyState): BodyState {
 
   const vitalFatal =
     (body.parts.Head?.health ?? 100) <= 0 || (body.parts.Neck?.health ?? 100) <= 0;
+  const systemicDamage = clamp(Number(body.systemicDamage ?? 0), 0, 100);
+  const anatomicalHealth = Math.round((weightedSum / Math.max(1, totalWeight)) * 10) / 10;
   const overallHealth = vitalFatal
     ? 0
-    : Math.round((weightedSum / Math.max(1, totalWeight)) * 10) / 10;
+    : Math.max(0, Number((anatomicalHealth - systemicDamage).toFixed(1)));
   const deceased = body.deceased || vitalFatal || overallHealth <= 0;
   const incapacitated = deceased || overallHealth <= 22;
 
   return {
     ...body,
     overallHealth: deceased ? 0 : clamp(overallHealth, 0, 100),
+    systemicDamage: Number(systemicDamage.toFixed(2)),
     bleedingRate: Number(bleedingRate.toFixed(2)),
     openWoundCount,
     bandagedWoundCount,

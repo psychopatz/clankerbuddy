@@ -305,6 +305,7 @@ export function normalizeParticipantsMap(
             },
           }
         : {}),
+      ...(typeof item.isSleeping === 'boolean' ? { isSleeping: item.isSleeping } : {}),
       role: item.role === 'host' ? 'host' : 'guest',
       color: typeof item.color === 'string' && item.color ? item.color : '#38bdf8',
       avatarDataUrl:

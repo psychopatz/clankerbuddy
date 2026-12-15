@@ -30,9 +30,10 @@ import {
 } from '../../services/sim/equipment';
 import {
   computePhysiologyHpDrainPerHour,
+  deriveCharacterCondition,
   ensurePhysiologyNeeds,
 } from '../../services/sim/physiology';
-import { StomachMetabolismWidget } from '../SurvivalPerceptionHud';
+import { VitalsNeedsSection } from './vitals/VitalsNeedsSection';
 import { computeReactiveUiOverrides } from '../../services/sim/rules';
 import {
   isAntibioticItem,
@@ -616,7 +617,7 @@ export function BodyInspectorPanel() {
                     ? terms.terminalLabel
                     : body.incapacitated
                       ? `${terms.incapacitatedLabel} (${barFillPct}%)`
-                      : `${barFillPct}% · ${activeTarget.condition}`}
+                      : `${barFillPct}% · ${deriveCharacterCondition(body, needs, activeTarget.bodyTempC ?? 37)}`}
                 </div>
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-800">
                   <div
@@ -709,63 +710,18 @@ export function BodyInspectorPanel() {
               </div>
             </div>
 
-            {/* Row 2: Full-width Stomach & Nutrients Widget (Hydration, Calories, Protein, Vitamin C) */}
-            {(coreNeeds.hunger || coreNeeds.thirst) && (
-              <StomachMetabolismWidget
+            {/* Row 2 & 3: Stomach, Nutrients, Tiredness & Boredom (scoped ONLY to primary Wounds/Vitals view — never bleeds into Temp/Insulation/Wetness!) */}
+            {vitalsOverlay === 'wounds' && (
+              <VitalsNeedsSection
                 actor={activeTarget}
-                enabled={true}
-                showHydration={coreNeeds.thirst}
+                needs={needs}
+                isMyActor={activeTarget.accountId === myAccountId}
+                isDeceased={Boolean(body.deceased)}
+                showHunger={Boolean(coreNeeds.hunger)}
+                showThirst={Boolean(coreNeeds.thirst)}
+                showFatigue={Boolean(coreNeeds.fatigue)}
+                showBoredom={Boolean(coreNeeds.boredom)}
               />
-            )}
-
-            {/* Row 3: Tiredness (Sleep Debt) & Boredom */}
-            {(coreNeeds.fatigue || coreNeeds.boredom) && (
-              <div className="grid grid-cols-2 gap-2 text-[10px]">
-                {coreNeeds.fatigue && (
-                  <div className="space-y-0.5" title="Circadian sleep debt — cleared only by Sleep (high tiredness caps max Stamina)">
-                    <div className="flex justify-between text-zinc-400">
-                      <span>😴 Tiredness</span>
-                      <span className="font-mono text-zinc-300">{Math.round(needs.fatigue)}%</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
-                      <div
-                        className={`h-full ${needs.fatigue >= 70 ? 'bg-rose-500' : 'bg-violet-400'}`}
-                        style={{ width: `${Math.max(3, Math.round(needs.fatigue))}%` }}
-                      />
-                    </div>
-                    {activeTarget.accountId === myAccountId && !body.deceased && (
-                      <div className="flex items-center gap-1 pt-1">
-                        <span className="text-[9px] text-zinc-500">Sleep:</span>
-                        {([2, 4, 8] as const).map((hrs) => (
-                          <button
-                            key={hrs}
-                            type="button"
-                            onClick={() => useRpgStore.getState().sleepInSafehouseAction(hrs)}
-                            title={`Sleep ${hrs} hours (shelter-aware recovery)`}
-                            className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-violet-200 transition hover:bg-violet-500/25"
-                          >
-                            {hrs}h
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-                {coreNeeds.boredom && (
-                  <div className="space-y-0.5">
-                    <div className="flex justify-between text-zinc-400">
-                      <span>Boredom</span>
-                      <span className="font-mono text-zinc-300">{Math.round(needs.boredom)}%</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
-                      <div
-                        className={`h-full ${needs.boredom >= 75 ? 'bg-rose-500' : 'bg-zinc-400'}`}
-                        style={{ width: `${Math.max(3, Math.round(needs.boredom))}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
             )}
           </div>
         );

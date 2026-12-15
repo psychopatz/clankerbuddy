@@ -9,7 +9,7 @@ import type {
   WeatherKind,
   WorldSchema,
 } from '../../types/rpg';
-import { BODY_PART_ORDER, getTotalWoundPain } from './body';
+import { BODY_PART_ORDER, getTotalWoundPain, syncBodySummary } from './body';
 import { getCarryCapacityKg, getPartThermalGear, getTotalCarryWeightKg } from './equipment';
 import { createInitialMetabolism, ensureMetabolismState } from './metabolism';
 import {
@@ -85,7 +85,7 @@ export function tickPhysiologyOverMinutes(params: {
 }): { needs: PhysiologyNeeds; body: BodyState; bodyTempC: number } {
   const { gear, skills, minutes, thermal } = params;
   const nextNeeds = ensurePhysiologyNeeds(params.needs);
-  const nextBody: BodyState = {
+  let nextBody: BodyState = {
     ...params.body,
     parts: { ...params.body.parts },
   };
@@ -227,21 +227,26 @@ export function tickPhysiologyOverMinutes(params: {
       partWet -= dryRate * hours;
     }
 
-    // Over-insulation sweat check (e.g., wearing Heavy Fur Jacket indoors or while sprinting!)
+    // Over-insulation sweat & Wetness-collapsed insulation (DinoSystem/PZ thermal intertwining!)
+    const effectiveIns = insulation * (1 - partWet / 130);
+    const wetHeatLoss =
+      partWet >= 50 && effectiveAirTemp < 18
+        ? (partWet / 100) * (18 - effectiveAirTemp) * 0.45
+        : 0;
     const overInsulatedHeat =
-      (insulation / 100) * 14 +
+      (effectiveIns / 100) * 14 +
       (thermal.activity === 'heavy' ? 4.5 : thermal.activity === 'moderate' ? 1.8 : 0) -
-      (partWet / 100) * 5.0;
+      (partWet / 100) * 6.5;
 
-    // Target skin temperature around 37.0°C shifted by thermal balance
-    const heatBalance = effectiveAirTemp + overInsulatedHeat - 24;
+    // Target skin temperature around 37.0°C shifted by thermal balance & wet chill
+    const heatBalance = effectiveAirTemp + overInsulatedHeat - wetHeatLoss - 24;
     if (heatBalance > 9 && thermal.activity !== 'sleeping') {
       partWet += (heatBalance - 8) * 3.2 * hours;
     }
     partWet = clamp(partWet, 0, 100);
 
     const feverOffset = nextNeeds.sickness >= 35 ? (nextNeeds.sickness / 100) * 2.2 : 0;
-    const targetPartTemp = clamp(37.0 + heatBalance * 0.16 + feverOffset, 31.5, 41.2);
+    const targetPartTemp = clamp(37.0 + heatBalance * 0.19 + feverOffset, 31.0, 41.5);
     const blend = clamp(hours * 1.15, 0.08, 0.85);
     const newPartTemp = Number((prevPart.tempC + (targetPartTemp - prevPart.tempC) * blend).toFixed(2));
 
@@ -257,18 +262,36 @@ export function tickPhysiologyOverMinutes(params: {
   const nextBodyTempC = Number((sumPartTemp / BODY_PART_ORDER.length).toFixed(1));
   nextNeeds.wetness = Math.round(sumPartWet / BODY_PART_ORDER.length);
 
-  // 6. Real Physiological HP Drain (Dehydration, Starvation, Hypothermia/Heatstroke, Severe Sickness)
+  // Soaked + chilly air increases sickness/cold risk & drains extra stamina
+  if (nextNeeds.wetness >= 65 && effectiveAirTemp < 17) {
+    nextNeeds.sickness = clamp(nextNeeds.sickness + 5.5 * hours, 0, 100);
+    if (thermal.activity !== 'sleeping') {
+      nextNeeds.exertion = clamp(nextNeeds.exertion + 6 * hours, 0, 100);
+    }
+  }
+
+  // 6. Persistent Systemic HP Drain (Dehydration, Starvation, Hypothermia/Heatstroke, Severe Sickness)
+  // Stored on `body.systemicDamage` so `syncBodySummary` NEVER resets HP back to 100%!
   const drain = computePhysiologyHpDrainPerHour(nextNeeds, nextBodyTempC);
-  if (drain.totalPerHour > 0 && !nextBody.deceased) {
-    const hpLost = drain.totalPerHour * hours;
-    nextBody.overallHealth = clamp(
-      Number((nextBody.overallHealth - hpLost).toFixed(2)),
-      0,
-      100
-    );
-    if (nextBody.overallHealth <= 0) {
-      nextBody.overallHealth = 0;
-      nextBody.deceased = true;
+  if (!nextBody.deceased) {
+    const prevSys = Number(nextBody.systemicDamage ?? 0);
+    if (drain.totalPerHour > 0) {
+      nextBody = syncBodySummary({
+        ...nextBody,
+        systemicDamage: clamp(prevSys + drain.totalPerHour * hours, 0, 100),
+      });
+    } else if (
+      prevSys > 0 &&
+      nextNeeds.thirst < 75 &&
+      nextNeeds.hunger < 80 &&
+      nextBodyTempC > 35.6 &&
+      nextBodyTempC < 38.6
+    ) {
+      const healRate = thermal.activity === 'sleeping' ? 8 : 3.5;
+      nextBody = syncBodySummary({
+        ...nextBody,
+        systemicDamage: Math.max(0, prevSys - healRate * hours),
+      });
     }
   }
 
@@ -277,6 +300,28 @@ export function tickPhysiologyOverMinutes(params: {
     body: nextBody,
     bodyTempC: nextBodyTempC,
   };
+}
+
+/**
+ * Single canonical character condition string derived from live wounds, vitals & temperature.
+ * Shared across Vitals UI, Party Cards, Combat Cards, and LLM Prompts!
+ */
+export function deriveCharacterCondition(
+  body: BodyState,
+  needs: PhysiologyNeeds,
+  bodyTempC: number
+): string {
+  if (body.deceased || body.overallHealth <= 0) return 'Deceased';
+  if (body.incapacitated || body.overallHealth <= 22) return 'Critical';
+  if (body.bleedingRate > 0) return 'Bleeding';
+  if (bodyTempC <= 35.0) return 'Hypothermic';
+  if (bodyTempC >= 39.5) return 'Heatstroke';
+  if (needs.thirst >= 90) return 'Dehydrated';
+  if (needs.hunger >= 95) return 'Starving';
+  if (needs.sickness >= 65) return 'Feverish';
+  if (needs.fatigue >= 92) return 'Exhausted';
+  if (body.overallHealth < 75 || body.openWoundCount > 0) return 'Injured';
+  return 'Healthy';
 }
 
 /**

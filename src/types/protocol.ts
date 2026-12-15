@@ -389,6 +389,11 @@ export type WireMessage =
       enemyName?: string;
       overworldEntityId?: string;
       initiator?: 'player' | 'enemy_ambush' | 'mutual';
+    }
+  | {
+      type: 'SLEEP_TOGGLE';
+      accountId: string;
+      isSleeping: boolean;
     };
 
 export interface ChunkFrame {
