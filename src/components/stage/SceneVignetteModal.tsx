@@ -30,6 +30,7 @@ export type SceneVignetteState =
       searchedNow?: boolean;
       foundItemNames?: string[];
       usableItem?: GearItem | null;
+      equippableItem?: GearItem | null;
     }
   | {
       kind: 'wake_up';
@@ -47,6 +48,7 @@ interface SceneVignetteModalProps {
   onPaintScene?: (node: CampaignMapNode) => void;
   onExecuteObject?: (entity: SpatialEntityMarker) => void;
   onUseFoundItem?: (itemId: string) => void;
+  onEquipFoundItem?: (itemId: string) => void;
 }
 
 const SHELTER_BADGE: Record<string, string> = {
@@ -65,6 +67,7 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
   onPaintScene,
   onExecuteObject,
   onUseFoundItem,
+  onEquipFoundItem,
 }) => {
   const isPainting = imageStatus.state === 'queued' || imageStatus.state === 'generating';
 
@@ -214,6 +217,7 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
     searchedNow,
     foundItemNames,
     usableItem,
+    equippableItem,
   } = scene;
   const isContainer = entity.kind === 'spot';
   const displayedText = searchedNow && revealVignette ? revealVignette : vignette;
@@ -302,9 +306,21 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
                       onUseFoundItem(usableItem.id);
                       onClose();
                     }}
-                    className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs px-3 py-1.5 transition"
+                    className="whitespace-nowrap rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs px-3 py-1.5 transition"
                   >
                     Use {usableItem.name}
+                  </button>
+                )}
+                {!usableItem && equippableItem && onEquipFoundItem && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onEquipFoundItem(equippableItem.id);
+                      onClose();
+                    }}
+                    className="whitespace-nowrap rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs px-3 py-1.5 transition"
+                  >
+                    Equip {equippableItem.name}
                   </button>
                 )}
                 <button

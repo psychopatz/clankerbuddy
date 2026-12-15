@@ -666,6 +666,28 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         ]
       : undefined;
 
+  const rawLootRegen = raw.geography?.lootRegen;
+  const lootRegenMode =
+    rawLootRegen?.mode === 'none' ||
+    rawLootRegen?.mode === 'renewable_only' ||
+    rawLootRegen?.mode === 'all_rooms'
+      ? rawLootRegen.mode
+      : undefined;
+  const lootRegen = lootRegenMode
+    ? {
+        mode: lootRegenMode,
+        ...(Number.isFinite(Number(rawLootRegen?.regenPerDay))
+          ? { regenPerDay: clamp(Math.round(Number(rawLootRegen!.regenPerDay)), 0, 50) }
+          : {}),
+        ...(Number.isFinite(Number(rawLootRegen?.spotRespawnCost))
+          ? { spotRespawnCost: clamp(Math.round(Number(rawLootRegen!.spotRespawnCost)), 15, 40) }
+          : {}),
+        ...(Number.isFinite(Number(rawLootRegen?.cooldownHours))
+          ? { cooldownHours: clamp(Math.round(Number(rawLootRegen!.cooldownHours)), 1, 72) }
+          : {}),
+      }
+    : undefined;
+
   const geography: WorldGeography = {
     regionAnchor:
       typeof raw.geography?.regionAnchor === 'string'
@@ -696,6 +718,7 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ...(npcNamePool && npcNamePool.length > 0 ? { npcNamePool } : {}),
     ...(diurnalSwingC !== undefined ? { diurnalSwingC } : {}),
     ...(sleepComfortRangeC ? { sleepComfortRangeC } : {}),
+    ...(lootRegen ? { lootRegen } : {}),
   };
 
   const currencyIcon = sanitizeUiIconSpec(raw.currency?.icon);

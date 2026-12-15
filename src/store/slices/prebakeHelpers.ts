@@ -40,22 +40,32 @@ export function buildRoomPrebakePrompt(
     })
     .join('\n');
 
+  const nodeById = new Map((world.campaignMap?.nodes ?? []).map((n) => [n.id, n]));
   const featsList = (node.features ?? [])
     .filter((f) => !f.vignette || !f.inspectVignette)
     .slice(0, 4)
     .map((f) => {
+      const targetNode = f.revealsExitTo ? nodeById.get(f.revealsExitTo) : undefined;
+      const foreshadow = targetNode
+        ? `leads toward "${targetNode.title}" (foreshadow threat/vibe subtly: ${targetNode.threatLabel})`
+        : f.clueText || 'leads to an adjacent area';
       const secret = f.containsKeyName
         ? `hides key: ${f.containsKeyName}`
         : f.revealsExitTo
-          ? `physical passage: ${f.clueText || 'leads to an adjacent area'}`
+          ? `physical passage: ${foreshadow}`
           : f.clueText || f.kind;
       return `  "${f.id}": "${f.name} [${f.kind}] — ${secret}"`;
     })
     .join('\n');
 
+  const recentFacts = (world.worldFacts ?? []).slice(-4);
+  const factsLine =
+    recentFacts.length > 0 ? `Recent World Continuity: ${recentFacts.join(' | ')}` : '';
+
   const system = [
     `You are an evocative RPG world-description writer for "${world.title}" (${world.setting.slice(0, 180)}).`,
     `Location: "${node.title}" (${node.summary.slice(0, 140)}). Weather: ${weatherLabel}, ${tempC}°C, ${daylight}.`,
+    ...(factsLine ? [factsLine] : []),
     'CRITICAL STYLE RULES:',
     '- Describe the PHYSICAL OBJECT OR PLACE ITSELF so the player can vividly picture it (material, wear, posture, lighting, smell, subtle visual hint of its predetermined contents or passage).',
     '- NEVER tell the player what they are doing or should do (NO "You pause beside...", NO "Check inside...", NO UI/mechanical jargon like "flanking route").',

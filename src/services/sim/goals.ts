@@ -154,6 +154,14 @@ function normalizeCondition(raw: unknown): GoalCondition | null {
     const amount = clamp(Math.round(Number(c.amount ?? c.value ?? c.target ?? 100) || 100), 1, 999999);
     return { kind: 'reach_currency', amount };
   }
+  if (kind === 'explore_nodes' || kind === 'visit_nodes' || kind === 'explore') {
+    const count = clamp(Math.round(Number(c.count ?? c.value ?? c.target ?? 3) || 3), 1, 50);
+    return { kind: 'explore_nodes', count };
+  }
+  if (kind === 'clear_nodes' || kind === 'clear_rooms' || kind === 'clear') {
+    const count = clamp(Math.round(Number(c.count ?? c.value ?? c.target ?? 2) || 2), 1, 50);
+    return { kind: 'clear_nodes', count };
+  }
   return null;
 }
 
@@ -401,6 +409,20 @@ function evaluateSingleGoalCondition(
         label: `Wealth ${Math.min(totalMoney, c.amount)}/${c.amount}`,
       };
     }
+    case 'explore_nodes': {
+      const visited = (ctx.world.campaignMap?.nodes ?? []).filter((n) => n.visited).length;
+      return {
+        met: visited >= c.count,
+        label: `Explore landmarks ${Math.min(visited, c.count)}/${c.count}`,
+      };
+    }
+    case 'clear_nodes': {
+      const cleared = (ctx.world.campaignMap?.nodes ?? []).filter((n) => n.cleared).length;
+      return {
+        met: cleared >= c.count,
+        label: `Clear landmarks ${Math.min(cleared, c.count)}/${c.count}`,
+      };
+    }
   }
 }
 
@@ -415,6 +437,7 @@ export interface GoalEvaluationResult {
   rewardMoneyDelta: number;
   rewardFateTokensDelta: number;
   rewardMeterDeltas: Record<string, number>;
+  rewardItemNames: string[];
 }
 
 /**
@@ -439,6 +462,7 @@ export function evaluateWorldGoals(params: {
   let rewardMoneyDelta = 0;
   let rewardFateTokensDelta = 0;
   const rewardMeterDeltas: Record<string, number> = {};
+  const rewardItemNames: string[] = [];
 
   const updated = params.goals.map((g) => {
     let next: WorldGoalDef = { ...g };
@@ -481,6 +505,7 @@ export function evaluateWorldGoals(params: {
       }
       if (next.rewards?.money) rewardMoneyDelta += next.rewards.money;
       if (next.rewards?.fateTokens) rewardFateTokensDelta += next.rewards.fateTokens;
+      if (next.rewards?.itemName) rewardItemNames.push(next.rewards.itemName);
       if (next.rewards?.meterDeltas) {
         for (const [k, v] of Object.entries(next.rewards.meterDeltas)) {
           rewardMeterDeltas[k] = (rewardMeterDeltas[k] ?? 0) + v;
@@ -515,7 +540,55 @@ export function evaluateWorldGoals(params: {
     rewardMoneyDelta,
     rewardFateTokensDelta,
     rewardMeterDeltas,
+    rewardItemNames,
   };
+}
+
+/**
+ * Applies custom WorldRuleBlock goal actions (`unlock_goal`, `complete_goal`, `fail_goal`)
+ * cleanly so custom LLM scenario rules can drive quest progression directly.
+ */
+export function applyRuleGoalActions(
+  goals: WorldGoalDef[],
+  actions: Array<{ kind: 'unlock_goal' | 'complete_goal' | 'fail_goal'; goalId: string }>
+): {
+  goals: WorldGoalDef[];
+  toasts: { title: string; description: string; variant: 'success' | 'warning' | 'info' }[];
+} {
+  if (!actions || actions.length === 0 || goals.length === 0) {
+    return { goals, toasts: [] };
+  }
+  const toasts: { title: string; description: string; variant: 'success' | 'warning' | 'info' }[] = [];
+  const nextGoals = goals.map((g) => {
+    let next = g;
+    for (const act of actions) {
+      if (g.id.toLowerCase() !== act.goalId.toLowerCase()) continue;
+      if (act.kind === 'unlock_goal' && next.status === 'locked') {
+        next = { ...next, status: 'active' };
+        toasts.push({
+          variant: 'info',
+          title: `Goal Unlocked: ${next.title}`,
+          description: next.description,
+        });
+      } else if (act.kind === 'complete_goal' && next.status !== 'completed') {
+        next = { ...next, status: 'completed' };
+        toasts.push({
+          variant: 'success',
+          title: `Goal Completed: ${next.title}`,
+          description: next.rewards?.toast || next.description,
+        });
+      } else if (act.kind === 'fail_goal' && next.status === 'active') {
+        next = { ...next, status: 'failed' };
+        toasts.push({
+          variant: 'warning',
+          title: `Goal Failed: ${next.title}`,
+          description: next.description,
+        });
+      }
+    }
+    return next;
+  });
+  return { goals: nextGoals, toasts };
 }
 
 /**

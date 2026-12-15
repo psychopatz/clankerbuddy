@@ -233,6 +233,7 @@ export interface RuleEvaluationResult {
   roomConditionDelta?: number;
   roomNoiseDelta?: number;
   pursuerDamage?: number;
+  goalActions?: Array<{ kind: 'unlock_goal' | 'complete_goal' | 'fail_goal'; goalId: string }>;
 }
 
 /**
@@ -263,6 +264,7 @@ export function evaluateWorldRules(ctx: RuleEvalContext): RuleEvaluationResult {
   const flagsAdded: string[] = [];
   const flagsRemoved: string[] = [];
   const toasts: RuleToastDirective[] = [];
+  const goalActions: Array<{ kind: 'unlock_goal' | 'complete_goal' | 'fail_goal'; goalId: string }> = [];
   const grantedItems: string[] = [];
   const narrativeHints: string[] = [];
   let hpDelta = 0;
@@ -551,6 +553,17 @@ export function evaluateWorldRules(ctx: RuleEvalContext): RuleEvaluationResult {
           }
           break;
         }
+        case 'unlock_goal':
+        case 'complete_goal':
+        case 'fail_goal': {
+          const goalId = act.goalId?.trim();
+          if (goalId) {
+            goalActions.push({ kind: act.kind, goalId });
+            ruleMutatedSomething = true;
+            actionNotes.push(`${act.kind}(${goalId})`);
+          }
+          break;
+        }
         case 'set_ui_icon':
         case 'set_accent':
         case 'roll_difficulty_mod':
@@ -598,6 +611,7 @@ export function evaluateWorldRules(ctx: RuleEvalContext): RuleEvaluationResult {
     ...(roomConditionDelta !== 0 ? { roomConditionDelta } : {}),
     ...(roomNoiseDelta !== 0 ? { roomNoiseDelta } : {}),
     ...(pursuerDamage > 0 ? { pursuerDamage } : {}),
+    ...(goalActions.length > 0 ? { goalActions } : {}),
   };
 }
 

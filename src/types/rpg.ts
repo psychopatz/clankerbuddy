@@ -842,6 +842,16 @@ export interface WorldGeography {
   diurnalSwingC?: number;
   /** Comfortable sleeping temperature range [minC, maxC] before thermal penalties or sleep prevention (default [14, 27]). */
   sleepComfortRangeC?: [number, number];
+  /** Per-scenario loot regeneration & abstracted scavengeResource point-to-spot replenishment policy. */
+  lootRegen?: {
+    mode: 'none' | 'renewable_only' | 'all_rooms';
+    /** Abstracted loot points recovered per 24h (0..50, default 16). */
+    regenPerDay?: number;
+    /** Abstracted loot points spent to replenish/respawn 1 searched container (15..40, default 25). */
+    spotRespawnCost?: number;
+    /** Minimum hours before a searched container can be replenished (default 8h). */
+    cooldownHours?: number;
+  };
 }
 
 export interface ScenarioCurrency {
@@ -938,7 +948,10 @@ export type RuleAction =
   | { kind: 'damage_pursuer'; amount: number }
   | { kind: 'adjust_barricade'; delta: number }
   | { kind: 'adjust_room_condition'; delta: number }
-  | { kind: 'adjust_room_noise'; delta: number };
+  | { kind: 'adjust_room_noise'; delta: number }
+  | { kind: 'unlock_goal'; goalId: string }
+  | { kind: 'complete_goal'; goalId: string }
+  | { kind: 'fail_goal'; goalId: string };
 
 export interface WorldRuleBlock {
   id: string;
@@ -1192,7 +1205,9 @@ export type GoalCondition =
     }
   | { kind: 'has_flag'; flag: string }
   | { kind: 'reach_meter'; meterId: string; op: RuleComparator; value: number }
-  | { kind: 'reach_currency'; amount: number };
+  | { kind: 'reach_currency'; amount: number }
+  | { kind: 'explore_nodes'; count: number }
+  | { kind: 'clear_nodes'; count: number };
 
 export interface GoalReward {
   money?: number;
@@ -2085,6 +2100,8 @@ export interface WorldConfig {
   combat?: CombatEncounter | null;
   /** Host-authoritative world/story milestone flags (e.g., 'power_out', 'bitten', 'helicopter_done'). */
   worldFlags?: string[];
+  /** Bounded continuity ledger of recent canonical world facts (last 12) fed to NPCs & Chronicle. */
+  worldFacts?: string[];
   /** Live sandbox/expedition goals & contracts (seeded from schema.goals + emergent GM GOAL_ADD). */
   goals?: WorldGoalDef[];
   /** Live recurring bills/rent state (seeded from schema.recurringBills). */

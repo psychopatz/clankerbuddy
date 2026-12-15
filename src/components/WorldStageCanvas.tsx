@@ -121,6 +121,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const llmProvider = useRpgStore((s) => s.llmSettings.provider);
   const requestSceneImage = useRpgStore((s) => s.requestSceneImage);
   const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
+  const toggleEquipItemAction = useRpgStore((s) => s.toggleEquipItemAction);
   const prebakeRoomVignettes = useRpgStore((s) => s.prebakeRoomVignettes);
   const markRoomEntrySeen = useRpgStore((s) => s.markRoomEntrySeen);
 
@@ -872,6 +873,13 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     item.kind === 'medical' ||
                     item.kind === 'consumable')
               ) ?? null;
+            const equippable =
+              freshGear.find(
+                (item) =>
+                  foundNames.includes(item.name) &&
+                  !item.equipped &&
+                  (item.kind === 'clothing' || item.kind === 'weapon' || item.kind === 'light')
+              ) ?? null;
             const revealText =
               freshSpot?.searchVignette ||
               freshFeat?.inspectVignette ||
@@ -890,6 +898,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     searchedNow: true,
                     foundItemNames: foundNames,
                     usableItem: usable,
+                    equippableItem: equippable,
                   }
                 : null
             );
@@ -1995,6 +2004,13 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     item.kind === 'medical' ||
                     item.kind === 'consumable')
               ) ?? null;
+            const equippable =
+              freshGear.find(
+                (item) =>
+                  foundNames.includes(item.name) &&
+                  !item.equipped &&
+                  (item.kind === 'clothing' || item.kind === 'weapon' || item.kind === 'light')
+              ) ?? null;
             const revealText =
               freshSpot?.searchVignette ||
               freshFeat?.inspectVignette ||
@@ -2013,12 +2029,16 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     searchedNow: true,
                     foundItemNames: foundNames,
                     usableItem: usable,
+                    equippableItem: equippable,
                   }
                 : null
             );
           }}
           onUseFoundItem={(itemId) => {
             consumeItemAction(itemId);
+          }}
+          onEquipFoundItem={(itemId) => {
+            toggleEquipItemAction(itemId);
           }}
         />
       )}

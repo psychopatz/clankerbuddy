@@ -1696,6 +1696,134 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  /**
+   * Single host-authoritative Goal & World-Fact Continuity synchronizer.
+   * Evaluates all live goals, applies money/fate/meter/item/flag rewards,
+   * records bounded continuity facts (`worldFacts`, max 12), and broadcasts updates.
+   */
+  const syncWorldGoalsAsHost = (extraFact?: string) => {
+    const cur = get();
+    if (cur.role !== 'host' || !cur.world) return;
+    const rawGoals = cur.world.goals ?? cur.world.schema?.goals ?? [];
+    const curDay = cur.world.clock?.day ?? 1;
+    let nextFacts = [...(cur.world.worldFacts ?? [])];
+    if (extraFact && extraFact.trim()) {
+      const tagged = `Day ${curDay}: ${extraFact.trim().slice(0, 140)}`;
+      if (nextFacts[nextFacts.length - 1] !== tagged) {
+        nextFacts = [...nextFacts, tagged].slice(-12);
+      }
+    }
+
+    if (rawGoals.length === 0) {
+      if (nextFacts.length !== (cur.world.worldFacts?.length ?? 0)) {
+        const w = { ...cur.world, worldFacts: nextFacts };
+        set({ world: w });
+        persistCurrentRoom();
+        broadcast({ type: 'WORLD_UPDATE', world: w });
+      }
+      return;
+    }
+
+    const evalRes = evaluateWorldGoals({
+      goals: rawGoals,
+      world: cur.world,
+      participants: Object.values(cur.participants),
+      clock: cur.world.clock,
+    });
+
+    const goalsChanged =
+      evalRes.newlyCompleted.length > 0 ||
+      evalRes.newlyUnlocked.length > 0 ||
+      evalRes.newlyFailed.length > 0 ||
+      evalRes.goals.some((g, i) => g.progressLabel !== rawGoals[i]?.progressLabel);
+
+    for (const c of evalRes.newlyCompleted) {
+      nextFacts = [...nextFacts, `Day ${curDay}: Completed goal "${c.title}"`].slice(-12);
+    }
+    for (const f of evalRes.newlyFailed) {
+      nextFacts = [...nextFacts, `Day ${curDay}: Failed goal "${f.title}"`].slice(-12);
+    }
+
+    const factsChanged = nextFacts.length !== (cur.world.worldFacts?.length ?? 0);
+    if (!goalsChanged && !factsChanged) return;
+
+    const mergedFlags = Array.from(
+      new Set([...(cur.world.worldFlags ?? []), ...evalRes.addedFlags])
+    );
+
+    let nextParticipants = cur.participants;
+    const hasParticipantRewards =
+      evalRes.rewardMoneyDelta !== 0 ||
+      evalRes.rewardFateTokensDelta !== 0 ||
+      Object.keys(evalRes.rewardMeterDeltas).length > 0 ||
+      evalRes.rewardItemNames.length > 0;
+
+    if (hasParticipantRewards) {
+      const updatedMap: Record<string, CharacterProfile> = {};
+      for (const [acctId, p] of Object.entries(cur.participants)) {
+        if (p.body?.deceased) {
+          updatedMap[acctId] = p;
+          continue;
+        }
+        const nextGear = [...p.gear];
+        for (const itemName of evalRes.rewardItemNames) {
+          const customMatch = (cur.world.schema?.customItems ?? []).find(
+            (ci) => ci.name.toLowerCase() === itemName.toLowerCase()
+          );
+          const rewardItem: GearItem = customMatch
+            ? { ...customMatch, id: createId(), equipped: false }
+            : {
+                id: createId(),
+                name: itemName,
+                kind: 'tool',
+                effect: 'utility',
+                bonus: 1,
+                tags: ['quest_reward'],
+                equipped: false,
+              };
+          nextGear.push(rewardItem);
+        }
+        const nextMeters = { ...(p.customMeters ?? {}) };
+        for (const [mId, delta] of Object.entries(evalRes.rewardMeterDeltas)) {
+          nextMeters[mId] = Math.max(0, Math.min(100, (nextMeters[mId] ?? 0) + delta));
+        }
+        const updatedProfile: CharacterProfile = {
+          ...p,
+          wallet: Math.max(0, (p.wallet ?? 0) + evalRes.rewardMoneyDelta),
+          fateTokens: Math.min(
+            cur.world.schema?.fateToken?.maxCount ?? 5,
+            (p.fateTokens ?? 3) + evalRes.rewardFateTokensDelta
+          ),
+          gear: nextGear,
+          inventory: nextGear.map((g) => g.name),
+          ...(Object.keys(evalRes.rewardMeterDeltas).length > 0 ? { customMeters: nextMeters } : {}),
+        };
+        updatedMap[acctId] = updatedProfile;
+        broadcast({ type: 'PROFILE_UPDATE', profile: updatedProfile });
+      }
+      nextParticipants = updatedMap;
+    }
+
+    const nextWorld: WorldConfig = {
+      ...cur.world,
+      goals: evalRes.goals,
+      worldFlags: mergedFlags,
+      worldFacts: nextFacts,
+    };
+
+    set({ world: nextWorld, participants: nextParticipants });
+    persistCurrentRoom();
+    broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+    for (const t of evalRes.toasts) {
+      get().pushToast({
+        variant: t.variant,
+        title: t.title,
+        description: t.description,
+        durationMs: 5200,
+      });
+    }
+  };
+
   /** Host-authoritative grounded crafting execution (consumes real pack ingredients, advances clock & awards XP). */
   const applyCraftRecipeAsHost = (actorAccountId: string, recipeId: string) => {
     const state = get();
@@ -1754,7 +1882,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
     let finalActor = ticked.profile;
     let nextMap = state.world.campaignMap
-      ? regenWorldGraphOverMinutes(state.world.campaignMap, res.minutesSpent)
+      ? regenWorldGraphOverMinutes(state.world.campaignMap, res.minutesSpent, state.world.schema)
       : state.world.campaignMap;
 
     const deathCheck = handleCharacterDeathIfNeeded(
@@ -1868,7 +1996,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       res.xpGained
     );
     let finalActor: CharacterProfile = { ...ticked.profile, skills: xpRes.skills };
-    let finalMap = regenWorldGraphOverMinutes(res.map, res.minutesSpent);
+    let finalMap = regenWorldGraphOverMinutes(res.map, res.minutesSpent, state.world.schema);
 
     const deathCheck = handleCharacterDeathIfNeeded(
       actor,
@@ -1977,7 +2105,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       res.xpGained
     );
     let finalActor: CharacterProfile = { ...ticked.profile, skills: xpRes.skills };
-    let finalMap = regenWorldGraphOverMinutes(res.map, res.minutesSpent);
+    let finalMap = regenWorldGraphOverMinutes(res.map, res.minutesSpent, state.world.schema);
 
     const deathCheck = handleCharacterDeathIfNeeded(
       actor,
@@ -2023,6 +2151,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         },
       ],
     });
+    syncWorldGoalsAsHost(res.foundItem ? `${actor.name} found ${res.foundItem.name}` : undefined);
 
     if (res.spawnedEnemy) {
       get().pushToast({
@@ -2261,7 +2390,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       },
     });
     let finalActor = ticked.profile;
-    let finalMap = regenWorldGraphOverMinutes(moved.map, moved.minutesSpent);
+    let finalMap = regenWorldGraphOverMinutes(moved.map, moved.minutesSpent, state.world.schema);
 
     // Time-driven BFS enemy pursuit: enemies chasing players step closer based on elapsed minutes!
     const pursuitTick = tickEnemyPursuitOverMinutes({
@@ -2543,6 +2672,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
     }
 
     const afterTravel = get();
+    syncWorldGoalsAsHost(`${actor.name} arrived at ${moved.enteredNode.title}`);
     afterTravel.prebakeRoomVignettes(moved.enteredNode.id);
     if (
       afterTravel.uiSettings.autoIllustrateRooms &&
@@ -2636,6 +2766,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         },
       ],
     });
+    syncWorldGoalsAsHost(`${actor.name}: ${res.summary}`);
   };
 
   /** Host-authoritative Follower recruit/hire or dismiss. */

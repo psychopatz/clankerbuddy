@@ -245,7 +245,7 @@ export function advanceSimulationTime(
 
   // 2. World graph regen & noise decay
   let nextMap = prevWorld.campaignMap
-    ? regenWorldGraphOverMinutes(prevWorld.campaignMap, safeMinutes)
+    ? regenWorldGraphOverMinutes(prevWorld.campaignMap, safeMinutes, prevWorld.schema)
     : prevWorld.campaignMap;
 
   const worldCues: string[] = [];

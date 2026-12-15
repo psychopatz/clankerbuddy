@@ -498,6 +498,12 @@ export function formatRuleActionDsl(a: RuleAction): string {
       return `room_condition ${a.delta >= 0 ? '+' : ''}${a.delta}`;
     case 'adjust_room_noise':
       return `room_noise ${a.delta >= 0 ? '+' : ''}${a.delta}`;
+    case 'unlock_goal':
+      return `unlock_goal ${a.goalId}`;
+    case 'complete_goal':
+      return `complete_goal ${a.goalId}`;
+    case 'fail_goal':
+      return `fail_goal ${a.goalId}`;
   }
 }
 

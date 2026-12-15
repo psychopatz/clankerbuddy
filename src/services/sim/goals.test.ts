@@ -3,9 +3,10 @@ import type { CampaignNpc, CharacterProfile, WorldConfig, WorldGoalDef } from '.
 import { extractGmSceneUpdate } from '../rpg/director';
 import { createHealthyBody } from './body';
 import { createInitialClock } from './clock';
-import { evaluateWorldGoals, formatActiveGoalsForPrompt, sanitizeGoalDef } from './goals';
+import { applyRuleGoalActions, evaluateWorldGoals, formatActiveGoalsForPrompt, sanitizeGoalDef } from './goals';
 import { createInitialNeeds } from './physiology';
 import { buildExternalAiPromptKit, parseAndLintSchemaPaste } from './rules';
+import { regenWorldGraphOverMinutes } from './worldGraph';
 import { createDefaultWorldSchema } from './worldSchema';
 
 function makeActor(overrides: Partial<CharacterProfile> = {}): CharacterProfile {
@@ -204,5 +205,119 @@ GOAL_ADD: Find Fuel for the Clinic | type=collect_items | target=fuel | count=2 
     expect(pasted.ok).toBe(true);
     expect(pasted.schemaPatch.goals?.length).toBe(1);
     expect(pasted.schemaPatch.goals?.[0].title).toBe('Outlast the Siege');
+  });
+
+  it('evaluates explore_nodes, clear_nodes, rewardItemNames, Rule->Goal actions, and lootRegen spot replenishment', () => {
+    const exploreGoal = sanitizeGoalDef({
+      id: 'g-explore',
+      title: 'Scout 2 Landmarks',
+      kind: 'main',
+      conditions: [{ kind: 'explore_nodes', count: 2 }],
+      rewards: { itemName: 'Field Compass', money: 25 },
+    })!;
+    const lockedGoal = sanitizeGoalDef({
+      id: 'g-secret',
+      title: 'Hidden Vault',
+      kind: 'side',
+      status: 'locked',
+      conditions: [{ kind: 'clear_nodes', count: 1 }],
+    })!;
+
+    const mapNodes = [
+      {
+        id: 'n1',
+        layer: 0,
+        lane: 0,
+        nextNodeIds: ['n2'],
+        kind: 'start' as const,
+        title: 'Arrival Point',
+        summary: 'Start',
+        objectiveLabel: 'Scout',
+        threatLabel: 'Quiet',
+        entities: [],
+        progressMax: 2,
+        visited: true,
+        cleared: true,
+        renewable: false,
+        scavengeResource: 40,
+        scavengeMax: 75,
+        spots: [
+          {
+            id: 'spot-1',
+            name: 'Rummaged Crates',
+            category: 'materials' as const,
+            searched: true,
+            pickedClean: true,
+            vignette: 'Old stale vignette',
+          },
+        ],
+      },
+      {
+        id: 'n2',
+        layer: 1,
+        lane: 0,
+        nextNodeIds: [],
+        kind: 'loot' as const,
+        title: 'Old Depot',
+        summary: 'Depot',
+        objectiveLabel: 'Loot',
+        threatLabel: 'Tense',
+        entities: [],
+        progressMax: 2,
+        visited: true,
+        cleared: false,
+      },
+    ];
+
+    const worldStub = {
+      location: 'Old Depot',
+      campaignMap: {
+        goalSummary: 'Scout and survive',
+        activeNodeId: 'n2',
+        nodes: mapNodes,
+        source: 'procedural' as const,
+      },
+      npcs: [],
+      worldFlags: [],
+      defeatedTargets: {},
+    };
+
+    const evalRes = evaluateWorldGoals({
+      goals: [exploreGoal, lockedGoal],
+      world: worldStub,
+      participants: [makeActor()],
+      clock: createInitialClock(),
+    });
+    expect(evalRes.newlyCompleted.map((g) => g.id)).toContain('g_explore');
+    expect(evalRes.rewardItemNames).toEqual(['Field Compass']);
+
+    const ruleApplied = applyRuleGoalActions(evalRes.goals, [
+      { kind: 'unlock_goal', goalId: 'g_secret' },
+    ]);
+    expect(ruleApplied.goals.find((g) => g.id === 'g_secret')?.status).toBe('active');
+
+    // Loot regen in 'all_rooms' spends scavengeResource points to replenish searched spot with fresh plannedLoot
+    const allRoomsSchema = createDefaultWorldSchema({
+      geography: {
+        ...createDefaultWorldSchema().geography,
+        lootRegen: { mode: 'all_rooms', regenPerDay: 24, spotRespawnCost: 25, cooldownHours: 4 },
+      },
+    });
+    const regened = regenWorldGraphOverMinutes(worldStub.campaignMap, 300, allRoomsSchema);
+    const n1 = regened.nodes[0];
+    expect(n1.spots?.[0].searched).toBe(false);
+    expect(n1.spots?.[0].plannedLoot?.length).toBeGreaterThan(0);
+    expect(n1.spots?.[0].vignette).toBeUndefined();
+    expect(n1.scavengeResource).toBeLessThan(40);
+
+    // Loot regen in 'none' keeps searched spot permanently empty
+    const noneSchema = createDefaultWorldSchema({
+      geography: {
+        ...createDefaultWorldSchema().geography,
+        lootRegen: { mode: 'none' },
+      },
+    });
+    const noRegen = regenWorldGraphOverMinutes(worldStub.campaignMap, 1440, noneSchema);
+    expect(noRegen.nodes[0].spots?.[0].searched).toBe(true);
   });
 });

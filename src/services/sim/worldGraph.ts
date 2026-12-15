@@ -1462,48 +1462,124 @@ export function scavengeCurrentRoom(params: {
 }
 
 /**
- * Decays acoustic `noiseLevel` across all rooms, and regenerates `scavengeResource` + refreshes
- * searched `spots[]` ONLY in `renewable: true` rooms (e.g., Forests, Rivers, Farms).
- * Finite indoor rooms stay authentically picked clean!
+ * Decays acoustic `noiseLevel` across all rooms, regenerates `scavengeResource` according to
+ * `schema.geography.lootRegen` (`none` | `renewable_only` | `all_rooms`), and spends accumulated
+ * `scavengeResource` points (`spotRespawnCost`) to replenish searched `spots[]` with freshly
+ * re-rolled `plannedLoot` and cleared vignettes so the background LLM pre-baker writes fresh prose.
  */
-export function regenWorldGraphOverMinutes(map: CampaignMap, minutes: number): CampaignMap {
+export function regenWorldGraphOverMinutes(
+  map: CampaignMap,
+  minutes: number,
+  schema?: WorldSchema
+): CampaignMap {
   if (minutes <= 0) return map;
   const hours = minutes / 60;
-  const scavengeRegen = (hours / 12) * 8;
   const noiseDecay = hours * 18;
+  const regenCfg = schema?.geography?.lootRegen;
+  const regenMode = regenCfg?.mode ?? 'renewable_only';
+  const baseRegenPerDay = Math.max(0, Math.min(50, regenCfg?.regenPerDay ?? 26));
+  const spotRespawnCost = Math.max(10, Math.min(40, regenCfg?.spotRespawnCost ?? 15));
+
+  const hashSeed = (s: string): number => {
+    let h = 2166136261;
+    for (let idx = 0; idx < s.length; idx += 1) {
+      h ^= s.charCodeAt(idx);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  };
 
   return {
     ...map,
     nodes: map.nodes.map((n) => {
       const nextNoise = Math.max(0, Math.round((n.noiseLevel ?? 0) - noiseDecay));
-      if (!n.renewable) {
+      const canRegen =
+        regenMode === 'all_rooms' || (regenMode === 'renewable_only' && Boolean(n.renewable));
+      if (!canRegen) {
         return {
           ...n,
           noiseLevel: nextNoise,
         };
       }
-      const cap = Math.min(n.scavengeMax ?? 65, 65);
+      const rateMult = n.renewable ? 1 : 0.65;
+      const scavengeRegen = (hours / 24) * baseRegenPerDay * rateMult;
+      const cap = Math.min(n.scavengeMax ?? 75, 100);
       const cur = n.scavengeResource ?? 0;
-      const nextPool = cur < cap ? Math.min(cap, Number((cur + scavengeRegen).toFixed(2))) : cur;
-      const renewThresholdMins = Math.max(60, (n.renewHours ?? 24) * 60);
+      let nextPool = cur < cap ? Math.min(cap, Number((cur + scavengeRegen).toFixed(2))) : cur;
+
+      const cooldownHours = regenCfg?.cooldownHours ?? Math.min(n.renewHours ?? 8, 24);
+      const renewThresholdMins = Math.max(60, cooldownHours * 60);
       const hasSearchedSpot = Boolean(n.spots?.some((s) => s.searched));
-      const nextAccum = hasSearchedSpot ? (n.renewAccumMinutes ?? 0) + minutes : 0;
-      const shouldResetSpots = hasSearchedSpot && nextAccum >= renewThresholdMins;
+      let nextAccum = hasSearchedSpot ? (n.renewAccumMinutes ?? 0) + minutes : 0;
+
+      // Spend abstracted `scavengeResource` points to replenish searched spots with fresh predetermined loot!
+      let nextSpots = n.spots;
+      if (hasSearchedSpot && n.spots && nextAccum >= renewThresholdMins && nextPool >= spotRespawnCost) {
+        const maxReplenish = Math.max(1, Math.floor(nextAccum / renewThresholdMins));
+        const refreshed = n.spots.map((s) => ({ ...s }));
+        let replenishedCount = 0;
+        for (let idx = 0; idx < refreshed.length; idx += 1) {
+          const sp = refreshed[idx];
+          if (!sp.searched) continue;
+          const isFull24hRenewable = Boolean(n.renewable) && nextAccum >= 24 * 60;
+          if (!isFull24hRenewable && (replenishedCount >= maxReplenish || nextPool < spotRespawnCost)) {
+            break;
+          }
+          if (nextPool >= spotRespawnCost) {
+            nextPool = Number(Math.max(0, nextPool - spotRespawnCost).toFixed(2));
+          }
+          const seed = hashSeed(`${n.id}:${sp.id}:${Math.round(nextAccum)}:${Math.round(nextPool * 10)}:${idx}`);
+          const customPool = schema?.customItems ?? [];
+          let newLoot: GearItem[];
+          if (customPool.length > 0 && (seed >>> 8) % 10 < 7) {
+            const picked = customPool[(seed >>> 12) % customPool.length];
+            newLoot = [
+              {
+                ...picked,
+                id: `plan-${sp.id}-${(seed >>> 4) % 9999}`,
+                equipped: false,
+                tags: [...(picked.tags ?? [])],
+                ...(picked.meterDeltas ? { meterDeltas: { ...picked.meterDeltas } } : {}),
+                ...(picked.nutrition ? { nutrition: { ...picked.nutrition } } : {}),
+                ...(picked.clothing
+                  ? { clothing: { ...picked.clothing, covers: [...picked.clothing.covers] } }
+                  : {}),
+              },
+            ];
+          } else {
+            const tableKey =
+              sp.category === 'tools' || sp.category === 'gear' ? 'materials' : sp.category;
+            const builders = SCAVENGE_LOOT_TABLE[tableKey] ?? SCAVENGE_LOOT_TABLE.food;
+            const built = builders[(seed >>> 12) % builders.length]();
+            newLoot = [{ ...built, id: `plan-${sp.id}-${(seed >>> 4) % 9999}` }];
+          }
+          refreshed[idx] = {
+            ...sp,
+            searched: false,
+            pickedClean: false,
+            foundItemNames: undefined,
+            plannedLoot: newLoot,
+            // Clear stale vignettes so the LLM pre-baker authors fresh sensory prose for the replenished spot
+            vignette: undefined,
+            searchVignette: undefined,
+          };
+          replenishedCount += 1;
+        }
+        if (replenishedCount > 0) {
+          nextSpots = refreshed;
+          nextAccum = 0;
+          if (n.renewable && nextPool < 12) {
+            nextPool = Math.min(cap, 15);
+          }
+        }
+      }
+
       return {
         ...n,
-        scavengeResource: shouldResetSpots ? cap : nextPool,
+        scavengeResource: nextPool,
         noiseLevel: nextNoise,
-        renewAccumMinutes: shouldResetSpots ? 0 : nextAccum,
-        ...(shouldResetSpots && n.spots
-          ? {
-              spots: n.spots.map((s) => ({
-                ...s,
-                searched: false,
-                pickedClean: false,
-                foundItemNames: undefined,
-              })),
-            }
-          : {}),
+        renewAccumMinutes: nextAccum,
+        ...(nextSpots !== n.spots ? { spots: nextSpots } : {}),
       };
     }),
   };

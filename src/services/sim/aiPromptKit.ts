@@ -409,14 +409,17 @@ Supported \`conditions[].kind\` values (all evaluated deterministically by the e
 - \`{ "kind": "has_flag", "flag": "custom_milestone_flag" }\` (any bespoke narrative/roleplay milestone!)
 - \`{ "kind": "reach_meter", "meterId": "reputation", "op": ">=", "value": 80 }\`
 - \`{ "kind": "reach_currency", "amount": 250 }\`
+- \`{ "kind": "explore_nodes", "count": 4 }\` (Adventure Mode landmarks visited!)
+- \`{ "kind": "clear_nodes", "count": 3 }\` (Adventure Mode landmarks cleared!)
 Set \`"requiresFlag": "prev_flag"\` + \`"status": "locked"\` for multi-stage quest chains, \`"scope": "personal"\` for individual co-op goals, and \`"endsCampaign": false\` for open sandboxes!
+You can also set \`geography.lootRegen\`: \`{ "mode": "none" | "renewable_only" | "all_rooms", "regenPerDay": 16, "spotRespawnCost": 25, "cooldownHours": 8 }\` to control whether searched containers stay permanently empty (\`"none"\`), replenish in natural/renewable areas (\`"renewable_only"\`), or gradually accumulate fresh salvage everywhere (\`"all_rooms"\`).
 
 LIVING ECOSYSTEM & SAFEHOUSE MOD API (optional — ideal for survival bases, town sims, or deep sandboxes):
 - On any \`inhabitants[]\` NPC, add \`"schedule": [{ "startHour": 8, "endHour": 17, "locationHint": "Bakery", "activity": "Working the counter" }]\`, \`"likes": ["coffee", "flowers", "ring"]\`, and \`"dislikes": ["junk"]\` so NPCs move across locations by time-of-day and react to gifts/proposals!
 - Add \`"jobs": [{ "id": "barista", "title": "Café Shift", "icon": "☕", "locationHint": "Café", "payPerShift": 45, "hoursSpent": 4, "skill": "persuasion", "fatigueCost": 18 }]\` for repeatable day-to-day work shifts.
 - Add \`"recurringBills": [{ "id": "rent", "label": "Apartment Rent", "icon": "🏠", "amount": 200, "everyNDays": 7, "onUnpaidFlag": "rent_overdue" }]\` for recurring rent, guild dues, or generator upkeep.
 - Add \`"facilities": [{ "id": "auto_turret", "name": "Perimeter Turret", "icon": {"kind":"emoji","value":"🎯"}, "category": "defense", "maxLevel": 3, "buildCostMoney": 90, "buildIngredientTags": ["metal","wire"], "upgradeParts": [{ "level": 2, "itemName": "Targeting Sensor", "searchHint": "Police stations or armories", "placeTag": "police" }], "modifiers": { "encounterChanceMod": -25, "barricadeDefenseBonus": 1, "grantsFlag": "perimeter_armed" } }]\` to create custom buildable/upgradeable safehouse stations with planted exploration MacGuffins!
-- **Mod-Script Rules:** You can code custom base & world behaviors in \`rules[]\` using triggers \`"on_sleep" | "on_barricade_hit" | "on_facility_built" | "on_tick"\`, conditions \`room_is_safehouse\`, \`room_has_facility(facilityId, minLevel)\`, \`room_barricade\`, \`room_condition\`, \`hour\`, \`chance\`, and actions \`consume_item\`, \`damage_pursuer\`, \`adjust_barricade\`, \`adjust_room_condition\`, \`adjust_room_noise\`, \`adjust_money\`, \`grant_item\`!
+- **Mod-Script Rules:** You can code custom base & world behaviors in \`rules[]\` using triggers \`"on_sleep" | "on_barricade_hit" | "on_facility_built" | "on_tick"\`, conditions \`room_is_safehouse\`, \`room_has_facility(facilityId, minLevel)\`, \`room_barricade\`, \`room_condition\`, \`hour\`, \`chance\`, and actions \`consume_item\`, \`damage_pursuer\`, \`adjust_barricade\`, \`adjust_room_condition\`, \`adjust_room_noise\`, \`adjust_money\`, \`grant_item\`, \`unlock_goal\`, \`complete_goal\`, \`fail_goal\`!
 
 ${closingCta}`;
 }

@@ -117,7 +117,7 @@ function auditStoryPillar(
   if (goals.length >= 2) s += 2;
   else if (goals.length === 1) {
     s += 1;
-    gaps.push('Add 2+ sandbox/expedition goals[] (e.g. survive_days, reach_location, npc_relation, collect_items)');
+    gaps.push('Add 2+ sandbox/expedition goals[] (e.g. survive_days, reach_location, explore_nodes, clear_nodes, npc_relation, collect_items)');
   } else {
     gaps.push('Add declarative goals[] so the world tracks real objectives & contracts');
   }

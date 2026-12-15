@@ -841,6 +841,14 @@ export function buildLiveWorldTruthBlock(params: {
     lines.push(goalsBlock);
   }
 
+  const worldFacts = (world.worldFacts ?? []).slice(-8);
+  if (worldFacts.length > 0) {
+    lines.push('RECENT WORLD FACTS (CANONICAL CONTINUITY — honor these established events):');
+    for (const fact of worldFacts) {
+      lines.push(`- ${fact}`);
+    }
+  }
+
   if (recentDeltas.length > 0) {
     lines.push(
       'SETTLED THIS TURN (MUST HONOR — NEVER contradict these engine outcomes; if an item was found in a spot, narrate finding that exact item there and NEVER say "nothing left to loot"):'

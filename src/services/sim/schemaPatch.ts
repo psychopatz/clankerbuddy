@@ -376,6 +376,10 @@ export function parseAndLintSchemaPaste(
         const delta = Number(a.delta ?? a.amount ?? 0);
         return Number.isFinite(delta) && delta !== 0 ? { kind, delta: Math.round(delta) } : null;
       }
+      if (kind === 'unlock_goal' || kind === 'complete_goal' || kind === 'fail_goal') {
+        const goalId = String(a.goalId ?? a.goal ?? a.target ?? '').trim().slice(0, 64);
+        return goalId ? { kind, goalId } : null;
+      }
       if (
         kind === 'trigger_terminal' ||
         kind === 'incapacitate' ||
