@@ -130,7 +130,7 @@ export function MapModal({ open, onClose }: MapModalProps) {
               </span>
             </h2>
             <p className="mt-0.5 text-[11px] text-zinc-400">
-              Click any visited or adjacent area to preview the exact walking path — travel steps room-by-room without teleporting.
+              Read-only tactical overview of revealed areas — exit doors and Overworld landmarks handle physical travel.
             </p>
           </div>
 
@@ -433,7 +433,7 @@ export function MapModal({ open, onClose }: MapModalProps) {
                 </div>
               ) : (
                 <div className="text-[11px] text-zinc-400">
-                  Select another revealed room on the map to preview and walk a connected route.
+                  Select another revealed location on the map to inspect its route, shelter, and known occupants.
                 </div>
               )}
             </div>

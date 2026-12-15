@@ -846,7 +846,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               facing={facing}
               sneaking={stance === 'sneak'}
             />
-            {myAccountId && recentSpeechBySpeaker.get(`acc:${myAccountId}`) && (
+            {viewMode === 'interior' && myAccountId && recentSpeechBySpeaker.get(`acc:${myAccountId}`) && (
               <HeadSpeechBubbleSvg
                 text={recentSpeechBySpeaker.get(`acc:${myAccountId}`)!}
                 accent={myProfile?.color || '#f59e0b'}
