@@ -243,7 +243,7 @@ export function MapModal({ open, onClose }: MapModalProps) {
       ctx.stroke();
 
       // Label
-      const label = a.visited ? cleanRoomTitleForDisplay(a.title) : 'Unexplored Landmark';
+      const label = a.visited ? cleanRoomTitleForDisplay(a.title) : a.unexploredLabel;
       const short = label.length > 22 ? `${label.slice(0, 20)}…` : label;
       ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
       ctx.textAlign = 'center';

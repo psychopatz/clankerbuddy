@@ -314,7 +314,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           kind: 'landmark',
           x: a.x,
           y: a.y,
-          label: a.visited ? a.title : 'Unexplored Area',
+          label: a.visited ? a.title : a.unexploredLabel,
           sublabel: a.cleared ? 'Cleared' : a.kind,
           glyph: '🏛️',
           color: a.cleared ? '#34d399' : '#f59e0b',
@@ -930,22 +930,26 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   }
                   return null;
                 })()}
-                {(ent.kind === 'landmark' || ent.kind === 'npc' || ent.kind === 'enemy') && (
-                  <text
-                    x={TILE_PX / 2}
-                    y={TILE_PX + 1}
-                    textAnchor="middle"
-                    fontSize="8.5"
-                    fontWeight="700"
-                    fontFamily="monospace"
-                    fill="#f4f4f5"
-                    stroke="#09090b"
-                    strokeWidth="2.4"
-                    paintOrder="stroke"
-                  >
-                    {ent.label.replace(/\s*\([^)]*\)\s*$/, '').slice(0, 14)}
-                  </text>
-                )}
+                {(ent.kind === 'landmark' || ent.kind === 'npc' || ent.kind === 'enemy') && (() => {
+                  const cleanLbl = ent.label.replace(/\s*\([^)]*\)\s*$/, '').trim();
+                  const shownLbl = cleanLbl.length > 22 ? `${cleanLbl.slice(0, 20)}…` : cleanLbl;
+                  return (
+                    <text
+                      x={TILE_PX / 2}
+                      y={TILE_PX + 2}
+                      textAnchor="middle"
+                      fontSize="7.6"
+                      fontWeight="700"
+                      fontFamily="ui-sans-serif, system-ui, sans-serif"
+                      fill="#f4f4f5"
+                      stroke="#09090b"
+                      strokeWidth="2.6"
+                      paintOrder="stroke"
+                    >
+                      {shownLbl}
+                    </text>
+                  );
+                })()}
               </g>
             );
           })}

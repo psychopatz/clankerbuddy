@@ -5,6 +5,7 @@ import type {
   WorldBorderKind,
   WorldConfig,
 } from '../../types/rpg';
+import { inferNodeShelter } from './worldGraph';
 
 export const OVERWORLD_CHUNK_SIZE = 16;
 export const FOG_CELL_SIZE = 4; // 4x4 grid per 16x16 chunk = 16 bits (0..65535)
@@ -32,10 +33,56 @@ export interface OverworldLandmarkAnchor {
   x: number;
   y: number;
   title: string;
+  unexploredLabel: string;
   kind: CampaignMapNode['kind'];
   cleared: boolean;
   visited: boolean;
   nextNodeIds: string[];
+}
+
+const UNEXPLORED_SILHOUETTES = {
+  underground_cave: [
+    'Mossy Cave Mouth',
+    'Dark Tunnel Entry',
+    'Echoing Mineshaft',
+    'Sunken Stone Steps',
+  ],
+  camp_shelter: [
+    'Smoldering Campfire',
+    'Tattered Tent Ring',
+    'Hilltop Lean-To',
+    'Charred Bivouac',
+  ],
+  covered_open: [
+    'Collapsed Overpass',
+    'Rusted Canopy',
+    'Dim Bus Shelter',
+    'Dripping Portico',
+  ],
+  outdoor: [
+    'Wrecked Convoy',
+    'Overgrown Clearing',
+    'Foggy Crossroads',
+    'Crumbling Bridge',
+  ],
+  indoor_sealed: [
+    'Boarded-Up Shack',
+    'Flickering Storefront',
+    'Quiet Watchtower',
+    'Tilted Barn Roof',
+    'Darkened Clinic',
+    'Rusted Warehouse',
+  ],
+} as const;
+
+export function getAtmosphericUnexploredLabel(node: CampaignMapNode, seed: number): string {
+  if (node.unexploredHint && node.unexploredHint.trim()) {
+    return node.unexploredHint.trim().slice(0, 28);
+  }
+  const shelter = inferNodeShelter(node);
+  const pool = UNEXPLORED_SILHOUETTES[shelter] ?? UNEXPLORED_SILHOUETTES.indoor_sealed;
+  const idx = Math.abs(hashString32(`${seed}:${node.id}:${node.layer}:${node.lane}`)) % pool.length;
+  return pool[idx];
 }
 
 export interface ResolvedWorldBorder extends Required<WorldBorderConfig> {
@@ -230,6 +277,7 @@ export function getWorldLandmarkAnchors(world: WorldConfig): OverworldLandmarkAn
       x,
       y,
       title: node.title,
+      unexploredLabel: getAtmosphericUnexploredLabel(node, seed),
       kind: node.kind,
       cleared: node.cleared,
       visited: node.visited,

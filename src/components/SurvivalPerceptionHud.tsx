@@ -4,47 +4,62 @@ import type {
   WorldConfig,
 } from '../types/rpg';
 import { ensureMetabolismState } from '../services/sim/metabolism';
-import { inferNodeShelter } from '../services/sim/worldGraph';
+import { resolvePlayerEffectiveShelter } from '../services/sim/worldGraph';
 
 interface ShelterPerceptionBadgeProps {
   node: CampaignMapNode;
   world: WorldConfig;
+  player?: CharacterProfile;
 }
 
 /**
  * DinoSystem-inspired animated looping Shelter Perception SVG & Environment Bar.
- * Shows at a glance whether the player is fully sheltered (rain/wind bouncing off roof),
- * partially sheltered / drafty (broken windows or leaking roof), or exposed outdoors.
+ * Uses the canonical `resolvePlayerEffectiveShelter` so Overworld walking ALWAYS shows Outdoor exposure!
  */
-export function ShelterPerceptionBadge({ node, world }: ShelterPerceptionBadgeProps) {
-  const shelter = inferNodeShelter(node);
-  const roofIntact = node.roofIntact !== false;
-  const drafty = Boolean(node.windowsBroken) || !roofIntact;
+export function ShelterPerceptionBadge({ node, world, player }: ShelterPerceptionBadgeProps) {
+  const eff = resolvePlayerEffectiveShelter(world, player, node);
+  const shelter = eff.shelter;
+  const roofIntact = eff.roofIntact;
+  const drafty = eff.windowsBroken || !roofIntact;
   const weatherKind = world.weather?.kind ?? 'overcast';
   const tempC = Math.round(world.weather?.ambientTempC ?? 17);
   const isWetWeather = weatherKind === 'rain' || weatherKind === 'storm';
 
   const status =
-    shelter === 'indoor_sealed' && !drafty
+    shelter === 'underground_cave'
       ? {
-          label: node.heatSource ? 'Sheltered & Warm' : 'Fully Sheltered',
-          sub: isWetWeather ? 'Dry — rain blocked outside' : 'Intact roof & walls',
-          tone: 'border-emerald-500/35 bg-emerald-950/25 text-emerald-200',
+          label: 'Underground Cave',
+          sub: 'Dry & windproof · Cool & dark',
+          tone: 'border-indigo-500/40 bg-indigo-950/30 text-indigo-200',
           mode: 'sealed' as const,
         }
-      : shelter === 'outdoor'
+      : shelter === 'camp_shelter'
         ? {
-            label: 'Exposed Outdoors',
-            sub: isWetWeather ? 'Direct rain & wind exposure' : 'Open sky',
-            tone: 'border-rose-500/35 bg-rose-950/25 text-rose-200',
-            mode: 'exposed' as const,
-          }
-        : {
-            label: !roofIntact ? 'Leaking Roof' : node.windowsBroken ? 'Drafty Shelter' : 'Covered Canopy',
-            sub: !roofIntact ? 'Rain drips through breach' : 'Overhead cover, open drafts',
-            tone: 'border-amber-500/35 bg-amber-950/25 text-amber-200',
+            label: 'Campfire Shelter',
+            sub: isWetWeather ? 'Warm fire · Partial rain cover' : 'Warm hearth · Open camp',
+            tone: 'border-amber-500/40 bg-amber-950/30 text-amber-200',
             mode: 'partial' as const,
-          };
+          }
+        : shelter === 'indoor_sealed' && !drafty
+          ? {
+              label: eff.heatSource ? 'Sheltered & Warm' : 'Fully Sheltered',
+              sub: isWetWeather ? 'Dry — rain blocked outside' : 'Intact roof & walls',
+              tone: 'border-emerald-500/35 bg-emerald-950/25 text-emerald-200',
+              mode: 'sealed' as const,
+            }
+          : shelter === 'outdoor'
+            ? {
+                label: eff.isOverworld ? 'Overworld · Exposed' : 'Exposed Outdoors',
+                sub: isWetWeather ? 'Direct rain & wind exposure' : 'Open sky',
+                tone: 'border-rose-500/35 bg-rose-950/25 text-rose-200',
+                mode: 'exposed' as const,
+              }
+            : {
+                label: !roofIntact ? 'Leaking Roof' : eff.windowsBroken ? 'Drafty Shelter' : 'Covered Canopy',
+                sub: !roofIntact ? 'Rain drips through breach' : 'Overhead cover, open drafts',
+                tone: 'border-amber-500/35 bg-amber-950/25 text-amber-200',
+                mode: 'partial' as const,
+              };
 
   return (
     <div className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-[11px] ${status.tone}`}>

@@ -13,7 +13,11 @@ import {
   revealFogRadius,
   tickOverworldEntities,
 } from './overworldChunks';
+import { ensureBodyState, inflictWound } from './body';
+import { createInitialClock } from './clock';
+import { advanceSimulationTime } from './simTick';
 import { ensureWorldSchema } from './worldSchema';
+import { inferNodeShelter, resolvePlayerEffectiveShelter } from './worldGraph';
 
 function makeSeededWorld(borderKind?: 'ocean_island' | 'mountain_ring' | 'quarantine_wall'): WorldConfig {
   const map = buildProceduralCampaignMap({
@@ -126,5 +130,81 @@ describe('Seeded Chunked Overworld, Natural Borders, Fog of War & Persistent Roa
     const distBefore = Math.abs(hostile.x + 2 - hostile.x);
     const distAfter = Math.abs(hostile.x + 2 - after.x) + Math.abs(hostile.y - after.y);
     expect(distAfter).toBeLessThanOrEqual(distBefore);
+  });
+
+  it('exposes Overworld players to storm wetness & bleeding via unified resolvePlayerEffectiveShelter and generates atmospheric unexplored labels', () => {
+    const world = makeSeededWorld('ocean_island');
+    world.clock = createInitialClock(10, 0);
+    world.weather = { kind: 'storm', baseTempC: 10, ambientTempC: 8, wind: 60 };
+
+    const anchors = getWorldLandmarkAnchors(world);
+    for (const a of anchors) {
+      expect(a.unexploredLabel).not.toMatch(/unexplored area/i);
+      expect(a.unexploredLabel.length).toBeGreaterThan(4);
+    }
+
+    // Verify new 5-tier shelter variants
+    expect(
+      inferNodeShelter({
+        ...world.campaignMap!.nodes[0],
+        shelter: undefined,
+        title: 'Mossy Limestone Cave',
+        summary: 'A damp underground cavern.',
+      })
+    ).toBe('underground_cave');
+    expect(
+      inferNodeShelter({
+        ...world.campaignMap!.nodes[0],
+        shelter: undefined,
+        title: 'Hilltop Campfire Clearing',
+        summary: 'A warm bivouac beside embers.',
+      })
+    ).toBe('camp_shelter');
+
+    // Player standing OUTSIDE on the Overworld despite currentNodeId being indoor Harbor Safehouse
+    const woundedBody = inflictWound({
+      body: ensureBodyState(undefined),
+      partId: 'Torso_Upper',
+      baseType: 'laceration',
+      severity: 2,
+      cause: 'Test',
+      currentMinute: 600,
+    }).body;
+    const outdoorPlayer = {
+      accountId: 'p1',
+      peerId: 'p1',
+      name: 'Bram',
+      handle: 'bram',
+      color: '#f59e0b',
+      bio: '',
+      persona: 'Scout',
+      role: 'host' as const,
+      hp: Math.round(woundedBody.overallHealth),
+      maxHp: 100,
+      energy: 80,
+      maxEnergy: 100,
+      condition: 'Healthy',
+      currentNodeId: world.campaignMap!.nodes[0].id,
+      spatialPos: { mode: 'overworld' as const, nodeId: world.campaignMap!.nodes[0].id, x: 4, y: 2 },
+      body: woundedBody,
+      bodyTempC: 37.0,
+      inventory: [],
+      gear: [],
+      abilities: [],
+    };
+
+    const eff = resolvePlayerEffectiveShelter(world, outdoorPlayer);
+    expect(eff.shelter).toBe('outdoor');
+    expect(eff.isOverworld).toBe(true);
+
+    const sim = advanceSimulationTime({
+      world,
+      participants: { p1: outdoorPlayer },
+      minutes: 60,
+      skipPursuit: true,
+    });
+    const afterP = sim.participants.p1;
+    expect(afterP.needs!.wetness).toBeGreaterThan(10);
+    expect(afterP.hp).toBeLessThan(outdoorPlayer.hp);
   });
 });

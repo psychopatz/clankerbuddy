@@ -37,25 +37,81 @@ export function inferNodeShelter(node: CampaignMapNode): RoomShelterKind {
   if (node.shelter) return node.shelter;
   const hay = `${node.title} ${node.summary}`.toLowerCase();
   if (
+    /\b(cave|cavern|grotto|mine|mineshaft|tunnel|sewer|catacomb|crypt|dungeon|cellar|subway|bunker|vault)\b/.test(
+      hay
+    )
+  ) {
+    return 'underground_cave';
+  }
+  if (
+    node.kind === 'camp' ||
+    /\b(campfire|campsite|encampment|tent|lean-to|bivouac|bonfire|camp clearing)\b/.test(hay)
+  ) {
+    return 'camp_shelter';
+  }
+  if (
     /\b(underpass|canopy|awning|porch|overhang|loading bay|bus shelter|gas station|pavilion|arcade|portico|dock shed|gazebo|carport)\b/.test(
       hay
     )
   ) {
     return 'covered_open';
   }
-  if (
-    typeof node.indoor === 'boolean' && !node.indoor
-  ) {
+  if (typeof node.indoor === 'boolean' && !node.indoor) {
     return 'outdoor';
   }
   if (
-    /\b(roof|helipad|bridge|courtyard|street|alley|convoy|road|crossing|cliff|deck|plaza|yard|highway)\b/.test(
+    /\b(roof|helipad|bridge|courtyard|street|alley|convoy|road|crossing|cliff|deck|plaza|yard|highway|clearing|woods|forest|meadow|shore|beach|dock|trail)\b/.test(
       hay
     )
   ) {
     return 'outdoor';
   }
   return 'indoor_sealed';
+}
+
+/**
+ * Single Canonical Shelter Resolver used across simulation (`simTick` / `physiology`),
+ * UI (`WorldTab` / `ShelterPerceptionBadge` / `WorldStageCanvas`), and LLM prompts!
+ * Guarantees that walking on the Overworld ALWAYS exposes the player to outdoor rain, wind & temperature.
+ */
+export function resolvePlayerEffectiveShelter(
+  world: Pick<WorldConfig, 'campaignMap'> | null | undefined,
+  player: Pick<CharacterProfile, 'currentNodeId' | 'spatialPos'> | null | undefined,
+  fallbackNode?: CampaignMapNode | null
+): {
+  shelter: RoomShelterKind;
+  isOverworld: boolean;
+  roofIntact: boolean;
+  heatSource: boolean;
+  windowsBroken: boolean;
+} {
+  if (player?.spatialPos?.mode === 'overworld') {
+    return {
+      shelter: 'outdoor',
+      isOverworld: true,
+      roofIntact: false,
+      heatSource: false,
+      windowsBroken: false,
+    };
+  }
+  const node = fallbackNode ?? getPlayerNode(world?.campaignMap, player ?? undefined);
+  if (!node) {
+    return {
+      shelter: 'outdoor',
+      isOverworld: false,
+      roofIntact: false,
+      heatSource: false,
+      windowsBroken: false,
+    };
+  }
+  const shelter = inferNodeShelter(node);
+  return {
+    shelter,
+    isOverworld: false,
+    roofIntact: node.roofIntact !== false && shelter !== 'outdoor',
+    heatSource: Boolean(node.heatSource || shelter === 'camp_shelter'),
+    windowsBroken: Boolean(node.windowsBroken),
+  };
 }
 
 const PASSAGE_LEADS: Record<'survival' | 'fantasy' | 'scifi' | 'horror', string[]> = {

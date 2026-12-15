@@ -16,9 +16,10 @@ import {
   collectWorldTransitionToasts,
   type WorldTransitionToast,
 } from './eventDirector';
+import { ensureBodyState, tickBodyOverMinutes } from './body';
 import { evaluateWorldRules } from './rules';
 import { tickMetabolismOverMinutes } from './metabolism';
-import { ensurePhysiologyNeeds } from './physiology';
+import { ensurePhysiologyNeeds, tickPhysiologyOverMinutes } from './physiology';
 import { coolNpcMoodsOverMinutes } from './socialFeelings';
 import {
   getActiveFacilityCatalog,
@@ -27,6 +28,7 @@ import {
 } from './safehouse';
 import {
   regenWorldGraphOverMinutes,
+  resolvePlayerEffectiveShelter,
   tickEnemyPursuitOverMinutes,
   type EnemyPursuitEvent,
 } from './worldGraph';
@@ -192,23 +194,71 @@ export function advanceSimulationTime(
     }
   }
 
-  // 2c. Unified DinoSystem-Style Stomach & Nutrient Digestion Tick (active whenever Hunger or Thirst is enabled)
-  if (prevWorld.schema?.coreNeeds?.hunger !== false || prevWorld.schema?.coreNeeds?.thirst !== false) {
+  // 2c. Unified Survival Physiology, Body Wounds/Bleeding, Wetness/Insulation & Metabolism Tick
+  {
     const needsPace = prevWorld.schema?.odds?.needsPace ?? 1.0;
+    const hungerOrThirstOn =
+      prevWorld.schema?.coreNeeds?.hunger !== false || prevWorld.schema?.coreNeeds?.thirst !== false;
     const updatedParticipants: Record<string, CharacterProfile> = { ...nextParticipants };
     for (const [accId, p] of Object.entries(nextParticipants)) {
       if (p.body?.deceased) continue;
-      const mTick = tickMetabolismOverMinutes({
-        needs: ensurePhysiologyNeeds(p.needs),
+      let curNeeds = ensurePhysiologyNeeds(p.needs);
+      let curBody = ensureBodyState(p.body);
+      let curTemp = p.bodyTempC ?? 37.0;
+
+      // 1. Body wounds & active bleeding tick
+      const bTick = tickBodyOverMinutes(curBody, safeMinutes);
+      curBody = bTick.body;
+
+      // 2. Thermal, Wetness, Clothing Insulation/Waterproofing & Needs tick (strictly Overworld-aware!)
+      const effShelter = resolvePlayerEffectiveShelter(
+        { campaignMap: nextMap },
+        p
+      );
+      const pTick = tickPhysiologyOverMinutes({
+        needs: curNeeds,
+        body: curBody,
+        bodyTempC: curTemp,
+        gear: p.gear ?? [],
         minutes: safeMinutes,
-        needsPace,
-        clockTotalMinutes: nextClock.totalMinutes,
+        thermal: {
+          ambientTempC: nextWeather.ambientTempC,
+          weather: nextWeather.kind,
+          wind: nextWeather.wind ?? 25,
+          indoor: effShelter.shelter !== 'outdoor',
+          shelter: effShelter.shelter,
+          roofIntact: effShelter.roofIntact,
+          heatSource: effShelter.heatSource,
+          activity: p.spatialPos?.mode === 'overworld' ? 'moderate' : 'idle',
+        },
       });
-      updatedParticipants[accId] = { ...p, needs: mTick.needs };
-      for (const c of mTick.cues) {
-        worldCues.push(`${p.name}: ${c}`);
-        toasts.push({ variant: 'warning', title: `${p.name} · Nutrition`, description: c, durationMs: 4200 });
+      curNeeds = pTick.needs;
+      curBody = pTick.body;
+      curTemp = pTick.bodyTempC;
+
+      // 3. Stomach & Nutrient digestion tick
+      if (hungerOrThirstOn) {
+        const mTick = tickMetabolismOverMinutes({
+          needs: curNeeds,
+          minutes: safeMinutes,
+          needsPace,
+          clockTotalMinutes: nextClock.totalMinutes,
+        });
+        curNeeds = mTick.needs;
+        for (const c of mTick.cues) {
+          worldCues.push(`${p.name}: ${c}`);
+          toasts.push({ variant: 'warning', title: `${p.name} · Nutrition`, description: c, durationMs: 4200 });
+        }
       }
+
+      updatedParticipants[accId] = {
+        ...p,
+        body: curBody,
+        hp: Math.round(curBody.overallHealth),
+        maxHp: 100,
+        bodyTempC: curTemp,
+        needs: curNeeds,
+      };
     }
     nextParticipants = updatedParticipants;
   }

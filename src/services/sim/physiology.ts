@@ -166,19 +166,33 @@ export function tickPhysiologyOverMinutes(params: {
     nextNeeds.sickness = clamp(nextNeeds.sickness - 4 * hours, 0, 100);
   }
 
-  // 5. Local & Core Body Temperature (°C) + Wetness per 17 body parts (3-tier shelter aware!)
+  // 5. Local & Core Body Temperature (°C) + Wetness per 17 body parts (5-tier shelter aware!)
   const resolvedShelter: RoomShelterKind =
     thermal.shelter ?? (thermal.indoor ? 'indoor_sealed' : 'outdoor');
   const roofIntact = thermal.roofIntact !== false;
   const shelterTempBonus =
-    resolvedShelter === 'indoor_sealed' ? 4.5 : resolvedShelter === 'covered_open' ? 1.0 : 0;
+    resolvedShelter === 'indoor_sealed'
+      ? 4.5
+      : resolvedShelter === 'underground_cave'
+        ? Math.max(-6, Math.min(8, 12 - thermal.ambientTempC)) // Caves stabilize near cool 12°C
+        : resolvedShelter === 'camp_shelter'
+          ? 2.0
+          : resolvedShelter === 'covered_open'
+            ? 1.0
+            : 0;
   const windExposure =
-    resolvedShelter === 'indoor_sealed' ? 0 : resolvedShelter === 'covered_open' ? 0.7 : 1.0;
+    resolvedShelter === 'indoor_sealed' || resolvedShelter === 'underground_cave'
+      ? 0
+      : resolvedShelter === 'camp_shelter'
+        ? 0.45
+        : resolvedShelter === 'covered_open'
+          ? 0.7
+          : 1.0;
 
   const effectiveAirTemp =
     thermal.ambientTempC +
     shelterTempBonus +
-    (thermal.heatSource ? 9.0 : 0) -
+    (thermal.heatSource || resolvedShelter === 'camp_shelter' ? 9.0 : 0) -
     (thermal.wind / 100) * 6.5 * windExposure;
 
   const isRainWeather = thermal.weather === 'rain' || thermal.weather === 'storm';
@@ -187,11 +201,15 @@ export function tickPhysiologyOverMinutes(params: {
       ? 0
       : resolvedShelter === 'outdoor'
         ? 1.0
-        : !roofIntact
-          ? 0.25
-          : resolvedShelter === 'covered_open' && thermal.weather === 'storm'
-            ? 0.12
-            : 0;
+        : resolvedShelter === 'camp_shelter'
+          ? thermal.weather === 'storm'
+            ? 0.25
+            : 0.1
+          : !roofIntact
+            ? 0.25
+            : resolvedShelter === 'covered_open' && thermal.weather === 'storm'
+              ? 0.12
+              : 0;
   let sumPartTemp = 0;
   let sumPartWet = 0;
 

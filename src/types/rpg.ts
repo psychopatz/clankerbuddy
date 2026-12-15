@@ -1421,7 +1421,12 @@ export type MapNodeKind =
 
 export type RoomLockType = 'key' | 'code' | 'barricade' | 'power';
 
-export type RoomShelterKind = 'indoor_sealed' | 'covered_open' | 'outdoor';
+export type RoomShelterKind =
+  | 'indoor_sealed'
+  | 'underground_cave'
+  | 'covered_open'
+  | 'camp_shelter'
+  | 'outdoor';
 
 export interface RoomExit {
   toNodeId: string;
@@ -1572,7 +1577,9 @@ export interface CampaignMapNode {
   imageDataUrl?: string;
   /** Grounded simulation properties for Phase R2 World Graph. */
   indoor?: boolean;
-  /** 3-tier physical shelter: fully enclosed indoor, roofed open-air canopy, or open outdoor sky. */
+  /** Playful/atmospheric silhouette label shown on the Overworld before visited (e.g. "Mossy Cave Mouth", "Boarded-Up Shack"). */
+  unexploredHint?: string;
+  /** 5-tier physical shelter: indoor_sealed, underground_cave, covered_open, camp_shelter, or outdoor. */
   shelter?: RoomShelterKind;
   /** True when overhead roof/canopy is intact (false = rain leaks/drips through). */
   roofIntact?: boolean;

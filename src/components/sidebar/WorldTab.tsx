@@ -9,14 +9,12 @@ import {
   Compass,
   Crown,
   DoorOpen,
-  Eye,
   Flame,
   Gift,
   KeyRound,
   Lock,
   MapPin,
   Moon,
-  PackageSearch,
   Rocket,
   ScrollText,
   ShoppingBag,
@@ -51,12 +49,14 @@ import {
   resolveNpcProfile,
 } from '../../services/sim/npcs';
 import { ensureCharacterSkills } from '../../services/sim/skills';
+import { resolveWorldBorder } from '../../services/sim/overworldChunks';
 import {
   computeCoopRoomBonus,
   getFogSafeNodeDisplay,
   getPlayerNode,
   getPlayerVisibleExits,
   hasActiveLightInRoom,
+  inferNodeShelter,
 } from '../../services/sim/worldGraph';
 import { estimateItemBaseValue } from '../../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../../store/useRpgStore';
@@ -71,7 +71,6 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
   const entries = useRpgStore((s) => s.entries);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const summarizeStoryToMemory = useRpgStore((s) => s.summarizeStoryToMemory);
-  const submitEntry = useRpgStore((s) => s.submitEntry);
   const lootCorpseAction = useRpgStore((s) => s.lootCorpseAction);
   const tradeWithNpcAction = useRpgStore((s) => s.tradeWithNpcAction);
   const recruitNpcAction = useRpgStore((s) => s.recruitNpcAction);
@@ -116,7 +115,8 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
     getDaylightPhase(world.clock)
   );
   const coopStatus = myNode ? computeCoopRoomBonus(participants, myNode.id, world.npcs) : null;
-  const uninspectedFeatures = (myNode?.features ?? []).filter((f) => !f.inspected);
+  const isOnOverworld = myProfile?.spatialPos?.mode === 'overworld';
+  const worldBorder = resolveWorldBorder(world);
   const activeEnemies = (myNode?.enemies ?? []).filter((e) => !e.defeated);
   const roomCorpses = (myNode?.corpses ?? []).filter((c) => c.loot.length > 0);
   const roomNpcs = myNode ? getNpcsInRoom(world.npcs, myNode.id) : [];
@@ -132,7 +132,7 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
   const isDead = Boolean(myProfile?.body?.deceased);
 
   return (
-    <>
+    <div className="min-w-0 space-y-3 overflow-x-hidden">
       {/* Campaign Victory Epilogue & Escalating Sector N+1 Card */}
       {campaignCompleted && epilogueStats && (
         <div className="space-y-2.5 rounded-xl border border-violet-400/55 bg-violet-950/35 p-3 text-xs">
@@ -221,194 +221,159 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
         </div>
       )}
 
-      {/* Animated DinoSystem-style Perceived Shelter & Climate HUD + Claimable Safehouse */}
-      {myNode && <ShelterPerceptionBadge node={myNode} world={world} />}
-      {myNode && (
-        <SafehousePanel
-          world={world}
-          node={myNode}
-          actor={myProfile}
-          disabled={aiBusy || isDead}
-        />
-      )}
-      {myNode && (
-        <div className="space-y-2.5 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3 text-xs">
+      {/* Animated DinoSystem-style Perceived Shelter & Climate HUD (strictly Overworld-aware!) */}
+      {myNode && <ShelterPerceptionBadge node={myNode} world={world} player={myProfile} />}
+
+      {isOnOverworld ? (
+        <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-zinc-900/60 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-100">
-              <MapPin className="h-3.5 w-3.5 text-amber-400" />
-              {myNode.title}
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-200">
+              <Compass className="h-3.5 w-3.5 text-emerald-400" />
+              Exploring Overworld
             </span>
-            <div className="flex flex-wrap gap-1 font-mono text-[9px]">
-              <span className="rounded bg-zinc-950 px-1.5 py-0.5 text-zinc-300">
-                {myNode.indoor ? 'INDOOR' : 'OUTDOOR'}
-              </span>
-              {myNode.renewable && (
-                <span
-                  className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200"
-                  title={`Natural/renewable area — searched spots refresh every ~${myNode.renewHours ?? 24}h`}
-                >
-                  ♻️ RENEWABLE
-                </span>
-              )}
-              {myNode.heatSource && (
-                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
-                  HEATED
-                </span>
-              )}
-              {lightStatus.isDark && !lightStatus.hasLight && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-indigo-950/90 px-1.5 py-0.5 text-indigo-200">
-                  <Moon className="h-2.5 w-2.5" />
-                  DARK (+1 Die)
-                </span>
-              )}
-              {(myNode.noiseLevel ?? 0) >= 25 && (
-                <span className="rounded bg-rose-950/80 px-1.5 py-0.5 text-rose-200">
-                  NOISE {myNode.noiseLevel}%
-                </span>
-              )}
-              {coopStatus && coopStatus.bonus > 0 && (
-                <span
-                  className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200"
-                  title={`Together here: ${coopStatus.allyNames.join(', ')}`}
-                >
-                  CO-OP +1
-                </span>
-              )}
-            </div>
+            <span className="rounded bg-rose-950/60 px-1.5 py-0.5 font-mono text-[9px] text-rose-200">
+              OUTDOOR
+            </span>
           </div>
-
-          {/* Primary Room Actions: Unified through submitEntry so GM always narrates & advances turn */}
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              disabled={aiBusy || isDead || uninspectedFeatures.length === 0}
-              onClick={() =>
-                submitEntry(
-                  'action',
-                  `Inspect ${uninspectedFeatures[0]?.name || myNode.title}`,
-                  { forceRoll: false }
-                )
-              }
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/35 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-900/50 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Inspect room features to uncover hidden exits, keys, and clues (+12m)"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              {uninspectedFeatures.length > 0
-                ? `Inspect (${uninspectedFeatures.length})`
-                : 'Inspected'}
-            </button>
-            <button
-              type="button"
+          <p className="text-[11px] leading-relaxed text-zinc-400">
+            Exposed to weather, wind chill &amp; rain. Walk onto any revealed landmark to enter shelter, or press <kbd className="rounded bg-zinc-800 px-1 font-mono text-[9px] text-zinc-200">Space</kbd> to End Turn.
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-zinc-300">
+            <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5">
+              Perimeter: {worldBorder.label}
+            </span>
+            <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5">
+              Roaming: {(world.overworldEntities ?? []).filter((e) => !e.defeated && e.hp > 0).length} active
+            </span>
+          </div>
+        </div>
+      ) : (
+        <>
+          {myNode && (
+            <SafehousePanel
+              world={world}
+              node={myNode}
+              actor={myProfile}
               disabled={aiBusy || isDead}
-              onClick={() => {
-                const nextSpot = (myNode.spots ?? []).find((sp) => !sp.searched);
-                submitEntry(
-                  'action',
-                  nextSpot
-                    ? `Search ${nextSpot.name} for supplies`
-                    : `Scavenge ${myNode.title} for supplies`,
-                  { forceRoll: false }
-                );
-              }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-900/45 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Search grounded room containers for supplies (+20m)"
-            >
-              <PackageSearch className="h-3.5 w-3.5" />
-              Search Spot
-            </button>
-          </div>
-
-          {/* Abstracted Grounded Room Spots (Containers & Loot Locations) */}
-          {myNode.spots && myNode.spots.length > 0 && (
-            <div className="space-y-1 border-t border-zinc-800/75 pt-2">
-              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
-                <span>Searchable Spots</span>
-                <span className="font-mono text-[9px] text-zinc-400">
-                  {myNode.spots.filter((s) => !s.searched).length}/{myNode.spots.length} unchecked
+            />
+          )}
+          {myNode && (
+            <div className="min-w-0 space-y-2.5 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-zinc-100">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span className="truncate">{myNode.title}</span>
                 </span>
-              </div>
-              {myNode.spots.map((spot) => (
-                <div
-                  key={spot.id}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-zinc-950/75 px-2 py-1 text-[11px]"
-                >
-                  <div className="min-w-0">
-                    <div
-                      className={`truncate ${
-                        spot.searched ? 'text-zinc-500' : 'text-zinc-200'
-                      }`}
-                    >
-                      {spot.name}
-                    </div>
-                    {spot.searched && (
-                      <div className="truncate font-mono text-[9px] text-emerald-400/85">
-                        {spot.foundItemNames && spot.foundItemNames.length > 0
-                          ? `Found: ${spot.foundItemNames.join(', ')}`
-                          : 'Picked clean'}
-                      </div>
-                    )}
-                  </div>
-                  {!spot.searched ? (
-                    <button
-                      type="button"
-                      disabled={aiBusy || isDead}
-                      onClick={() =>
-                        submitEntry('action', `Search ${spot.name} for supplies`, {
-                          forceRoll: false,
-                        })
-                      }
-                      className="shrink-0 rounded border border-amber-500/35 bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-900/55 disabled:opacity-40"
-                    >
-                      Search
-                    </button>
-                  ) : (
-                    <span className="shrink-0 font-mono text-[9px] text-zinc-500">
-                      searched
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Inspectable Features */}
-          {myNode.features && myNode.features.length > 0 && (
-            <div className="space-y-1 border-t border-zinc-800/75 pt-2">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Room Features
-              </div>
-              {myNode.features.map((feat) => (
-                <div
-                  key={feat.id}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-zinc-950/75 px-2 py-1 text-[11px]"
-                >
-                  <span
-                    className={`truncate ${
-                      feat.inspected ? 'text-zinc-500 line-through' : 'text-zinc-200'
-                    }`}
-                  >
-                    {feat.name}
+                <div className="flex flex-wrap gap-1 font-mono text-[9px]">
+                  <span className="rounded bg-zinc-950 px-1.5 py-0.5 uppercase text-zinc-300">
+                    {inferNodeShelter(myNode).replace('_', ' ')}
                   </span>
-                  {!feat.inspected ? (
-                    <button
-                      type="button"
-                      disabled={aiBusy || isDead}
-                      onClick={() =>
-                        submitEntry('action', `Inspect ${feat.name}`, { forceRoll: false })
-                      }
-                      className="shrink-0 rounded border border-sky-500/35 bg-sky-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-900/55 disabled:opacity-40"
+                  {myNode.renewable && (
+                    <span
+                      className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200"
+                      title={`Natural/renewable area — searched spots refresh every ~${myNode.renewHours ?? 24}h`}
                     >
-                      Inspect
-                    </button>
-                  ) : (
-                    <span className="shrink-0 font-mono text-[9px] text-emerald-400/80">
-                      checked
+                      ♻️ RENEWABLE
+                    </span>
+                  )}
+                  {(myNode.heatSource || inferNodeShelter(myNode) === 'camp_shelter') && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
+                      HEATED
+                    </span>
+                  )}
+                  {lightStatus.isDark && !lightStatus.hasLight && (
+                    <span className="inline-flex items-center gap-0.5 rounded bg-indigo-950/90 px-1.5 py-0.5 text-indigo-200">
+                      <Moon className="h-2.5 w-2.5" />
+                      DARK (+1 Die)
+                    </span>
+                  )}
+                  {(myNode.noiseLevel ?? 0) >= 25 && (
+                    <span className="rounded bg-rose-950/80 px-1.5 py-0.5 text-rose-200">
+                      NOISE {myNode.noiseLevel}%
+                    </span>
+                  )}
+                  {coopStatus && coopStatus.bonus > 0 && (
+                    <span
+                      className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200"
+                      title={`Together here: ${coopStatus.allyNames.join(', ')}`}
+                    >
+                      CO-OP +1
                     </span>
                   )}
                 </div>
-              ))}
-            </div>
-          )}
+              </div>
+
+              {/* Grounded Room Spots (Read-Only Inventory — walk up & press [E] on stage to scavenge!) */}
+              {myNode.spots && myNode.spots.length > 0 && (
+                <div className="space-y-1 border-t border-zinc-800/75 pt-2">
+                  <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-zinc-500">
+                    <span>Searchable Spots</span>
+                    <span className="shrink-0 font-mono text-[9px] text-zinc-400">
+                      {myNode.spots.filter((s) => !s.searched).length}/{myNode.spots.length} left
+                    </span>
+                  </div>
+                  {myNode.spots.map((spot) => (
+                    <div
+                      key={spot.id}
+                      className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-zinc-950/75 px-2 py-1 text-[11px]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className={`truncate ${
+                            spot.searched ? 'text-zinc-500' : 'text-zinc-200'
+                          }`}
+                        >
+                          {spot.name}
+                        </div>
+                        {spot.searched && (
+                          <div className="truncate font-mono text-[9px] text-emerald-400/85">
+                            {spot.foundItemNames && spot.foundItemNames.length > 0
+                              ? `Found: ${spot.foundItemNames.join(', ')}`
+                              : 'Picked clean'}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 font-mono text-[9px] ${
+                          spot.searched ? 'text-zinc-500' : 'text-amber-300/80'
+                        }`}
+                      >
+                        {spot.searched ? 'searched' : 'unchecked'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Inspectable Features (Read-Only Status — approach on stage & press [E]!) */}
+              {myNode.features && myNode.features.length > 0 && (
+                <div className="space-y-1 border-t border-zinc-800/75 pt-2">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    Room Features
+                  </div>
+                  {myNode.features.map((feat) => (
+                    <div
+                      key={feat.id}
+                      className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-zinc-950/75 px-2 py-1 text-[11px]"
+                    >
+                      <span
+                        className={`min-w-0 flex-1 truncate ${
+                          feat.inspected ? 'text-zinc-500 line-through' : 'text-zinc-200'
+                        }`}
+                      >
+                        {feat.name}
+                      </span>
+                      <span
+                        className={`shrink-0 font-mono text-[9px] ${
+                          feat.inspected ? 'text-emerald-400/80' : 'text-sky-300/80'
+                        }`}
+                      >
+                        {feat.inspected ? 'checked' : 'unchecked'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
           {/* Discovered Exits, Backtracking & Key/Lock Puzzles */}
           {myVisibleExits.length > 0 && (
@@ -511,10 +476,12 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
             </div>
           )}
         </div>
+          )}
+        </>
       )}
 
-      {/* Grounded Room-Bound NPCs, Traders & Followers */}
-      {roomNpcs.length > 0 && (
+      {/* Grounded Room-Bound NPCs, Traders & Followers (hidden while outside on the Overworld!) */}
+      {!isOnOverworld && roomNpcs.length > 0 && (
         <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-zinc-900/55 p-3 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
@@ -1079,6 +1046,6 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
           </div>
         )}
       </div>
-    </>
+    </div>
   );
 }
