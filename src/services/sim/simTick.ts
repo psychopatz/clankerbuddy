@@ -19,7 +19,7 @@ import {
 import { ensureBodyState, tickBodyOverMinutes } from './body';
 import { evaluateWorldRules } from './rules';
 import { tickMetabolismOverMinutes } from './metabolism';
-import { getActorStaminaState } from './primitives';
+import { computeNutrientAndMoraleModifiers, getActorStaminaState } from './primitives';
 import {
   deriveCharacterCondition,
   ensurePhysiologyNeeds,
@@ -212,8 +212,16 @@ export function advanceSimulationTime(
       let curBody = ensureBodyState(p.body);
       let curTemp = p.bodyTempC ?? 37.0;
 
-      // 1. Body wounds & active bleeding tick
-      const bTick = tickBodyOverMinutes(curBody, safeMinutes);
+      // 1. Body wounds & active bleeding tick (intertwined with sleep, wetness, starvation, dehydration & Protein!)
+      const nutMods = computeNutrientAndMoraleModifiers(curNeeds);
+      const bTick = tickBodyOverMinutes(curBody, safeMinutes, {
+        sleeping: Boolean(p.isSleeping),
+        wetness: curNeeds.wetness,
+        hypothermic: curTemp <= 35.0,
+        starving: curNeeds.hunger >= 90,
+        dehydrated: curNeeds.thirst >= 90,
+        firstAidRecoveryMult: nutMods.proteinHealMult,
+      });
       curBody = bTick.body;
 
       // 2. Thermal, Wetness, Clothing Insulation/Waterproofing & Needs tick (strictly Overworld-aware!)

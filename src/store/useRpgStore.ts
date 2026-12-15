@@ -283,6 +283,7 @@ import {
   derivePrimitivesFromLegacyStats,
   getActorBasePrimitives,
   matchCustomSkillForAction,
+  getActorStaminaState,
   recoverActorStamina,
   spendActorStamina,
 } from '../services/sim/primitives';
@@ -2751,8 +2752,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
       : Math.max(12, Math.round(hrs * 24 + (clampedMins <= 20 ? 18 : 0)));
     const nextParticipants: Record<string, CharacterProfile> = {};
     for (const [id, p] of Object.entries(sim.participants)) {
-      const nextEnergy = Math.min(p.maxEnergy, p.energy + staminaGain);
-      const nextExertion = Math.max(0, Math.min(100, Math.round(100 - (nextEnergy / Math.max(1, p.maxEnergy)) * 100)));
+      const capState = getActorStaminaState(p);
+      const starvingHalve = (p.needs?.hunger ?? 0) >= 85 ? 0.5 : 1;
+      const effectiveGain = Math.round(staminaGain * starvingHalve);
+      const nextEnergy = Math.min(capState.effectiveCap, p.energy + effectiveGain);
+      const nextExertion = Math.max(
+        0,
+        Math.min(100, Math.round(100 - (nextEnergy / Math.max(1, capState.max)) * 100))
+      );
       if (isSleepSkip && p.needs) {
         const pNodeId = p.currentNodeId || sim.world.campaignMap?.activeNodeId;
         const pNode = sim.world.campaignMap?.nodes.find((n) => n.id === pNodeId);
@@ -9218,7 +9225,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const actor = myAccId ? state.participants[myAccId] : undefined;
       if (!state.world || !actor) return;
       const mins = Math.max(10, Math.min(60, Math.round(minutes)));
-      const staminaGain = Math.round(mins * 2.2); // ~44 Stamina per 20m breather
+      const starvingHalve = (actor.needs?.hunger ?? 0) >= 85 ? 0.5 : 1;
+      const staminaGain = Math.round(mins * 2.2 * starvingHalve); // ~44 Stamina per 20m breather (halved if starving)
       const rec = recoverActorStamina(actor, staminaGain);
       const sim = advanceSimulationTime({
         world: state.world,
@@ -9235,7 +9243,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       persistCurrentRoom();
       const capHint =
         rec.stamina.tiredCapPct < 100
-          ? ` (capped at ${rec.stamina.tiredCapPct}% by Tiredness — sleep to lift cap)`
+          ? ` (capped at ${rec.stamina.tiredCapPct}% by ${rec.stamina.capReason || 'condition'})`
           : '';
       get().pushToast({
         variant: 'success',

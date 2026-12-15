@@ -916,18 +916,8 @@ export function tickBodyOverMinutes(
     }
   }
 
-  // Systemic hypothermia / starvation / dehydration organ stress
-  const systemicDrain =
-    (options.hypothermic ? 6 : 0) +
-    (options.starving ? 3 : 0) +
-    (options.dehydrated ? 5 : 0);
-  if (systemicDrain > 0) {
-    const drain = systemicDrain * hours;
-    for (const partId of BODY_PART_ORDER) {
-      next.parts[partId].health = clamp(next.parts[partId].health - drain, 0, 100);
-    }
-  }
-
+  // Systemic hypothermia / starvation / dehydration drain is owned canonically by
+  // `physiology.ts` (`body.systemicDamage`), avoiding double-drain across body parts.
   const synced = syncBodySummary(next);
   if (synced.deceased && !body.deceased) {
     synced.deathCause =
