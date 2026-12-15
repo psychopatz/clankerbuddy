@@ -264,33 +264,137 @@ export function deriveMaxStaminaFromVitality(vitality: number): number {
 export interface StaminaState {
   current: number;
   max: number;
-  /** Effective max stamina after Tiredness (Sleep Debt) cap. */
+  /** Effective max stamina after all active physiological bottlenecks (Incapacitated, Dehydrated, Cold, Tired, etc.). */
   effectiveCap: number;
   pct: number;
+  /** Lowest active stamina cap percentage (25..100). Kept as `tiredCapPct` for backward compatibility. */
   tiredCapPct: number;
+  /** Human-readable bottleneck label when `tiredCapPct < 100` (e.g., "Incapacitated", "Dehydrated", "Tired"). */
+  capReason?: string;
   state: 'fresh' | 'winded' | 'exhausted';
+}
+
+export interface NutrientMoraleModifiers {
+  /** Carry capacity multiplier from Protein (0.80 when <25%, 1.0 normal). */
+  proteinCarryMult: number;
+  /** Systemic/wound healing multiplier from Protein (0.50 when <25%, 1.25 when >=65%). */
+  proteinHealMult: number;
+  /** Physical/melee roll modifier from Protein (-1 when <25%, 0 normal). */
+  proteinPhysicalMod: number;
+  /** Sickness/infection buildup multiplier from Vitamin C (2.0 when <25%, 0.5 when >=65%). */
+  vitaminCImmunityMult: number;
+  /** Passive sickness clearance per hour when Vitamin C >= 65% (-6/hr). */
+  vitaminCSicknessClearPerHr: number;
+  /** Focus/perception modifier from Boredom (-2 at >=95%, -1 at >=75%, 0 normal). */
+  boredomFocusMod: number;
+  /** Sleep quality multiplier from Boredom (0.85 when >=85%, 1.0 normal). */
+  boredomSleepMult: number;
+  /** Metabolic warmth °C shift from Calories (+0.4 when >=50%, -0.5 when <=10%). */
+  calorieWarmthC: number;
+  /** Active human-readable modifier chips for Vitals UI. */
+  activeEffects: string[];
+}
+
+/**
+ * Single canonical resolver for Protein, Vitamin C, Boredom & Calorie gameplay effects.
+ */
+export function computeNutrientAndMoraleModifiers(
+  needs?: CharacterProfile['needs'] | null
+): NutrientMoraleModifiers {
+  const protein = needs?.metabolism?.protein ?? 65;
+  const vitC = needs?.metabolism?.vitaminC ?? 65;
+  const calories = needs?.metabolism?.calories ?? Math.max(0, 100 - (needs?.hunger ?? 15));
+  const boredom = needs?.boredom ?? 0;
+
+  const proteinCarryMult = protein < 25 ? 0.8 : 1.0;
+  const proteinHealMult = protein < 25 ? 0.5 : protein >= 65 ? 1.25 : 1.0;
+  const proteinPhysicalMod = protein < 25 ? -1 : 0;
+
+  const vitaminCImmunityMult = vitC < 25 ? 2.0 : vitC >= 65 ? 0.5 : 1.0;
+  const vitaminCSicknessClearPerHr = vitC >= 65 ? 6 : 0;
+
+  const boredomFocusMod = boredom >= 95 ? -2 : boredom >= 75 ? -1 : 0;
+  const boredomSleepMult = boredom >= 85 ? 0.85 : 1.0;
+
+  const calorieWarmthC = calories >= 50 ? 0.4 : calories <= 10 ? -0.5 : 0;
+
+  const activeEffects: string[] = [];
+  if (protein < 25) activeEffects.push('Low Protein: -50% Healing, -20% Carry, -1 Might');
+  else if (protein >= 65) activeEffects.push('High Protein: +25% Sleep Healing');
+  if (vitC < 25) activeEffects.push('Low Vitamin C: 2x Infection & Sickness');
+  else if (vitC >= 65) activeEffects.push('Strong Immunity (Vit C): -50% Infection');
+  if (boredom >= 95) activeEffects.push('Severe Boredom: -2 Focus, +Stress');
+  else if (boredom >= 75) activeEffects.push('Restless (Boredom): -1 Focus, +Stress');
+  if (calories <= 10) activeEffects.push('Empty Fuel: -0.5°C Body Heat');
+
+  return {
+    proteinCarryMult,
+    proteinHealMult,
+    proteinPhysicalMod,
+    vitaminCImmunityMult,
+    vitaminCSicknessClearPerHr,
+    boredomFocusMod,
+    boredomSleepMult,
+    calorieWarmthC,
+    activeEffects,
+  };
 }
 
 /**
  * Unified Stamina Primitive (short-term physical wind, synced 1:1 with `needs.exertion`).
- * Separate from Tiredness (`needs.fatigue`, long-term sleep debt):
- * - High Tiredness (>=70% Drowsy / >=90% Collapsing) caps max Stamina recovery at 75% / 50%!
+ * Intertwined across ALL live physical states — picks the strictest active bottleneck:
+ * - Incapacitated (HP <= 22%): 25% cap
+ * - Hypothermia (<= 35.2°C) / Heatstroke (>= 39.2°C): 50% cap
+ * - Tiredness (>= 90% / >= 70%): 50% / 75% cap
+ * - Severe Dehydration (thirst >= 85%): 55% cap
+ * - Injured (HP <= 55%): 65% cap
+ * - Starvation (hunger >= 85%): 65% cap
  */
 export function getActorStaminaState(
-  actor?: Pick<CharacterProfile, 'primitives' | 'stats' | 'needs'> | null
+  actor?: Pick<CharacterProfile, 'primitives' | 'stats' | 'needs' | 'body' | 'hp' | 'bodyTempC'> | null
 ): StaminaState {
   const base = getActorBasePrimitives(actor);
   const max = deriveMaxStaminaFromVitality(base.vitality);
   const fatigue = Math.max(0, Math.min(100, actor?.needs?.fatigue ?? 10));
-  const tiredCapPct = fatigue >= 90 ? 50 : fatigue >= 70 ? 75 : 100;
-  const effectiveCap = Math.round((max * tiredCapPct) / 100);
+  const thirst = Math.max(0, Math.min(100, actor?.needs?.thirst ?? 15));
+  const hunger = Math.max(0, Math.min(100, actor?.needs?.hunger ?? 15));
+  const hp = actor?.body?.overallHealth ?? actor?.hp ?? 100;
+  const bodyTempC = actor?.bodyTempC ?? 37.0;
+
+  let capPct = 100;
+  let capReason: string | undefined;
+  const applyCap = (pct: number, reason: string) => {
+    if (pct < capPct) {
+      capPct = pct;
+      capReason = reason;
+    }
+  };
+
+  if (actor?.body?.deceased || hp <= 0) {
+    applyCap(0, 'Deceased');
+  } else if (actor?.body?.incapacitated || hp <= 22) {
+    applyCap(25, 'Incapacitated');
+  } else if (hp <= 55) {
+    applyCap(65, 'Injured');
+  }
+
+  if (bodyTempC <= 35.2) applyCap(50, 'Hypothermic');
+  else if (bodyTempC >= 39.2) applyCap(50, 'Overheated');
+
+  if (fatigue >= 90) applyCap(50, 'Tired');
+  else if (fatigue >= 70) applyCap(75, 'Drowsy');
+
+  if (thirst >= 85) applyCap(55, 'Dehydrated');
+  if (hunger >= 85) applyCap(65, 'Starving');
+
+  const effectiveCap = Math.round((max * capPct) / 100);
   const exertion = Math.max(0, Math.min(100, actor?.needs?.exertion ?? 5));
   const rawCurrent = Math.round(((100 - exertion) * max) / 100);
   const current = Math.max(0, Math.min(effectiveCap, rawCurrent));
   const pct = Math.max(0, Math.min(100, Math.round((current / Math.max(1, max)) * 100)));
   const state: StaminaState['state'] =
-    pct <= 5 ? 'exhausted' : pct < 25 ? 'winded' : 'fresh';
-  return { current, max, effectiveCap, pct, tiredCapPct, state };
+    pct <= 5 || capPct <= 25 ? 'exhausted' : pct < 25 || capPct <= 55 ? 'winded' : 'fresh';
+  return { current, max, effectiveCap, pct, tiredCapPct: capPct, capReason, state };
 }
 
 /**

@@ -1,3 +1,4 @@
+import { computeNutrientAndMoraleModifiers } from '../../../services/sim/primitives';
 import { useRpgStore } from '../../../store/useRpgStore';
 import type { CharacterProfile, PhysiologyNeeds } from '../../../types/rpg';
 import { StomachMetabolismWidget } from '../../SurvivalPerceptionHud';
@@ -29,6 +30,7 @@ export function VitalsNeedsSection({
 }: VitalsNeedsSectionProps) {
   const toggleSleepAction = useRpgStore((s) => s.toggleSleepAction);
   const isSleeping = Boolean(actor.isSleeping);
+  const nutMods = computeNutrientAndMoraleModifiers(needs);
 
   return (
     <div className="space-y-2.5">
@@ -89,6 +91,19 @@ export function VitalsNeedsSection({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {nutMods.activeEffects.length > 0 && (
+        <div className="flex flex-wrap gap-1 pt-0.5">
+          {nutMods.activeEffects.map((eff) => (
+            <span
+              key={eff}
+              className="rounded border border-zinc-700/80 bg-zinc-900/90 px-1.5 py-0.5 text-[9px] text-zinc-300"
+            >
+              {eff}
+            </span>
+          ))}
         </div>
       )}
     </div>

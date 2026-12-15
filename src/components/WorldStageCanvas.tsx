@@ -495,7 +495,12 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       else if (dy < 0) setFacing('up');
       else if (dy > 0) setFacing('down');
 
-      const cfg = STANCE_CONFIG[stance];
+      const isIncapacitated = Boolean(
+        myProfile?.body?.incapacitated || (myProfile?.hp ?? 100) <= 22
+      );
+      const effectiveStance: MoveStance =
+        stance === 'sprint' && isIncapacitated ? 'walk' : stance;
+      const cfg = STANCE_CONFIG[effectiveStance];
       let targetX = pos.x;
       let targetY = pos.y;
       let movedSteps = 0;
@@ -579,7 +584,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
       if (movedSteps === 0) return;
 
-      const staminaCost = viewMode === 'overworld' ? cfg.overworldCost : cfg.interiorCost;
+      const baseStepCost = viewMode === 'overworld' ? cfg.overworldCost : cfg.interiorCost;
+      const dehydratedPenalty = (myProfile?.needs?.thirst ?? 0) >= 85 ? 1.4 : 1;
+      const staminaCost = Math.max(1, Math.round(baseStepCost * dehydratedPenalty));
       const mins = viewMode === 'overworld' ? 10 : 1;
       const ok = spendAdventureStep(staminaCost, mins, cfg.noise);
       if (!ok) {

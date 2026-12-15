@@ -7,6 +7,8 @@ import { createHealthyBody, inflictWound } from './body';
 import {
   awardCustomSkillXp,
   buildSpeedByAccountMap,
+  computeNutrientAndMoraleModifiers,
+  getActorStaminaState,
   buildTurnOrderRibbonSlots,
   clampCharacterPrimitives,
   computeEffectivePrimitives,
@@ -256,5 +258,49 @@ describe('v0.20.0 Universal Primitives, Custom Skills & Darkest Dungeon Turn-Ord
     });
     expect(bustRes.entryAffliction).toBeDefined();
     expect(bustRes.bonusPrimitive).toBeUndefined();
+  });
+
+  it('caps Stamina dynamically on Incapacitated/Dehydrated/Hypothermic states and computes Protein/Vitamin C/Boredom modifiers', () => {
+    const incapActor = makePlayer({
+      accountId: 'a-incap',
+      name: 'Wounded',
+      hp: 18,
+      primitives: { vitality: 4, speed: 1, charisma: 1, perception: 1 }, // max stamina 120
+      needs: {
+        hunger: 20,
+        thirst: 95,
+        fatigue: 15,
+        exertion: 0,
+        boredom: 98,
+        stress: 10,
+        pain: 0,
+        wetness: 0,
+        sickness: 0,
+        metabolism: {
+          stomachFill: 0,
+          calories: 8,
+          protein: 15,
+          vitaminC: 18,
+          nausea: 0,
+          pendingCalories: 0,
+          pendingProtein: 0,
+          pendingVitaminC: 0,
+        },
+      },
+    });
+    const st = getActorStaminaState(incapActor);
+    expect(st.tiredCapPct).toBe(25);
+    expect(st.capReason).toBe('Incapacitated');
+    expect(st.effectiveCap).toBe(30);
+    expect(st.current).toBe(30);
+    expect(st.state).toBe('exhausted');
+
+    const mods = computeNutrientAndMoraleModifiers(incapActor.needs);
+    expect(mods.proteinHealMult).toBe(0.5);
+    expect(mods.proteinCarryMult).toBe(0.8);
+    expect(mods.proteinPhysicalMod).toBe(-1);
+    expect(mods.vitaminCImmunityMult).toBe(2.0);
+    expect(mods.boredomFocusMod).toBe(-2);
+    expect(mods.calorieWarmthC).toBe(-0.5);
   });
 });

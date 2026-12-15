@@ -679,12 +679,12 @@ export function BodyInspectorPanel() {
                     {stamina.current}/{stamina.max}
                   </span>
                   <span className="text-[9px] text-zinc-400">
-                    {stamina.state === 'exhausted'
-                      ? 'Exhausted (-2 SPD)'
-                      : stamina.state === 'winded'
-                        ? 'Winded (-1 SPD)'
-                        : stamina.tiredCapPct < 100
-                          ? `Cap ${stamina.tiredCapPct}% (Tired)`
+                    {stamina.tiredCapPct < 100
+                      ? `Cap ${stamina.tiredCapPct}% (${stamina.capReason || 'Limited'})`
+                      : stamina.state === 'exhausted'
+                        ? 'Exhausted (-2 SPD)'
+                        : stamina.state === 'winded'
+                          ? 'Winded (-1 SPD)'
                           : 'Fresh'}
                   </span>
                 </div>

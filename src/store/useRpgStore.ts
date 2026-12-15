@@ -9990,7 +9990,22 @@ export const useRpgStore = create<RpgState>((set, get) => {
             overworldFog: fogRes.nextFog,
             overworldEntities: nextEnts,
           };
-          set({ world: nextWorld });
+          // Exploring new Overworld chunks clears Boredom (-12)!
+          const curP = get().participants[acctId];
+          const updatedParticipants =
+            fogRes.newlyRevealedChunks.length > 0 && curP?.needs
+              ? {
+                  ...get().participants,
+                  [acctId]: {
+                    ...curP,
+                    needs: {
+                      ...curP.needs,
+                      boredom: Math.max(0, Math.round(curP.needs.boredom - 12)),
+                    },
+                  },
+                }
+              : get().participants;
+          set({ world: nextWorld, participants: updatedParticipants });
           persistCurrentRoom();
           broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
         }
@@ -10164,7 +10179,22 @@ export const useRpgStore = create<RpgState>((set, get) => {
         npcs: workingNpcs,
         activeThreads: res.threads,
       };
-      set({ world: nextWorld, activeThreadId: res.thread.id });
+      // Talking with NPCs or teammates relieves Boredom (-15)!
+      const talkingActor = state.participants[acctId];
+      const nextParticipants =
+        talkingActor?.needs && talkingActor.needs.boredom > 0
+          ? {
+              ...state.participants,
+              [acctId]: {
+                ...talkingActor,
+                needs: {
+                  ...talkingActor.needs,
+                  boredom: Math.max(0, Math.round(talkingActor.needs.boredom - 15)),
+                },
+              },
+            }
+          : state.participants;
+      set({ world: nextWorld, participants: nextParticipants, activeThreadId: res.thread.id });
 
       // LLM-First Daily NPC Greeting: generate 1 natural contextual spoken greeting via the active LLM once per day
       // (zero hardcoded canned phrases!).

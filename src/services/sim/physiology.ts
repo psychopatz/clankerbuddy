@@ -12,6 +12,7 @@ import type {
 import { BODY_PART_ORDER, getTotalWoundPain, syncBodySummary } from './body';
 import { getCarryCapacityKg, getPartThermalGear, getTotalCarryWeightKg } from './equipment';
 import { createInitialMetabolism, ensureMetabolismState } from './metabolism';
+import { computeNutrientAndMoraleModifiers } from './primitives';
 import {
   DEFAULT_CORE_NEEDS,
   ensureCharacterMeters,
@@ -142,17 +143,20 @@ export function tickPhysiologyOverMinutes(params: {
     }
   }
 
+  const nutMods = computeNutrientAndMoraleModifiers(nextNeeds);
+
   // 3. Boredom & Stress
   if (thermal.activity === 'idle' && thermal.indoor) {
     nextNeeds.boredom = clamp(nextNeeds.boredom + 12 * hours, 0, 100);
   } else if (thermal.activity === 'moderate' || thermal.activity === 'heavy') {
     nextNeeds.boredom = clamp(nextNeeds.boredom - 14 * hours, 0, 100);
   }
-  if (nextNeeds.boredom > 65) {
-    nextNeeds.stress = clamp(nextNeeds.stress + 5 * hours, 0, 100);
+  if (nextNeeds.boredom >= 65) {
+    const stressRate = nextNeeds.boredom >= 90 ? 10 : 5;
+    nextNeeds.stress = clamp(nextNeeds.stress + stressRate * hours, 0, 100);
   }
 
-  // 4. Pain & Infection Sickness synced from 17-part body
+  // 4. Pain & Infection Sickness synced from 17-part body (intertwined with Vitamin C immunity!)
   nextNeeds.pain = getTotalWoundPain(nextBody);
   let maxInfection = 0;
   for (const partId of BODY_PART_ORDER) {
@@ -161,9 +165,14 @@ export function tickPhysiologyOverMinutes(params: {
     }
   }
   if (maxInfection >= 40) {
-    nextNeeds.sickness = clamp(nextNeeds.sickness + (maxInfection / 12) * hours, 0, 100);
+    nextNeeds.sickness = clamp(
+      nextNeeds.sickness + (maxInfection / 12) * nutMods.vitaminCImmunityMult * hours,
+      0,
+      100
+    );
   } else if (nextNeeds.sickness > 0) {
-    nextNeeds.sickness = clamp(nextNeeds.sickness - 4 * hours, 0, 100);
+    const clearRate = 4 + nutMods.vitaminCSicknessClearPerHr;
+    nextNeeds.sickness = clamp(nextNeeds.sickness - clearRate * hours, 0, 100);
   }
 
   // 5. Local & Core Body Temperature (°C) + Wetness per 17 body parts (5-tier shelter aware!)
@@ -246,7 +255,11 @@ export function tickPhysiologyOverMinutes(params: {
     partWet = clamp(partWet, 0, 100);
 
     const feverOffset = nextNeeds.sickness >= 35 ? (nextNeeds.sickness / 100) * 2.2 : 0;
-    const targetPartTemp = clamp(37.0 + heatBalance * 0.19 + feverOffset, 31.0, 41.5);
+    const targetPartTemp = clamp(
+      37.0 + heatBalance * 0.19 + feverOffset + nutMods.calorieWarmthC,
+      31.0,
+      41.5
+    );
     const blend = clamp(hours * 1.15, 0.08, 0.85);
     const newPartTemp = Number((prevPart.tempC + (targetPartTemp - prevPart.tempC) * blend).toFixed(2));
 
@@ -262,9 +275,13 @@ export function tickPhysiologyOverMinutes(params: {
   const nextBodyTempC = Number((sumPartTemp / BODY_PART_ORDER.length).toFixed(1));
   nextNeeds.wetness = Math.round(sumPartWet / BODY_PART_ORDER.length);
 
-  // Soaked + chilly air increases sickness/cold risk & drains extra stamina
+  // Soaked + chilly air increases sickness/cold risk (2x faster when Vitamin C is low!) & drains extra stamina
   if (nextNeeds.wetness >= 65 && effectiveAirTemp < 17) {
-    nextNeeds.sickness = clamp(nextNeeds.sickness + 5.5 * hours, 0, 100);
+    nextNeeds.sickness = clamp(
+      nextNeeds.sickness + 5.5 * nutMods.vitaminCImmunityMult * hours,
+      0,
+      100
+    );
     if (thermal.activity !== 'sleeping') {
       nextNeeds.exertion = clamp(nextNeeds.exertion + 6 * hours, 0, 100);
     }
@@ -287,7 +304,7 @@ export function tickPhysiologyOverMinutes(params: {
       nextBodyTempC > 35.6 &&
       nextBodyTempC < 38.6
     ) {
-      const healRate = thermal.activity === 'sleeping' ? 8 : 3.5;
+      const healRate = (thermal.activity === 'sleeping' ? 8 : 3.5) * nutMods.proteinHealMult;
       nextBody = syncBodySummary({
         ...nextBody,
         systemicDamage: Math.max(0, prevSys - healRate * hours),

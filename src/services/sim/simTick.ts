@@ -19,6 +19,7 @@ import {
 import { ensureBodyState, tickBodyOverMinutes } from './body';
 import { evaluateWorldRules } from './rules';
 import { tickMetabolismOverMinutes } from './metabolism';
+import { getActorStaminaState } from './primitives';
 import {
   deriveCharacterCondition,
   ensurePhysiologyNeeds,
@@ -307,7 +308,7 @@ export function advanceSimulationTime(
         }
       }
 
-      updatedParticipants[accId] = {
+      const draftProfile: CharacterProfile = {
         ...p,
         body: curBody,
         hp: Math.round(curBody.overallHealth),
@@ -317,6 +318,12 @@ export function advanceSimulationTime(
         bodyTempC: curTemp,
         needs: curNeeds,
         isSleeping: stillSleeping,
+      };
+      // Clamp live Stamina immediately to the unified bottleneck cap (Incapacitated, Dehydrated, Cold, Tired, etc.)!
+      const clampedStamina = getActorStaminaState(draftProfile);
+      updatedParticipants[accId] = {
+        ...draftProfile,
+        energy: Math.min(draftProfile.energy, clampedStamina.effectiveCap),
       };
     }
     nextParticipants = updatedParticipants;
