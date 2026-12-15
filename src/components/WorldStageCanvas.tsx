@@ -13,6 +13,13 @@ import {
 import { getPlayerNode, hasActiveLightInRoom } from '../services/sim/worldGraph';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { getVisibleMapNodeIds } from './sidebar/SectorMapView';
+import {
+  BiomePropSvg,
+  EntityMarkerSvg,
+  FollowerTokenSvg,
+  PlayerTokenSvg,
+  StageSpriteDefs,
+} from './stage/StageSprites';
 
 const TILE_PX = 36;
 
@@ -32,7 +39,7 @@ export function WorldStageCanvas() {
   const [followerPos, setFollowerPos] = useState<{ x: number; y: number }>({ x: 5, y: 8 });
   const [facing, setFacing] = useState<'up' | 'down' | 'left' | 'right'>('up');
   const [transitionFlash, setTransitionFlash] = useState(false);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   const myAccountId = activeAccount?.id || selfPeerId;
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
@@ -204,163 +211,23 @@ export function WorldStageCanvas() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [world?.gameMode, collapsed, stepBy, nearbyInteractables, handleInteract]);
 
-  // Render crisp 2D RPG Canvas
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !world || collapsed) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const gridW = viewMode === 'overworld' ? (overworld?.width ?? 18) : (interior?.width ?? 14);
-    const gridH = viewMode === 'overworld' ? (overworld?.height ?? 12) : (interior?.height ?? 10);
-    canvas.width = gridW * TILE_PX;
-    canvas.height = gridH * TILE_PX;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    if (viewMode === 'overworld' && overworld) {
-      const pal = overworld.palette;
-      for (let y = 0; y < gridH; y += 1) {
-        for (let x = 0; x < gridW; x += 1) {
-          const tile = overworld.tiles[y][x];
-          ctx.fillStyle =
-            tile === 'water'
-              ? pal.overworldWater
-              : tile === 'road' || tile === 'landmark'
-                ? pal.overworldRoad
-                : (x + y) % 2 === 0
-                  ? pal.overworldGround
-                  : pal.overworldGroundAlt;
-          ctx.fillRect(x * TILE_PX, y * TILE_PX, TILE_PX, TILE_PX);
-          if (tile === 'prop') {
-            ctx.font = '18px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(pal.overworldPropGlyph, x * TILE_PX + TILE_PX / 2, y * TILE_PX + TILE_PX / 2);
-          }
-        }
-      }
-    } else if (viewMode === 'interior' && interior) {
-      const pal = interior.palette;
-      for (let y = 0; y < gridH; y += 1) {
-        for (let x = 0; x < gridW; x += 1) {
-          const tile = interior.tiles[y][x];
-          ctx.fillStyle =
-            tile === 'wall'
-              ? pal.interiorWall
-              : tile === 'counter'
-                ? '#524336'
-                : tile === 'door_exit'
-                  ? '#1e3a5f'
-                  : tile === 'window' || tile === 'window_broken'
-                    ? '#1e293b'
-                    : (x + y) % 2 === 0
-                      ? pal.interiorFloor
-                      : pal.interiorFloorAlt;
-          ctx.fillRect(x * TILE_PX, y * TILE_PX, TILE_PX, TILE_PX);
-          ctx.strokeStyle = 'rgba(255,255,255,0.03)';
-          ctx.strokeRect(x * TILE_PX, y * TILE_PX, TILE_PX, TILE_PX);
-          if (tile === 'window' || tile === 'window_broken') {
-            ctx.fillStyle = tile === 'window_broken' ? '#f43f5e' : '#38bdf8';
-            ctx.fillRect(x * TILE_PX + 6, y * TILE_PX + 12, TILE_PX - 12, 6);
-          }
-        }
-      }
-    }
-
-    // Draw interactive entities (landmarks / containers / NPCs / enemies / exit)
-    for (const ent of activeEntities) {
-      const cx = ent.x * TILE_PX + TILE_PX / 2;
-      const cy = ent.y * TILE_PX + TILE_PX / 2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 13, 0, Math.PI * 2);
-      ctx.fillStyle = `${ent.color}28`;
-      ctx.fill();
-      ctx.strokeStyle = ent.color;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      ctx.font = '16px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(ent.glyph, cx, cy);
-
-      if (ent.kind === 'landmark' || ent.kind === 'npc' || ent.kind === 'enemy') {
-        ctx.font = 'bold 9px monospace';
-        ctx.fillStyle = '#e4e4e7';
-        ctx.fillText(ent.label.slice(0, 14), cx, cy + 16);
-      }
-    }
-
-    // Draw trailing follower (e.g. Elena Vance)
-    if (myFollowers.length > 0) {
-      const f = myFollowers[0];
-      const fx = followerPos.x * TILE_PX + TILE_PX / 2;
-      const fy = followerPos.y * TILE_PX + TILE_PX / 2;
-      ctx.beginPath();
-      ctx.arc(fx, fy, 11, 0, Math.PI * 2);
-      ctx.fillStyle = '#10b98144';
-      ctx.fill();
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.font = '14px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(f.role === 'medic' ? '🩺' : f.role === 'trader' ? '🧳' : '🛡️', fx, fy);
-    }
-
-    // Draw active player sprite
-    const px = pos.x * TILE_PX + TILE_PX / 2;
-    const py = pos.y * TILE_PX + TILE_PX / 2;
-    ctx.beginPath();
-    ctx.arc(px, py, 13, 0, Math.PI * 2);
-    ctx.fillStyle = myProfile?.color || '#f59e0b';
-    ctx.fill();
-    ctx.strokeStyle = '#fef3c7';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillStyle = '#09090b';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText((myProfile?.name || 'P').slice(0, 1).toUpperCase(), px, py + 0.5);
-
-    // Darkness vignette in dark interiors without an active flashlight
-    if (viewMode === 'interior' && currentNode) {
-      const light = hasActiveLightInRoom(participants, currentNode, getDaylightPhase(world.clock));
-      if (light.isDark) {
-        const radius = light.hasLight ? TILE_PX * 4.5 : TILE_PX * 2.2;
-        const grad = ctx.createRadialGradient(px, py, TILE_PX * 0.7, px, py, radius);
-        grad.addColorStop(0, 'rgba(0,0,0,0)');
-        grad.addColorStop(1, light.hasLight ? 'rgba(0,0,0,0.58)' : 'rgba(0,0,0,0.86)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-    }
-  }, [
-    world,
-    collapsed,
-    viewMode,
-    overworld,
-    interior,
-    activeEntities,
-    pos,
-    followerPos,
-    myFollowers,
-    myProfile,
-    currentNode,
-    participants,
-  ]);
-
   if (!world || world.gameMode !== 'adventure' || !currentNode) return null;
 
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const gridW = viewMode === 'overworld' ? (overworld?.width ?? 18) : (interior?.width ?? 14);
-    const gridH = viewMode === 'overworld' ? (overworld?.height ?? 12) : (interior?.height ?? 10);
+  const gridW = viewMode === 'overworld' ? (overworld?.width ?? 18) : (interior?.width ?? 14);
+  const gridH = viewMode === 'overworld' ? (overworld?.height ?? 12) : (interior?.height ?? 10);
+  const viewW = gridW * TILE_PX;
+  const viewH = gridH * TILE_PX;
+  const palette = viewMode === 'overworld' ? overworld?.palette : interior?.palette;
+
+  const lightInfo =
+    viewMode === 'interior'
+      ? hasActiveLightInRoom(participants, currentNode, getDaylightPhase(world.clock))
+      : { isDark: false, hasLight: true };
+
+  const handleStageClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
     const tx = Math.floor(((e.clientX - rect.left) / rect.width) * gridW);
     const ty = Math.floor(((e.clientY - rect.top) / rect.height) * gridH);
 
@@ -378,6 +245,9 @@ export function WorldStageCanvas() {
       stepBy(0, dy);
     }
   };
+
+  const pxCenter = pos.x * TILE_PX + TILE_PX / 2;
+  const pyCenter = pos.y * TILE_PX + TILE_PX / 2;
 
   return (
     <div className="shrink-0 border-b border-emerald-500/30 bg-zinc-950/95 px-3 py-2">
@@ -425,7 +295,7 @@ export function WorldStageCanvas() {
               className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[10px] text-zinc-300 hover:border-zinc-700"
             >
               {collapsed ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
-              {collapsed ? 'Show 2D Stage' : 'Hide'}
+              {collapsed ? 'Show Stage' : 'Hide'}
             </button>
           </div>
         </div>
@@ -433,13 +303,173 @@ export function WorldStageCanvas() {
         {!collapsed && (
           <div className="mt-2 flex flex-col items-center gap-2 sm:flex-row sm:items-start">
             <div className="relative overflow-hidden rounded-xl border border-zinc-800 bg-black shadow-xl">
-              <canvas
-                ref={canvasRef}
-                onClick={handleCanvasClick}
-                className={`block max-h-[260px] w-auto cursor-pointer transition-opacity duration-150 ${
+              <svg
+                ref={svgRef}
+                viewBox={`0 0 ${viewW} ${viewH}`}
+                onClick={handleStageClick}
+                role="img"
+                aria-label={
+                  viewMode === 'overworld'
+                    ? `Adventure Overworld: ${overworld?.palette.label}`
+                    : `Adventure Interior: ${currentNode.title}`
+                }
+                className={`block h-auto max-h-[260px] w-full max-w-[648px] cursor-pointer select-none transition-opacity duration-150 ${
                   transitionFlash ? 'opacity-20' : 'opacity-100'
                 }`}
-              />
+              >
+                <StageSpriteDefs />
+
+                {/* 1. Tile Grid Layer */}
+                {viewMode === 'overworld' && overworld
+                  ? overworld.tiles.map((row, y) =>
+                      row.map((tile, x) => {
+                        const pal = overworld.palette;
+                        const fill =
+                          tile === 'water'
+                            ? pal.overworldWater
+                            : tile === 'road' || tile === 'landmark'
+                              ? pal.overworldRoad
+                              : (x + y) % 2 === 0
+                                ? pal.overworldGround
+                                : pal.overworldGroundAlt;
+                        return (
+                          <g key={`ow-${x}-${y}`} transform={`translate(${x * TILE_PX}, ${y * TILE_PX})`}>
+                            <rect width={TILE_PX} height={TILE_PX} fill={fill} />
+                            {tile === 'prop' && (
+                              <BiomePropSvg
+                                biomeId={pal.id}
+                                accent={pal.interiorAccent}
+                                groundAlt={pal.overworldGroundAlt}
+                              />
+                            )}
+                          </g>
+                        );
+                      })
+                    )
+                  : interior?.tiles.map((row, y) =>
+                      row.map((tile, x) => {
+                        const pal = interior.palette;
+                        const fill =
+                          tile === 'wall'
+                            ? pal.interiorWall
+                            : tile === 'counter'
+                              ? '#524336'
+                              : tile === 'door_exit'
+                                ? '#1e3a5f'
+                                : tile === 'window' || tile === 'window_broken'
+                                  ? '#1e293b'
+                                  : (x + y) % 2 === 0
+                                    ? pal.interiorFloor
+                                    : pal.interiorFloorAlt;
+                        return (
+                          <g key={`in-${x}-${y}`} transform={`translate(${x * TILE_PX}, ${y * TILE_PX})`}>
+                            <rect
+                              width={TILE_PX}
+                              height={TILE_PX}
+                              fill={fill}
+                              stroke="rgba(255,255,255,0.03)"
+                              strokeWidth="0.6"
+                            />
+                            {(tile === 'window' || tile === 'window_broken') && (
+                              <rect
+                                x="6"
+                                y="13"
+                                width={TILE_PX - 12}
+                                height="6"
+                                rx="1.5"
+                                fill={tile === 'window_broken' ? '#f43f5e' : '#38bdf8'}
+                                className="cr-flicker"
+                              />
+                            )}
+                          </g>
+                        );
+                      })
+                    )}
+
+                {/* 2. Interactive Entities Layer (Animated Vector Sprites) */}
+                {activeEntities.map((ent) => (
+                  <g
+                    key={ent.id}
+                    transform={`translate(${ent.x * TILE_PX}, ${ent.y * TILE_PX})`}
+                  >
+                    <EntityMarkerSvg
+                      entity={ent}
+                      biomeAccent={palette?.interiorAccent || '#38bdf8'}
+                    />
+                    {(ent.kind === 'landmark' || ent.kind === 'npc' || ent.kind === 'enemy') && (
+                      <text
+                        x={TILE_PX / 2}
+                        y={TILE_PX + 1}
+                        textAnchor="middle"
+                        fontSize="8.5"
+                        fontWeight="700"
+                        fontFamily="monospace"
+                        fill="#f4f4f5"
+                        stroke="#09090b"
+                        strokeWidth="2.4"
+                        paintOrder="stroke"
+                      >
+                        {ent.label.slice(0, 14)}
+                      </text>
+                    )}
+                  </g>
+                ))}
+
+                {/* 3. Trailing Follower Sprite */}
+                {myFollowers.length > 0 && (
+                  <g
+                    style={{
+                      transform: `translate(${followerPos.x * TILE_PX}px, ${followerPos.y * TILE_PX}px)`,
+                      transition: 'transform 140ms ease-out',
+                    }}
+                  >
+                    <FollowerTokenSvg role={myFollowers[0].role} />
+                  </g>
+                )}
+
+                {/* 4. Active Player Sprite */}
+                <g
+                  style={{
+                    transform: `translate(${pos.x * TILE_PX}px, ${pos.y * TILE_PX}px)`,
+                    transition: 'transform 120ms ease-out',
+                  }}
+                >
+                  <PlayerTokenSvg
+                    color={myProfile?.color || '#f59e0b'}
+                    initial={(myProfile?.name || 'P').slice(0, 1).toUpperCase()}
+                    facing={facing}
+                  />
+                </g>
+
+                {/* 5. Dynamic Darkness / Flashlight Vignette */}
+                {lightInfo.isDark && (
+                  <>
+                    <defs>
+                      <radialGradient
+                        id="cr-darkness-mask"
+                        gradientUnits="userSpaceOnUse"
+                        cx={pxCenter}
+                        cy={pyCenter}
+                        r={lightInfo.hasLight ? TILE_PX * 4.5 : TILE_PX * 2.3}
+                      >
+                        <stop offset="0%" stopColor="#000000" stopOpacity="0" />
+                        <stop
+                          offset="100%"
+                          stopColor="#000000"
+                          stopOpacity={lightInfo.hasLight ? '0.6' : '0.88'}
+                        />
+                      </radialGradient>
+                    </defs>
+                    <rect
+                      width={viewW}
+                      height={viewH}
+                      fill="url(#cr-darkness-mask)"
+                      pointerEvents="none"
+                    />
+                  </>
+                )}
+              </svg>
+
               {latestNpcBubble && viewMode === 'interior' && (
                 <div className="pointer-events-none absolute top-2 left-2 max-w-[85%] rounded-lg border border-sky-500/40 bg-zinc-950/90 px-2.5 py-1 text-[10px] text-sky-100 shadow-lg backdrop-blur-xs">
                   <strong className="text-sky-300">{latestNpcBubble.name}:</strong> “{latestNpcBubble.text}”
@@ -467,8 +497,14 @@ export function WorldStageCanvas() {
                         onClick={() => handleInteract(ent)}
                         className="flex w-full items-center justify-between gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/12 px-2 py-1 text-left text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/20"
                       >
-                        <span className="truncate">
-                          {ent.glyph} {ent.label}
+                        <span className="flex min-w-0 items-center gap-1.5 truncate">
+                          <svg viewBox="0 0 36 36" className="h-4 w-4 shrink-0">
+                            <EntityMarkerSvg
+                              entity={ent}
+                              biomeAccent={palette?.interiorAccent || '#38bdf8'}
+                            />
+                          </svg>
+                          <span className="truncate">{ent.label}</span>
                         </span>
                         <span className="shrink-0 rounded bg-amber-500/25 px-1 font-mono text-[9px] text-amber-200">
                           [E]
