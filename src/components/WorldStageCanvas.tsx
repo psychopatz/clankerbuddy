@@ -7,7 +7,7 @@ import {
   Compass,
   Eye,
   FastForward,
-  Footprints,
+  Gift,
   MapPin,
   MessageSquare,
   RotateCw,
@@ -42,6 +42,8 @@ import {
   EntityMarkerSvg,
   FloorDecorSvg,
   FollowerTokenSvg,
+  HeadSpeechBubbleSvg,
+  HeadTypingBubbleSvg,
   PlayerTokenSvg,
   StageSpriteDefs,
 } from './stage/sprites';
@@ -83,6 +85,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const role = useRpgStore((s) => s.role);
   const participants = useRpgStore((s) => s.participants);
   const onlineAccountIds = useRpgStore((s) => s.onlineAccountIds);
+  const typingPeers = useRpgStore((s) => s.typingPeers);
+  const aiStatus = useRpgStore((s) => s.aiStatus);
+  const activeThreadId = useRpgStore((s) => s.activeThreadId);
   const activeAccount = useRpgStore(getActiveAccount);
   const selfPeerId = useRpgStore((s) => s.selfPeerId);
   const entries = useRpgStore((s) => s.entries);
@@ -91,6 +96,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const updateMySpatialPos = useRpgStore((s) => s.updateMySpatialPos);
   const spendAdventureStep = useRpgStore((s) => s.spendAdventureStep);
   const triggerTouchCombat = useRpgStore((s) => s.triggerTouchCombat);
+  const openOrJoinConversation = useRpgStore((s) => s.openOrJoinConversation);
+  const setActiveThreadId = useRpgStore((s) => s.setActiveThreadId);
+  const giveItemToPlayer = useRpgStore((s) => s.giveItemToPlayer);
   const proposeTimeSkip = useRpgStore((s) => s.proposeTimeSkip);
   const voteTimeSkip = useRpgStore((s) => s.voteTimeSkip);
 
@@ -102,6 +110,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const [transitionFlash, setTransitionFlash] = useState(false);
   const [panel, setPanel] = useState<InteractionPanelMode>({ kind: 'closed' });
   const [promptTarget, setPromptTarget] = useState<SpatialEntityMarker | null>(null);
+  const [promptPeerId, setPromptPeerId] = useState<string | null>(null);
   const [hoveredEnemyId, setHoveredEnemyId] = useState<string | null>(null);
   const [ripples, setRipples] = useState<NoiseRipple[]>([]);
   const [hoverInfo, setHoverInfo] = useState<{ label: string; detail: string } | null>(null);
@@ -146,20 +155,19 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     });
   }, [participants, onlineAccountIds, myAccountId, viewMode, currentNode?.id, map?.activeNodeId]);
 
-  const latestNpcBubble = useMemo(() => {
-    const recent = entries.slice(-4).reverse();
-    const hit = recent.find((e) => e.kind === 'dialogue' && e.authorPeerId === 'npc');
-    if (!hit) return null;
-    return {
-      name: hit.authorName,
-      text: hit.content.replace(/^["“]|["”]$/g, '').slice(0, 86),
-    };
-  }, [entries]);
-
-  const latestGmSnippet = useMemo(() => {
-    const hit = [...entries].reverse().find((e) => e.kind === 'gm');
-    if (!hit) return null;
-    return hit.content.replace(/\s+/g, ' ').trim().slice(0, 140);
+  // Recent speech bubbles per speaker (fades cleanly after 10s, anchored above head on SVG!)
+  const recentSpeechBySpeaker = useMemo(() => {
+    const cutoff = Date.now() - 12000;
+    const mapByKey = new Map<string, string>();
+    for (const e of entries.slice(-6)) {
+      if (e.kind !== 'dialogue' || e.timestamp < cutoff) continue;
+      if (e.authorAccountId) {
+        mapByKey.set(`acc:${e.authorAccountId}`, e.content);
+      } else if (e.authorPeerId === 'npc') {
+        mapByKey.set(`npcName:${e.authorName.toLowerCase()}`, e.content);
+      }
+    }
+    return mapByKey;
   }, [entries]);
 
   const emitNoiseRipple = useCallback((x: number, y: number, color = '#f59e0b') => {
@@ -252,6 +260,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         return;
       }
       if (act === 'talk') {
+        openOrJoinConversation('npc', target.refId, target.label);
         setPanel({
           kind: 'dialogue',
           title: target.label,
@@ -725,6 +734,17 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   entity={ent}
                   biomeAccent={palette?.interiorAccent || '#38bdf8'}
                 />
+                {ent.kind === 'npc' && (() => {
+                  const cleanName = ent.label.replace(/\s*\([^)]*\)\s*$/, '').toLowerCase();
+                  const spoken =
+                    recentSpeechBySpeaker.get(`npcName:${ent.label.toLowerCase()}`) ||
+                    recentSpeechBySpeaker.get(`npcName:${cleanName}`);
+                  if (spoken) return <HeadSpeechBubbleSvg text={spoken} accent="#38bdf8" />;
+                  if (aiStatus.state === 'generating' && panel.kind === 'dialogue' && panel.title === ent.label) {
+                    return <HeadTypingBubbleSvg accent="#38bdf8" />;
+                  }
+                  return null;
+                })()}
                 {(ent.kind === 'landmark' || ent.kind === 'npc' || ent.kind === 'enemy') && (
                   <text
                     x={TILE_PX / 2}
@@ -757,9 +777,16 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                 ty = lm.y;
               }
             }
+            const peerSpeech = recentSpeechBySpeaker.get(`acc:${peer.accountId}`);
+            const peerTyping = Boolean(typingPeers[peer.accountId]);
             return (
               <g
                 key={`peer-${peer.accountId}`}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setPromptPeerId(peer.accountId);
+                }}
+                className="cursor-pointer"
                 style={{
                   transform: `translate(${tx * TILE_PX}px, ${ty * TILE_PX}px)`,
                   transition: 'transform 130ms ease-out',
@@ -770,9 +797,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   initial={(peer.name || 'P').slice(0, 1).toUpperCase()}
                   facing={peer.spatialPos?.facing || 'down'}
                 />
+                {peerTyping ? (
+                  <HeadTypingBubbleSvg accent="#38bdf8" />
+                ) : peerSpeech ? (
+                  <HeadSpeechBubbleSvg text={peerSpeech} accent={peer.color || '#38bdf8'} />
+                ) : null}
                 <text
                   x={TILE_PX / 2}
-                  y={-2}
+                  y={TILE_PX + 1}
                   textAnchor="middle"
                   fontSize="8"
                   fontWeight="700"
@@ -813,6 +845,12 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               facing={facing}
               sneaking={stance === 'sneak'}
             />
+            {myAccountId && recentSpeechBySpeaker.get(`acc:${myAccountId}`) && (
+              <HeadSpeechBubbleSvg
+                text={recentSpeechBySpeaker.get(`acc:${myAccountId}`)!}
+                accent={myProfile?.color || '#f59e0b'}
+              />
+            )}
           </g>
 
           {/* 6. Animated SVG Noise Ripples */}
@@ -997,12 +1035,104 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Floating NPC Speech Bubble */}
-        {!isDrawerOpen && latestNpcBubble && viewMode === 'interior' && (
-          <div className="pointer-events-none absolute top-16 left-4 max-w-md rounded-xl border border-sky-500/45 bg-zinc-950/90 px-3 py-1.5 text-xs text-sky-100 shadow-xl backdrop-blur-md">
-            <strong className="text-sky-300">{latestNpcBubble.name}:</strong> “{latestNpcBubble.text}”
-          </div>
-        )}
+        {/* Player-to-Player Interaction & Trade Prompt Modal */}
+        {!isDrawerOpen && promptPeerId && participants[promptPeerId] && (() => {
+          const peer = participants[promptPeerId];
+          const giveableGear = (myProfile?.gear ?? []).filter((g) => !g.equipped).slice(0, 6);
+          return (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-3 backdrop-blur-[1px]">
+              <div className="w-full max-w-sm rounded-2xl border border-sky-500/45 bg-zinc-950/95 p-4 shadow-2xl">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900">
+                      <svg viewBox="0 0 36 36" className="h-10 w-10">
+                        <StageSpriteDefs />
+                        <PlayerTokenSvg
+                          color={peer.color || '#38bdf8'}
+                          initial={(peer.name || 'P').slice(0, 1).toUpperCase()}
+                          facing="down"
+                        />
+                      </svg>
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-zinc-100">{peer.name}</h3>
+                      <p className="mt-0.5 text-xs text-sky-300">
+                        Teammate · HP {Math.round(peer.body?.overallHealth ?? peer.hp)}/{peer.maxHp}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPromptPeerId(null)}
+                    className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openOrJoinConversation('player', peer.accountId, peer.name);
+                      setPromptPeerId(null);
+                      setPanel({
+                        kind: 'dialogue',
+                        title: peer.name,
+                        subtitle: 'Player Conversation (Today)',
+                      });
+                    }}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-sky-400"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    Talk / Join Chat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openOrJoinConversation('player', peer.accountId, peer.name);
+                      setPromptPeerId(null);
+                      setPanel({
+                        kind: 'action',
+                        title: `Act Toward ${peer.name}`,
+                        subtitle: 'Co-op Action',
+                      });
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    Act
+                  </button>
+                </div>
+
+                {giveableGear.length > 0 && (
+                  <div className="mt-3 border-t border-zinc-800 pt-2.5">
+                    <div className="mb-1.5 flex items-center gap-1 font-mono text-[10px] uppercase text-zinc-400">
+                      <Gift className="h-3 w-3 text-emerald-400" />
+                      Hand Over / Trade Item
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {giveableGear.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            giveItemToPlayer(peer.accountId, item.id);
+                            setPromptPeerId(null);
+                          }}
+                          className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/20"
+                        >
+                          {item.name}
+                          {(item.uses ?? 1) > 1 ? ` ×${item.uses}` : ''}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Clean Centered Quick Object/NPC Interaction Prompt Modal */}
         {!isDrawerOpen && promptTarget && (
@@ -1098,20 +1228,6 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Bottom-Left Subtle Exploration Whisper */}
-        {!isDrawerOpen && latestGmSnippet && (
-          <button
-            type="button"
-            onClick={() => setPanel({ kind: 'log' })}
-            className="absolute bottom-3 left-3 hidden max-w-xs rounded-xl border border-zinc-800/90 bg-zinc-950/85 px-3 py-2 text-left text-[11px] leading-snug text-zinc-300 shadow-lg backdrop-blur-md transition hover:border-zinc-700 lg:block"
-          >
-            <span className="mr-1.5 font-mono text-[9px] font-bold uppercase text-amber-400">
-              GM
-            </span>
-            {latestGmSnippet}…
-          </button>
-        )}
-
         {/* Bottom-Center Terminus AP/Stamina Stance & End Turn Bar */}
         {!isDrawerOpen && (
           <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
@@ -1175,24 +1291,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Bottom-Right Wide Untruncated Nearby [E] Pill & Mobile D-Pad */}
+        {/* Contextual Nearby [E] Action Pills (ONLY rendered when actually adjacent — zero clutter when exploring!) */}
         {!isDrawerOpen && (
           <div className="absolute right-3 bottom-16 flex w-64 flex-col gap-2 sm:bottom-14 sm:w-72">
-            <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-2.5 text-[11px] shadow-xl backdrop-blur-md">
-              <div className="mb-1.5 flex items-center justify-between font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-400">
-                <span className="flex items-center gap-1">
-                  <Footprints className="h-3 w-3 text-emerald-400" />
-                  Nearby ({nearbyInteractables.length})
-                </span>
-                <span className="text-zinc-500">WASD · E</span>
-              </div>
-              {nearbyInteractables.length === 0 ? (
-                <p className="text-[10px] text-zinc-500">
-                  {viewMode === 'overworld'
-                    ? 'Walk onto a landmark to step inside.'
-                    : 'Walk onto the exit door to leave, or approach an object/person.'}
-                </p>
-              ) : (
+            {nearbyInteractables.length > 0 && (
+              <div className="rounded-xl border border-amber-500/35 bg-zinc-950/90 p-2 text-[11px] shadow-xl backdrop-blur-md">
                 <div className="space-y-1">
                   {nearbyInteractables.slice(0, 3).map((ent) => (
                     <button
@@ -1216,8 +1319,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     </button>
                   ))}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Compact Mobile D-Pad */}
             <div className="grid grid-cols-3 gap-1 rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-1.5 sm:hidden">
@@ -1287,7 +1390,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               {!combatActive && (
                 <button
                   type="button"
-                  onClick={() => setPanel({ kind: 'closed' })}
+                  onClick={() => {
+                    setPanel({ kind: 'closed' });
+                    setActiveThreadId(null);
+                  }}
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-800"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1298,7 +1404,10 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
             <CombatStageBanner />
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <StoryFeed />
+              <StoryFeed
+                filterThreadId={panel.kind === 'dialogue' ? activeThreadId : null}
+                filterDay={world.clock?.day ?? 1}
+              />
             </div>
             <WritingIndicatorBar />
             <Composer onOpenOoc={onOpenOoc ?? (() => {})} />

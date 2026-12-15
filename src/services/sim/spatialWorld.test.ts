@@ -8,8 +8,14 @@ import {
   formatWorldClock,
   getLunarPhaseInfo,
 } from './clock';
+import {
+  buildThreadRagMemoryCue,
+  filterEntriesForConversationThread,
+  findOrJoinConversationThread,
+  makeActorKey,
+} from './conversations';
 import { computeEnemyDangerTiles, stepRoomEntitiesAi } from './entityAi';
-import { formatRoomNpcsForPrompt } from './npcs';
+import { formatRoomNpcsForPrompt, tickNpcLifecycle } from './npcs';
 import { hasActiveLightInRoom } from './worldGraph';
 import {
   findAdjacentInteractables,
@@ -354,5 +360,72 @@ describe('spatialWorld (adventure 2D Overworld <-> Interior engine)', () => {
     });
     expect(res.isDark).toBe(false);
     expect(res.hasLight).toBe(true);
+  });
+
+  it('supports actor-agnostic plug-and-play ConversationThreads with same-day isolation & RAG cue', () => {
+    const start = findOrJoinConversationThread({
+      threads: [],
+      nodeId: 'n1',
+      day: 1,
+      initiatorKey: makeActorKey('player', 'p1'),
+      targetKey: makeActorKey('npc', 'npc1'),
+      title: 'Gus Dalton',
+    });
+    expect(start.joinedExisting).toBe(false);
+
+    // Player 2 drops into the same room today and joins Gus's active thread seamlessly
+    const joined = findOrJoinConversationThread({
+      threads: start.threads,
+      nodeId: 'n1',
+      day: 1,
+      initiatorKey: makeActorKey('player', 'p2'),
+      targetKey: makeActorKey('npc', 'npc1'),
+      title: 'Gus Dalton',
+    });
+    expect(joined.joinedExisting).toBe(true);
+    expect(joined.thread.id).toBe(start.thread.id);
+    expect(joined.thread.participantIds).toContain('acc:p2');
+
+    // Same-day filtering isolates this thread from unrelated entries or prior days
+    const filtered = filterEntriesForConversationThread(
+      [
+        { id: 'e1', seq: 1, kind: 'dialogue', authorPeerId: 'p1', authorName: 'Kael', content: 'Got bandages?', timestamp: 1, threadId: start.thread.id, dayNumber: 1 },
+        { id: 'e2', seq: 2, kind: 'dialogue', authorPeerId: 'p3', authorName: 'Other', content: 'Unrelated chat', timestamp: 2, threadId: 'thr-other', dayNumber: 1 },
+        { id: 'e3', seq: 3, kind: 'dialogue', authorPeerId: 'p1', authorName: 'Kael', content: 'Yesterday', timestamp: 3, threadId: start.thread.id, dayNumber: 0 },
+      ],
+      start.thread.id,
+      1
+    );
+    expect(filtered.map((e) => e.id)).toEqual(['e1']);
+
+    const ragCue = buildThreadRagMemoryCue(joined.thread, filtered);
+    expect(ragCue).toContain('Day 1');
+    expect(ragCue).toContain('Got bandages?');
+  });
+
+  it('ticks companion survival lifecycle & emits care cues while residents self-care', () => {
+    const world = makeTestWorld();
+    const companion = {
+      ...world.npcs![0],
+      id: 'comp1',
+      name: 'Elena',
+      followingAccountId: 'acc-1',
+      needs: { hunger: 60, thirst: 68, fatigue: 20 },
+    };
+    const resident = {
+      ...world.npcs![0],
+      id: 'res1',
+      name: 'Gus',
+      followingAccountId: null,
+      needs: { hunger: 50, thirst: 50, fatigue: 20 },
+    };
+
+    const tick = tickNpcLifecycle([companion, resident], 120, 13);
+    const nextComp = tick.npcs.find((n) => n.id === 'comp1')!;
+    const nextRes = tick.npcs.find((n) => n.id === 'res1')!;
+    expect(nextComp.needs!.thirst).toBeGreaterThan(70);
+    expect(tick.careCues.some((c) => c.npcId === 'comp1')).toBe(true);
+    // Resident eats/drinks at 13:00 lunch hour autonomously
+    expect(nextRes.needs!.hunger).toBeLessThan(50);
   });
 });

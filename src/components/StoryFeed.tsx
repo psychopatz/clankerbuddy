@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { ACTION_BEAT_STYLE } from '../services/rpg/storybook';
 import { formatClockLabelForPreference } from '../services/sim/clock';
+import { filterEntriesForConversationThread } from '../services/sim/conversations';
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import type { CharacterProfile, DiceRoll, MechanicalDelta, Role, StoryEntry } from '../types/rpg';
@@ -577,7 +578,13 @@ const StoryEntryCard = memo(function StoryEntryCard({
   );
 });
 
-export function StoryFeed() {
+export function StoryFeed({
+  filterThreadId,
+  filterDay,
+}: {
+  filterThreadId?: string | null;
+  filterDay?: number;
+} = {}) {
   const uiSettings = useRpgStore((s) => s.uiSettings);
   const timeFormat = uiSettings.timeFormat ?? '12h';
   const entries = useRpgStore((s) => s.entries);
@@ -609,7 +616,11 @@ export function StoryFeed() {
   const isNearBottomRef = useRef(true);
   const prevCountRef = useRef(0);
 
-  const storyEntries = useMemo(() => entries.filter((e) => e.kind !== 'ooc'), [entries]);
+  const storyEntries = useMemo(() => {
+    const nonOoc = entries.filter((e) => e.kind !== 'ooc');
+    if (!filterThreadId) return nonOoc;
+    return filterEntriesForConversationThread(nonOoc, filterThreadId, filterDay ?? 1);
+  }, [entries, filterThreadId, filterDay]);
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
   const imageBusy = imageStatus.state === 'queued' || imageStatus.state === 'generating';
   const lastEntryId = storyEntries[storyEntries.length - 1]?.id;

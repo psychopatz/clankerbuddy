@@ -218,6 +218,7 @@ import {
   tickCharacterSimulation,
 } from '../services/sim/clock';
 import { applyImprovisedCraft, executeCraftRecipe } from '../services/sim/crafting';
+import { findOrJoinConversationThread, makeActorKey } from '../services/sim/conversations';
 import { stepRoomEntitiesAi } from '../services/sim/entityAi';
 import { generateInteriorLayout } from '../services/sim/spatialWorld';
 import {
@@ -230,6 +231,7 @@ import { compileAndExecuteTextIntents } from '../services/sim/intentCompiler';
 import {
   adjustNpcTrustByName,
   computeFollowerSkillAssist,
+  tickNpcLifecycle,
   executeNpcRoomService,
   executeNpcTrade,
   healFollowerNpc,
@@ -541,6 +543,14 @@ interface RpgState {
   updateMySpatialPos: (pos: SpatialPosition) => void;
   spendAdventureStep: (staminaCost: number, minutes: number, noiseDelta?: number) => boolean;
   triggerTouchCombat: (enemyName?: string) => void;
+  activeThreadId: string | null;
+  setActiveThreadId: (threadId: string | null) => void;
+  openOrJoinConversation: (
+    targetKind: 'npc' | 'player',
+    targetId: string,
+    targetLabel: string
+  ) => string | null;
+  giveItemToPlayer: (targetAccountId: string, itemId: string) => void;
   proposeTimeSkip: (minutes: number, reason?: string) => void;
   voteTimeSkip: (action: 'ready' | 'cancel' | 'force') => void;
   updateCharacterSheet: (
@@ -1145,9 +1155,14 @@ export const useRpgStore = create<RpgState>((set, get) => {
     const stampedWorldClock =
       entry.worldClockLabel ??
       (curState.world?.clock ? formatWorldClock(curState.world.clock) : undefined);
-    const baseEntry: StoryEntry = stampedWorldClock
-      ? { ...entry, worldClockLabel: stampedWorldClock }
-      : entry;
+    const stampedDay = entry.dayNumber ?? curState.world?.clock?.day ?? 1;
+    const stampedThreadId = entry.threadId ?? curState.activeThreadId ?? undefined;
+    const baseEntry: StoryEntry = {
+      ...entry,
+      ...(stampedWorldClock ? { worldClockLabel: stampedWorldClock } : {}),
+      dayNumber: stampedDay,
+      ...(stampedThreadId ? { threadId: stampedThreadId } : {}),
+    };
     const enrichedEntry: StoryEntry =
       baseEntry.kind === 'action' && !baseEntry.cardMeta
         ? {
@@ -2788,10 +2803,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
           }),
         }
       : undefined;
+    const npcTick = tickNpcLifecycle(state.world.npcs, clampedMins, nextClock.hour);
     let nextWorld: WorldConfig = {
       ...state.world,
       clock: nextClock,
       weather: nextWeather,
+      npcs: npcTick.npcs,
       campaignMap: nextMap,
       pendingTimeSkip: null,
     };
@@ -10007,6 +10024,102 @@ export const useRpgStore = create<RpgState>((set, get) => {
         broadcast({ type: 'PROFILE_UPDATE', profile: nextActor });
       }
       return true;
+    },
+
+    activeThreadId: null,
+
+    setActiveThreadId: (threadId) => set({ activeThreadId: threadId }),
+
+    openOrJoinConversation: (targetKind, targetId, targetLabel) => {
+      const state = get();
+      if (!state.world) return null;
+      const acctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!acctId) return null;
+      const nodeId =
+        state.participants[acctId]?.currentNodeId ||
+        state.world.campaignMap?.activeNodeId ||
+        'node-start';
+      const day = state.world.clock?.day ?? 1;
+      const res = findOrJoinConversationThread({
+        threads: state.world.activeThreads,
+        nodeId,
+        day,
+        initiatorKey: makeActorKey('player', acctId),
+        targetKey: makeActorKey(targetKind, targetId),
+        title: targetLabel,
+      });
+      const nextWorld: WorldConfig = {
+        ...state.world,
+        activeThreads: res.threads,
+      };
+      set({ world: nextWorld, activeThreadId: res.thread.id });
+      if (state.role === 'host') {
+        broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+      }
+      return res.thread.id;
+    },
+
+    giveItemToPlayer: (targetAccountId, itemId) => {
+      const state = get();
+      const acctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!acctId || !state.world) return;
+      const sender = state.participants[acctId];
+      const recipient = state.participants[targetAccountId];
+      if (!sender || !recipient || sender.accountId === recipient.accountId) return;
+      const idx = sender.gear.findIndex((g) => g.id === itemId);
+      if (idx < 0) return;
+      const item = sender.gear[idx];
+      const nextSenderGear = [...sender.gear];
+      if ((item.uses ?? 1) > 1) {
+        nextSenderGear[idx] = { ...item, uses: (item.uses ?? 1) - 1 };
+      } else {
+        nextSenderGear.splice(idx, 1);
+      }
+      const nextRecipientGear = [...recipient.gear];
+      const existingRecIdx = nextRecipientGear.findIndex(
+        (g) => g.name.toLowerCase() === item.name.toLowerCase() && g.kind === item.kind
+      );
+      if (existingRecIdx >= 0 && nextRecipientGear[existingRecIdx].uses !== undefined) {
+        nextRecipientGear[existingRecIdx] = {
+          ...nextRecipientGear[existingRecIdx],
+          uses: (nextRecipientGear[existingRecIdx].uses ?? 1) + 1,
+        };
+      } else {
+        nextRecipientGear.push({
+          ...item,
+          id: createId(),
+          ...(item.uses !== undefined ? { uses: 1 } : {}),
+          equipped: false,
+        });
+      }
+
+      const updatedSender: CharacterProfile = { ...sender, gear: nextSenderGear };
+      const updatedRecipient: CharacterProfile = { ...recipient, gear: nextRecipientGear };
+      set({
+        participants: {
+          ...state.participants,
+          [updatedSender.accountId]: updatedSender,
+          [updatedRecipient.accountId]: updatedRecipient,
+        },
+      });
+      if (state.role === 'host') {
+        broadcast({ type: 'PROFILE_UPDATE', profile: updatedSender });
+        broadcast({ type: 'PROFILE_UPDATE', profile: updatedRecipient });
+        commitEntryAsHost({
+          id: createId(),
+          seq: get().lastSeq + 1,
+          kind: 'system',
+          authorPeerId: 'host',
+          authorName: 'Trade',
+          content: `${sender.name} handed ${item.name} to ${recipient.name}.`,
+          timestamp: Date.now(),
+        });
+        persistCurrentRoom();
+      }
+      get().pushToast({
+        title: `Gave ${item.name} to ${recipient.name}`,
+        variant: 'success',
+      });
     },
 
     triggerTouchCombat: (enemyName) => {

@@ -1626,6 +1626,15 @@ export interface CampaignNpc {
   lastRestockMinute?: number;
   /** Follower / Companion fields. */
   followingAccountId?: string | null;
+  /** Living NPC/Companion vitals & survival needs (unified with player physiology). */
+  hp?: number;
+  maxHp?: number;
+  stamina?: number;
+  needs?: {
+    hunger: number;
+    thirst: number;
+    fatigue: number;
+  };
   recruitCost?: number;
   health?: number; // 0..100
   bleeding?: boolean;
@@ -1841,6 +1850,17 @@ export interface StorybookCardMeta {
   targetName?: string;
 }
 
+export interface ConversationThread {
+  id: string;
+  nodeId: string;
+  /** In-game day number; threads scope cleanly to the active day and archive into RAG afterward. */
+  day: number;
+  /** Actor-agnostic participant IDs (e.g. `acc:<accountId>` or `npc:<npcId>`). */
+  participantIds: string[];
+  title: string;
+  updatedAt: number;
+}
+
 export interface StoryEntry {
   id: string;
   seq: number;
@@ -1851,6 +1871,10 @@ export interface StoryEntry {
   authorName: string;
   content: string;
   timestamp: number;
+  /** Optional spatial conversation thread ID (isolates Player↔NPC and Player↔Player chats per day). */
+  threadId?: string;
+  /** In-game day number when this entry occurred. */
+  dayNumber?: number;
   /** Formatted in-game simulation time when this entry occurred (e.g. "Day 1 · 10:50"). */
   worldClockLabel?: string;
   /** Simulated in-game minutes elapsed by this action/round (e.g. 12 => "+12m"). */
@@ -1921,6 +1945,8 @@ export interface WorldConfig {
   pendingWorldCues?: string[];
   /** Co-op Party Rest/Wait ready check for long time skips (>=30m) when multiple players are online. */
   pendingTimeSkip?: PendingTimeSkip | null;
+  /** Active same-day actor-agnostic spatial conversation threads (Player↔NPC & Player↔Player). */
+  activeThreads?: ConversationThread[];
   activeModelLabel?: string;
 }
 

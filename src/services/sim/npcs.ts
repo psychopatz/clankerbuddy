@@ -1561,3 +1561,69 @@ export function executeNpcRoomService(params: {
     summary: `${npc.name} ${detailText} ${costNote} (${quote.minutesSpent}m).`,
   };
 }
+
+/**
+ * Unified NPC & Companion Lifecycle tick:
+ * - Companions/Followers gently tick hunger, thirst, fatigue & stamina alongside the party.
+ * - Resident/Trader NPCs autonomously self-care on schedule (eating/resting) so they stay alive
+ *   without requiring babysitting, while still carrying real HP/Stamina/Needs state.
+ */
+export function tickNpcLifecycle(
+  npcs: CampaignNpc[] | undefined,
+  minutes: number,
+  currentHour: number
+): { npcs: CampaignNpc[]; careCues: Array<{ npcId: string; npcName: string; cue: string }> } {
+  if (!npcs || npcs.length === 0 || minutes <= 0) {
+    return { npcs: npcs ?? [], careCues: [] };
+  }
+  const hrs = minutes / 60;
+  const careCues: Array<{ npcId: string; npcName: string; cue: string }> = [];
+
+  const nextNpcs = npcs.map((n) => {
+    if (!n.alive) return n;
+    const baseHp = n.hp ?? 100;
+    const baseMaxHp = n.maxHp ?? 100;
+    const baseStamina = n.stamina ?? 100;
+    const curNeeds = n.needs ?? { hunger: 12, thirst: 12, fatigue: 10 };
+
+    const isFollower = Boolean(n.followingAccountId);
+    // Followers tick gently with the party; resident NPCs self-care on meal/sleep hours
+    let hunger = Math.min(100, Math.round(curNeeds.hunger + hrs * (isFollower ? 3.5 : 2)));
+    let thirst = Math.min(100, Math.round(curNeeds.thirst + hrs * (isFollower ? 4.5 : 2.5)));
+    let fatigue = Math.min(100, Math.round(curNeeds.fatigue + hrs * (isFollower ? 3.0 : 2)));
+    let stamina = Math.min(100, Math.max(0, Math.round(baseStamina + hrs * 14)));
+    let hp = baseHp;
+
+    if (!isFollower) {
+      if (currentHour === 8 || currentHour === 13 || currentHour === 19) {
+        hunger = Math.max(5, hunger - 30);
+        thirst = Math.max(5, thirst - 35);
+      }
+      if (currentHour >= 23 || currentHour <= 5) {
+        fatigue = Math.max(5, fatigue - 35);
+        stamina = 100;
+      }
+    } else {
+      if (thirst >= 70) {
+        careCues.push({ npcId: n.id, npcName: n.name, cue: 'Got any water to spare?' });
+      } else if (hunger >= 72) {
+        careCues.push({ npcId: n.id, npcName: n.name, cue: 'Could really use a bite to eat.' });
+      } else if (hp <= 55) {
+        careCues.push({ npcId: n.id, npcName: n.name, cue: "I'm hurt — need a bandage soon." });
+      }
+      if (hunger >= 95 || thirst >= 95) {
+        hp = Math.max(15, hp - Math.round(hrs * 4));
+      }
+    }
+
+    return {
+      ...n,
+      hp,
+      maxHp: baseMaxHp,
+      stamina,
+      needs: { hunger, thirst, fatigue },
+    };
+  });
+
+  return { npcs: nextNpcs, careCues };
+}
