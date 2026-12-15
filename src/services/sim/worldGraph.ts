@@ -93,17 +93,36 @@ const PASSAGE_LEADS: Record<'survival' | 'fantasy' | 'scifi' | 'horror', string[
   ],
 };
 
+function truncateAtWord(text: string, maxLen: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(' ');
+  return (lastSpace >= Math.floor(maxLen * 0.5) ? sliced.slice(0, lastSpace) : sliced).trim();
+}
+
 export function buildPassageLeadLabel(
   coreGenre: 'survival' | 'fantasy' | 'scifi' | 'horror',
   nodeId: string,
-  idx: number
+  idx: number,
+  usedLabels?: Set<string>
 ): string {
   const pool = PASSAGE_LEADS[coreGenre] ?? PASSAGE_LEADS.survival;
   let hash = 17;
   for (let i = 0; i < nodeId.length; i += 1) {
     hash = (hash * 31 + nodeId.charCodeAt(i)) >>> 0;
   }
-  return pool[(hash + idx) % pool.length];
+  const baseIdx = (hash + idx) % pool.length;
+  if (usedLabels) {
+    for (let offset = 0; offset < pool.length; offset += 1) {
+      const candidate = pool[(baseIdx + offset) % pool.length];
+      if (!usedLabels.has(candidate)) {
+        usedLabels.add(candidate);
+        return candidate;
+      }
+    }
+  }
+  return pool[baseIdx];
 }
 
 /**
@@ -362,17 +381,22 @@ export function ensureWorldGraph(
     const scavengeResource = node.scavengeResource ?? scavengeMax;
 
     // Build forward exits (start undiscovered except camp/backtrack — forces Inspect loop!)
+    const usedPassageLabels = new Set<string>();
     const forwardExits: RoomExit[] = node.nextNodeIds.map((toId, idx) => {
       const target = byId.get(toId);
       const isLockedDoor = Boolean(lockedTargetNode && toId === lockedTargetNode.id);
-      const passageLabel = buildPassageLeadLabel(coreGenre, `${node.id}->${toId}`, idx);
       const existingExit = node.exits?.find((e) => e.toNodeId === toId);
       if (existingExit) {
+        const resolvedPassage =
+          existingExit.passageLabel && !usedPassageLabels.has(existingExit.passageLabel)
+            ? (usedPassageLabels.add(existingExit.passageLabel), existingExit.passageLabel)
+            : buildPassageLeadLabel(coreGenre, `${node.id}->${toId}`, idx, usedPassageLabels);
         return {
           ...existingExit,
-          passageLabel: existingExit.passageLabel || passageLabel,
+          passageLabel: resolvedPassage,
         };
       }
+      const passageLabel = buildPassageLeadLabel(coreGenre, `${node.id}->${toId}`, idx, usedPassageLabels);
 
       return {
         toNodeId: toId,
@@ -447,7 +471,7 @@ export function ensureWorldGraph(
             const isValidPhysicalFeature =
               rawEntName.length >= 3 &&
               rawEntName.toLowerCase() !== node.title.trim().toLowerCase() &&
-              !/^(break through|escape|survive|find|secure|reach|defeat|clear|conquer|claim|explore|investigate|immediate stakes|day \d+)/i.test(
+              !/^(break through|escape|survive|find|secure|reach|defeat|clear|conquer|claim|explore|investigate|decode|override|hijack|extract|recharge|disable|salvage|locate|stabilize|unlock|hack|immediate stakes|day \d+)/i.test(
                 rawEntName
               );
             list.push({
@@ -509,7 +533,7 @@ export function ensureWorldGraph(
                 inhabitantId: template?.id,
                 name:
                   template?.name ||
-                  node.threatLabel.split(/[;,.]/)[0].trim().slice(0, 44) ||
+                  truncateAtWord(node.threatLabel.split(/[;,.]/)[0], 44) ||
                   'Hostile Threat',
                 icon: template?.icon,
                 spriteDataUrl: template?.spriteDataUrl,

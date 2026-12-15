@@ -517,7 +517,7 @@ const PRE_ROLL_QUESTIONS: DecisionQuestionSpec[] = [
       { value: 'search_loot', label: 'searching containers, rummaging, or scavenging the area for supplies or loot' },
       { value: 'inspect_room', label: 'inspecting room features, examining clues, or looking for hidden exits' },
       { value: 'consume_supply', label: 'eating food, drinking water, or taking pills and consumables' },
-      { value: 'rest_sleep', label: 'sleeping, napping, resting, or catching shuteye to recover fatigue' },
+      { value: 'rest_sleep', label: 'sleeping, napping, curling up, closing eyes, laying down, or resting to recover fatigue' },
       { value: 'medical_care', label: 'bandaging, healing, treating wounds, or administering first aid' },
       { value: 'self', label: 'deliberate self-harm, suicide, or intentionally injuring oneself' },
       { value: 'mutual', label: 'a mutual suicide pact or physically harming both oneself and a teammate together' },
@@ -569,14 +569,20 @@ export async function judgePreRollAction(params: {
 
   // Routine non-combat self-care (eating, drinking, taking painkillers/antibiotics, sleeping/resting)
   // NEVER triggers an accidental 3d6 Stunt roll unless the player explicitly forced a roll or is in combat!
+  const isRoutineSleepParaphrase =
+    /\b(sleep|nap|doze|slumber|rest|shuteye|close my eyes|curl up|lay down|lie down|get some rest|get some sleep|take a nap|take a breather|catch some z)\b/i.test(
+      clean
+    );
+  const isRoutineConsumeParaphrase =
+    /^\s*(?:i(?:'ll| will|'m going to)?\s+)?(?:eat|drink|sip|gulp|consume|snack on|take\s+(?:my\s+|some\s+)?(?:painkiller|painkillers|pills|antibiotic|antibiotics|medicine|water|food))\b/i.test(
+      clean
+    );
   const isRoutineSelfCare =
     kind === 'action' &&
     !forceRoll &&
     !isDeliberateHarm &&
     !world.combat?.active &&
-    /^\s*(?:i(?:'ll| will|'m going to)?\s+)?(?:eat|drink|sip|gulp|consume|snack on|sleep|nap|doze|rest|take\s+(?:my\s+|some\s+)?(?:painkiller|painkillers|pills|antibiotic|antibiotics|medicine|water|food))\b/i.test(
-      clean
-    );
+    (isRoutineSleepParaphrase || isRoutineConsumeParaphrase);
   if (isRoutineSelfCare) {
     return {
       requiresRoll: false,
@@ -585,7 +591,8 @@ export async function judgePreRollAction(params: {
       diceId: world.dicePreset || '2d6',
       missConsequence: 'threat_spike',
       claimsImpossible: false,
-      reason: 'Routine self-care (no roll)',
+      semanticActionIntent: isRoutineSleepParaphrase ? 'rest_sleep' : 'consume_supply',
+      reason: isRoutineSleepParaphrase ? 'Routine rest/sleep (no roll)' : 'Routine self-care (no roll)',
       source: 'heuristic',
       model: 'engine-law',
       latencyMs: 0,

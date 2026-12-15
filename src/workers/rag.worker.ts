@@ -21,7 +21,7 @@ async function hasUsableWebGpuAdapter(): Promise<boolean> {
 
 type EmbedderFn = (
   texts: string | string[],
-  options?: { pooling?: 'mean' | 'cls' | 'none'; normalize?: boolean }
+  options?: { pooling?: 'mean' | 'cls' | 'none'; normalize?: boolean; truncation?: boolean }
 ) => Promise<{ data: Float32Array | number[]; dims: number[] }>;
 
 type WorkerRequest =
@@ -133,8 +133,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       // Embed in small batches inside the worker to keep peak RAM low
       const batchSize = 8;
       for (let i = 0; i < msg.texts.length; i += batchSize) {
-        const slice = msg.texts.slice(i, i + batchSize);
-        const output = await pipe(slice, { pooling: 'mean', normalize: true });
+        const slice = msg.texts
+          .slice(i, i + batchSize)
+          .map((t) => (t.length > 1400 ? t.slice(0, 1400) : t));
+        const output = await pipe(slice, { pooling: 'mean', normalize: true, truncation: true });
         const dims = output.dims;
         const dimSize = dims[dims.length - 1] || 384;
         const raw = output.data;

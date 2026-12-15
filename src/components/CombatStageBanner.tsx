@@ -116,7 +116,7 @@ export function CombatStageBanner() {
                     <span className="font-semibold text-zinc-100">{p.name}</span>
                     <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-rose-300">
                       <Heart className="h-2.5 w-2.5" />
-                      {p.hp}/{p.maxHp}
+                      {Math.round(p.body?.overallHealth ?? p.hp)}/{p.maxHp}
                     </span>
                     {guarding && (
                       <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/20 px-1 py-0.5 font-mono text-[9px] font-bold text-sky-200">

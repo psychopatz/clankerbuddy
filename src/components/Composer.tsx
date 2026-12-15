@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import { judgePreRollAction } from '../services/decision/client';
 import { getAvailableNextNodes } from '../services/rpg/campaignMap';
-import { getFogSafeNodeDisplay, getPlayerNode } from '../services/sim/worldGraph';
+import { getDaylightPhase } from '../services/sim/clock';
+import { getFogSafeNodeDisplay, getPlayerNode, hasActiveLightInRoom } from '../services/sim/worldGraph';
 import { getNpcDisplayNameForActor } from '../services/sim/socialFeelings';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { assessActionRisk, getDiceSpec } from '../services/rpg/mechanics';
@@ -163,7 +164,14 @@ export function Composer({ onOpenOoc }: ComposerProps) {
 
   const effectiveDiceId = activeDiceId;
   const baseDiceSpec = getDiceSpec(effectiveDiceId);
-  const effectiveDiceCount = baseDiceSpec.count;
+  const currentRoomForDice = world?.campaignMap ? getPlayerNode(world.campaignMap, myProfile) : null;
+  const roomLightStatus = hasActiveLightInRoom(
+    participants,
+    currentRoomForDice ?? null,
+    getDaylightPhase(world?.clock)
+  );
+  const isPitchDarkPreview = roomLightStatus.isDark && !roomLightStatus.hasLight;
+  const effectiveDiceCount = Math.min(6, baseDiceSpec.count + (isPitchDarkPreview ? 1 : 0));
   const effectiveDiceNotation = effectiveDiceCount === 1 ? '1 Die' : `${effectiveDiceCount} Dice`;
   const effectiveCategory =
     riskPreview.category ||

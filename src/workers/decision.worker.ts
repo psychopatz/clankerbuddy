@@ -28,7 +28,7 @@ interface ZeroShotOutput {
 type ZeroShotClassifierFn = (
   text: string,
   candidateLabels: string[],
-  options?: { multi_label?: boolean; hypothesis_template?: string }
+  options?: { multi_label?: boolean; hypothesis_template?: string; truncation?: boolean }
 ) => Promise<ZeroShotOutput>;
 
 export interface WorkerClassifyTask {
@@ -145,8 +145,13 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const results: Record<string, { labels: string[]; scores: number[] }> = {};
 
       for (const task of msg.tasks) {
-        const out = await pipe(task.premise, task.labels, {
+        // Clamp premise well below the 512-token BERT/DeBERTa positional limit so
+        // premise + hypothesis never triggers OrtRun BroadcastIterator 512-by-N errors.
+        const safePremise =
+          task.premise.length > 1000 ? `${task.premise.slice(0, 1000).trimEnd()}...` : task.premise;
+        const out = await pipe(safePremise, task.labels, {
           multi_label: Boolean(task.multiLabel),
+          truncation: true,
           ...(task.hypothesisTemplate ? { hypothesis_template: task.hypothesisTemplate } : {}),
         });
         results[task.key] = {
