@@ -432,14 +432,27 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 )}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onOpenOoc}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/40 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-950/70"
-            >
-              <MessageCircle className="h-3.5 w-3.5" />
-              Chat in OOC
-            </button>
+            <div className="flex items-center gap-2">
+              {roundState.phase === 'resolving' && !aiBusy && role === 'host' && (
+                <button
+                  type="button"
+                  onClick={() => void triggerGm('respond')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/30"
+                  title="No GM generation is currently active — click to trigger narration now"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  Retry GM
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenOoc}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/40 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-950/70"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Chat in OOC
+              </button>
+            </div>
           </div>
         ) : (
           <>

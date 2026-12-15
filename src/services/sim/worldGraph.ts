@@ -134,7 +134,7 @@ export function getFogSafeNodeDisplay(
   return {
     revealed: false,
     title: lead,
-    subtitle: 'Unexplored — step inside or Scout (4d6) to reveal',
+    subtitle: 'Unexplored — step inside or Scout (4 Dice) to reveal',
     badgeLabel: 'Unexplored',
   };
 }

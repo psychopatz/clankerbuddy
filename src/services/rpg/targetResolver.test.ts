@@ -108,6 +108,21 @@ describe('v0.5.0 unified target resolver, BFS pathing, seeded weather & room cod
       { npcName: 'Dr. Evelyn Carter', text: 'Only two rolls left, keep them dry.' },
     ]);
     expect(parsed.cleanedNarrative).toContain('She zips her field kit');
+
+    // Same-line [NPC_REPLY: Name] "speech" 3rd-person prose must NOT bleed prose into the SAYS bubble or leak tags!
+    const sameLine = extractNpcRepliesFromGmText(
+      '[NPC_REPLY: Irena Vasko] "My stomach has been empty since my last break, but I can wait until we have privacy." Irena shifts her weight, glancing at the peeling paint of the hallway wall.'
+    );
+    expect(sameLine.npcReplies).toEqual([
+      {
+        npcName: 'Irena Vasko',
+        text: 'My stomach has been empty since my last break, but I can wait until we have privacy.',
+      },
+    ]);
+    expect(sameLine.cleanedNarrative).toBe(
+      'Irena shifts her weight, glancing at the peeling paint of the hallway wall.'
+    );
+    expect(sameLine.cleanedNarrative).not.toContain('NPC_REPLY');
   });
 
   it('produces deterministic seeded weather matching the 36h forecast', () => {

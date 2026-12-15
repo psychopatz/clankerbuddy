@@ -111,7 +111,7 @@ export function WorldSidebar({ activeTab, onSelectTab, oocCount, onClose }: Worl
           <OocTab />
         </div>
       ) : (
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+        <div className="flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-3 sm:p-4">
           {activeTab === 'body' ? (
             <BodyInspectorPanel />
           ) : activeTab === 'party' ? (

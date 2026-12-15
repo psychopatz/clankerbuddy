@@ -4127,7 +4127,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
         });
       }
     }
-    const cleanNarrative = npcSpeechSplit.cleanedNarrative || rawCleanNarrative;
+    // Never fall back to rawCleanNarrative when NPC speech was extracted (prevents raw [NPC_REPLY:] leak + duplication!)
+    const cleanNarrative =
+      npcSpeechSplit.npcReplies.length > 0
+        ? npcSpeechSplit.cleanedNarrative
+        : npcSpeechSplit.cleanedNarrative || rawCleanNarrative;
 
     // Non-blocking Post-Narration Drift & Beat Gatekeeper
     // Supports WebRTC peer offloading when a sharing peer runs Kev/Jev API or ready ONNX Decision!
@@ -4403,11 +4407,25 @@ export const useRpgStore = create<RpgState>((set, get) => {
       choices: finalChoices,
     };
 
-    commitEntryAsHost(gmEntry);
+    if (cleanNarrative.trim().length > 0) {
+      commitEntryAsHost(gmEntry);
+    }
     updateAndBroadcastAiStatus(IDLE_AI);
+
+    // If another player finished their turn while this GM narration was running, immediately flush the queued GM response!
+    if (pendingGmRespondAfterFinish) {
+      pendingGmRespondAfterFinish = false;
+      void get().triggerGm('respond');
+      return;
+    }
 
     if (fresh.world.gameMode === 'round_robin') {
       const latest = get();
+      // Only advance to Round N+1 once every player in the round has acted (`phase === 'resolving'`).
+      // Mid-round P1 -> GM -> P2 beats keep the current round open with spotlight on the next player!
+      if (latest.roundState.phase !== 'resolving') {
+        return;
+      }
       // Recover +1 Energy for standing players AND advance 3-tick Bleed-Out for Downed players
       const changedProfiles: CharacterProfile[] = [];
       const nextParticipants = { ...latest.participants };
@@ -5313,10 +5331,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
+  let pendingGmRespondAfterFinish = false;
+
   const dispatchAiJobAsHost = async (mode: 'respond' | 'continue' | 'digest') => {
     const state = get();
     if (state.role !== 'host' || !state.roomId || !state.world) return;
-    if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
+    if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') {
+      if (mode === 'respond') {
+        pendingGmRespondAfterFinish = true;
+      }
+      return;
+    }
 
     const selfAccountId = getActiveAccount(state)?.id || state.selfPeerId;
 
@@ -9290,6 +9315,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     cancelGmGeneration: () => {
       const state = get();
+      pendingGmRespondAfterFinish = false;
       roomRuntime.activeLlmAttempt = null;
 
       if (roomRuntime.llmAbortController) {
@@ -9306,6 +9332,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
         roomRuntime.localLlmJobId = null;
         if (state.aiStatus.state !== 'idle') {
           updateAndBroadcastAiStatus(IDLE_AI);
+        }
+        // Prevent permanent "Resolving Round X" lock if GM generation was cancelled mid-resolution
+        if (state.world?.gameMode === 'round_robin' && state.roundState.phase === 'resolving') {
+          const nextRound = startNextRound(
+            state.roundState,
+            state.onlineAccountIds,
+            state.world.turnTimerSec,
+            Date.now(),
+            buildSpeedByAccountMap(state.participants, state.onlineAccountIds)
+          );
+          setAndBroadcastRoundState(nextRound);
         }
       } else if (roomRuntime.localLlmJobId && state.hostPeerId) {
         const jobToCancel = roomRuntime.localLlmJobId;

@@ -352,6 +352,10 @@ export function buildAtSuggestions(params: {
 /**
  * Extracts structured `[NPC_REPLY: <Name>] "..."` direct speech lines from GM output
  * so NPCs speak in dedicated first-person reply bubbles while the GM passively narrates the scene.
+ *
+ * Handles BOTH multi-line (`[NPC_REPLY: Name] "speech"\n3rd-person prose`) AND same-line
+ * (`[NPC_REPLY: Name] "speech" 3rd-person prose`) formats without bleeding narrator prose
+ * into the NPC's speech bubble or leaking raw `[NPC_REPLY:]` tags into the GM card.
  */
 export function extractNpcRepliesFromGmText(rawText: string): {
   npcReplies: ExtractedNpcReply[];
@@ -361,16 +365,42 @@ export function extractNpcRepliesFromGmText(rawText: string): {
   const keptLines: string[] = [];
 
   for (const line of rawText.split(/\r?\n/)) {
-    const match = /^\s*\[NPC_REPLY:\s*([^\]]+)\]\s*(.+)\s*$/i.exec(line);
-    if (match) {
-      const npcName = match[1].trim();
-      const spoken = match[2].trim().replace(/^["“]+|["”]+$/g, '').trim();
+    // Match [NPC_REPLY: Name] anywhere at start of line (or after brief prefix)
+    const tagMatch = /^\s*\[NPC_REPLY:\s*([^\]]+)\]\s*(.+)\s*$/i.exec(line);
+    if (tagMatch) {
+      const npcName = tagMatch[1].trim();
+      const rest = tagMatch[2].trim();
+
+      // Case 1: Quoted speech followed by optional same-line 3rd-person narrator prose
+      // e.g. `"My stomach has been empty..." Irena shifts her weight, glancing at the wall.`
+      const quotedSplit = /^["“]([^"”]+)["”]\s*(.*)$/.exec(rest);
+      if (quotedSplit) {
+        const spoken = quotedSplit[1].trim();
+        const trailingProse = quotedSplit[2]
+          .trim()
+          .replace(/^["”]+\s*/, '')
+          .replace(/\s*["”]+$/, (m) => (quotedSplit[2].includes('"') && !quotedSplit[2].startsWith('"') ? '' : m))
+          .trim();
+        if (npcName && spoken) {
+          npcReplies.push({ npcName, text: spoken });
+          if (trailingProse.length > 0) {
+            keptLines.push(trailingProse);
+          }
+          continue;
+        }
+      }
+
+      // Case 2: Unquoted speech on its own line
+      const spoken = rest.replace(/^["“]+|["”]+$/g, '').trim();
       if (npcName && spoken) {
         npcReplies.push({ npcName, text: spoken });
         continue;
       }
     }
-    keptLines.push(line);
+
+    // Defensively strip any stray mid-line [NPC_REPLY: ...] marker so protocol tags never leak to UI
+    const sanitizedLine = line.replace(/\[NPC_REPLY:\s*[^\]]+\]\s*/gi, '');
+    keptLines.push(sanitizedLine);
   }
 
   return {
