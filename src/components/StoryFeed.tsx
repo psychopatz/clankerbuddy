@@ -22,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ACTION_BEAT_STYLE } from '../services/rpg/storybook';
+import { formatClockLabelForPreference } from '../services/sim/clock';
 import { confirmAction } from '../store/useConfirmStore';
 import { useRpgStore } from '../store/useRpgStore';
 import type { CharacterProfile, DiceRoll, MechanicalDelta, Role, StoryEntry } from '../types/rpg';
@@ -248,6 +249,7 @@ interface StoryEntryCardProps {
   onRegenerate: () => void;
   onContinue: () => void;
   onOpenLightbox: (src: string, caption?: string) => void;
+  timeFormat: '12h' | '24h';
 }
 
 const StoryEntryCard = memo(function StoryEntryCard({
@@ -269,6 +271,7 @@ const StoryEntryCard = memo(function StoryEntryCard({
   onRegenerate,
   onContinue,
   onOpenLightbox,
+  timeFormat,
 }: StoryEntryCardProps) {
   const isGm = entry.kind === 'gm';
   const isSystemImage = entry.kind === 'system' && Boolean(entry.imageDataUrl);
@@ -393,7 +396,9 @@ const StoryEntryCard = memo(function StoryEntryCard({
             >
               {entry.worldClockLabel ? (
                 <>
-                  <span className="font-mono text-amber-200/75">{entry.worldClockLabel}</span>
+                  <span className="font-mono text-amber-200/75">
+                    {formatClockLabelForPreference(entry.worldClockLabel, timeFormat)}
+                  </span>
                   {typeof entry.elapsedMinutes === 'number' && entry.elapsedMinutes > 0 && (
                     <span className="rounded bg-zinc-800/90 px-1 py-0.5 font-mono text-[9px] text-sky-300">
                       +{entry.elapsedMinutes}m
@@ -573,6 +578,8 @@ const StoryEntryCard = memo(function StoryEntryCard({
 });
 
 export function StoryFeed() {
+  const uiSettings = useRpgStore((s) => s.uiSettings);
+  const timeFormat = uiSettings.timeFormat ?? '12h';
   const entries = useRpgStore((s) => s.entries);
   const participants = useRpgStore((s) => s.participants);
   const role = useRpgStore((s) => s.role);
@@ -838,6 +845,7 @@ export function StoryFeed() {
                     onRegenerate={handleRegenerate}
                     onContinue={handleContinue}
                     onOpenLightbox={handleOpenLightbox}
+                    timeFormat={timeFormat}
                   />
                 );
               })}

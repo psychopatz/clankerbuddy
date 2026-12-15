@@ -570,6 +570,20 @@ export type OccupationId =
   | 'archivist'
   | 'drifter';
 
+export type TimeFormat = '12h' | '24h';
+
+export type DarknessMode = 'forgiving' | 'standard' | 'hardcore';
+
+export type LunarPhase =
+  | 'new_moon'
+  | 'waxing_crescent'
+  | 'first_quarter'
+  | 'waxing_gibbous'
+  | 'full_moon'
+  | 'waning_gibbous'
+  | 'last_quarter'
+  | 'waning_crescent';
+
 export type WeatherKind =
   | 'clear'
   | 'overcast'
@@ -612,6 +626,10 @@ export interface WorldWeather {
   ambientTempC: number;
   /** 0..100 wind strength (amplifies windchill outdoors). */
   wind: number;
+  /** Intertwined lunar cycle phase derived from world.clock.day. */
+  lunarPhase?: LunarPhase;
+  /** 0..1 effective outdoor moonlight after weather cloud-cover attenuation. */
+  moonlightFactor?: number;
 }
 
 export type MeterBoundaryBehavior =
@@ -1133,6 +1151,8 @@ export interface WorldSchema {
   currency: ScenarioCurrency;
   customItems: GearItem[];
   customRecipes: ScenarioCustomRecipe[];
+  /** Darkness & light-source strictness for this scenario (default 'standard'). */
+  darknessMode?: DarknessMode;
   rules: WorldRuleBlock[];
   /** RimWorld-style GM Storyteller persona controlling event pacing & prose voice. */
   gmPersona?: WorldGmPersona;
@@ -1488,6 +1508,13 @@ export interface CampaignMapNode {
   shelter?: RoomShelterKind;
   /** True when overhead roof/canopy is intact (false = rain leaks/drips through). */
   roofIntact?: boolean;
+  /**
+   * Explicit lighting flag for this room:
+   * - 'lit': has working built-in light (powered lamp, hearth, skylight)
+   * - 'unlit': relies on daylight/moonlight or player light source
+   * - 'none': explicitly pitch-dark (never procedurally spawns a light source)
+   */
+  lightSource?: 'lit' | 'unlit' | 'none';
   /** True when windows/shutters are broken (cold drafts / rain spray near openings). */
   windowsBroken?: boolean;
   /** Bounded list (max 4) of settled physical continuity facts inside this room. */
@@ -1929,6 +1956,8 @@ export interface ImageSettings {
 }
 
 export interface UiSettings {
+  /** Preferred in-game clock display format ('12h' AM/PM default, or '24h'). */
+  timeFormat?: TimeFormat;
   /** 0..100 — controls Adventure Backdrop visibility/transparency (default 68). */
   backdropVisibility: number;
   /** 0..10 px — optional soft backdrop blur (default 1px). */

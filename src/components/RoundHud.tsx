@@ -42,6 +42,8 @@ function formatCountdown(deadlineAt: number | null, now: number): string | null 
 }
 
 export function RoundHud() {
+  const uiSettings = useRpgStore((s) => s.uiSettings);
+  const timeFormat = uiSettings.timeFormat ?? '12h';
   const world = useRpgStore((s) => s.world);
   const role = useRpgStore((s) => s.role);
   const roundState = useRpgStore((s) => s.roundState);
@@ -153,7 +155,7 @@ export function RoundHud() {
                 ) : (
                   <Sun className="h-3 w-3 text-amber-300" />
                 )}
-                {formatWorldClock(world.clock)}
+                {formatWorldClock(world.clock, timeFormat)}
                 {customWeatherDef && (
                   <span
                     className="ml-0.5 font-sans font-semibold"

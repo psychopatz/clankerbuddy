@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { CampaignNpc, CharacterProfile, WorldConfig } from '../../types/rpg';
 import { resolveAtmosphereVisuals } from '../../components/stage/StageAtmosphere';
 import { resolveObjectSpriteId } from '../../components/stage/sprites';
+import {
+  computeMoonlightFactor,
+  formatClockLabelForPreference,
+  formatWorldClock,
+  getLunarPhaseInfo,
+} from './clock';
+import { stepRoomEntitiesAi } from './entityAi';
 import { formatRoomNpcsForPrompt } from './npcs';
+import { hasActiveLightInRoom } from './worldGraph';
 import {
   findAdjacentInteractables,
   formatSpatialProjectionForPrompt,
@@ -264,5 +272,63 @@ describe('spatialWorld (adventure 2D Overworld <-> Interior engine)', () => {
     expect(resolveObjectSpriteId('Security Terminal')).toBe('console');
     expect(resolveObjectSpriteId('Runic Altar')).toBe('altar');
     expect(resolveObjectSpriteId('Mystery Pile', undefined, 'vehicle')).toBe('vehicle');
+  });
+
+  it('unifies 12h AM/PM and 24h world clock formatting & lunar moonlight attenuation', () => {
+    const afternoon = { totalMinutes: 14 * 60 + 35, day: 1, hour: 14, minute: 35 };
+    expect(formatWorldClock(afternoon, '12h')).toBe('Day 1 · 2:35 PM');
+    expect(formatWorldClock(afternoon, '24h')).toBe('Day 1 · 14:35');
+    expect(formatClockLabelForPreference('Day 2 · 00:05', '12h')).toBe('Day 2 · 12:05 AM');
+    expect(formatClockLabelForPreference('Day 2 · 2:35 PM', '24h')).toBe('Day 2 · 14:35');
+
+    const fullMoon = getLunarPhaseInfo(4);
+    expect(fullMoon.phase).toBe('full_moon');
+    const clearMoon = computeMoonlightFactor('full_moon', 'clear');
+    const stormMoon = computeMoonlightFactor('full_moon', 'storm');
+    expect(clearMoon).toBeGreaterThan(0.8);
+    expect(stormMoon).toBeLessThan(0.2);
+  });
+
+  it('respects explicit lightSource=none, darknessMode, and outdoor moonlight', () => {
+    const world = makeTestWorld();
+    const actor = makeTestActor();
+    const pitchBunker = { ...world.campaignMap!.nodes[0], lightSource: 'none' as const };
+    const hardcoreRes = hasActiveLightInRoom({ [actor.accountId]: actor }, pitchBunker, 'day', {
+      darknessMode: 'hardcore',
+    });
+    expect(hardcoreRes.isDark).toBe(true);
+    expect(hardcoreRes.hasLight).toBe(false);
+    expect(hardcoreRes.visionRadiusTiles).toBeLessThan(2);
+
+    const outdoorGrove = { ...world.campaignMap!.nodes[0], title: 'Scorched Grove', shelter: 'outdoor' as const };
+    const moonlit = hasActiveLightInRoom({ [actor.accountId]: actor }, outdoorGrove, 'night', {
+      moonlightFactor: 0.9,
+      darknessMode: 'forgiving',
+    });
+    expect(moonlit.moonlightLit).toBe(true);
+    expect(moonlit.isDark).toBe(false);
+  });
+
+  it('steps recipe-driven Entity AI to chase visible players or investigate noise ripples', () => {
+    const world = makeTestWorld();
+    const node = world.campaignMap!.nodes[0];
+    const interior = generateInteriorLayout(node, world, 'acc-1');
+    const enemy = interior.entities.find((e) => e.kind === 'enemy')!;
+    const playerPos = { x: enemy.x + 3, y: enemy.y };
+
+    const res = stepRoomEntitiesAi({
+      layout: interior,
+      entities: interior.entities,
+      currentPositions: {},
+      playerPos,
+      playerSneaking: false,
+      isDarkUnlit: false,
+      lastNoisePos: null,
+      tickSeed: 15,
+    });
+    expect(res.chasingEnemyIds).toContain(enemy.id);
+    const moved = res.nextPositions[enemy.id];
+    expect(moved).toBeTruthy();
+    expect(Math.abs(moved.x - playerPos.x) + Math.abs(moved.y - playerPos.y)).toBeLessThan(3);
   });
 });

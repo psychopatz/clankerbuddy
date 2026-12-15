@@ -605,12 +605,30 @@ export function getPlayerNode(
 export function hasActiveLightInRoom(
   participants: Record<string, CharacterProfile>,
   node: CampaignMapNode | null,
-  daylight: DaylightPhase
-): { isDark: boolean; hasLight: boolean } {
-  if (!node) return { isDark: false, hasLight: true };
+  daylight: DaylightPhase,
+  options?: {
+    moonlightFactor?: number;
+    darknessMode?: 'forgiving' | 'standard' | 'hardcore';
+  }
+): { isDark: boolean; hasLight: boolean; moonlightLit: boolean; visionRadiusTiles: number } {
+  const mode = options?.darknessMode ?? 'standard';
+  if (!node) return { isDark: false, hasLight: true, moonlightLit: false, visionRadiusTiles: 6 };
+  if (node.lightSource === 'lit') {
+    return { isDark: false, hasLight: true, moonlightLit: false, visionRadiusTiles: 6 };
+  }
+
+  const shelter = inferNodeShelter(node);
+  const isOutdoor = shelter === 'outdoor';
+  const explicitlyNoLight = node.lightSource === 'none';
   const naturallyDark =
-    node.lightLevel === 'dark' || (!node.indoor && daylight === 'night');
-  if (!naturallyDark) return { isDark: false, hasLight: true };
+    explicitlyNoLight ||
+    node.lightLevel === 'dark' ||
+    (isOutdoor && daylight === 'night') ||
+    (!isOutdoor && daylight === 'night' && node.lightSource === 'unlit');
+
+  if (!naturallyDark) {
+    return { isDark: false, hasLight: true, moonlightLit: false, visionRadiusTiles: 6 };
+  }
 
   const hasLight = Object.values(participants).some((p) => {
     if (p.body?.deceased) return false;
@@ -620,7 +638,32 @@ export function hasActiveLightInRoom(
     );
   });
 
-  return { isDark: true, hasLight };
+  const moonlight = options?.moonlightFactor ?? 0.35;
+  const moonlightLit = isOutdoor && daylight === 'night' && !explicitlyNoLight && moonlight >= 0.6;
+
+  const visionRadiusTiles =
+    mode === 'forgiving'
+      ? hasLight
+        ? 6.0
+        : 4.4
+      : mode === 'hardcore'
+        ? hasLight
+          ? 4.2
+          : moonlightLit
+            ? 2.4
+            : 1.35
+        : hasLight
+          ? 4.8
+          : moonlightLit
+            ? 4.0
+            : 2.5;
+
+  return {
+    isDark: mode === 'forgiving' && moonlightLit ? false : true,
+    hasLight,
+    moonlightLit,
+    visionRadiusTiles,
+  };
 }
 
 /**

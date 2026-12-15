@@ -2,7 +2,9 @@ import type {
   CampaignMapNode,
   CharacterProfile,
   DaylightPhase,
+  LunarPhase,
   RoomEnemy,
+  TimeFormat,
   WeatherKind,
   WorldClock,
   WorldConfig,
@@ -36,11 +38,88 @@ export function createInitialClock(startHour = 8, startMinute = 30): WorldClock 
   return createClockFromTotalMinutes(startHour * 60 + startMinute);
 }
 
-export function formatWorldClock(clock: WorldClock | undefined): string {
+const LUNAR_CYCLE: Array<{ phase: LunarPhase; label: string; glyph: string; baseLight: number }> = [
+  { phase: 'waxing_crescent', label: 'Waxing Crescent', glyph: '🌒', baseLight: 0.28 },
+  { phase: 'first_quarter', label: 'First Quarter', glyph: '🌓', baseLight: 0.48 },
+  { phase: 'waxing_gibbous', label: 'Waxing Gibbous', glyph: '🌔', baseLight: 0.72 },
+  { phase: 'full_moon', label: 'Full Moon', glyph: '🌕', baseLight: 0.92 },
+  { phase: 'waning_gibbous', label: 'Waning Gibbous', glyph: '🌖', baseLight: 0.7 },
+  { phase: 'last_quarter', label: 'Last Quarter', glyph: '🌗', baseLight: 0.45 },
+  { phase: 'waning_crescent', label: 'Waning Crescent', glyph: '🌘', baseLight: 0.24 },
+  { phase: 'new_moon', label: 'New Moon', glyph: '🌑', baseLight: 0.06 },
+];
+
+export function getLunarPhaseInfo(day: number | undefined): {
+  phase: LunarPhase;
+  label: string;
+  glyph: string;
+  baseLight: number;
+} {
+  const safeDay = Math.max(1, Math.floor(day ?? 1));
+  return LUNAR_CYCLE[(safeDay - 1) % LUNAR_CYCLE.length];
+}
+
+export function computeMoonlightFactor(phase: LunarPhase, weatherKind: WeatherKind): number {
+  const info = LUNAR_CYCLE.find((p) => p.phase === phase) ?? LUNAR_CYCLE[0];
+  const cloudAttenuation: Record<WeatherKind, number> = {
+    clear: 1.0,
+    heatwave: 0.95,
+    overcast: 0.45,
+    snow: 0.55,
+    fog: 0.32,
+    rain: 0.25,
+    storm: 0.12,
+  };
+  return Number(Math.max(0.04, Math.min(1, info.baseLight * (cloudAttenuation[weatherKind] ?? 0.5))).toFixed(2));
+}
+
+export function withLunarWeather(weather: WorldWeather, day: number | undefined): WorldWeather {
+  const lunar = getLunarPhaseInfo(day);
+  return {
+    ...weather,
+    lunarPhase: lunar.phase,
+    moonlightFactor: computeMoonlightFactor(lunar.phase, weather.kind),
+  };
+}
+
+export function formatWorldClock(
+  clock: WorldClock | undefined,
+  format: TimeFormat = '24h'
+): string {
   const c = clock ?? createInitialClock();
-  const hh = String(c.hour).padStart(2, '0');
   const mm = String(c.minute).padStart(2, '0');
+  if (format === '12h') {
+    const period = c.hour >= 12 ? 'PM' : 'AM';
+    const h12 = c.hour % 12 === 0 ? 12 : c.hour % 12;
+    return `Day ${c.day} · ${h12}:${mm} ${period}`;
+  }
+  const hh = String(c.hour).padStart(2, '0');
   return `Day ${c.day} · ${hh}:${mm}`;
+}
+
+/**
+ * Formats a persisted `worldClockLabel` (e.g., "Day 1 · 14:30") into the user's preferred
+ * 12h (AM/PM) or 24h display format so all UI logs stay unified.
+ */
+export function formatClockLabelForPreference(
+  label: string,
+  format: TimeFormat = '12h'
+): string {
+  const match = label.match(/^(Day\s+\d+\s*·\s*)(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!match) return label;
+  const prefix = match[1];
+  let hour = Number(match[2]);
+  const minute = match[3];
+  const existingPeriod = match[4]?.toUpperCase();
+  if (existingPeriod === 'PM' && hour < 12) hour += 12;
+  if (existingPeriod === 'AM' && hour === 12) hour = 0;
+
+  if (format === '12h') {
+    const period = hour >= 12 ? 'PM' : 'AM';
+    const h12 = hour % 12 === 0 ? 12 : hour % 12;
+    return `${prefix}${h12}:${minute} ${period}`;
+  }
+  return `${prefix}${String(hour).padStart(2, '0')}:${minute}`;
 }
 
 export function getDaylightPhase(clock: WorldClock | undefined): DaylightPhase {
@@ -426,12 +505,15 @@ export function advanceWorldClock(
   };
 
   if (typeof weatherSeed === 'number' && Number.isFinite(weatherSeed)) {
-    const nextWeather = resolveSeededWeatherAtMinutes({
-      weatherSeed,
-      totalMinutes: nextClock.totalMinutes,
-      baseWeather: prevWeather,
-      schema,
-    });
+    const nextWeather = withLunarWeather(
+      resolveSeededWeatherAtMinutes({
+        weatherSeed,
+        totalMinutes: nextClock.totalMinutes,
+        baseWeather: prevWeather,
+        schema,
+      }),
+      nextClock.day
+    );
     return { clock: nextClock, weather: nextWeather };
   }
 
@@ -452,7 +534,7 @@ export function advanceWorldClock(
       wind: activeDef.wind,
     };
     nextW.ambientTempC = computeAmbientTempC(nextW, nextClock, schema);
-    return { clock: nextClock, weather: nextW };
+    return { clock: nextClock, weather: withLunarWeather(nextW, nextClock.day) };
   }
 
   let nextKind: WeatherKind = prevWeather.kind;
@@ -487,7 +569,7 @@ export function advanceWorldClock(
     ambientTempC: computeAmbientTempC({ ...prevWeather, kind: nextKind, wind: nextWind }, nextClock),
   };
 
-  return { clock: nextClock, weather: nextWeather };
+  return { clock: nextClock, weather: withLunarWeather(nextWeather, nextClock.day) };
 }
 
 /**

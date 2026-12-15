@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { SpatialEntityMarker } from '../../../services/sim/spatialWorld';
+import { sanitizeInlineSvg } from '../../../services/sim/svgSanitize';
 import { EnemySpriteSvg, NpcSpriteSvg } from './characters';
 import { ObjectSpriteSvg } from './objects';
 
@@ -90,6 +91,25 @@ export function EntityMarkerSvg({
   biomeAccent: string;
 }): ReactNode {
   const c = entity.color || biomeAccent;
+
+  // Render scenario-authored sanitized inline SVG directly on the 2D Adventure Stage when provided!
+  if (entity.customSvg) {
+    const safeSvg = sanitizeInlineSvg(entity.customSvg);
+    if (safeSvg) {
+      return (
+        <g style={{ color: c }}>
+          <ellipse cx="18" cy="29" rx="9" ry="2.6" fill="#000" opacity="0.4" />
+          <g className={entity.kind === 'enemy' ? 'cr-bob-fast' : 'cr-bob'}>
+            <circle cx="18" cy="17" r="13" fill={`${c}22`} stroke={c} strokeWidth="1.4" />
+            <g
+              transform="translate(6, 5)"
+              dangerouslySetInnerHTML={{ __html: safeSvg }}
+            />
+          </g>
+        </g>
+      );
+    }
+  }
 
   switch (entity.kind) {
     case 'landmark':

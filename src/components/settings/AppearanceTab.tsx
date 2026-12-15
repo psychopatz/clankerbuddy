@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Eye, Image as ImageIcon, Music, Play, Sparkles, Square, Swords, Volume2, VolumeX, Wand2 } from 'lucide-react';
+import { Clock, Eye, Image as ImageIcon, Music, Play, Sparkles, Square, Swords, Volume2, VolumeX, Wand2 } from 'lucide-react';
 import { unifiedAudio } from '../../services/audio/audioEngine';
 import { useRpgStore } from '../../store/useRpgStore';
 
@@ -59,6 +59,43 @@ export function AppearanceTab() {
 
   return (
     <div className="space-y-5">
+      {/* Unified Date & Time Format (12h AM/PM default vs 24h) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 p-4">
+        <div className="flex items-start gap-2.5">
+          <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">World Clock Format</h3>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Applies uniformly across HUD, Story Log timestamps, Map Forecast &amp; Adventure Stage.
+            </p>
+          </div>
+        </div>
+        <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => updateUiSettings({ timeFormat: '12h' })}
+            className={`rounded-md px-3 py-1 font-semibold transition ${
+              (uiSettings.timeFormat ?? '12h') === '12h'
+                ? 'bg-amber-500/20 text-amber-200'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            12h (AM/PM)
+          </button>
+          <button
+            type="button"
+            onClick={() => updateUiSettings({ timeFormat: '24h' })}
+            className={`rounded-md px-3 py-1 font-semibold transition ${
+              uiSettings.timeFormat === '24h'
+                ? 'bg-amber-500/20 text-amber-200'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            24h
+          </button>
+        </div>
+      </div>
+
       {/* Adventure Backdrop Visibility & Blur */}
       <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/50 p-4">
         <div className="flex items-start justify-between gap-3">

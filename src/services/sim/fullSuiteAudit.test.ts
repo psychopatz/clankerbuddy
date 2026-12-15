@@ -182,12 +182,12 @@ describe('Full 6-Domain Simulation & Grounding Audit (QA Master Scenario)', () =
 
     // 4. Darkness check flips from pitch-dark to lit when Hand Flashlight is equipped
     const darkRoom = { ...startNode, lightLevel: 'dark' as const };
-    expect(hasActiveLightInRoom({ p1: actor }, darkRoom, 'day')).toEqual({ isDark: true, hasLight: false });
+    expect(hasActiveLightInRoom({ p1: actor }, darkRoom, 'day')).toMatchObject({ isDark: true, hasLight: false });
     const litActor: CharacterProfile = {
       ...actor,
       gear: actor.gear.map((g) => (g.id === 'item-flashlight' ? { ...g, equipped: true } : g)),
     };
-    expect(hasActiveLightInRoom({ p1: litActor }, darkRoom, 'day')).toEqual({ isDark: true, hasLight: true });
+    expect(hasActiveLightInRoom({ p1: litActor }, darkRoom, 'day')).toMatchObject({ isDark: true, hasLight: true });
 
     // 5. Inspecting & scavenging mutate canonical worldGraph cleanly
     const insp = inspectRoomFeature({ map: world.campaignMap!, actor });

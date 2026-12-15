@@ -174,10 +174,16 @@ function auditMetersPillar(schema: WorldSchema): ScenarioScorePillar {
     gaps.push('Wire onZero/onMax (e.g. drain_hp) or hiddenUntilTriggered on critical meters');
   }
 
-  const withEmoji = meters.filter(
+  const withCustomIcon = meters.filter(
     (m) => m.icon && (m.icon.kind !== 'emoji' || m.icon.value !== '📊')
   ).length;
-  if (meters.length === 0 || withEmoji === meters.length) s += 3;
+  const customSvgCount = [
+    ...meters.map((m) => m.icon),
+    ...(schema.weathers ?? []).map((w) => w.icon),
+    ...(schema.inhabitants ?? []).map((i) => i.icon),
+    ...(schema.facilities ?? []).map((f) => f.icon),
+  ].filter((ic) => ic?.kind === 'svg' && ic.svg.includes('<svg')).length;
+  if (meters.length === 0 || withCustomIcon === meters.length) s += 3;
   else {
     s += 1;
     const missingIconNames = meters
@@ -185,7 +191,10 @@ function auditMetersPillar(schema: WorldSchema): ScenarioScorePillar {
       .map((m) => m.label)
       .slice(0, 3)
       .join(', ');
-    gaps.push(`Give distinct emoji icons to meters: ${missingIconNames}`);
+    gaps.push(`Give distinct SVG or emoji icons to meters: ${missingIconNames}`);
+  }
+  if (customSvgCount === 0 && (meters.length > 0 || (schema.inhabitants ?? []).length > 0)) {
+    gaps.push('Optional visual polish: upgrade key inhabitant/meter icons to compact 24x24 inline SVGs for crisp 2D stage rendering');
   }
 
   // Semantic check: detect inverted polarity (e.g. Infection/Stress/Noise marked higher_good while onMax = drain_hp)

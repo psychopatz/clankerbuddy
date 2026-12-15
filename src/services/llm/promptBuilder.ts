@@ -9,7 +9,7 @@ import type {
 import { getActiveMapNode } from '../rpg/campaignMap';
 import { resolveWorldRuleset } from '../rpg/ruleset';
 import { BODY_PART_CATALOG } from '../sim/body';
-import { formatWorldClock, getDaylightPhase } from '../sim/clock';
+import { formatWorldClock, getDaylightPhase, getLunarPhaseInfo } from '../sim/clock';
 import { formatRoomPopulationHint } from '../sim/ecosystem';
 import { formatActiveGoalsForPrompt } from '../sim/goals';
 import { formatRoomNpcsForPrompt } from '../sim/npcs';
@@ -593,8 +593,18 @@ export function buildLiveWorldTruthBlock(params: {
       ? `${weather.kind} (${weather.ambientTempC.toFixed(0)}°C, wind ${weather.wind}%)`
       : 'overcast';
 
+  const lunarInfo = getLunarPhaseInfo(world.clock?.day);
+  const moonTag =
+    daylight === 'night' || daylight === 'dusk'
+      ? ` | Moon: ${lunarInfo.label}${
+          (weather?.moonlightFactor ?? 0.35) >= 0.6
+            ? ' (bright moonlight outdoors)'
+            : ' (dark/cloud-dimmed)'
+        }`
+      : '';
+
   lines.push(
-    `- Clock & Climate: ${clockStr} (${daylight}) | Weather: ${weatherStr}${
+    `- Clock & Climate: ${clockStr} (${daylight}) | Weather: ${weatherStr}${moonTag}${
       world.gameMode === 'round_robin' && roundState ? ` | Round ${roundState.roundNumber}` : ''
     }`
   );
@@ -623,7 +633,10 @@ export function buildLiveWorldTruthBlock(params: {
     for (const [nodeId, roomPlayers] of byNode.entries()) {
       const node = map.nodes.find((n) => n.id === nodeId);
       if (!node) continue;
-      const light = hasActiveLightInRoom(partMap, node, daylight);
+      const light = hasActiveLightInRoom(partMap, node, daylight, {
+        moonlightFactor: weather?.moonlightFactor,
+        darknessMode: world.schema?.darknessMode,
+      });
       const shelter = inferNodeShelter(node);
       const roofIntact = node.roofIntact !== false;
       const shelterTag =

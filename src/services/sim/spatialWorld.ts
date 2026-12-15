@@ -9,7 +9,7 @@ import type {
 } from '../../types/rpg';
 import { getNpcsInRoom } from './npcs';
 import { getNpcDisplayNameForActor } from './socialFeelings';
-import { getFogSafeNodeDisplay, getPlayerNode } from './worldGraph';
+import { getFogSafeNodeDisplay, getPlayerNode, inferNodeShelter } from './worldGraph';
 
 export type OverworldTileKind = 'ground' | 'road' | 'water' | 'prop' | 'landmark';
 export type InteriorTileKind = 'floor' | 'wall' | 'window' | 'window_broken' | 'door_exit' | 'counter';
@@ -37,6 +37,8 @@ export interface SpatialEntityMarker {
   label: string;
   sublabel?: string;
   glyph: string;
+  /** Optional sanitized custom inline SVG authored by a scenario JSON. */
+  customSvg?: string;
   color: string;
   /** Target ID (nodeId, npcId, spotId, featureId, enemyId) */
   refId: string;
@@ -305,7 +307,8 @@ export function generateInteriorLayout(
   const width = 14;
   const height = 10;
   const palette = resolveBiomePalette(world);
-  const isOutdoor = node.shelter === 'outdoor';
+  const shelter = inferNodeShelter(node);
+  const isOutdoor = shelter === 'outdoor';
 
   const tiles: InteriorTileKind[][] = Array.from({ length: height }, (_, y) =>
     Array.from({ length: width }, (_, x) => {
@@ -446,6 +449,7 @@ export function generateInteriorLayout(
       label: en.name,
       sublabel: `VIT ${en.vitality}/${en.maxVitality}`,
       glyph: en.icon?.kind === 'emoji' ? en.icon.value : '🧟',
+      customSvg: en.icon?.kind === 'svg' ? en.icon.svg : undefined,
       color: '#f43f5e',
       refId: en.id,
       interactAction: 'engage_enemy',

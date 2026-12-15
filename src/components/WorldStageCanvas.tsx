@@ -16,7 +16,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { getDaylightPhase } from '../services/sim/clock';
+import { getDaylightPhase, getLunarPhaseInfo } from '../services/sim/clock';
+import { stepRoomEntitiesAi, type GridCoord } from '../services/sim/entityAi';
 import { getFollowersOfAccount } from '../services/sim/npcs';
 import {
   findAdjacentInteractables,
@@ -97,6 +98,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const [panel, setPanel] = useState<InteractionPanelMode>({ kind: 'closed' });
   const [ripples, setRipples] = useState<NoiseRipple[]>([]);
   const [hoverInfo, setHoverInfo] = useState<{ label: string; detail: string } | null>(null);
+  const [entityPosOverrides, setEntityPosOverrides] = useState<Record<string, GridCoord>>({});
+  const [lastNoisePos, setLastNoisePos] = useState<GridCoord | null>(null);
+  const lastClockMinsRef = useRef<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const myAccountId = activeAccount?.id || selfPeerId;
@@ -154,6 +158,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   }, [entries]);
 
   const emitNoiseRipple = useCallback((x: number, y: number, color = '#f59e0b') => {
+    setLastNoisePos({ x, y });
     const id = Date.now() + Math.random();
     setRipples((prev) => [...prev.slice(-3), { id, x, y, color }]);
     window.setTimeout(() => {
@@ -161,9 +166,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }, 950);
   }, []);
 
-  // Sync spawn point when room changes
+  // Sync spawn point and reset entity AI overrides when room changes
   useEffect(() => {
     if (!currentNode) return;
+    setEntityPosOverrides({});
+    setLastNoisePos(null);
     if (viewMode === 'interior' && interior) {
       setPos({ x: interior.spawnX, y: interior.spawnY });
       setFollowerPos({ x: Math.max(1, interior.spawnX - 1), y: interior.spawnY });
@@ -175,6 +182,40 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       }
     }
   }, [currentNode?.id, viewMode]);
+
+  // Step recipe-driven Entity AI whenever the World Clock advances (End Turn / Action / Movement)
+  useEffect(() => {
+    const mins = world?.clock?.totalMinutes ?? 0;
+    if (lastClockMinsRef.current === null) {
+      lastClockMinsRef.current = mins;
+      return;
+    }
+    if (mins <= lastClockMinsRef.current) return;
+    const delta = mins - lastClockMinsRef.current;
+    lastClockMinsRef.current = mins;
+    if (viewMode !== 'interior' || !interior || !currentNode || !world) return;
+    // Only step AI on turns/meaningful ticks (>= 3m) or loud noise
+    if (delta < 3 && !lastNoisePos) return;
+
+    const dl = getDaylightPhase(world.clock);
+    const lt = hasActiveLightInRoom(participants, currentNode, dl, {
+      moonlightFactor: world.weather?.moonlightFactor,
+      darknessMode: world.schema?.darknessMode,
+    });
+    setEntityPosOverrides((prev) => {
+      const res = stepRoomEntitiesAi({
+        layout: interior,
+        entities: interior.entities,
+        currentPositions: prev,
+        playerPos: pos,
+        playerSneaking: stance === 'sneak',
+        isDarkUnlit: lt.isDark && !lt.hasLight && !lt.moonlightLit,
+        lastNoisePos,
+        tickSeed: mins,
+      });
+      return res.nextPositions;
+    });
+  }, [world?.clock?.totalMinutes, viewMode, interior, currentNode?.id]);
 
   // Persist & broadcast spatialPos for multiplayer + LLM projection
   useEffect(() => {
@@ -190,8 +231,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
   const activeEntities: SpatialEntityMarker[] = useMemo(() => {
     if (viewMode === 'overworld') return overworld?.landmarks ?? [];
-    return interior?.entities ?? [];
-  }, [viewMode, overworld, interior]);
+    return (interior?.entities ?? []).map((ent) => {
+      const ov = entityPosOverrides[ent.id];
+      return ov ? { ...ent, x: ov.x, y: ov.y } : ent;
+    });
+  }, [viewMode, overworld, interior, entityPosOverrides]);
 
   const nearbyInteractables = useMemo(
     () => findAdjacentInteractables(pos.x, pos.y, activeEntities, 1),
@@ -355,6 +399,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const palette = viewMode === 'overworld' ? overworld?.palette : interior?.palette;
 
   const daylight = getDaylightPhase(world.clock);
+  const lunarInfo = getLunarPhaseInfo(world.clock?.day);
   const shelter = inferNodeShelter(currentNode);
   const isExposed =
     viewMode === 'overworld' ||
@@ -364,8 +409,16 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
   const lightInfo =
     viewMode === 'interior'
-      ? hasActiveLightInRoom(participants, currentNode, daylight)
-      : { isDark: daylight === 'night', hasLight: true };
+      ? hasActiveLightInRoom(participants, currentNode, daylight, {
+          moonlightFactor: world.weather?.moonlightFactor,
+          darknessMode: world.schema?.darknessMode,
+        })
+      : {
+          isDark: daylight === 'night' && (world.weather?.moonlightFactor ?? 0.35) < 0.65,
+          hasLight: true,
+          moonlightLit: daylight === 'night' && (world.weather?.moonlightFactor ?? 0.35) >= 0.65,
+          visionRadiusTiles: daylight === 'night' ? 5.2 : 8,
+        };
 
   const getGridCoords = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
@@ -534,11 +587,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                 })
               )}
 
-          {/* 2. Interactive Entities Layer (Modular Semantic Animated SVGs) */}
+          {/* 2. Interactive Entities Layer (Modular Semantic Animated SVGs with smooth AI slide) */}
           {activeEntities.map((ent) => (
             <g
               key={ent.id}
-              transform={`translate(${ent.x * TILE_PX}, ${ent.y * TILE_PX})`}
+              style={{
+                transform: `translate(${ent.x * TILE_PX}px, ${ent.y * TILE_PX}px)`,
+                transition: 'transform 220ms ease-out',
+              }}
             >
               <EntityMarkerSvg
                 entity={ent}
@@ -666,13 +722,21 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   gradientUnits="userSpaceOnUse"
                   cx={pxCenter}
                   cy={pyCenter}
-                  r={lightInfo.hasLight ? TILE_PX * 4.8 : TILE_PX * 2.4}
+                  r={TILE_PX * lightInfo.visionRadiusTiles}
                 >
                   <stop offset="0%" stopColor="#000000" stopOpacity="0" />
                   <stop
                     offset="100%"
-                    stopColor="#000000"
-                    stopOpacity={lightInfo.hasLight ? '0.58' : '0.88'}
+                    stopColor={lightInfo.moonlightLit ? '#0f172a' : '#000000'}
+                    stopOpacity={
+                      lightInfo.moonlightLit
+                        ? '0.46'
+                        : lightInfo.hasLight
+                          ? '0.58'
+                          : world.schema?.darknessMode === 'hardcore'
+                            ? '0.96'
+                            : '0.86'
+                    }
                   />
                 </radialGradient>
               </defs>
@@ -702,10 +766,15 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             </span>
             <span
               className="inline-flex items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-900/90 px-2 py-0.5 font-mono text-[10px] capitalize text-zinc-200"
-              title="Live weather & time-of-day atmosphere"
+              title="Live weather, lunar cycle & time-of-day atmosphere"
             >
               <CloudRain className="h-3 w-3" style={{ color: atmoSpec.particleColor }} />
               {atmoSpec.label} · {daylight}
+              {(daylight === 'night' || daylight === 'dusk') && (
+                <span className="ml-0.5 text-sky-200">
+                  · {lunarInfo.glyph} {lunarInfo.label}
+                </span>
+              )}
             </span>
             {visibleTeammates.length > 0 && (
               <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-200">
