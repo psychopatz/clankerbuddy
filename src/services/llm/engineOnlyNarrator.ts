@@ -71,24 +71,17 @@ export function synthesizeEngineOnlyNarration(messages: ChatMessage[]): EngineOn
   if (isRealNpcName && directNpcName) {
     const moodNote = settledLines.find((s) => s.toLowerCase().includes(directNpcName.toLowerCase()));
     out.push(
-      `[NPC_REPLY: ${directNpcName}] "${moodNote ? `(${moodNote})` : 'Understood.'} — [Engine-Only Mode]"`
+      `[NPC_REPLY: ${directNpcName}] "${moodNote ? `${moodNote}.` : 'Keep your voice down — what do you need?'}"`
     );
   }
 
-  out.push(`**[Engine-Only Benchmark · ~${estimatedPromptTokens} tok · 0ms]**`);
-  out.push(`${roomLine}${clockLine ? ` · ${clockLine}` : ''}`);
-
+  const cleanRoom = roomLine.replace(/^\[ROOM:\s*/i, '').replace(/\]$/, '').split('|')[0]?.trim() || roomLine;
   if (mandatoryBeat) {
-    out.push(`**Turn Beat:** ${mandatoryBeat}`);
-  }
-
-  if (settledLines.length > 0) {
-    out.push('**Settled Outcomes:**');
-    for (const s of settledLines.slice(0, 8)) {
-      out.push(`- ${s}`);
-    }
+    out.push(mandatoryBeat);
+  } else if (settledLines.length > 0) {
+    out.push(`${cleanRoom}${clockLine ? ` (${clockLine})` : ''} — ${settledLines.slice(0, 4).join('; ')}.`);
   } else {
-    out.push('**Settled Outcomes:** No state mutations recorded this turn.');
+    out.push(`Quiet settles over ${cleanRoom}${clockLine ? ` (${clockLine})` : ''}.`);
   }
 
   if (sensoryLine) {

@@ -63,3 +63,28 @@ export function HeadTypingBubbleSvg({ accent = '#fbbf24' }: { accent?: string })
     </g>
   );
 }
+
+/**
+ * Compact multiplayer presence pill shown above BOTH participants' heads while
+ * they have an active Dialogue thread open (replaces stale perpetual text).
+ */
+export function InConversationBadgeSvg({ accent = '#38bdf8' }: { accent?: string }) {
+  return (
+    <g className="cr-bob" pointerEvents="none">
+      <rect
+        x={3}
+        y={-21}
+        width={30}
+        height={13}
+        rx={6.5}
+        fill="rgba(9, 9, 11, 0.92)"
+        stroke={accent}
+        strokeWidth="1.1"
+      />
+      <polygon points="15,-8 21,-8 18,-4" fill="rgba(9, 9, 11, 0.92)" stroke={accent} strokeWidth="0.8" />
+      <circle cx={12} cy={-14.5} r={1.6} fill={accent} className="cr-pulse" />
+      <circle cx={18} cy={-14.5} r={1.6} fill={accent} className="cr-pulse" style={{ animationDelay: '0.22s' }} />
+      <circle cx={24} cy={-14.5} r={1.6} fill={accent} className="cr-pulse" style={{ animationDelay: '0.44s' }} />
+    </g>
+  );
+}

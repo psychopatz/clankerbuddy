@@ -80,6 +80,7 @@ export function filterEntriesForConversationThread(
 ): StoryEntry[] {
   if (!threadId) return entries;
   return entries.filter((e) => {
+    if (e.kind === 'gm') return false;
     if (e.threadId !== threadId) return false;
     if (e.dayNumber !== undefined && e.dayNumber !== currentDay) return false;
     return true;

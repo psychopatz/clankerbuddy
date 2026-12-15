@@ -169,7 +169,7 @@ describe('buildRpgPrompt', () => {
     expect(built.prompt).toContain('Kael (@psychopatz)');
     expect(built.prompt).toContain('[Speech by Mira]: "Keep it quiet, two guards just walked past."');
     expect(built.prompt).toContain('[Kael (@sam) holds position and watches cautiously]');
-    expect(built.prompt).toContain('BEAT [SCENE]:');
+    expect(built.prompt).toContain('CHRONICLE [SCENE]:');
     expect(built.prompt).toContain(
       'characters present in "Helix Tower Loading Bay" (Kael (@psychopatz), Mira, Kael (@sam))'
     );
@@ -340,7 +340,7 @@ describe('buildRpgPrompt', () => {
     expect(built.prompt).toContain('NEARBY RADAR');
     expect(built.prompt).toContain('Stranger (Trader)');
     expect(built.prompt).toContain('WORLD CUES: Dusk fell and shadows lengthened');
-    expect(built.prompt).toContain('BEAT [EVENT]:');
+    expect(built.prompt).toContain('CHRONICLE [EVENT]:');
     expect(built.prompt).toContain('strict 3rd-person by character name');
   });
 });

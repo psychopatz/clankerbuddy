@@ -17,13 +17,11 @@ import {
 import { judgePreRollAction } from '../services/decision/client';
 import { getDaylightPhase } from '../services/sim/clock';
 import { getPlayerNode, hasActiveLightInRoom } from '../services/sim/worldGraph';
-import { getNpcDisplayNameForActor } from '../services/sim/socialFeelings';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { assessActionRisk, getDiceSpec } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
 import { buildAtSuggestions, resolveTurnIntent } from '../services/rpg/targetResolver';
 import {
-  computeFreeformTurnTracker,
   getActiveAccount,
   useRpgStore,
 } from '../store/useRpgStore';
@@ -33,10 +31,11 @@ type IcKind = 'action' | 'dialogue';
 
 interface ComposerProps {
   onOpenOoc?: () => void;
+  mode?: 'dialogue' | 'chronicle' | 'combat';
+  lockedTarget?: { label: string; accountId?: string } | null;
 }
 
-export function Composer(_props: ComposerProps) {
-  const entries = useRpgStore((s) => s.entries);
+export function Composer({ mode = 'chronicle', lockedTarget = null }: ComposerProps) {
   const participants = useRpgStore((s) => s.participants);
   const onlineAccountIds = useRpgStore((s) => s.onlineAccountIds);
   const connectedPeerIds = useRpgStore((s) => s.connectedPeerIds);
@@ -45,14 +44,12 @@ export function Composer(_props: ComposerProps) {
   const decisionSettings = useRpgStore((s) => s.decisionSettings);
   const role = useRpgStore((s) => s.role);
   const synced = useRpgStore((s) => s.synced);
-  const aiStatus = useRpgStore((s) => s.aiStatus);
   const activeDiceEvent = useRpgStore((s) => s.activeDiceEvent);
   const submitEntry = useRpgStore((s) => s.submitEntry);
   const openRollTray = useRpgStore((s) => s.openRollTray);
-  const triggerGm = useRpgStore((s) => s.triggerGm);
   const setTyping = useRpgStore((s) => s.setTyping);
 
-  const [kind, setKind] = useState<IcKind>('action');
+  const [kind, setKind] = useState<IcKind>(mode === 'dialogue' ? 'dialogue' : 'action');
   const [text, setText] = useState('');
   const [forceRoll, setForceRoll] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -60,14 +57,18 @@ export function Composer(_props: ComposerProps) {
   const [selectedTarget, setSelectedTarget] = useState<{
     label: string;
     accountId?: string;
-  } | null>(null);
+  } | null>(lockedTarget);
   const [judging, setJudging] = useState(false);
   const [composerMinimized, setComposerMinimized] = useState(false);
   const [shelfExpanded, setShelfExpanded] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
 
-  const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
+  useEffect(() => {
+    setKind(mode === 'dialogue' ? 'dialogue' : 'action');
+    setSelectedTarget(lockedTarget ?? null);
+  }, [mode, lockedTarget?.label, lockedTarget?.accountId]);
+
   const diceRolling = Boolean(activeDiceEvent);
   const disconnectedGuest = role === 'guest' && (!synced || connectedPeerIds.length === 0);
   const myAccountId = activeAccount?.id;
@@ -105,8 +106,6 @@ export function Composer(_props: ComposerProps) {
   const overCharCap = maxChars > 0 && text.trim().length > maxChars;
 
   const icLocked = disconnectedGuest || diceRolling;
-
-  const freeformTracker = computeFreeformTurnTracker(entries, participants, onlineAccountIds);
 
   const riskPreview = useMemo(
     () => assessActionRisk(kind, text, { forceRoll }),
@@ -509,95 +508,6 @@ export function Composer(_props: ComposerProps) {
               </div>
             )}
 
-            {/* Slim Contextual Quick-Action Strip (NPCs here, Unsearched Spots, Uninspected Feature) */}
-            {!icLocked && world && (() => {
-              const curNodeId = myProfile?.currentNodeId || world.campaignMap?.activeNodeId;
-              const curNode = world.campaignMap?.nodes.find((n) => n.id === curNodeId);
-              const roomNpcs = (world.npcs ?? []).filter((n) => n.currentNodeId === curNodeId);
-              const unsearchedSpots = (curNode?.spots ?? []).filter((s) => !s.searched).slice(0, 2);
-              const firstUninspected = (curNode?.features ?? []).find((f) => !f.inspected);
-              const canFallbackScavenge =
-                unsearchedSpots.length === 0 &&
-                Boolean(curNode && (curNode.scavengeResource ?? 50) > 5 && !world.combat?.active);
-              if (
-                roomNpcs.length === 0 &&
-                unsearchedSpots.length === 0 &&
-                !firstUninspected &&
-                !canFallbackScavenge
-              ) {
-                return null;
-              }
-              return (
-                <div className="flex items-center gap-1.5 overflow-x-auto px-0.5 text-[11px] [scrollbar-width:none]">
-                  {roomNpcs.slice(0, 2).map((npc) => {
-                    const shownNpcName = getNpcDisplayNameForActor(npc, myAccountId || '');
-                    return (
-                      <button
-                        key={`qnpc-${npc.id}`}
-                        type="button"
-                        onClick={() => {
-                          setKind('dialogue');
-                          setSelectedTarget({ label: shownNpcName });
-                          textareaRef.current?.focus();
-                        }}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/40 px-2.5 py-0.5 font-medium text-sky-200 transition hover:border-sky-400 hover:bg-sky-900/50"
-                        title={`Speak directly to ${shownNpcName} (${npc.role})`}
-                      >
-                        <span>💬</span>
-                        <span>Talk to {shownNpcName}</span>
-                      </button>
-                    );
-                  })}
-                  {!world.combat?.active &&
-                    unsearchedSpots.map((spot) => (
-                      <button
-                        key={`qspot-${spot.id}`}
-                        type="button"
-                        onClick={() => {
-                          setKind('action');
-                          setText(`@search ${spot.name}`);
-                          textareaRef.current?.focus();
-                        }}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
-                        title={`Autofill @search ${spot.name} (${spot.category})`}
-                      >
-                        <span>🔎</span>
-                        <span>Search {spot.name}</span>
-                      </button>
-                    ))}
-                  {firstUninspected && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setKind('action');
-                        setText(`@inspect ${firstUninspected.name}`);
-                        textareaRef.current?.focus();
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-950/35 px-2.5 py-0.5 font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
-                      title={`Autofill @inspect ${firstUninspected.name} to uncover exits or clues`}
-                    >
-                      <span>👁️</span>
-                      <span>Inspect {firstUninspected.name}</span>
-                    </button>
-                  )}
-                  {canFallbackScavenge && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setKind('action');
-                        setText('Scavenge this area for supplies');
-                        textareaRef.current?.focus();
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
-                    >
-                      <span>📦</span>
-                      <span>Scavenge Area</span>
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
-
             {/* Live @ Command & Entity Autocomplete Popup */}
             {atSuggestions.length > 0 && (
               <div className="max-h-44 overflow-y-auto rounded-xl border border-amber-500/40 bg-zinc-950/96 p-1.5 shadow-2xl backdrop-blur-md">
@@ -737,24 +647,6 @@ export function Composer(_props: ComposerProps) {
                     {text.trim().length}/{maxChars}
                   </span>
                 )}
-
-                {world?.triggerMode === 'all_acted' && freeformTracker.totalPlayers > 1 && (
-                  <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs">
-                    {freeformTracker.waitingNames.length > 0
-                      ? `Waiting on: ${freeformTracker.waitingNames.join(', ')}`
-                      : 'All players acted'}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={aiBusy || disconnectedGuest}
-                  onClick={() => void triggerGm('respond')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-                  title="Ask the AI Game Master to narrate the next scene"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Ask GM
-                </button>
               </div>
             </div>
 

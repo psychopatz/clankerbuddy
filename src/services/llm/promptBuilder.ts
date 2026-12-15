@@ -1117,24 +1117,26 @@ export function buildRpgPrompt({
           : world.combat?.active
             ? `BEAT [COMBAT]: Punchy 3rd-person blow-by-blow exchange (~80-110 words) honoring settled hits, wounds, and telegraphed enemy intent.${stayInRoomLock}${perspectiveHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
             : mode === 'continue'
-              ? `BEAT [SCENE]: Continue directly in-world (1-2 tight 3rd-person paragraphs, ~90-120 words) without acting for any player.${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+              ? `CHRONICLE [SCENE]: Continue in-world as a 3rd-person adventure chronicle (2-4 vivid sentences, ~55-85 words) without acting for any player.${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
               : hasWorldEventCue
-                ? `BEAT [EVENT]: Resolve the action and spotlight the active WORLD CUE / scene shift in 1-2 grounded 3rd-person paragraphs (~90-130 words).${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
-                : `BEAT [SCENE]: Resolve the latest action in 1-2 grounded 3rd-person paragraphs (~85-125 words) honoring every settled outcome, ending on a concrete sensory detail or nearby lead.${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`;
+                ? `CHRONICLE [EVENT]: Log the party's settled action and spotlight the active WORLD CUE / scene shift in 2-4 grounded 3rd-person sentences (~60-95 words).${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`
+                : `CHRONICLE [SCENE]: Log the party's latest settled action in 2-4 grounded 3rd-person sentences (~55-85 words) honoring every settled outcome, ending on a concrete sensory detail or nearby lead.${stayInRoomLock}${perspectiveHint}${pacingHint}${woundFlavorHint}${correctionLine}${schemaReminder}`;
 
-  const header = `${staticSystemContext}\n\nRecent story:\n`;
-  const footer = `\n\n${liveWorldTruth}${mandatoryBeatBlock}\n\n[${roundDirective}]\nNarrator:`;
+  const header = `${staticSystemContext}\n\nRecent chronicle:\n`;
+  const footer = `\n\n${liveWorldTruth}${mandatoryBeatBlock}\n\n[${roundDirective}]\nChronicle:`;
 
-  // Compact mode keeps context small (~1250 tokens) so <7B Fast Mode & small local ONNX stay focused
+  // Compact mode keeps context small (~1150 tokens); standard Adventure Chronicle stays lean (~2100 tokens)
   const effectiveContextCap = compactMode
-    ? Math.min(maxContextLength, 1250)
+    ? Math.min(maxContextLength, 1150)
     : recentWindowEntries && recentWindowEntries > 0
-      ? Math.min(maxContextLength, 2800)
-      : maxContextLength;
+      ? Math.min(maxContextLength, 2100)
+      : Math.min(maxContextLength, 2400);
 
   const effectiveWindow = compactMode
     ? Math.min(recentWindowEntries || 4, 4)
-    : recentWindowEntries;
+    : recentWindowEntries && recentWindowEntries > 0
+      ? Math.min(recentWindowEntries, 8)
+      : 8;
 
   const promptTokenBudget = Math.max(420, effectiveContextCap - maxLength - 180);
   const maxPromptChars = Math.floor(promptTokenBudget * CHARS_PER_TOKEN);
@@ -1170,7 +1172,7 @@ export function buildRpgPrompt({
     let compressGm = false;
     if (entry.kind === 'gm') {
       gmSeenFromEnd += 1;
-      compressGm = gmSeenFromEnd > 2 || (latestTravelIdx >= 0 && i < latestTravelIdx);
+      compressGm = gmSeenFromEnd > 1 || (latestTravelIdx >= 0 && i < latestTravelIdx);
     }
     const line = formatEntryForPrompt(entry, speakerMap, compressGm);
     if (line.length > 0) {

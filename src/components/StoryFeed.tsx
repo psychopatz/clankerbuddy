@@ -7,7 +7,6 @@ import {
   Check,
   Dices,
   Edit3,
-  FastForward,
   Flame,
   Heart,
   Image as ImageIcon,
@@ -248,7 +247,6 @@ interface StoryEntryCardProps {
   onRewind: (entry: StoryEntry) => void;
   onIllustrate: (entryId: string) => void;
   onRegenerate: () => void;
-  onContinue: () => void;
   onOpenLightbox: (src: string, caption?: string) => void;
   timeFormat: '12h' | '24h';
 }
@@ -270,7 +268,6 @@ const StoryEntryCard = memo(function StoryEntryCard({
   onRewind,
   onIllustrate,
   onRegenerate,
-  onContinue,
   onOpenLightbox,
   timeFormat,
 }: StoryEntryCardProps) {
@@ -344,9 +341,9 @@ const StoryEntryCard = memo(function StoryEntryCard({
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {isGm ? (
-              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
-                <Sparkles className="h-3.5 w-3.5" />
-                Game Master
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-300/90">
+                <Sparkles className="h-3 w-3" />
+                Chronicle
               </span>
             ) : isSystemImage ? (
               <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
@@ -538,38 +535,28 @@ const StoryEntryCard = memo(function StoryEntryCard({
         )}
 
         {isGm && !isEditing && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-amber-500/15 pt-2.5">
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-zinc-800/70 pt-2">
             {!imageBusy && (
               <button
                 type="button"
                 onClick={() => onIllustrate(entry.id)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-200"
-                title="Generate an illustration for this scene"
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 text-[11px] text-zinc-400 hover:border-emerald-500/40 hover:text-emerald-200"
+                title="Paint an illustration for this chronicle moment"
               >
                 <ImageIcon className="h-3 w-3" />
-                {entry.imageDataUrl ? 'Re-illustrate' : 'Illustrate Scene'}
+                {entry.imageDataUrl ? 'Repaint' : 'Paint Scene'}
               </button>
             )}
 
             {isLatestGm && role === 'host' && !aiBusy && (
-              <>
-                <button
-                  type="button"
-                  onClick={onRegenerate}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                  Regenerate
-                </button>
-                <button
-                  type="button"
-                  onClick={onContinue}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                >
-                  <FastForward className="h-3 w-3" />
-                  Continue GM
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={onRegenerate}
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 text-[11px] text-zinc-400 hover:border-amber-500/40 hover:text-amber-200"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Regenerate
+              </button>
             )}
           </div>
         )}
@@ -598,7 +585,6 @@ export function StoryFeed({
   const editEntry = useRpgStore((s) => s.editEntry);
   const rewindFromSeq = useRpgStore((s) => s.rewindFromSeq);
   const regenerateLastGm = useRpgStore((s) => s.regenerateLastGm);
-  const triggerGm = useRpgStore((s) => s.triggerGm);
   const illustrateEntry = useRpgStore((s) => s.illustrateEntry);
   const leaveRoom = useRpgStore((s) => s.leaveRoom);
 
@@ -701,10 +687,6 @@ export function StoryFeed({
   const handleRegenerate = useCallback(() => {
     void regenerateLastGm();
   }, [regenerateLastGm]);
-
-  const handleContinue = useCallback(() => {
-    void triggerGm('continue');
-  }, [triggerGm]);
 
   const handleOpenLightbox = useCallback((src: string, caption?: string) => {
     setLightboxImage({ src, caption });
@@ -854,7 +836,6 @@ export function StoryFeed({
                     onRewind={handleRewind}
                     onIllustrate={handleIllustrate}
                     onRegenerate={handleRegenerate}
-                    onContinue={handleContinue}
                     onOpenLightbox={handleOpenLightbox}
                     timeFormat={timeFormat}
                   />

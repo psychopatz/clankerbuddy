@@ -10,6 +10,10 @@ export interface SpatialPosition {
   y: number;
   /** Last facing direction for sprite orientation & interaction checks. */
   facing?: 'up' | 'down' | 'left' | 'right';
+  /** Active conversation thread ID while this player has a Dialogue window open (synced over P2P). */
+  activeConversationId?: string | null;
+  /** Entity ID (NPC id or peer accountId) this player is currently conversing with. */
+  talkingTargetId?: string | null;
 }
 
 export type EntryKind =

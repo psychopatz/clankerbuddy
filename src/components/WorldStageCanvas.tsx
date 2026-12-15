@@ -44,6 +44,7 @@ import {
   FollowerTokenSvg,
   HeadSpeechBubbleSvg,
   HeadTypingBubbleSvg,
+  InConversationBadgeSvg,
   PlayerTokenSvg,
   StageSpriteDefs,
 } from './stage/sprites';
@@ -69,7 +70,7 @@ interface WorldStageCanvasProps {
 
 type InteractionPanelMode =
   | { kind: 'closed' }
-  | { kind: 'dialogue'; title: string; subtitle?: string }
+  | { kind: 'dialogue'; title: string; subtitle?: string; targetId?: string; targetKind?: 'npc' | 'player' }
   | { kind: 'action'; title: string; subtitle?: string }
   | { kind: 'log' };
 
@@ -114,6 +115,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const [hoveredEnemyId, setHoveredEnemyId] = useState<string | null>(null);
   const [ripples, setRipples] = useState<NoiseRipple[]>([]);
   const [hoverInfo, setHoverInfo] = useState<{ label: string; detail: string } | null>(null);
+  const [bubbleNow, setBubbleNow] = useState(() => Date.now());
+  const [dismissedTickerId, setDismissedTickerId] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const myAccountId = activeAccount?.id || selfPeerId;
@@ -155,9 +158,24 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     });
   }, [participants, onlineAccountIds, myAccountId, viewMode, currentNode?.id, map?.activeNodeId]);
 
-  // Recent speech bubbles per speaker (fades cleanly after 10s, anchored above head on SVG!)
+  // Lightweight 1s expiry ticker ONLY while a recent entry (<10s) is active for speech bubbles or Chronicle ticker
+  const newestEntryTs = entries.length > 0 ? entries[entries.length - 1].timestamp : 0;
+  useEffect(() => {
+    if (!newestEntryTs || Date.now() - newestEntryTs > 10500) return;
+    setBubbleNow(Date.now());
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setBubbleNow(now);
+      if (now - newestEntryTs > 10500) {
+        window.clearInterval(id);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [newestEntryTs]);
+
+  // Ephemeral speech bubbles per speaker (strictly fades out after 5.5s!)
   const recentSpeechBySpeaker = useMemo(() => {
-    const cutoff = Date.now() - 12000;
+    const cutoff = bubbleNow - 5500;
     const mapByKey = new Map<string, string>();
     for (const e of entries.slice(-6)) {
       if (e.kind !== 'dialogue' || e.timestamp < cutoff) continue;
@@ -168,7 +186,52 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       }
     }
     return mapByKey;
-  }, [entries]);
+  }, [entries, bubbleNow]);
+
+  // Entities currently in an active Dialogue (both local player and multiplayer peers!)
+  const activeTalkingIds = useMemo(() => {
+    const set = new Set<string>();
+    if (panel.kind === 'dialogue' && activeThreadId) {
+      if (myAccountId) set.add(`acc:${myAccountId}`);
+      if (panel.targetId) {
+        set.add(panel.targetKind === 'player' ? `acc:${panel.targetId}` : `npc:${panel.targetId}`);
+      }
+    }
+    for (const p of Object.values(participants)) {
+      if (p.spatialPos?.activeConversationId) {
+        set.add(`acc:${p.accountId}`);
+        if (p.spatialPos.talkingTargetId) {
+          set.add(`npc:${p.spatialPos.talkingTargetId}`);
+          set.add(`acc:${p.spatialPos.talkingTargetId}`);
+        }
+      }
+    }
+    return set;
+  }, [panel, activeThreadId, myAccountId, participants]);
+
+  // Auto-fading 3rd-person Party Chronicle Ticker (visible for 9s after any party/world beat)
+  const latestChronicleTicker = useMemo(() => {
+    const cutoff = bubbleNow - 9000;
+    for (let i = entries.length - 1; i >= Math.max(0, entries.length - 8); i -= 1) {
+      const e = entries[i];
+      if (e.timestamp < cutoff) break;
+      if (e.id === dismissedTickerId) continue;
+      if (e.kind === 'gm' || e.kind === 'action' || e.kind === 'risky_action') {
+        const clean = e.content
+          .replace(/^\[Engine-Only[^\]]*\]\s*/i, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!clean) continue;
+        return {
+          id: e.id,
+          actor: e.kind === 'gm' ? 'Chronicle' : e.authorName,
+          text: clean.length > 155 ? `${clean.slice(0, 152)}…` : clean,
+          isWorld: e.kind === 'gm',
+        };
+      }
+    }
+    return null;
+  }, [entries, bubbleNow, dismissedTickerId]);
 
   const emitNoiseRipple = useCallback((x: number, y: number, color = '#f59e0b') => {
     const id = Date.now() + Math.random();
@@ -197,7 +260,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }
   }, [currentNode?.id, viewMode]);
 
-  // Persist & broadcast spatialPos for multiplayer + LLM projection
+  // Persist & broadcast spatialPos + active conversation presence for multiplayer + LLM projection
+  const talkingTargetId = panel.kind === 'dialogue' ? (panel.targetId ?? null) : null;
+  const activeConvoIdForSync = panel.kind === 'dialogue' ? activeThreadId : null;
   useEffect(() => {
     if (!world || world.gameMode !== 'adventure' || !currentNode) return;
     updateMySpatialPos({
@@ -206,8 +271,20 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       x: pos.x,
       y: pos.y,
       facing,
+      activeConversationId: activeConvoIdForSync,
+      talkingTargetId,
     });
-  }, [world?.gameMode, currentNode?.id, viewMode, pos.x, pos.y, facing, updateMySpatialPos]);
+  }, [
+    world?.gameMode,
+    currentNode?.id,
+    viewMode,
+    pos.x,
+    pos.y,
+    facing,
+    activeConvoIdForSync,
+    talkingTargetId,
+    updateMySpatialPos,
+  ]);
 
   const activeEntities: SpatialEntityMarker[] = useMemo(() => {
     if (viewMode === 'overworld') return overworld?.landmarks ?? [];
@@ -250,12 +327,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
       if (act === 'search') {
         emitNoiseRipple(target.x, target.y, '#34d399');
-        setPanel({ kind: 'action', title: `Searching ${target.label}`, subtitle: 'Container' });
         submitEntry('action', `@search ${target.label}`, { forceRoll: false });
         return;
       }
       if (act === 'inspect') {
-        setPanel({ kind: 'action', title: `Inspecting ${target.label}`, subtitle: 'Examine' });
+        emitNoiseRipple(target.x, target.y, '#38bdf8');
         submitEntry('action', `@inspect ${target.label}`, { forceRoll: false });
         return;
       }
@@ -264,13 +340,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         setPanel({
           kind: 'dialogue',
           title: target.label,
-          subtitle: target.sublabel ? `Conversation · ${target.sublabel}` : 'Conversation',
+          subtitle: target.sublabel ? `${target.sublabel}` : 'Conversation',
+          targetId: target.refId,
+          targetKind: 'npc',
         });
-        submitEntry('dialogue', `Hey, got a minute?`, { targetLabel: target.label });
         return;
       }
       if (act === 'use') {
-        setPanel({ kind: 'action', title: target.label, subtitle: 'Safehouse Facility' });
+        emitNoiseRipple(target.x, target.y, '#f59e0b');
         submitEntry('action', `Use ${target.label}`, { forceRoll: false });
         return;
       }
@@ -744,6 +821,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   if (aiStatus.state === 'generating' && panel.kind === 'dialogue' && panel.title === ent.label) {
                     return <HeadTypingBubbleSvg accent="#38bdf8" />;
                   }
+                  if (activeTalkingIds.has(`npc:${ent.refId}`)) {
+                    return <InConversationBadgeSvg accent="#38bdf8" />;
+                  }
                   return null;
                 })()}
                 {(ent.kind === 'landmark' || ent.kind === 'npc' || ent.kind === 'enemy') && (
@@ -802,6 +882,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   <HeadTypingBubbleSvg accent="#38bdf8" />
                 ) : peerSpeech ? (
                   <HeadSpeechBubbleSvg text={peerSpeech} accent={peer.color || '#38bdf8'} />
+                ) : activeTalkingIds.has(`acc:${peer.accountId}`) ? (
+                  <InConversationBadgeSvg accent={peer.color || '#38bdf8'} />
                 ) : null}
                 <text
                   x={TILE_PX / 2}
@@ -846,12 +928,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               facing={facing}
               sneaking={stance === 'sneak'}
             />
-            {viewMode === 'interior' && myAccountId && recentSpeechBySpeaker.get(`acc:${myAccountId}`) && (
+            {viewMode === 'interior' && myAccountId && recentSpeechBySpeaker.get(`acc:${myAccountId}`) ? (
               <HeadSpeechBubbleSvg
                 text={recentSpeechBySpeaker.get(`acc:${myAccountId}`)!}
                 accent={myProfile?.color || '#f59e0b'}
               />
-            )}
+            ) : viewMode === 'interior' && myAccountId && activeTalkingIds.has(`acc:${myAccountId}`) ? (
+              <InConversationBadgeSvg accent={myProfile?.color || '#f59e0b'} />
+            ) : null}
           </g>
 
           {/* 6. Animated SVG Noise Ripples */}
@@ -979,7 +1063,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               }`}
             >
               <BookOpen className="h-3 w-3" />
-              Story Log
+              Chronicle
             </button>
           </div>
         </div>
@@ -1080,7 +1164,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                       setPanel({
                         kind: 'dialogue',
                         title: peer.name,
-                        subtitle: 'Player Conversation (Today)',
+                        subtitle: 'Player Conversation',
+                        targetId: peer.accountId,
+                        targetKind: 'player',
                       });
                     }}
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-sky-400"
@@ -1292,6 +1378,37 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
+        {/* Auto-fading 3rd-Person Party Chronicle Ticker (bottom-left, non-intrusive visual storytelling) */}
+        {!isDrawerOpen && latestChronicleTicker && (
+          <div className="absolute bottom-16 left-3 z-10 max-w-md sm:bottom-14">
+            <div className="flex items-start gap-2 rounded-xl border border-zinc-700/80 bg-zinc-950/88 px-3 py-2 text-[11px] leading-snug text-zinc-200 shadow-xl backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => setPanel({ kind: 'log' })}
+                className="min-w-0 flex-1 text-left transition hover:text-white"
+                title="Click to open the full Adventure Chronicle"
+              >
+                <span
+                  className={`mr-1.5 font-mono text-[9px] font-bold uppercase tracking-wider ${
+                    latestChronicleTicker.isWorld ? 'text-amber-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {latestChronicleTicker.actor}
+                </span>
+                <span>{latestChronicleTicker.text}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedTickerId(latestChronicleTicker.id)}
+                className="shrink-0 rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                title="Dismiss"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Contextual Nearby [E] Action Pills (ONLY rendered when actually adjacent — zero clutter when exploring!) */}
         {!isDrawerOpen && (
           <div className="absolute right-3 bottom-16 flex w-64 flex-col gap-2 sm:bottom-14 sm:w-72">
@@ -1377,7 +1494,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                   {combatActive
                     ? 'Active Combat Encounter'
                     : panel.kind === 'log'
-                      ? 'Story Log & Actions'
+                      ? 'Adventure Chronicle'
                       : panel.kind !== 'closed'
                         ? panel.title
                         : 'Interaction'}
@@ -1411,7 +1528,20 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               />
             </div>
             <WritingIndicatorBar />
-            <Composer onOpenOoc={onOpenOoc ?? (() => {})} />
+            <Composer
+              onOpenOoc={onOpenOoc ?? (() => {})}
+              mode={combatActive ? 'combat' : panel.kind === 'dialogue' ? 'dialogue' : 'chronicle'}
+              lockedTarget={
+                panel.kind === 'dialogue'
+                  ? {
+                      label: panel.title,
+                      ...(panel.targetKind === 'player' && panel.targetId
+                        ? { accountId: panel.targetId }
+                        : {}),
+                    }
+                  : null
+              }
+            />
           </div>
         </div>
       )}
