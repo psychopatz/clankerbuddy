@@ -76,13 +76,14 @@ export function MapModal({ open, onClose }: MapModalProps) {
     const maxSlots = unlocked
       ? Math.max(2, Math.min(8, Math.ceil((forecastAccess?.config.horizonHours ?? 24) / 6) + 1))
       : 1;
-    return buildWeatherForecast({
+    const rawSlots = buildWeatherForecast({
       weatherSeed: deriveWeatherSeed(world),
       clock: world.clock,
       baseWeather: world.weather,
       schema: world.schema,
       slots: maxSlots,
     });
+    return unlocked ? rawSlots : rawSlots.slice(0, 1);
   }, [world?.weatherSeed, world?.clock?.totalMinutes, world?.weather, world?.schema, forecastAccess]);
 
   if (!open || !world || !map) return null;
