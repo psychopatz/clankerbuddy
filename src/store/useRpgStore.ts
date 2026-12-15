@@ -8236,28 +8236,81 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const state = get();
       if (state.role !== 'host') return;
 
-      set((s) => {
-        const kept = s.entries.filter((e) => e.seq < fromSeq);
-        const lastSeq = kept.reduce((max, e) => Math.max(max, e.seq), 0);
-        return { entries: kept, lastSeq };
-      });
+      // Abort any in-flight GM generation so it cannot land on top of the rewound timeline
+      if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') {
+        pendingGmRespondAfterFinish = false;
+        roomRuntime.activeLlmAttempt = null;
+        if (roomRuntime.llmAbortController) {
+          roomRuntime.llmAbortController.abort();
+          roomRuntime.llmAbortController = null;
+        }
+        updateAndBroadcastAiStatus(IDLE_AI);
+      }
+
+      const kept = state.entries.filter((e) => e.seq < fromSeq);
+      const lastSeq = kept.reduce((max, e) => Math.max(max, e.seq), 0);
+      set({ entries: kept, lastSeq });
       persistCurrentRoom();
       broadcast({ type: 'ENTRY_DELETE_FROM', fromSeq });
 
       const fresh = get();
       if (fresh.world?.gameMode === 'round_robin') {
+        // Reconstruct roundNumber & actedAccountIds strictly from the remaining kept entries
+        // so rewinding Player 2's turn (or a GM reply after Player 1) gives Player 2 their turn cleanly!
+        const latestKeptRound = kept.reduce(
+          (max, e) => (typeof e.roundNumber === 'number' && e.roundNumber > max ? e.roundNumber : max),
+          1
+        );
+        const speedMap = buildSpeedByAccountMap(fresh.participants, fresh.onlineAccountIds);
         const reset = createInitialRoundState(
           fresh.onlineAccountIds,
-          fresh.world.turnTimerSec
+          fresh.world.turnTimerSec,
+          Date.now(),
+          speedMap
         );
+        const onlineSet = new Set(fresh.onlineAccountIds);
+        const turnOrder =
+          fresh.roundState.turnOrder.length > 0
+            ? [
+                ...fresh.roundState.turnOrder.filter((id) => onlineSet.has(id)),
+                ...fresh.onlineAccountIds.filter((id) => !fresh.roundState.turnOrder.includes(id)),
+              ]
+            : reset.turnOrder;
+
+        // Find who already acted in `latestKeptRound` (after the latest GM-end or within this round)
+        const actedInRound: string[] = [];
+        for (const e of kept) {
+          if (
+            e.roundNumber === latestKeptRound &&
+            (e.kind === 'action' || e.kind === 'dialogue' || e.kind === 'pass') &&
+            e.authorAccountId &&
+            onlineSet.has(e.authorAccountId) &&
+            !actedInRound.includes(e.authorAccountId)
+          ) {
+            actedInRound.push(e.authorAccountId);
+          }
+        }
+
+        const nextUnacted = turnOrder.find((id) => !actedInRound.includes(id)) ?? null;
+        // If everyone in `latestKeptRound` already acted, start cleanly at the first player of that round
+        const finalActed = nextUnacted ? actedInRound : [];
+        const finalActive = nextUnacted ?? turnOrder[0] ?? null;
+        const now = Date.now();
+
         setAndBroadcastRoundState({
           ...reset,
-          roundNumber: fresh.roundState.roundNumber,
-          turnOrder:
-            fresh.roundState.turnOrder.length > 0 ? fresh.roundState.turnOrder : reset.turnOrder,
-          activeTurnAccountId:
-            fresh.roundState.turnOrder.find((id) => fresh.onlineAccountIds.includes(id)) ??
-            reset.activeTurnAccountId,
+          roundNumber: latestKeptRound,
+          phase: 'collecting',
+          turnOrder,
+          actedAccountIds: finalActed,
+          activeTurnAccountId: finalActive,
+          hasHumanAction: finalActed.length > 0,
+          pausedReason: null,
+          turnStartedAt: finalActive ? now : null,
+          turnDeadlineAt:
+            finalActive && fresh.world.turnTimerSec > 0
+              ? now + fresh.world.turnTimerSec * 1000
+              : null,
         });
       }
     },

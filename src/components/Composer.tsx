@@ -405,12 +405,18 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                 <Lock className="h-4 w-4 shrink-0 text-amber-400" />
               )}
               <span>
-                {roundState.phase === 'resolving' || aiBusy ? (
+                {roundState.phase === 'resolving' ? (
                   <>
                     <strong className="text-amber-200">
                       Resolving Round {roundState.roundNumber}
                     </strong>{' '}
                     — Waiting for the Game Master to narrate the outcome.
+                  </>
+                ) : aiBusy ? (
+                  <>
+                    <strong className="text-amber-200">Game Master narrating</strong> — Next up:{' '}
+                    <strong className="text-zinc-100">{waitingOnName}</strong> (Round{' '}
+                    {roundState.roundNumber}).
                   </>
                 ) : waitingOnIsWriting ? (
                   <span className="inline-flex items-center gap-1.5">

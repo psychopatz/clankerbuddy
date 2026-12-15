@@ -452,56 +452,58 @@ export function RoundHud() {
                     : `Effective Speed ${slot.initiative}`;
 
                 return (
-                  <span
-                    key={slot.id}
-                    title={`${slot.name} · ${speedTitle}${slot.hpLabel ? ` · ${slot.hpLabel}` : ''}`}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition ${
-                      slot.kind === 'enemy'
-                        ? 'border-rose-500/45 bg-rose-950/45 text-rose-200'
-                        : slot.kind === 'ally'
-                          ? 'border-emerald-500/45 bg-emerald-950/40 text-emerald-200'
-                          : slot.isActive
-                            ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100'
-                            : slot.hasActed
-                              ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300 opacity-75'
-                              : 'border-zinc-800 bg-zinc-950/80 text-zinc-300'
-                    }`}
-                  >
-                    <span className="font-mono text-[9px] text-zinc-500">{idx + 1}.</span>
-                    {slot.kind === 'enemy' ? (
-                      <Swords className="h-3 w-3 text-rose-400" />
-                    ) : slot.kind === 'ally' ? (
-                      <span className="text-[10px]" title={slot.roleHint || 'Allied Follower'}>🛡️</span>
-                    ) : (
-                      <AvatarBadge
-                        name={slot.name}
-                        color={slot.color}
-                        avatarDataUrl={slot.avatarUrl}
-                        size="xs"
-                      />
-                    )}
-                    <span className="max-w-[96px] truncate">{slot.name}</span>
+                  <span key={slot.id} className="inline-flex shrink-0 items-center gap-1.5">
+                    {idx > 0 && <span className="text-[10px] text-zinc-600" aria-hidden="true">&rarr;</span>}
                     <span
-                      className={`font-mono text-[9px] font-semibold ${
-                        slot.speedDelta < 0
-                          ? 'text-rose-400'
-                          : slot.speedDelta > 0
-                            ? 'text-emerald-300'
-                            : 'text-amber-300/80'
+                      title={`${slot.name}${slot.roleHint ? ` (${slot.roleHint})` : ''} · ${speedTitle}${slot.hpLabel ? ` · ${slot.hpLabel}` : ''}`}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 transition ${
+                        slot.kind === 'enemy'
+                          ? 'border-rose-500/45 bg-rose-950/45 text-rose-200'
+                          : slot.kind === 'ally'
+                            ? 'border-emerald-500/45 bg-emerald-950/40 text-emerald-200'
+                            : slot.isActive
+                              ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100'
+                              : slot.hasActed
+                                ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300 opacity-75'
+                                : 'border-zinc-800 bg-zinc-950/80 text-zinc-300'
                       }`}
                     >
-                      ⚡{slot.initiative}
-                    </span>
-                    {slot.hasActed && <Check className="h-2.5 w-2.5 text-emerald-400" />}
-                    {isWriting && (
-                      <PenLine className="h-2.5 w-2.5 animate-pulse text-amber-300" />
-                    )}
-                    {slot.isActive && countdown && (
-                      <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-300">
-                        <Clock className="h-2.5 w-2.5" />
-                        {countdown}
+                      <span className="font-mono text-[9px] text-zinc-500">{idx + 1}.</span>
+                      {slot.kind === 'enemy' ? (
+                        <Swords className="h-3 w-3 text-rose-400" />
+                      ) : slot.kind === 'ally' ? (
+                        <span className="text-[10px]" title={slot.roleHint || 'Allied Follower'}>🛡️</span>
+                      ) : (
+                        <AvatarBadge
+                          name={slot.name}
+                          color={slot.color}
+                          avatarDataUrl={slot.avatarUrl}
+                          size="xs"
+                        />
+                      )}
+                      <span className="max-w-[96px] truncate">{slot.name}</span>
+                      <span
+                        className={`font-mono text-[9px] font-semibold ${
+                          slot.speedDelta < 0
+                            ? 'text-rose-400'
+                            : slot.speedDelta > 0
+                              ? 'text-emerald-300'
+                              : 'text-amber-300/80'
+                        }`}
+                      >
+                        ⚡{slot.initiative}
                       </span>
-                    )}
+                      {slot.hasActed && <Check className="h-2.5 w-2.5 text-emerald-400" />}
+                      {isWriting && (
+                        <PenLine className="h-2.5 w-2.5 animate-pulse text-amber-300" />
+                      )}
+                      {slot.isActive && countdown && (
+                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-300">
+                          <Clock className="h-2.5 w-2.5" />
+                          {countdown}
+                        </span>
+                      )}
+                    </span>
                   </span>
                 );
               })}

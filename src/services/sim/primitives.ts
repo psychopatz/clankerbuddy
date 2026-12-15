@@ -724,21 +724,25 @@ export function buildTurnOrderRibbonSlots(params: {
     });
   }
 
-  // Include allied followers & undefeated enemies in the active/local player's room (Darkest Dungeon party-vs-party!)
-  const focusPlayer =
-    (roundState.activeTurnAccountId && participants[roundState.activeTurnAccountId]) ||
-    (myAccountId && participants[myAccountId]) ||
-    undefined;
-  const focusNodeId = focusPlayer
-    ? getPlayerNodeId(world?.campaignMap, focusPlayer)
-    : world?.campaignMap?.activeNodeId;
-  const focusNode = world?.campaignMap?.nodes.find((n) => n.id === focusNodeId);
+  // Include allied followers & undefeated enemies across ALL occupied player rooms
+  // so the Darkest Dungeon Order Ribbon always displays `Player 1 -> Enemy/Horde -> Player 2`!
+  const occupiedNodeIds = new Set<string>();
+  for (const acctId of orderIds) {
+    const p = participants[acctId];
+    if (p) {
+      const nid = getPlayerNodeId(world?.campaignMap, p);
+      if (nid) occupiedNodeIds.add(nid);
+    }
+  }
+  if (occupiedNodeIds.size === 0 && world?.campaignMap?.activeNodeId) {
+    occupiedNodeIds.add(world.campaignMap.activeNodeId);
+  }
 
   const alliedFollowers = (world?.npcs ?? []).filter(
     (n) =>
       n.alive &&
       Boolean(n.followingAccountId) &&
-      (n.currentNodeId || n.homeNodeId) === focusNodeId
+      occupiedNodeIds.has(n.currentNodeId || n.homeNodeId || '')
   );
   for (const ally of alliedFollowers) {
     slots.push({
@@ -756,20 +760,27 @@ export function buildTurnOrderRibbonSlots(params: {
     });
   }
 
-  const activeEnemies = (focusNode?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
-  for (const enemy of activeEnemies) {
-    slots.push({
-      id: `enemy:${enemy.id}`,
-      kind: 'enemy',
-      name: enemy.name,
-      color: '#f43f5e',
-      initiative: computeEnemyInitiativeSpeed(enemy) + enemyInitBonus,
-      speedDelta: enemyInitBonus,
-      speedNotes: enemyInitBonus > 0 ? ['+2 Ambush Surprise'] : [],
-      isActive: false,
-      hasActed: false,
-      hpLabel: `Vit ${enemy.vitality}/${enemy.maxVitality}`,
-    });
+  const seenEnemyIds = new Set<string>();
+  for (const occId of occupiedNodeIds) {
+    const occNode = world?.campaignMap?.nodes.find((n) => n.id === occId);
+    const activeEnemies = (occNode?.enemies ?? []).filter((e) => !e.defeated && e.vitality > 0);
+    for (const enemy of activeEnemies) {
+      if (seenEnemyIds.has(enemy.id)) continue;
+      seenEnemyIds.add(enemy.id);
+      slots.push({
+        id: `enemy:${enemy.id}`,
+        kind: 'enemy',
+        name: enemy.name,
+        roleHint: occNode?.title,
+        color: '#f43f5e',
+        initiative: computeEnemyInitiativeSpeed(enemy) + enemyInitBonus,
+        speedDelta: enemyInitBonus,
+        speedNotes: enemyInitBonus > 0 ? ['+2 Ambush Surprise'] : [],
+        isActive: false,
+        hasActed: false,
+        hpLabel: `Vit ${enemy.vitality}/${enemy.maxVitality}`,
+      });
+    }
   }
 
   // Highest initiative first; players -> allies -> enemies on ties; stable tie-break by turnOrder index
