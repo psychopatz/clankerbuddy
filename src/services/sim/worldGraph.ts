@@ -116,7 +116,7 @@ export function inferNodeShelter(node: CampaignMapNode): RoomShelterKind {
  * Guarantees that walking on the Overworld ALWAYS exposes the player to outdoor rain, wind & temperature.
  */
 export function resolvePlayerEffectiveShelter(
-  world: Pick<WorldConfig, 'campaignMap'> | null | undefined,
+  world: Pick<WorldConfig, 'campaignMap' | 'schema'> | null | undefined,
   player: Pick<CharacterProfile, 'currentNodeId' | 'spatialPos'> | null | undefined,
   fallbackNode?: CampaignMapNode | null
 ): {
@@ -126,7 +126,9 @@ export function resolvePlayerEffectiveShelter(
   heatSource: boolean;
   windowsBroken: boolean;
 } {
-  if (player?.spatialPos?.mode === 'overworld') {
+  const defaultOutdoorStart =
+    !player?.spatialPos && world?.schema?.geography?.startingShelter === 'outdoor';
+  if (player?.spatialPos?.mode === 'overworld' || defaultOutdoorStart) {
     return {
       shelter: 'outdoor',
       isOverworld: true,

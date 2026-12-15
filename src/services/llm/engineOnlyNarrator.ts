@@ -71,13 +71,17 @@ export function synthesizeEngineOnlyNarration(messages: ChatMessage[]): EngineOn
 
   if (isRealNpcName && directNpcName) {
     const moodNote = settledLines.find((s) => s.toLowerCase().includes(directNpcName.toLowerCase()));
+    const introMatch = settledLines
+      .map((s) => /Introduced themselves as\s+([^(.;\n]+)/i.exec(s)?.[1]?.trim())
+      .find(Boolean);
+    const speakerName = introMatch || directNpcName;
     const askedName = /\b(?:your name|who are you|call you)\b/i.test(lastUserMsg);
     const spoken = askedName
-      ? `Name's ${directNpcName.replace(/^Stranger\s*\(([^)]+)\)/i, '$1')}. Keep your voice down and watch the doors.`
+      ? `Name's ${speakerName.replace(/^Stranger\s*\(([^)]+)\)/i, '$1')}.`
       : moodNote
         ? `${moodNote}.`
-        : 'Keep your voice down — what do you need?';
-    out.push(`[NPC_REPLY: ${directNpcName}] "${spoken}"`);
+        : 'What do you need?';
+    out.push(`[NPC_REPLY: ${speakerName}] "${spoken}"`);
   }
 
   const cleanRoom = roomLine.replace(/^\[ROOM:\s*/i, '').split(']')[0]?.trim() || roomLine;

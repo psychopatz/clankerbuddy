@@ -1052,13 +1052,17 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
       if (d.conditionSet) {
         const condLow = d.conditionSet.toLowerCase();
-        if (condLow === 'healthy') {
+        const actorNow = d.actorAccountId ? get().participants[d.actorAccountId] : undefined;
+        const actuallyHealthy =
+          (actorNow?.body?.bleedingRate ?? 0) <= 0 &&
+          (actorNow?.body?.overallHealth ?? actorNow?.hp ?? 100) >= 80;
+        if (condLow === 'healthy' && actuallyHealthy) {
           positives.push('Recovered (Healthy)');
         } else if (condLow === 'downed') {
           negatives.push('DOWNED (0 HP)');
         } else if (condLow === 'exposed') {
           warnings.push('Exposed');
-        } else {
+        } else if (condLow !== 'healthy') {
           negatives.push(d.conditionSet);
         }
       }
@@ -7854,7 +7858,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       get().pushToast({
         variant: 'success',
         title: `Hosting "${normalizedWorld.title}"`,
-        description: `Room ${finalRoomId} is live — charting FTL sector route...`,
+        description: `Room ${finalRoomId} is live — ready to explore the Overworld.`,
       });
 
       // Non-blocking agentic AI Sector Map blueprint generation for Layers 1..3 (instant procedural map is already live!)

@@ -393,7 +393,7 @@ export function getActorStaminaState(
   const current = Math.max(0, Math.min(effectiveCap, rawCurrent));
   const pct = Math.max(0, Math.min(100, Math.round((current / Math.max(1, max)) * 100)));
   const state: StaminaState['state'] =
-    pct <= 5 || capPct <= 25 ? 'exhausted' : pct < 25 || capPct <= 55 ? 'winded' : 'fresh';
+    pct <= 10 || capPct <= 25 ? 'exhausted' : pct < 50 || capPct <= 55 ? 'winded' : 'fresh';
   return { current, max, effectiveCap, pct, tiredCapPct: capPct, capReason, state };
 }
 

@@ -1522,7 +1522,11 @@ export function BodyInspectorPanel() {
                                 ? cleanRoomTitleForDisplay(npcNode.title)
                                 : 'Unknown location'}
                             </span>
-                            {inSameRoom ? (
+                            {!npc.alive ? (
+                              <span className="font-mono text-[9px] font-semibold text-rose-400">
+                                Deceased
+                              </span>
+                            ) : inSameRoom ? (
                               <span className="font-mono text-[9px] font-semibold text-emerald-300">
                                 Here now
                               </span>
