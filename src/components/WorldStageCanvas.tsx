@@ -10,9 +10,11 @@ import {
   Footprints,
   MapPin,
   MessageSquare,
+  RotateCw,
   Swords,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { getDaylightPhase } from '../services/sim/clock';
 import { getFollowersOfAccount } from '../services/sim/npcs';
@@ -35,12 +37,24 @@ import { resolveAtmosphereVisuals, StageAtmosphereSvg } from './stage/StageAtmos
 import {
   BiomePropSvg,
   EntityMarkerSvg,
+  FloorDecorSvg,
   FollowerTokenSvg,
   PlayerTokenSvg,
   StageSpriteDefs,
-} from './stage/StageSprites';
+} from './stage/sprites';
 
 const TILE_PX = 36;
+
+type MoveStance = 'sneak' | 'walk' | 'sprint';
+
+const STANCE_CONFIG: Record<
+  MoveStance,
+  { label: string; interiorCost: number; overworldCost: number; steps: number; noise: number }
+> = {
+  sneak: { label: 'Sneak', interiorCost: 4, overworldCost: 8, steps: 1, noise: 0 },
+  walk: { label: 'Walk', interiorCost: 3, overworldCost: 6, steps: 1, noise: 2 },
+  sprint: { label: 'Sprint', interiorCost: 7, overworldCost: 12, steps: 2, noise: 12 },
+};
 
 interface WorldStageCanvasProps {
   onOpenOoc?: () => void;
@@ -51,6 +65,13 @@ type InteractionPanelMode =
   | { kind: 'dialogue'; title: string; subtitle?: string }
   | { kind: 'action'; title: string; subtitle?: string }
   | { kind: 'log' };
+
+interface NoiseRipple {
+  id: number;
+  x: number;
+  y: number;
+  color: string;
+}
 
 export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const world = useRpgStore((s) => s.world);
@@ -63,15 +84,19 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
   const submitEntry = useRpgStore((s) => s.submitEntry);
   const updateMySpatialPos = useRpgStore((s) => s.updateMySpatialPos);
+  const spendAdventureStep = useRpgStore((s) => s.spendAdventureStep);
   const proposeTimeSkip = useRpgStore((s) => s.proposeTimeSkip);
   const voteTimeSkip = useRpgStore((s) => s.voteTimeSkip);
 
   const [viewMode, setViewMode] = useState<'overworld' | 'interior'>('interior');
+  const [stance, setStance] = useState<MoveStance>('walk');
   const [pos, setPos] = useState<{ x: number; y: number }>({ x: 6, y: 8 });
   const [followerPos, setFollowerPos] = useState<{ x: number; y: number }>({ x: 5, y: 8 });
   const [facing, setFacing] = useState<'up' | 'down' | 'left' | 'right'>('up');
   const [transitionFlash, setTransitionFlash] = useState(false);
   const [panel, setPanel] = useState<InteractionPanelMode>({ kind: 'closed' });
+  const [ripples, setRipples] = useState<NoiseRipple[]>([]);
+  const [hoverInfo, setHoverInfo] = useState<{ label: string; detail: string } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   const myAccountId = activeAccount?.id || selfPeerId;
@@ -100,7 +125,6 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     [world?.npcs, myAccountId]
   );
 
-  // Other online players in the SAME room (strict split-party spatial isolation) or on Overworld
   const visibleTeammates = useMemo(() => {
     if (!currentNode) return [];
     const onlineSet = new Set(onlineAccountIds);
@@ -113,23 +137,29 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     });
   }, [participants, onlineAccountIds, myAccountId, viewMode, currentNode?.id, map?.activeNodeId]);
 
-  // Latest NPC spoken line for floating speech bubble
   const latestNpcBubble = useMemo(() => {
     const recent = entries.slice(-4).reverse();
     const hit = recent.find((e) => e.kind === 'dialogue' && e.authorPeerId === 'npc');
     if (!hit) return null;
     return {
       name: hit.authorName,
-      text: hit.content.replace(/^["“]|["”]$/g, '').slice(0, 72),
+      text: hit.content.replace(/^["“]|["”]$/g, '').slice(0, 86),
     };
   }, [entries]);
 
-  // Latest GM narration snippet for subtle bottom toast when exploring
   const latestGmSnippet = useMemo(() => {
     const hit = [...entries].reverse().find((e) => e.kind === 'gm');
     if (!hit) return null;
     return hit.content.replace(/\s+/g, ' ').trim().slice(0, 140);
   }, [entries]);
+
+  const emitNoiseRipple = useCallback((x: number, y: number, color = '#f59e0b') => {
+    const id = Date.now() + Math.random();
+    setRipples((prev) => [...prev.slice(-3), { id, x, y, color }]);
+    window.setTimeout(() => {
+      setRipples((prev) => prev.filter((r) => r.id !== id));
+    }, 950);
+  }, []);
 
   // Sync spawn point when room changes
   useEffect(() => {
@@ -176,25 +206,47 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }, 120);
   }, []);
 
+  // Terminus-style AP/Stamina movement step
   const stepBy = useCallback(
     (dx: number, dy: number) => {
-      const nx = pos.x + dx;
-      const ny = pos.y + dy;
       if (dx < 0) setFacing('left');
       else if (dx > 0) setFacing('right');
       else if (dy < 0) setFacing('up');
       else if (dy > 0) setFacing('down');
 
-      const walkable =
-        viewMode === 'overworld'
-          ? Boolean(overworld && isOverworldWalkable(overworld, nx, ny))
-          : Boolean(interior && isInteriorWalkable(interior, nx, ny));
-      if (!walkable) return;
+      const cfg = STANCE_CONFIG[stance];
+      let targetX = pos.x;
+      let targetY = pos.y;
+      let movedSteps = 0;
+
+      for (let s = 0; s < cfg.steps; s += 1) {
+        const nx = targetX + dx;
+        const ny = targetY + dy;
+        const walkable =
+          viewMode === 'overworld'
+            ? Boolean(overworld && isOverworldWalkable(overworld, nx, ny))
+            : Boolean(interior && isInteriorWalkable(interior, nx, ny));
+        if (!walkable) break;
+        targetX = nx;
+        targetY = ny;
+        movedSteps += 1;
+      }
+
+      if (movedSteps === 0) return;
+
+      const staminaCost = viewMode === 'overworld' ? cfg.overworldCost : cfg.interiorCost;
+      const mins = viewMode === 'overworld' ? 10 : 1;
+      const ok = spendAdventureStep(staminaCost, mins, cfg.noise);
+      if (!ok) return;
+
+      if (cfg.noise >= 10) {
+        emitNoiseRipple(targetX, targetY, '#f59e0b');
+      }
 
       setFollowerPos(pos);
-      setPos({ x: nx, y: ny });
+      setPos({ x: targetX, y: targetY });
     },
-    [pos, viewMode, overworld, interior]
+    [pos, stance, viewMode, overworld, interior, spendAdventureStep, emitNoiseRipple]
   );
 
   const handleInteract = useCallback(
@@ -216,7 +268,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         return;
       }
       if (target.interactAction === 'search_spot') {
-        setPanel({ kind: 'action', title: `Searching ${target.label}`, subtitle: 'Container Interaction' });
+        emitNoiseRipple(target.x, target.y, '#34d399');
+        setPanel({ kind: 'action', title: `Searching ${target.label}`, subtitle: 'Container' });
         submitEntry('action', `@search ${target.label}`, { forceRoll: false });
         return;
       }
@@ -240,16 +293,17 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         return;
       }
       if (target.interactAction === 'engage_enemy') {
+        emitNoiseRipple(target.x, target.y, '#f43f5e');
         setPanel({ kind: 'action', title: `Combat · ${target.label}`, subtitle: 'Hostile Encounter' });
         submitEntry('action', `Strike ${target.label}`, { targetLabel: target.label });
       }
     },
-    [currentNode, travelToMapNode, triggerPerspectiveShift, submitEntry]
+    [currentNode, travelToMapNode, triggerPerspectiveShift, submitEntry, emitNoiseRipple]
   );
 
   const isDrawerOpen = combatActive || panel.kind !== 'closed';
 
-  // WASD / Arrow Keys + E to interact + Esc to close drawer
+  // WASD / Arrow Keys + E to interact + Space to End Turn + Esc to close drawer
   useEffect(() => {
     if (!world || world.gameMode !== 'adventure') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -274,11 +328,23 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       } else if ((e.key === 'e' || e.key === 'E') && nearbyInteractables[0]) {
         e.preventDefault();
         handleInteract(nearbyInteractables[0]);
+      } else if (e.key === ' ' && !isDrawerOpen) {
+        e.preventDefault();
+        proposeTimeSkip(15, 'End Turn');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [world?.gameMode, panel.kind, combatActive, stepBy, nearbyInteractables, handleInteract]);
+  }, [
+    world?.gameMode,
+    panel.kind,
+    combatActive,
+    isDrawerOpen,
+    stepBy,
+    nearbyInteractables,
+    handleInteract,
+    proposeTimeSkip,
+  ]);
 
   if (!world || world.gameMode !== 'adventure' || !currentNode) return null;
 
@@ -301,12 +367,19 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       ? hasActiveLightInRoom(participants, currentNode, daylight)
       : { isDark: daylight === 'night', hasLight: true };
 
-  const handleStageClick = (e: React.MouseEvent<SVGSVGElement>) => {
+  const getGridCoords = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
-    if (!svg) return;
+    if (!svg) return null;
     const rect = svg.getBoundingClientRect();
     const tx = Math.floor(((e.clientX - rect.left) / rect.width) * gridW);
     const ty = Math.floor(((e.clientY - rect.top) / rect.height) * gridH);
+    return { tx, ty };
+  };
+
+  const handleStageClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    const coords = getGridCoords(e);
+    if (!coords) return;
+    const { tx, ty } = coords;
 
     const clickedEnt = activeEntities.find((ent) => ent.x === tx && ent.y === ty);
     if (clickedEnt && Math.abs(clickedEnt.x - pos.x) + Math.abs(clickedEnt.y - pos.y) <= 1) {
@@ -322,21 +395,55 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     }
   };
 
+  const handleStageMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const coords = getGridCoords(e);
+    if (!coords) return;
+    const { tx, ty } = coords;
+    const ent = activeEntities.find((item) => item.x === tx && item.y === ty);
+    if (ent) {
+      const dist = Math.abs(ent.x - pos.x) + Math.abs(ent.y - pos.y);
+      setHoverInfo({
+        label: ent.label,
+        detail:
+          ent.kind === 'spot'
+            ? ent.searched
+              ? 'Searched · Picked clean'
+              : dist <= 1
+                ? 'Click or [E] to Search'
+                : 'Walk adjacent to Search'
+            : ent.sublabel || (dist <= 1 ? 'Click or [E] to Interact' : 'Walk adjacent'),
+      });
+      return;
+    }
+    const cfg = STANCE_CONFIG[stance];
+    const stepCost = viewMode === 'overworld' ? cfg.overworldCost : cfg.interiorCost;
+    setHoverInfo({
+      label: `${cfg.label} (${stepCost} Stamina)`,
+      detail: viewMode === 'overworld' ? '+10m per step' : '+1m per step',
+    });
+  };
+
   const pxCenter = pos.x * TILE_PX + TILE_PX / 2;
   const pyCenter = pos.y * TILE_PX + TILE_PX / 2;
   const pendingSkip = world.pendingTimeSkip;
   const onlineCount = Math.max(1, onlineAccountIds.filter((id) => Boolean(participants[id])).length);
   const iAmReady = Boolean(pendingSkip && myAccountId && pendingSkip.readyAccountIds.includes(myAccountId));
+  const curStamina = myProfile?.energy ?? 0;
+  const maxStamina = Math.max(1, myProfile?.maxEnergy ?? 100);
+  const staminaPct = Math.round((curStamina / maxStamina) * 100);
+  const roomHash = currentNode.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-zinc-950">
       {/* Fullscreen Interactive 2D Animated SVG World Viewport */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_center,rgba(24,24,27,0.9),rgba(9,9,11,1))] p-2 sm:p-4">
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_center,rgba(24,24,27,0.9),rgba(9,9,11,1))] p-2 sm:p-3">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${viewW} ${viewH}`}
           preserveAspectRatio="xMidYMid meet"
           onClick={handleStageClick}
+          onMouseMove={handleStageMouseMove}
+          onMouseLeave={() => setHoverInfo(null)}
           role="img"
           aria-label={
             viewMode === 'overworld'
@@ -400,6 +507,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                         stroke="rgba(255,255,255,0.03)"
                         strokeWidth="0.6"
                       />
+                      {tile === 'floor' && (
+                        <FloorDecorSvg seed={roomHash + x * 13 + y * 29} accent={pal.interiorAccent} />
+                      )}
                       {(tile === 'window' || tile === 'window_broken') && (
                         <rect
                           x="6"
@@ -424,7 +534,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                 })
               )}
 
-          {/* 2. Interactive Entities Layer (Animated Vector Sprites) */}
+          {/* 2. Interactive Entities Layer (Modular Semantic Animated SVGs) */}
           {activeEntities.map((ent) => (
             <g
               key={ent.id}
@@ -453,7 +563,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             </g>
           ))}
 
-          {/* 3. Live Multiplayer Teammates (Same Room or Overworld Landmark Pins) */}
+          {/* 3. Live Multiplayer Teammates */}
           {visibleTeammates.map((peer, idx) => {
             let tx = peer.spatialPos?.x ?? (viewMode === 'interior' ? 5 + idx : 2 + idx);
             let ty = peer.spatialPos?.y ?? (viewMode === 'interior' ? 7 : 2);
@@ -519,10 +629,26 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               color={myProfile?.color || '#f59e0b'}
               initial={(myProfile?.name || 'P').slice(0, 1).toUpperCase()}
               facing={facing}
+              sneaking={stance === 'sneak'}
             />
           </g>
 
-          {/* 6. Dynamic Reactive Weather + Time-of-Day + Custom Hue Tinting Atmosphere */}
+          {/* 6. Animated SVG Noise Ripples (Sprint / Noisy Actions) */}
+          {ripples.map((r) => (
+            <circle
+              key={r.id}
+              cx={r.x * TILE_PX + TILE_PX / 2}
+              cy={r.y * TILE_PX + TILE_PX / 2}
+              r={16}
+              fill="none"
+              stroke={r.color}
+              strokeWidth="2.2"
+              className="cr-noise-ring"
+              pointerEvents="none"
+            />
+          ))}
+
+          {/* 7. Dynamic Reactive Weather + Time-of-Day + Custom Hue Tinting Atmosphere */}
           <StageAtmosphereSvg
             width={viewW}
             height={viewH}
@@ -531,7 +657,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             isExposed={isExposed}
           />
 
-          {/* 7. Dynamic Darkness / Flashlight Vignette */}
+          {/* 8. Dynamic Darkness / Flashlight Vignette */}
           {lightInfo.isDark && (
             <>
               <defs>
@@ -560,7 +686,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           )}
         </svg>
 
-        {/* Top Floating HUD Bar (Translucent Game Overlay) */}
+        {/* Top Floating HUD Bar */}
         <div className="pointer-events-none absolute top-3 right-3 left-3 flex flex-wrap items-center justify-between gap-2">
           <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/90 bg-zinc-950/85 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-md">
             <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-200">
@@ -593,11 +719,6 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               type="button"
               onClick={() => proposeTimeSkip(60, 'Rest & recover')}
               className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/20"
-              title={
-                onlineCount > 1
-                  ? 'Propose a 1-hour Party Rest Ready Check'
-                  : 'Rest 1 hour (+Stamina, advances world clock)'
-              }
             >
               <Clock className="h-3 w-3" />
               Rest 1h
@@ -636,7 +757,15 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         </div>
 
-        {/* Co-op Multiplayer Time-Skip Ready Check Banner */}
+        {/* Hover Tile / Entity Cost & Risk Preview Pill */}
+        {!isDrawerOpen && hoverInfo && (
+          <div className="pointer-events-none absolute top-16 right-4 hidden rounded-lg border border-zinc-800/90 bg-zinc-950/90 px-2.5 py-1 text-[10px] text-zinc-200 shadow-lg backdrop-blur-md sm:block">
+            <span className="font-semibold text-amber-200">{hoverInfo.label}</span>
+            <span className="ml-1.5 text-zinc-400">· {hoverInfo.detail}</span>
+          </div>
+        )}
+
+        {/* Co-op Multiplayer Time-Skip / Turn Ready Check Banner */}
         {pendingSkip && (
           <div className="absolute top-16 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-amber-500/50 bg-zinc-950/95 px-3 py-2 text-xs text-amber-100 shadow-2xl backdrop-blur-md">
             <Clock className="h-4 w-4 text-amber-400" />
@@ -687,12 +816,12 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Bottom-Left Subtle Exploration Whisper (Latest GM Beat — click to open Story Log) */}
+        {/* Bottom-Left Subtle Exploration Whisper */}
         {!isDrawerOpen && latestGmSnippet && (
           <button
             type="button"
             onClick={() => setPanel({ kind: 'log' })}
-            className="absolute bottom-3 left-3 hidden max-w-md rounded-xl border border-zinc-800/90 bg-zinc-950/85 px-3 py-2 text-left text-[11px] leading-snug text-zinc-300 shadow-lg backdrop-blur-md transition hover:border-zinc-700 sm:block"
+            className="absolute bottom-3 left-3 hidden max-w-xs rounded-xl border border-zinc-800/90 bg-zinc-950/85 px-3 py-2 text-left text-[11px] leading-snug text-zinc-300 shadow-lg backdrop-blur-md transition hover:border-zinc-700 lg:block"
           >
             <span className="mr-1.5 font-mono text-[9px] font-bold uppercase text-amber-400">
               GM
@@ -701,9 +830,72 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </button>
         )}
 
+        {/* Bottom-Center Terminus AP/Stamina Stance & End Turn Bar */}
+        {!isDrawerOpen && (
+          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
+            {/* Live Stamina Gauge */}
+            <div className="flex items-center gap-1.5" title="Stamina / Action Points">
+              <Zap className="h-3.5 w-3.5 text-sky-400" />
+              <div className="w-16 overflow-hidden rounded-full bg-zinc-800">
+                <div
+                  className={`h-2 rounded-full transition-all ${
+                    staminaPct <= 20 ? 'bg-rose-500' : staminaPct <= 50 ? 'bg-amber-400' : 'bg-sky-400'
+                  }`}
+                  style={{ width: `${staminaPct}%` }}
+                />
+              </div>
+              <span className="font-mono text-[10px] font-semibold text-sky-200">
+                {curStamina}/{maxStamina}
+              </span>
+            </div>
+
+            <div className="h-4 w-px bg-zinc-800" />
+
+            {/* Stance Pills */}
+            <div className="flex items-center gap-1">
+              {(['sneak', 'walk', 'sprint'] as MoveStance[]).map((s) => {
+                const cfg = STANCE_CONFIG[s];
+                const cost = viewMode === 'overworld' ? cfg.overworldCost : cfg.interiorCost;
+                const active = stance === s;
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setStance(s)}
+                    className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition ${
+                      active
+                        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                    }`}
+                    title={`${cfg.label}: ${cost} Stamina${cfg.steps > 1 ? ` · ${cfg.steps} tiles` : ''}`}
+                  >
+                    {cfg.label} <span className="opacity-70">{cost}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="h-4 w-px bg-zinc-800" />
+
+            {/* Terminus End Turn [Space] */}
+            <button
+              type="button"
+              onClick={() => proposeTimeSkip(15, 'End Turn')}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 transition hover:bg-amber-500/25"
+              title="End Turn (+15m world tick, recover Stamina)"
+            >
+              <RotateCw className="h-3 w-3" />
+              End Turn
+              <kbd className="hidden rounded bg-amber-500/20 px-1 font-mono text-[9px] sm:inline">
+                Space
+              </kbd>
+            </button>
+          </div>
+        )}
+
         {/* Bottom-Right Floating Nearby [E] Interactables & Mobile D-Pad */}
         {!isDrawerOpen && (
-          <div className="absolute right-3 bottom-3 flex w-60 flex-col gap-2">
+          <div className="absolute right-3 bottom-16 flex w-56 flex-col gap-2 sm:bottom-3">
             <div className="rounded-xl border border-zinc-800/90 bg-zinc-950/90 p-2.5 text-[11px] shadow-xl backdrop-blur-md">
               <div className="mb-1.5 flex items-center justify-between font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-400">
                 <span className="flex items-center gap-1">
@@ -714,7 +906,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               </div>
               {nearbyInteractables.length === 0 ? (
                 <p className="text-[10px] text-zinc-500">
-                  Walk next to a {viewMode === 'overworld' ? 'landmark' : 'door, container, or person'} to interact.
+                  Walk next to a {viewMode === 'overworld' ? 'landmark' : 'door, object, or person'} to interact.
                 </p>
               ) : (
                 <div className="space-y-1">
@@ -780,51 +972,53 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         )}
       </div>
 
-      {/* Contextual Interaction / Combat / Story Drawer — ONLY shown during valid interactions or when Story Log is opened */}
+      {/* Properly Bounded, Scrollable Contextual Interaction / Combat / Story Modal Sheet */}
       {isDrawerOpen && (
-        <div className="absolute inset-x-2 bottom-2 z-30 mx-auto flex max-h-[62%] w-[calc(100%-1rem)] max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl backdrop-blur-xl">
-          <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
-            <div className="flex items-center gap-2 text-xs">
-              {combatActive ? (
-                <Swords className="h-4 w-4 text-rose-400" />
-              ) : panel.kind === 'dialogue' ? (
-                <MessageSquare className="h-4 w-4 text-sky-400" />
-              ) : (
-                <BookOpen className="h-4 w-4 text-emerald-400" />
-              )}
-              <span className="font-semibold text-zinc-100">
-                {combatActive
-                  ? 'Active Combat Encounter'
-                  : panel.kind === 'log'
-                    ? 'Story Log & Actions'
-                    : panel.kind !== 'closed'
-                      ? panel.title
-                      : 'Interaction'}
-              </span>
-              {!combatActive && panel.kind !== 'closed' && panel.kind !== 'log' && panel.subtitle && (
-                <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                  {panel.subtitle}
+        <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/45 p-2 backdrop-blur-[2px] sm:items-center sm:p-4">
+          <div className="flex h-[82%] max-h-[760px] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-xs">
+                {combatActive ? (
+                  <Swords className="h-4 w-4 text-rose-400" />
+                ) : panel.kind === 'dialogue' ? (
+                  <MessageSquare className="h-4 w-4 text-sky-400" />
+                ) : (
+                  <BookOpen className="h-4 w-4 text-emerald-400" />
+                )}
+                <span className="font-semibold text-zinc-100">
+                  {combatActive
+                    ? 'Active Combat Encounter'
+                    : panel.kind === 'log'
+                      ? 'Story Log & Actions'
+                      : panel.kind !== 'closed'
+                        ? panel.title
+                        : 'Interaction'}
                 </span>
+                {!combatActive && panel.kind !== 'closed' && panel.kind !== 'log' && panel.subtitle && (
+                  <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                    {panel.subtitle}
+                  </span>
+                )}
+              </div>
+              {!combatActive && (
+                <button
+                  type="button"
+                  onClick={() => setPanel({ kind: 'closed' })}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-800"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Back to Exploring
+                </button>
               )}
             </div>
-            {!combatActive && (
-              <button
-                type="button"
-                onClick={() => setPanel({ kind: 'closed' })}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-800"
-              >
-                <X className="h-3.5 w-3.5" />
-                Back to Exploring
-              </button>
-            )}
-          </div>
 
-          <CombatStageBanner />
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <StoryFeed />
+            <CombatStageBanner />
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <StoryFeed />
+            </div>
+            <WritingIndicatorBar />
+            <Composer onOpenOoc={onOpenOoc ?? (() => {})} />
           </div>
-          <WritingIndicatorBar />
-          <Composer onOpenOoc={onOpenOoc ?? (() => {})} />
         </div>
       )}
     </div>

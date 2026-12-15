@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Crown, Loader2, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ChevronLeft, ChevronRight, Crown, Loader2, X } from 'lucide-react';
 import { debugLog } from './services/debug/debugMode';
 import { AccountGate } from './components/AccountGate';
 import { AdventureBackdrop } from './components/AdventureBackdrop';
@@ -88,8 +88,16 @@ export function App() {
   }, [activeAccount, roomId, role, world, participants, entries.length]);
 
   const [sidebarOpen, setSidebarOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
+  const edgeSwipeStartX = useRef<number | null>(null);
+
+  // Give Adventure mode the full screen width by default; users slide the right edge tab whenever needed
+  useEffect(() => {
+    if (world?.gameMode === 'adventure') {
+      setSidebarOpen(false);
+    }
+  }, [world?.gameMode, roomId]);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('party');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('appearance');
@@ -425,8 +433,6 @@ export function App() {
         ) : (
         <>
         <RoomHeader
-          sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onOpenSettings={(tab) => openSettings(tab ?? 'appearance')}
           onOpenImageModal={() => setImageModalOpen(true)}
           onOpenMapModal={() => setMapModalOpen(true)}
@@ -476,7 +482,26 @@ export function App() {
 
         <RoundHud />
 
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className="relative flex min-h-0 flex-1 overflow-hidden"
+          onTouchStart={(e) => {
+            const x = e.touches[0]?.clientX;
+            if (typeof x === 'number') edgeSwipeStartX.current = x;
+          }}
+          onTouchEnd={(e) => {
+            const startX = edgeSwipeStartX.current;
+            const endX = e.changedTouches[0]?.clientX;
+            edgeSwipeStartX.current = null;
+            if (startX === null || typeof endX !== 'number') return;
+            const dx = endX - startX;
+            // Swipe left from near the right edge -> open sidebar; swipe right -> close sidebar
+            if (!sidebarOpen && startX >= window.innerWidth - 44 && dx < -40) {
+              setSidebarOpen(true);
+            } else if (sidebarOpen && dx > 55) {
+              setSidebarOpen(false);
+            }
+          }}
+        >
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {world?.gameMode === 'adventure' ? (
               <WorldStageCanvas
@@ -500,15 +525,45 @@ export function App() {
             )}
           </main>
 
+          {/* Subtle Right-Edge Slide Handle (replaces bulky Panel header button across all modes) */}
+          {!sidebarOpen && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open Party & World Drawer"
+              title="Slide open Character, Party, OOC & World Panel"
+              className="group fixed top-1/2 right-0 z-30 flex -translate-y-1/2 items-center justify-center rounded-l-xl border border-r-0 border-zinc-700/80 bg-zinc-950/85 py-5 pl-1 pr-0.5 text-zinc-400 shadow-xl backdrop-blur-md transition hover:border-amber-500/50 hover:bg-zinc-900 hover:pr-1.5 hover:text-amber-200"
+            >
+              <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-0.5" />
+            </button>
+          )}
+
           {sidebarOpen && (
             <>
-              {/* Tap-outside backdrop on phones/narrow tablets to close the drawer cleanly */}
+              {/* Tap-outside backdrop on phones or overlay Adventure mode */}
               <div
                 onClick={() => setSidebarOpen(false)}
-                className="fixed inset-0 z-30 bg-black/60 backdrop-blur-[2px] md:hidden"
+                className={`fixed inset-0 z-30 bg-black/55 backdrop-blur-[2px] ${
+                  world?.gameMode === 'adventure' ? '' : 'md:hidden'
+                }`}
                 aria-hidden="true"
               />
-              <div className="fixed inset-y-0 right-0 z-40 w-[88vw] max-w-[24rem] shadow-2xl md:static md:z-auto md:w-auto md:max-w-none md:shadow-none">
+              <div
+                className={`fixed inset-y-0 right-0 z-40 flex w-[88vw] max-w-[24rem] shadow-2xl ${
+                  world?.gameMode === 'adventure'
+                    ? ''
+                    : 'md:static md:z-auto md:w-auto md:max-w-none md:shadow-none'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  aria-label="Collapse Party & World Drawer"
+                  title="Collapse Panel"
+                  className="group my-auto -ml-5 flex h-12 w-5 shrink-0 items-center justify-center rounded-l-xl border border-r-0 border-zinc-700/80 bg-zinc-950/90 text-zinc-400 shadow-lg backdrop-blur-md transition hover:border-amber-500/50 hover:text-amber-200"
+                >
+                  <ChevronRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                </button>
                 <WorldSidebar
                   activeTab={sidebarTab}
                   onSelectTab={setSidebarTab}

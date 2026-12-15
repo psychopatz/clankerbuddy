@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CampaignNpc, CharacterProfile, WorldConfig } from '../../types/rpg';
 import { resolveAtmosphereVisuals } from '../../components/stage/StageAtmosphere';
+import { resolveObjectSpriteId } from '../../components/stage/sprites';
 import { formatRoomNpcsForPrompt } from './npcs';
 import {
   findAdjacentInteractables,
@@ -253,5 +254,15 @@ describe('spatialWorld (adventure 2D Overworld <-> Interior engine)', () => {
     );
     expect(storm.hasLightning).toBe(true);
     expect(storm.windSlant).toBeGreaterThan(10);
+  });
+
+  it('resolves semantic animated SVG object sprites and honors explicit LLM spriteId', () => {
+    expect(resolveObjectSpriteId('Sheltered Alcove')).toBe('debris');
+    expect(resolveObjectSpriteId('Abandoned Pack')).toBe('pack');
+    expect(resolveObjectSpriteId('Medicine Cabinet', 'medical')).toBe('medical_cabinet');
+    expect(resolveObjectSpriteId('Dusty Workbench')).toBe('workbench');
+    expect(resolveObjectSpriteId('Security Terminal')).toBe('console');
+    expect(resolveObjectSpriteId('Runic Altar')).toBe('altar');
+    expect(resolveObjectSpriteId('Mystery Pile', undefined, 'vehicle')).toBe('vehicle');
   });
 });

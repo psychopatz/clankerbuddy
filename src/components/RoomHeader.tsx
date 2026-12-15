@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  BookOpen,
   Check,
   Copy,
   ImagePlus,
@@ -23,16 +22,12 @@ import { ModelQuickPicker } from './ModelQuickPicker';
 import type { SettingsTabId } from './SettingsModal';
 
 interface RoomHeaderProps {
-  sidebarOpen: boolean;
-  onToggleSidebar: () => void;
   onOpenSettings: (tab?: SettingsTabId) => void;
   onOpenImageModal: () => void;
   onOpenMapModal?: () => void;
 }
 
 export function RoomHeader({
-  sidebarOpen,
-  onToggleSidebar,
   onOpenSettings,
   onOpenImageModal,
   onOpenMapModal,
@@ -246,19 +241,6 @@ export function RoomHeader({
         >
           <Settings className="h-3.5 w-3.5 text-amber-400" />
           Settings
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleSidebar}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-            sidebarOpen
-              ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
-              : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
-          }`}
-        >
-          <BookOpen className="h-3.5 w-3.5" />
-          Panel
         </button>
 
         <button

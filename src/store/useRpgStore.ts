@@ -537,6 +537,7 @@ interface RpgState {
   // In-room RPG, Image & moderation actions
   kickParticipant: (accountId: string) => void;
   updateMySpatialPos: (pos: SpatialPosition) => void;
+  spendAdventureStep: (staminaCost: number, minutes: number, noiseDelta?: number) => boolean;
   proposeTimeSkip: (minutes: number, reason?: string) => void;
   voteTimeSkip: (action: 'ready' | 'cancel' | 'force') => void;
   updateCharacterSheet: (
@@ -2725,7 +2726,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       state.world.schema,
       deriveWeatherSeed(state.world)
     );
-    const staminaGain = Math.max(2, Math.round((clampedMins / 60) * 18));
+    const staminaGain = Math.max(12, Math.round((clampedMins / 60) * 24 + (clampedMins <= 20 ? 18 : 0)));
     const nextParticipants: Record<string, CharacterProfile> = {};
     for (const [id, p] of Object.entries(state.participants)) {
       nextParticipants[id] = {
@@ -2733,10 +2734,21 @@ export const useRpgStore = create<RpgState>((set, get) => {
         energy: Math.min(p.maxEnergy, p.energy + staminaGain),
       };
     }
+    // Decay room noise slightly on each world turn / rest
+    const nextMap = state.world.campaignMap
+      ? {
+          ...state.world.campaignMap,
+          nodes: state.world.campaignMap.nodes.map((n) => ({
+            ...n,
+            noiseLevel: Math.max(0, (n.noiseLevel ?? 0) - 10),
+          })),
+        }
+      : undefined;
     const nextWorld: WorldConfig = {
       ...state.world,
       clock: nextClock,
       weather: nextWeather,
+      campaignMap: nextMap,
       pendingTimeSkip: null,
     };
     set({ world: nextWorld, participants: nextParticipants });
@@ -9879,6 +9891,67 @@ export const useRpgStore = create<RpgState>((set, get) => {
           pos,
         });
       }
+    },
+
+    spendAdventureStep: (staminaCost, minutes, noiseDelta = 0) => {
+      const state = get();
+      if (!state.world) return false;
+      const acctId = getActiveAccount(state)?.id || state.selfPeerId;
+      if (!acctId || !state.participants[acctId]) return false;
+      const actor = state.participants[acctId];
+      const cost = Math.max(0, Math.round(staminaCost));
+      if (actor.energy < cost) {
+        get().pushToast({
+          title: 'Low Stamina — Press [Space] to End Turn',
+          description: `Need ${cost} Stamina to move (have ${actor.energy}/${actor.maxEnergy}).`,
+          variant: 'warning',
+        });
+        return false;
+      }
+
+      const nextActor: CharacterProfile = {
+        ...actor,
+        energy: Math.max(0, actor.energy - cost),
+      };
+      const mins = Math.max(0, Math.round(minutes));
+      let nextWorld = state.world;
+      if (mins > 0) {
+        const { clock: nextClock, weather: nextWeather } = advanceWorldClock(
+          state.world.clock,
+          state.world.weather,
+          mins,
+          Math.random,
+          state.world.schema,
+          deriveWeatherSeed(state.world)
+        );
+        nextWorld = { ...nextWorld, clock: nextClock, weather: nextWeather };
+      }
+      if (noiseDelta > 0 && nextWorld.campaignMap) {
+        const curNodeId = actor.currentNodeId || nextWorld.campaignMap.activeNodeId;
+        nextWorld = {
+          ...nextWorld,
+          campaignMap: {
+            ...nextWorld.campaignMap,
+            nodes: nextWorld.campaignMap.nodes.map((n) =>
+              n.id === curNodeId
+                ? { ...n, noiseLevel: Math.min(100, (n.noiseLevel ?? 0) + noiseDelta) }
+                : n
+            ),
+          },
+        };
+      }
+
+      set({
+        world: nextWorld,
+        participants: {
+          ...state.participants,
+          [acctId]: nextActor,
+        },
+      });
+      if (state.role === 'host') {
+        broadcast({ type: 'PROFILE_UPDATE', profile: nextActor });
+      }
+      return true;
     },
 
     proposeTimeSkip: (minutes, reason = 'Rest & recover') => {
