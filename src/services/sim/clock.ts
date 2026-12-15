@@ -174,10 +174,14 @@ export function computeAmbientTempC(
   schema?: WorldSchema
 ): number {
   const hourFloat = clock.hour + clock.minute / 60;
-  const diurnal = Math.cos(((hourFloat - 15) / 24) * Math.PI * 2) * 4.5;
+  // DinoSystem-style dynamic diurnal curve (coldest pre-dawn ~3-4 AM, warmest ~3 PM)
+  // + gentle multi-day cold/warm front drift, configurable via schema.geography.diurnalSwingC
+  const swing = schema?.geography?.diurnalSwingC ?? 7.0;
+  const diurnal = Math.cos(((hourFloat - 15) / 24) * Math.PI * 2) * swing;
+  const frontDrift = Math.sin(clock.day * 1.15) * 2.2;
   const custom = resolveActiveWeatherDef(weather, schema);
   if (custom) {
-    return Number((weather.baseTempC + diurnal + custom.tempOffsetC).toFixed(1));
+    return Number((weather.baseTempC + diurnal + frontDrift + custom.tempOffsetC).toFixed(1));
   }
   const weatherOffset =
     weather.kind === 'storm'
@@ -191,7 +195,7 @@ export function computeAmbientTempC(
             : weather.kind === 'fog'
               ? -1.0
               : 0;
-  return Number((weather.baseTempC + diurnal + weatherOffset).toFixed(1));
+  return Number((weather.baseTempC + diurnal + frontDrift + weatherOffset).toFixed(1));
 }
 
 export interface ParsedActivityTime {

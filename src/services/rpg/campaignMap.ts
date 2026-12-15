@@ -425,7 +425,9 @@ export function buildProceduralCampaignMap(
   const regionAnchor = geo?.regionAnchor?.trim() || '';
   const allowedPlaces = (geo?.allowedPlaceTypes ?? []).filter((p) => p.trim().length > 0);
 
-  const startLoc = trimAtWordBoundary(world.location || 'Starting Area', 42) || 'Starting Area';
+  const startLoc =
+    trimAtWordBoundary(world.location?.trim() || regionAnchor || 'Arrival Point', 42) ||
+    'Arrival Point';
   const startThreat =
     trimAtWordBoundary(world.sceneThreat || 'Immediate danger closing in', 58) ||
     'Immediate danger closing in';

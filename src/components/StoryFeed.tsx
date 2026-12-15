@@ -233,6 +233,7 @@ function MechanicalDeltaStrip({ deltas }: { deltas: MechanicalDelta[] }) {
 interface StoryEntryCardProps {
   entry: StoryEntry;
   showRoundDivider: boolean;
+  hideActionBeatFooter?: boolean;
   authorProfile?: CharacterProfile;
   role: Role | null;
   isLatestGm: boolean;
@@ -254,6 +255,7 @@ interface StoryEntryCardProps {
 const StoryEntryCard = memo(function StoryEntryCard({
   entry,
   showRoundDivider,
+  hideActionBeatFooter = false,
   authorProfile,
   role,
   isLatestGm,
@@ -530,7 +532,7 @@ const StoryEntryCard = memo(function StoryEntryCard({
           </div>
         )}
 
-        {entry.cardMeta?.cardType === 'action_beat' && !isEditing && (
+        {entry.cardMeta?.cardType === 'action_beat' && !isEditing && !hideActionBeatFooter && (
           <ActionBeatBanner entry={entry} imageBusy={imageBusy} onIllustrate={onIllustrate} />
         )}
 
@@ -823,6 +825,7 @@ export function StoryFeed({
                     key={entry.id}
                     entry={entry}
                     showRoundDivider={showRoundDivider}
+                    hideActionBeatFooter={Boolean(filterThreadId)}
                     authorProfile={authorProfile}
                     role={role}
                     isLatestGm={entry.kind === 'gm' && entry.id === lastEntryId}

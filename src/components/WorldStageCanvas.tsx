@@ -115,9 +115,12 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const savedSpatial = myProfile?.spatialPos;
 
-  const [viewMode, setViewMode] = useState<'overworld' | 'interior'>(
-    () => savedSpatial?.mode ?? 'interior'
-  );
+  const [viewMode, setViewMode] = useState<'overworld' | 'interior'>(() => {
+    if (savedSpatial?.mode) return savedSpatial.mode;
+    const startShelter = world?.schema?.geography?.startingShelter;
+    if (startShelter && startShelter !== 'outdoor') return 'interior';
+    return 'overworld';
+  });
   const [stance, setStance] = useState<MoveStance>('walk');
   const [pos, setPos] = useState<GridCoord>(() =>
     savedSpatial ? { x: savedSpatial.x, y: savedSpatial.y } : { x: 6, y: 8 }

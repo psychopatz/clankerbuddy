@@ -54,10 +54,10 @@ export const WORLD_PRESETS: WorldPreset[] = [
     tagline: 'Clean customizable canvas — add custom meters, rules, UI icons, weather & paste AI recipes.',
     world: {
       title: 'Untitled World',
-      location: 'Starting Area',
+      location: '',
       sceneThreat: 'Open exploration',
       setting: 'Describe your world, tone, geography, and rules here — or open World Mold Studio below.',
-      openingScene: 'Set the opening scene where the players arrive and the story begins.',
+      openingScene: '',
       gmInstructions: DEFAULT_GM_INSTRUCTIONS,
       memoryNotes: '',
       schema: createDefaultWorldSchema({
@@ -65,6 +65,7 @@ export const WORLD_PRESETS: WorldPreset[] = [
           regionAnchor: '',
           allowedPlaceTypes: [],
           forbiddenMotifs: [],
+          startingShelter: 'outdoor',
           mapRoomCount: 10,
           mapMode: 'sandbox',
         },

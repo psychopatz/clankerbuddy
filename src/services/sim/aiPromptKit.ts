@@ -175,7 +175,11 @@ Schema structure (include any or all keys):
         "wallAccentColor": "#64748b",
         "floorColor": "#22262e",
         "floorAltColor": "#282d36"
-      }
+      },
+      "startingShelter": "outdoor | camp_shelter | underground_cave | covered_open | indoor_sealed",
+      "npcNamePool": ["Setting-Authentic Name 1", "Setting-Authentic Name 2", "Setting-Authentic Name 3"],
+      "diurnalSwingC": 8,
+      "sleepComfortRangeC": [14, 27]
     },
     "currency": { "name": "Gold", "symbol": "G", "startingBalance": 40, "icon": { "kind": "emoji", "value": "🪙" }, "barterOnly": false },
     "occupations": [

@@ -195,6 +195,8 @@ export interface EntryAffliction {
   id: string;
   label: string;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   primitivePenalties: Partial<CharacterPrimitives>;
 }
 
@@ -253,6 +255,8 @@ export interface AuditedWishItem {
   mixedName: string;
   tags: string[];
   note?: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   /** Optional generated portrait image data URL for the split-pane NPC Dialogue GUI. */
   avatarDataUrl?: string;
 }
@@ -543,6 +547,8 @@ export interface CustomSkillDef {
   shortLabel?: string;
   icon?: UiIconSpec;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   linkedPrimitive: PrimitiveId;
   keywords: string[];
   synergyWith?: string[];
@@ -657,6 +663,8 @@ export interface ScenarioMeterDef {
   id: string;
   label: string;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   colorHex: string;
   icon?: UiIconSpec;
   min: number;
@@ -684,6 +692,8 @@ export interface ScenarioWeatherDef {
   id: string;
   label: string;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   accentHex: string;
   icon?: UiIconSpec;
   tempOffsetC: number;
@@ -822,6 +832,14 @@ export interface WorldGeography {
   worldBorder?: WorldBorderConfig;
   /** Optional LLM-authored interior wall material and color palette for indoor rooms. */
   interiorTheme?: InteriorThemeConfig;
+  /** Optional starting shelter tier (defaults to 'outdoor' / Overworld arrival — never forced into a house!). */
+  startingShelter?: RoomShelterKind;
+  /** Optional genre-authentic name pool for procedural Overworld encounters (replaces any default names). */
+  npcNamePool?: string[];
+  /** DinoSystem-style day/night outdoor temperature swing in °C (default 7°C: coldest pre-dawn, warmest afternoon). */
+  diurnalSwingC?: number;
+  /** Comfortable sleeping temperature range [minC, maxC] before thermal penalties or sleep prevention (default [14, 27]). */
+  sleepComfortRangeC?: [number, number];
 }
 
 export interface ScenarioCurrency {
@@ -836,6 +854,8 @@ export interface ScenarioCustomRecipe {
   id: string;
   name: string;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   minutesSpent: number;
   requiresHeat?: boolean;
   requiredSkill?: SkillId;
@@ -1028,6 +1048,8 @@ export interface WorldInhabitantDef {
   faction: InhabitantFaction;
   role: string;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   /** Emoji or sanitized 24x24 SVG sprite (0 LLM tokens). */
   icon?: UiIconSpec;
   /** Optional AI-generated enemy/NPC portrait or sprite data URL. */
@@ -1096,6 +1118,8 @@ export interface WorldTraitOption {
   id: string;
   name: string;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   icon?: UiIconSpec;
   category?: string;
 }
@@ -1181,6 +1205,8 @@ export interface WorldGoalDef {
   id: string;
   title: string;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   icon?: UiIconSpec;
   kind: GoalKind;
   scope?: GoalScope;
@@ -1338,6 +1364,8 @@ export interface WorldFacilityDef {
   id: string;
   name: string;
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   icon: UiIconSpec;
   category: FacilityCategory;
   maxLevel: 1 | 2 | 3;
@@ -1711,6 +1739,8 @@ export interface CampaignNpc {
   currentNodeId?: string;
   lastSeenNodeId?: string;
   note?: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   /** Optional generated portrait image data URL for the split-pane NPC Dialogue GUI. */
   avatarDataUrl?: string;
   /** Trader / Economy fields (zero-hallucination finite stock & wallet). */
@@ -1839,6 +1869,8 @@ export interface CharacterTrait {
   name: string;
   kind: 'strength' | 'flaw';
   description: string;
+  /** Visual appearance cue for LLM narration & on-demand NPC Portrait generation. */
+  appearance?: string;
   tags: string[];
 }
 

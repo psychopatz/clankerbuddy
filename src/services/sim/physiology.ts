@@ -306,6 +306,110 @@ export function computePhysiologyHpDrainPerHour(
   return { totalPerHour, reasons };
 }
 
+export interface SleepEligibilityResult {
+  allowed: boolean;
+  reason?: string;
+  qualityMult: number;
+  qualityLabel: string;
+  effectiveTempC: number;
+}
+
+/**
+ * DinoSystem-style Indoor & Thermal Sleep Eligibility & Quality evaluator.
+ * Requires indoor/cave/camp shelter (or sleeping gear/heat source) and gates sleep
+ * when freezing or scorching based on ambient temp, shelter, heat, clothing insulation & wetness.
+ */
+export function evaluateSleepEligibility(params: {
+  ambientTempC: number;
+  shelter: RoomShelterKind;
+  heatSource: boolean;
+  hasSafehouse: boolean;
+  gear?: GearItem[];
+  wetness?: number;
+  sleepComfortRangeC?: [number, number];
+}): SleepEligibilityResult {
+  const { ambientTempC, shelter, heatSource, hasSafehouse, gear = [], wetness = 0 } = params;
+  const [minComfort, maxComfort] = params.sleepComfortRangeC ?? [14, 27];
+  const hasSleepingGear = gear.some((g) =>
+    /\b(sleeping bag|bedroll|tent|blanket|cot|hammock)\b/i.test(g.name)
+  );
+  const sheltered =
+    shelter === 'indoor_sealed' ||
+    shelter === 'underground_cave' ||
+    shelter === 'camp_shelter' ||
+    heatSource ||
+    hasSleepingGear;
+
+  const shelterBonus =
+    shelter === 'indoor_sealed'
+      ? 5.0
+      : shelter === 'underground_cave'
+        ? Math.max(-5, Math.min(8, 12 - ambientTempC))
+        : shelter === 'camp_shelter'
+          ? 2.5
+          : 0;
+  const heatBonus = heatSource ? 10.0 : 0;
+  const torsoIns =
+    BODY_PART_ORDER.reduce((acc, partId) => acc + getPartThermalGear(gear, partId).insulation, 0) /
+    Math.max(1, BODY_PART_ORDER.length);
+  const effectiveIns = torsoIns * (1 - clamp(wetness, 0, 100) / 140);
+  const insulationBonus = (effectiveIns / 100) * 11.0 + (hasSleepingGear ? 4.5 : 0);
+  const wetChill = (clamp(wetness, 0, 100) / 100) * 5.0;
+  const effectiveTempC = Number(
+    (ambientTempC + shelterBonus + heatBonus + insulationBonus - wetChill).toFixed(1)
+  );
+
+  if (!sheltered) {
+    return {
+      allowed: false,
+      reason: 'Too exposed outdoors — go indoors or build a camp/heat source to sleep.',
+      qualityMult: 0,
+      qualityLabel: 'Blocked (Outdoors)',
+      effectiveTempC,
+    };
+  }
+  if (effectiveTempC < minComfort - 8) {
+    return {
+      allowed: false,
+      reason: `Too freezing to sleep (${effectiveTempC}°C) — dry off, layer up, or find heat first.`,
+      qualityMult: 0,
+      qualityLabel: 'Blocked (Freezing)',
+      effectiveTempC,
+    };
+  }
+  if (effectiveTempC > maxComfort + 11) {
+    return {
+      allowed: false,
+      reason: `Too scorching to sleep (${effectiveTempC}°C) — cool down or find shade first.`,
+      qualityMult: 0,
+      qualityLabel: 'Blocked (Scorching)',
+      effectiveTempC,
+    };
+  }
+  if (effectiveTempC < minComfort) {
+    return {
+      allowed: true,
+      qualityMult: 0.55,
+      qualityLabel: `Restless · Chilly (${effectiveTempC}°C)`,
+      effectiveTempC,
+    };
+  }
+  if (effectiveTempC > maxComfort) {
+    return {
+      allowed: true,
+      qualityMult: 0.6,
+      qualityLabel: `Restless · Hot (${effectiveTempC}°C)`,
+      effectiveTempC,
+    };
+  }
+  return {
+    allowed: true,
+    qualityMult: hasSafehouse ? 1.0 : 0.9,
+    qualityLabel: `Deep Rest (${effectiveTempC}°C)`,
+    effectiveTempC,
+  };
+}
+
 /**
  * Consumes a food or water item to update Hunger, Thirst, Boredom, and Sickness (if tainted).
  */

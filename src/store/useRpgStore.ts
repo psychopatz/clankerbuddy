@@ -254,6 +254,7 @@ import {
 import {
   createInitialNeeds,
   ensurePhysiologyNeeds,
+  evaluateSleepEligibility,
 } from '../services/sim/physiology';
 import {
   executeConsumableItemEffect,
@@ -552,6 +553,8 @@ interface RpgState {
   ) => void;
   activeThreadId: string | null;
   setActiveThreadId: (threadId: string | null) => void;
+  /** On-demand AI Portrait generation for any NPC (persists `avatarDataUrl` & syncs to peers). */
+  generateNpcPortrait: (npcId: string) => Promise<void>;
   openOrJoinConversation: (
     targetKind: 'npc' | 'player',
     targetId: string,
@@ -9161,6 +9164,27 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const node = state.world.campaignMap.nodes.find((n) => n.id === nodeId);
       if (!node) return;
 
+      // DinoSystem-style Indoor & Thermal Sleep Gate (prevents sleeping exposed outdoors or in freezing/scorching conditions)
+      const initialShelter = resolvePlayerEffectiveShelter(state.world, actor, node);
+      const sleepCheck = evaluateSleepEligibility({
+        ambientTempC: state.world.weather?.ambientTempC ?? 17,
+        shelter: initialShelter.shelter,
+        heatSource: initialShelter.heatSource,
+        hasSafehouse: Boolean(node.base),
+        gear: actor.gear,
+        wetness: actor.needs?.wetness ?? 0,
+        sleepComfortRangeC: state.world.schema?.geography?.sleepComfortRangeC,
+      });
+      if (!sleepCheck.allowed) {
+        get().pushToast({
+          variant: 'warning',
+          title: 'Cannot Sleep Here',
+          description: sleepCheck.reason || 'Find indoor shelter and manageable temperature first.',
+          durationMs: 4200,
+        });
+        return;
+      }
+
       const catalog = getActiveFacilityCatalog(state.world.schema);
       let curWorld = state.world;
       let curParticipants = { ...state.participants };
@@ -9174,11 +9198,20 @@ export const useRpgStore = create<RpgState>((set, get) => {
         const curNode = curWorld.campaignMap?.nodes.find((n) => n.id === nodeId);
         const mods = computeRoomFacilityModifiers(curNode, catalog);
         const effShelter = resolvePlayerEffectiveShelter(curWorld, curActor, curNode);
-        const shelterSleepMult = curNode?.base
-          ? 1.0 + mods.restRecoveryBonus
-          : effShelter.shelter === 'indoor_sealed' || effShelter.shelter === 'underground_cave'
-            ? 0.85
-            : 0.6;
+        const hrSleep = evaluateSleepEligibility({
+          ambientTempC: curWorld.weather?.ambientTempC ?? 17,
+          shelter: effShelter.shelter,
+          heatSource: effShelter.heatSource,
+          hasSafehouse: Boolean(curNode?.base),
+          gear: curActor.gear,
+          wetness: curActor.needs?.wetness ?? 0,
+          sleepComfortRangeC: curWorld.schema?.geography?.sleepComfortRangeC,
+        });
+        if (!hrSleep.allowed && h > 0) {
+          wokeReason = hrSleep.reason || 'Temperature became unbearable during sleep!';
+          break;
+        }
+        const shelterSleepMult = hrSleep.qualityMult + (curNode?.base ? mods.restRecoveryBonus : 0);
 
         // Recover Tiredness (sleep debt), Stamina (exertion -> 0), + light HP if not starving/dehydrated/bleeding
         const prevNeeds = ensurePhysiologyNeeds(curActor.needs);
@@ -9975,57 +10008,66 @@ export const useRpgStore = create<RpgState>((set, get) => {
       };
       set({ world: nextWorld, activeThreadId: res.thread.id });
 
-      // Seed a grounded daily contextual NPC greeting if this is a brand-new conversation today
+      // LLM-First Daily NPC Greeting: generate 1 natural contextual spoken greeting via the active LLM once per day
+      // (zero hardcoded canned phrases!).
       if (targetKind === 'npc' && state.role === 'host') {
         const hasTodayEntries = state.entries.some(
           (e) => e.threadId === res.thread.id && (e.dayNumber === undefined || e.dayNumber === day)
         );
         if (!hasTodayEntries) {
           const npcObj = workingNpcs.find((n) => n.id === targetId);
-          const weatherKind = state.world.weather?.kind ?? 'overcast';
-          const daylight = getDaylightPhase(state.world.clock);
-          const actorName = state.participants[acctId]?.name || 'friend';
-          const weatherPhrase =
-            weatherKind === 'storm'
-              ? "That storm's tearing up the roads outside."
-              : weatherKind === 'rain'
-                ? 'Rain keeps everything on edge out there.'
-                : weatherKind === 'fog'
-                  ? 'Thick fog out there — hard to see what is coming.'
-                  : weatherKind === 'snow'
-                    ? 'Freezing snow out there — stay warm.'
-                    : weatherKind === 'heatwave'
-                      ? 'Heat is brutal out there today.'
-                      : daylight === 'night'
-                        ? 'Late hour to be moving around.'
-                        : 'Quiet stretch so far today.';
-          const roleHook = npcObj?.isTrader
-            ? 'Looking to trade supplies or just passing through?'
-            : npcObj?.role?.toLowerCase().includes('medic')
-              ? 'Need patches or just checking in?'
-              : 'What brings you over here?';
-          const trustVal = npcObj?.trust ?? 0;
-          const greetingText =
-            trustVal >= 20
-              ? `Good to see you, ${actorName}. ${weatherPhrase} ${roleHook}`
-              : `${weatherPhrase} ${roleHook}`;
-          commitEntryAsHost({
-            id: `npc-greet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            seq: get().lastSeq + 1,
-            kind: 'dialogue',
-            authorPeerId: 'npc',
-            authorName: targetLabel,
-            content: greetingText,
-            timestamp: Date.now(),
-            dayNumber: day,
-            threadId: res.thread.id,
-            worldClockLabel: formatWorldClock(state.world.clock),
-            cardMeta: {
-              cardType: 'action_beat',
-              actionCategory: 'social',
-              emoji: '💬',
-            },
-          });
+          const threadIdNow = res.thread.id;
+          const roomIdNow = state.roomId;
+          const llmCfg = state.llmSettings;
+          if (llmCfg.provider !== 'engine-only' && npcObj) {
+            const wLabel = state.world.weather?.customLabel || state.world.weather?.kind || 'overcast';
+            const tempC = Math.round(state.world.weather?.ambientTempC ?? 17);
+            const daylight = getDaylightPhase(state.world.clock);
+            const actorName = state.participants[acctId]?.name || 'a traveler';
+            const knownName = resolvedTitle.startsWith('Stranger') ? 'an unnamed stranger' : npcObj.name;
+            const greetSys = `You are ${knownName} (${npcObj.role}, stance: ${npcObj.stance}, trust: ${npcObj.trust ?? 0}) in "${state.world.title}" (${state.world.setting.slice(0, 180)}). Weather: ${wLabel}, ${tempC}°C, ${daylight}. Reply with ONLY 1 short natural in-character spoken greeting line (max 22 words, no narration, no quotes wrapper, no meta labels).`;
+            const greetUsr = `${actorName} approaches you for the first time today. Greet them naturally in character.`;
+            void generateGmResponse({
+              prompt: `${greetSys}\n\n${greetUsr}`,
+              messages: [
+                { role: 'system', content: greetSys },
+                { role: 'user', content: greetUsr },
+              ],
+              stopSequences: ['\n'],
+              settings: { ...llmCfg, maxLength: 64 },
+              onStatus: () => {},
+            })
+              .then((resLlm) => {
+                const cur = get();
+                if (cur.roomId !== roomIdNow || !resLlm?.text?.trim()) return;
+                const cleanLine = resLlm.text
+                  .replace(/^\[NPC_REPLY:[^\]]*\]\s*/i, '')
+                  .replace(/^["“]+|["”]+$/g, '')
+                  .trim()
+                  .slice(0, 180);
+                if (!cleanLine) return;
+                commitEntryAsHost({
+                  id: `npc-greet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  seq: get().lastSeq + 1,
+                  kind: 'dialogue',
+                  authorPeerId: 'npc',
+                  authorName: resolvedTitle,
+                  content: cleanLine,
+                  timestamp: Date.now(),
+                  dayNumber: day,
+                  threadId: threadIdNow,
+                  worldClockLabel: formatWorldClock(cur.world?.clock),
+                  cardMeta: {
+                    cardType: 'action_beat',
+                    actionCategory: 'social',
+                    emoji: '💬',
+                  },
+                });
+              })
+              .catch(() => {
+                // Silent fallback if LLM unavailable
+              });
+          }
         }
       }
 
@@ -10034,6 +10076,65 @@ export const useRpgStore = create<RpgState>((set, get) => {
         broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
       }
       return res.thread.id;
+    },
+
+    generateNpcPortrait: async (npcId) => {
+      const state = get();
+      if (!state.world) return;
+      const npc = (state.world.npcs ?? []).find((n) => n.id === npcId);
+      if (!npc) return;
+      if (state.imageStatus.state === 'queued' || state.imageStatus.state === 'generating') {
+        get().pushToast({
+          variant: 'info',
+          title: 'Image Generator Busy',
+          description: 'Wait for the current image generation to finish.',
+          durationMs: 2600,
+        });
+        return;
+      }
+      const appearanceCue = npc.appearance || npc.note || `${npc.role}`;
+      const prompt = `Close-up RPG character portrait of a ${npc.role}, ${appearanceCue}, world setting: ${state.world.title} (${state.world.setting.slice(0, 120)}), expressive face, moody atmospheric lighting, painterly concept art, no text, no watermark`;
+      set({
+        imageStatus: { state: 'generating' },
+      });
+      try {
+        const res = await generateImage({
+          prompt,
+          aspect: 'avatar',
+          imageSettings: state.imageSettings,
+          hordeApiKey: state.llmSettings.hordeApiKey,
+          onStatus: (st) => set({ imageStatus: st }),
+        });
+        const cur = get();
+        if (!cur.world || !res?.imageDataUrl) {
+          set({ imageStatus: IDLE_IMAGE });
+          return;
+        }
+        const nextWorld: WorldConfig = {
+          ...cur.world,
+          npcs: (cur.world.npcs ?? []).map((n) =>
+            n.id === npcId ? { ...n, avatarDataUrl: res.imageDataUrl } : n
+          ),
+        };
+        set({ world: nextWorld, imageStatus: IDLE_IMAGE });
+        broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+        persistCurrentRoom();
+        get().pushToast({
+          variant: 'success',
+          title: 'Portrait Generated',
+          description: `Saved character portrait for ${npc.role}.`,
+          durationMs: 3000,
+        });
+      } catch (err) {
+        set({ imageStatus: IDLE_IMAGE });
+        get().pushToast({
+          variant: 'warning',
+          title: 'Portrait Generation Failed',
+          description:
+            err instanceof Error ? err.message : 'Configure an image provider in Settings.',
+          durationMs: 4200,
+        });
+      }
     },
 
     giveItemToPlayer: (targetAccountId, itemId) => {

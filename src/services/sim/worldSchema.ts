@@ -631,6 +631,41 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         }
       : undefined;
 
+  const validShelters = new Set([
+    'indoor_sealed',
+    'underground_cave',
+    'covered_open',
+    'camp_shelter',
+    'outdoor',
+  ]);
+  const rawStartShelter = raw.geography?.startingShelter;
+  const startingShelter =
+    typeof rawStartShelter === 'string' && validShelters.has(rawStartShelter)
+      ? (rawStartShelter as NonNullable<WorldGeography['startingShelter']>)
+      : undefined;
+  const npcNamePool = Array.isArray(raw.geography?.npcNamePool)
+    ? raw.geography.npcNamePool
+        .filter((s): s is string => typeof s === 'string' && s.trim().length >= 2)
+        .map((s) => s.trim().slice(0, 40))
+        .slice(0, 24)
+    : undefined;
+  const diurnalSwingC =
+    typeof raw.geography?.diurnalSwingC === 'number' && Number.isFinite(raw.geography.diurnalSwingC)
+      ? clamp(Math.round(raw.geography.diurnalSwingC), 0, 30)
+      : undefined;
+  const rawSleepRange = raw.geography?.sleepComfortRangeC;
+  const sleepComfortRangeC: [number, number] | undefined =
+    Array.isArray(rawSleepRange) &&
+    rawSleepRange.length === 2 &&
+    Number.isFinite(Number(rawSleepRange[0])) &&
+    Number.isFinite(Number(rawSleepRange[1])) &&
+    Number(rawSleepRange[0]) < Number(rawSleepRange[1])
+      ? [
+          clamp(Math.round(Number(rawSleepRange[0])), -20, 40),
+          clamp(Math.round(Number(rawSleepRange[1])), 0, 55),
+        ]
+      : undefined;
+
   const geography: WorldGeography = {
     regionAnchor:
       typeof raw.geography?.regionAnchor === 'string'
@@ -657,6 +692,10 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         : 'expedition',
     ...(worldBorder ? { worldBorder } : {}),
     ...(interiorTheme && Object.keys(interiorTheme).length > 0 ? { interiorTheme } : {}),
+    ...(startingShelter ? { startingShelter } : {}),
+    ...(npcNamePool && npcNamePool.length > 0 ? { npcNamePool } : {}),
+    ...(diurnalSwingC !== undefined ? { diurnalSwingC } : {}),
+    ...(sleepComfortRangeC ? { sleepComfortRangeC } : {}),
   };
 
   const currencyIcon = sanitizeUiIconSpec(raw.currency?.icon);

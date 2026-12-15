@@ -97,6 +97,15 @@ function auditStoryPillar(
   if (!schema.geography?.worldBorder?.kind) {
     gaps.push('Define geography.worldBorder (ocean_island, mountain_ring, quarantine_wall, etc.) for natural Overworld edges');
   }
+  if (!schema.geography?.interiorTheme?.wallStyle) {
+    gaps.push('Define geography.interiorTheme (wallStyle, wallColor, floorColor) for cohesive auto-tiled indoor rooms');
+  }
+  if (!schema.geography?.startingShelter) {
+    gaps.push('Set geography.startingShelter (outdoor, camp_shelter, underground_cave, or indoor_sealed) so arrival matches your setting');
+  }
+  if (schema.geography?.diurnalSwingC === undefined) {
+    gaps.push('Set geography.diurnalSwingC (e.g. 6..18 °C) for dynamic day/night temperature & sleep comfort');
+  }
 
   if (schema.lootLore && schema.lootLore.trim().length >= 20) s += 3;
   else gaps.push('Add lootLore (era/material palette guide for grounded scavenging)');
