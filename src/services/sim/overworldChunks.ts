@@ -554,11 +554,28 @@ export function maybeSpawnChunkEntities(
         ? friendlies[Math.floor(hashCoords(seed, cx, cy, 127) * friendlies.length)]
         : null;
     const isTrader = pick?.role?.toLowerCase().includes('trader') || roll < 0.52;
+    const ROAMING_NPC_NAMES = [
+      'Caleb Brooks',
+      'Nadia Reyes',
+      'Sora Lin',
+      'Tomasz Kowalski',
+      'Hector Ruiz',
+      'Maya Okafor',
+      'Devon Mercer',
+      'Kira Solis',
+      'Owen Gallagher',
+      'Tessa Vance',
+      'Jonas Lind',
+      'Amara Diallo',
+    ];
+    const generatedName =
+      ROAMING_NPC_NAMES[Math.floor(hashCoords(seed, cx, cy, 211) * ROAMING_NPC_NAMES.length)] ||
+      'Caleb Brooks';
     entity = {
       id: `ow-ent-${cx}-${cy}`,
       kind: isTrader ? 'trader' : 'survivor',
-      name: pick?.name || (isTrader ? 'Wandering Peddler' : 'Stranded Scout'),
-      role: pick?.role || (isTrader ? 'Trader' : 'Survivor'),
+      name: pick?.name || generatedName,
+      role: pick?.role || (isTrader ? 'Trader' : 'Scout'),
       x: spawnX,
       y: spawnY,
       hp: 4,

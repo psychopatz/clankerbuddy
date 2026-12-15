@@ -28,7 +28,10 @@ import {
   getPartThermalGear,
   getTotalCarryWeightKg,
 } from '../../services/sim/equipment';
-import { ensurePhysiologyNeeds } from '../../services/sim/physiology';
+import {
+  computePhysiologyHpDrainPerHour,
+  ensurePhysiologyNeeds,
+} from '../../services/sim/physiology';
 import { StomachMetabolismWidget } from '../SurvivalPerceptionHud';
 import { computeReactiveUiOverrides } from '../../services/sim/rules';
 import {
@@ -629,6 +632,18 @@ export function BodyInspectorPanel() {
                     Active Bleeding: -{Math.round(body.bleedingRate)}/hr
                   </div>
                 )}
+                {(() => {
+                  const physDrain = computePhysiologyHpDrainPerHour(
+                    needs,
+                    activeTarget.bodyTempC ?? 37
+                  );
+                  if (physDrain.reasons.length === 0) return null;
+                  return (
+                    <div className="mt-0.5 text-[10px] font-semibold text-amber-300">
+                      {physDrain.reasons.map((r) => `${r.label} -${r.perHour}/hr`).join(' · ')}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/75 p-2">
@@ -718,6 +733,22 @@ export function BodyInspectorPanel() {
                         style={{ width: `${Math.max(3, Math.round(needs.fatigue))}%` }}
                       />
                     </div>
+                    {activeTarget.accountId === myAccountId && !body.deceased && (
+                      <div className="flex items-center gap-1 pt-1">
+                        <span className="text-[9px] text-zinc-500">Sleep:</span>
+                        {([2, 4, 8] as const).map((hrs) => (
+                          <button
+                            key={hrs}
+                            type="button"
+                            onClick={() => useRpgStore.getState().sleepInSafehouseAction(hrs)}
+                            title={`Sleep ${hrs} hours (shelter-aware recovery)`}
+                            className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-violet-200 transition hover:bg-violet-500/25"
+                          >
+                            {hrs}h
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
                 {coreNeeds.boredom && (

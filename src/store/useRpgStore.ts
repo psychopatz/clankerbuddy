@@ -303,6 +303,7 @@ import {
   inspectRoomFeature,
   lootCorpseInRoom,
   movePlayerToRoom,
+  resolvePlayerEffectiveShelter,
   regenWorldGraphOverMinutes,
   scavengeCurrentRoom,
   tickEnemyPursuitOverMinutes,
@@ -9167,20 +9168,42 @@ export const useRpgStore = create<RpgState>((set, get) => {
       let wokeReason = '';
       const sleepNotes: string[] = [];
 
-      // Advance in safe 1-hour slices so pursuers hitting barricade or lethal rules wake you up immediately!
+      // Advance in safe 1-hour slices so pursuers, bleeding, or lethal rules wake you up immediately!
       for (let h = 0; h < hours; h += 1) {
         const curActor = curParticipants[actor.accountId] ?? actor;
         const curNode = curWorld.campaignMap?.nodes.find((n) => n.id === nodeId);
         const mods = computeRoomFacilityModifiers(curNode, catalog);
-        const recoveryMult = 1 + mods.restRecoveryBonus;
+        const effShelter = resolvePlayerEffectiveShelter(curWorld, curActor, curNode);
+        const shelterSleepMult = curNode?.base
+          ? 1.0 + mods.restRecoveryBonus
+          : effShelter.shelter === 'indoor_sealed' || effShelter.shelter === 'underground_cave'
+            ? 0.85
+            : 0.6;
 
-        // Recover Tiredness (sleep debt), full Stamina (exertion -> 0), + light HP while sleeping
+        // Recover Tiredness (sleep debt), Stamina (exertion -> 0), + light HP if not starving/dehydrated/bleeding
         const prevNeeds = ensurePhysiologyNeeds(curActor.needs);
-        const nextFatigue = Math.max(0, Math.round(prevNeeds.fatigue - 14 * recoveryMult));
-        const nextExertion = Math.max(0, Math.round(prevNeeds.exertion - 50 * recoveryMult));
-        const nextHp = Math.min(curActor.maxHp, Math.round(curActor.hp + 3 * recoveryMult));
+        const nextFatigue = Math.max(0, Math.round(prevNeeds.fatigue - 16 * shelterSleepMult));
+        const nextExertion = Math.max(0, Math.round(prevNeeds.exertion - 55 * shelterSleepMult));
+        const canRegenHp =
+          prevNeeds.thirst < 88 &&
+          prevNeeds.hunger < 90 &&
+          (curActor.body?.bleedingRate ?? 0) <= 0;
+        const lowNutrients =
+          (prevNeeds.metabolism?.protein ?? 100) < 20 ||
+          (prevNeeds.metabolism?.vitaminC ?? 100) < 20;
+        const hpRegen = canRegenHp ? Math.round((lowNutrients ? 1.5 : 3.5) * shelterSleepMult) : 0;
+        const curBody = curActor.body
+          ? {
+              ...curActor.body,
+              overallHealth: Math.min(100, curActor.body.overallHealth + hpRegen),
+            }
+          : curActor.body;
+        const nextHp = curBody
+          ? Math.round(curBody.overallHealth)
+          : Math.min(curActor.maxHp, curActor.hp + hpRegen);
         let updatedActor: CharacterProfile = {
           ...curActor,
+          ...(curBody ? { body: curBody } : {}),
           hp: nextHp,
           energy: Math.max(0, Math.round(100 - nextExertion)),
           needs: { ...prevNeeds, fatigue: nextFatigue, exertion: nextExertion },
@@ -9906,16 +9929,48 @@ export const useRpgStore = create<RpgState>((set, get) => {
         state.world.campaignMap?.activeNodeId ||
         'node-start';
       const day = state.world.clock?.day ?? 1;
+      // Unify Overworld roaming NPCs into `world.npcs` so Knowledge ("Stranger" until introduced),
+      // trust, trading, and hostility work identically on both Overworld and Interiors!
+      let workingNpcs = state.world.npcs ?? [];
+      let resolvedTitle = targetLabel;
+      if (targetKind === 'npc') {
+        let existingNpc = workingNpcs.find((n) => n.id === targetId);
+        if (!existingNpc) {
+          const owEnt = (state.world.overworldEntities ?? []).find((e) => e.id === targetId);
+          if (owEnt && owEnt.kind !== 'hostile') {
+            const isTrader = owEnt.kind === 'trader' || /trader|merchant/i.test(owEnt.role);
+            const createdNpc: NonNullable<WorldConfig['npcs']>[number] = {
+              id: owEnt.id,
+              name: owEnt.name,
+              role: owEnt.role || (isTrader ? 'Trader' : 'Scout'),
+              stance: 'neutral',
+              trust: 0,
+              alive: true,
+              note: `${owEnt.role || 'Traveler'} moving cautiously through the region.`,
+              homeNodeId: nodeId,
+              currentNodeId: nodeId,
+              isTrader,
+            };
+            existingNpc = createdNpc;
+            workingNpcs = [...workingNpcs, createdNpc];
+          }
+        }
+        if (existingNpc) {
+          resolvedTitle = getNpcDisplayNameForActor(existingNpc, acctId);
+        }
+      }
+
       const res = findOrJoinConversationThread({
         threads: state.world.activeThreads,
         nodeId,
         day,
         initiatorKey: makeActorKey('player', acctId),
         targetKey: makeActorKey(targetKind, targetId),
-        title: targetLabel,
+        title: resolvedTitle,
       });
       const nextWorld: WorldConfig = {
         ...state.world,
+        npcs: workingNpcs,
         activeThreads: res.threads,
       };
       set({ world: nextWorld, activeThreadId: res.thread.id });
@@ -9926,7 +9981,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
           (e) => e.threadId === res.thread.id && (e.dayNumber === undefined || e.dayNumber === day)
         );
         if (!hasTodayEntries) {
-          const npcObj = (state.world.npcs ?? []).find((n) => n.id === targetId);
+          const npcObj = workingNpcs.find((n) => n.id === targetId);
           const weatherKind = state.world.weather?.kind ?? 'overcast';
           const daylight = getDaylightPhase(state.world.clock);
           const actorName = state.participants[acctId]?.name || 'friend';

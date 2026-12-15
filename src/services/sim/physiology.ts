@@ -257,11 +257,53 @@ export function tickPhysiologyOverMinutes(params: {
   const nextBodyTempC = Number((sumPartTemp / BODY_PART_ORDER.length).toFixed(1));
   nextNeeds.wetness = Math.round(sumPartWet / BODY_PART_ORDER.length);
 
+  // 6. Real Physiological HP Drain (Dehydration, Starvation, Hypothermia/Heatstroke, Severe Sickness)
+  const drain = computePhysiologyHpDrainPerHour(nextNeeds, nextBodyTempC);
+  if (drain.totalPerHour > 0 && !nextBody.deceased) {
+    const hpLost = drain.totalPerHour * hours;
+    nextBody.overallHealth = clamp(
+      Number((nextBody.overallHealth - hpLost).toFixed(2)),
+      0,
+      100
+    );
+    if (nextBody.overallHealth <= 0) {
+      nextBody.overallHealth = 0;
+      nextBody.deceased = true;
+    }
+  }
+
   return {
     needs: nextNeeds,
     body: nextBody,
     bodyTempC: nextBodyTempC,
   };
+}
+
+/**
+ * Single source of truth for non-bleeding physiological HP drain (HP/hr).
+ * Shared by `tickPhysiologyOverMinutes` and the Vitals UI (`BodyInspectorPanel`).
+ */
+export function computePhysiologyHpDrainPerHour(
+  needs: PhysiologyNeeds,
+  bodyTempC: number
+): { totalPerHour: number; reasons: Array<{ label: string; perHour: number }> } {
+  const reasons: Array<{ label: string; perHour: number }> = [];
+  if (needs.thirst >= 90) {
+    reasons.push({ label: 'Dehydration', perHour: needs.thirst >= 98 ? 8 : 4 });
+  }
+  if (needs.hunger >= 95) {
+    reasons.push({ label: 'Starvation', perHour: needs.hunger >= 99 ? 6 : 3 });
+  }
+  if (bodyTempC <= 35.0) {
+    reasons.push({ label: 'Hypothermia', perHour: bodyTempC <= 33.5 ? 8 : 4 });
+  } else if (bodyTempC >= 39.5) {
+    reasons.push({ label: 'Heatstroke', perHour: bodyTempC >= 40.5 ? 8 : 4 });
+  }
+  if (needs.sickness >= 70) {
+    reasons.push({ label: 'Severe Sickness', perHour: needs.sickness >= 88 ? 6 : 3 });
+  }
+  const totalPerHour = reasons.reduce((sum, r) => sum + r.perHour, 0);
+  return { totalPerHour, reasons };
 }
 
 /**

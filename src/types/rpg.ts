@@ -253,6 +253,8 @@ export interface AuditedWishItem {
   mixedName: string;
   tags: string[];
   note?: string;
+  /** Optional generated portrait image data URL for the split-pane NPC Dialogue GUI. */
+  avatarDataUrl?: string;
 }
 
 export interface CharacterAuditResult {
@@ -1709,6 +1711,8 @@ export interface CampaignNpc {
   currentNodeId?: string;
   lastSeenNodeId?: string;
   note?: string;
+  /** Optional generated portrait image data URL for the split-pane NPC Dialogue GUI. */
+  avatarDataUrl?: string;
   /** Trader / Economy fields (zero-hallucination finite stock & wallet). */
   isTrader?: boolean;
   wallet?: number;

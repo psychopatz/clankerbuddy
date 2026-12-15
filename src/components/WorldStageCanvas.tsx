@@ -36,12 +36,8 @@ import {
   resolveBiomePalette,
   type SpatialEntityMarker,
 } from '../services/sim/spatialWorld';
-import {
-  getPlayerNode,
-  getVisibleMapNodeIds,
-  hasActiveLightInRoom,
-  inferNodeShelter,
-} from '../services/sim/worldGraph';
+import { getNpcDisplayNameForActor } from '../services/sim/socialFeelings';
+import { getPlayerNode, getVisibleMapNodeIds, hasActiveLightInRoom, inferNodeShelter } from '../services/sim/worldGraph';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import { CombatStageBanner } from './CombatStageBanner';
 import { Composer } from './Composer';
@@ -49,6 +45,7 @@ import { StoryFeed } from './StoryFeed';
 import { WritingIndicatorBar } from './WritingIndicatorBar';
 import { resolveAtmosphereVisuals, StageAtmosphereSvg } from './stage/StageAtmosphere';
 import { StaticInteriorLayer } from './stage/StaticInteriorLayer';
+import { NpcDialogueModal } from './stage/NpcDialogueModal';
 import {
   BiomePropSvg,
   EntityMarkerSvg,
@@ -364,17 +361,29 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         if (ent.defeated || ent.hp <= 0) continue;
         const distToMe = Math.abs(ent.x - pos.x) + Math.abs(ent.y - pos.y);
         if (!isTileFogRevealed(world.overworldFog, ent.x, ent.y) && distToMe > 5) continue;
+        const linkedNpc =
+          ent.kind !== 'hostile' ? (world.npcs ?? []).find((n) => n.id === ent.id) : undefined;
+        const owLabel =
+          ent.kind === 'hostile'
+            ? ent.name
+            : linkedNpc && myAccountId
+              ? getNpcDisplayNameForActor(linkedNpc, myAccountId)
+              : `Stranger (${ent.role || (ent.kind === 'trader' ? 'Trader' : 'Scout')})`;
         markers.push({
           id: ent.id,
-          kind: ent.kind === 'hostile' ? 'enemy' : 'npc',
+          kind: ent.kind === 'hostile' || linkedNpc?.stance === 'hostile' ? 'enemy' : 'npc',
           x: ent.x,
           y: ent.y,
-          label: ent.name,
+          label: owLabel,
           sublabel: ent.role,
-          glyph: ent.kind === 'hostile' ? '💀' : '🧑',
-          color: ent.accent || (ent.kind === 'hostile' ? '#f43f5e' : '#38bdf8'),
+          glyph: ent.kind === 'hostile' || linkedNpc?.stance === 'hostile' ? '💀' : '🧑',
+          color:
+            ent.kind === 'hostile' || linkedNpc?.stance === 'hostile'
+              ? '#f43f5e'
+              : ent.accent || '#38bdf8',
           refId: ent.id,
-          interactAction: ent.kind === 'hostile' ? 'engage_enemy' : 'talk_npc',
+          interactAction:
+            ent.kind === 'hostile' || linkedNpc?.stance === 'hostile' ? 'engage_enemy' : 'talk_npc',
         });
       }
       return markers;
@@ -1231,6 +1240,22 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               <Clock className="h-3 w-3" />
               Rest 1h
             </button>
+            <div className="inline-flex items-center overflow-hidden rounded-md border border-violet-500/40 bg-violet-500/10 text-[10px] font-semibold text-violet-200">
+              <span className="px-1.5 py-1 text-violet-300" title="Sleep to clear Tiredness (shelter-aware)">
+                🌙
+              </span>
+              {([2, 4, 8] as const).map((hrs) => (
+                <button
+                  key={hrs}
+                  type="button"
+                  onClick={() => useRpgStore.getState().sleepInSafehouseAction(hrs)}
+                  title={`Sleep ${hrs} hours (${shelter === 'indoor_sealed' ? 'Indoor 85%' : 'Outdoor 60%'} recovery)`}
+                  className="border-l border-violet-500/30 px-1.5 py-1 font-mono transition hover:bg-violet-500/25"
+                >
+                  {hrs}h
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() =>
@@ -1657,83 +1682,73 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         )}
       </div>
 
-      {/* Properly Bounded, Scrollable Contextual Interaction / Pokémon Combat / Chronicle Modal Sheet */}
+      {/* Properly Bounded, Scrollable Contextual Interaction / Pokémon Combat / Split-Pane NPC Dialogue / Chronicle Modal */}
       {isDrawerOpen && (
         <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4">
-          <div
-            className={`flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl ${
-              combatActive ? 'max-h-[90%]' : 'h-[84%] max-h-[780px]'
-            }`}
-          >
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-2.5">
-              <div className="flex items-center gap-2 text-xs">
-                {combatActive ? (
-                  <Swords className="h-4 w-4 text-rose-400" />
-                ) : panel.kind === 'dialogue' ? (
-                  <MessageSquare className="h-4 w-4 text-sky-400" />
-                ) : (
-                  <BookOpen className="h-4 w-4 text-emerald-400" />
-                )}
-                <span className="font-semibold text-zinc-100">
-                  {combatActive
-                    ? 'Active Combat Encounter'
-                    : panel.kind === 'log'
-                      ? 'Adventure Chronicle'
-                      : panel.kind !== 'closed'
-                        ? panel.title
-                        : 'Interaction'}
-                </span>
-                {!combatActive && panel.kind !== 'closed' && panel.kind !== 'log' && panel.subtitle && (
-                  <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                    {panel.subtitle}
+          {!combatActive && panel.kind === 'dialogue' ? (
+            <NpcDialogueModal
+              targetId={panel.targetId}
+              targetKind={panel.targetKind}
+              fallbackTitle={panel.title}
+              fallbackSubtitle={panel.subtitle}
+              activeThreadId={activeThreadId}
+              onClose={() => {
+                setPanel({ kind: 'closed' });
+                setActiveThreadId(null);
+              }}
+              onOpenOoc={onOpenOoc}
+            />
+          ) : (
+            <div
+              className={`flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl ${
+                combatActive ? 'max-h-[90%]' : 'h-[84%] max-h-[780px]'
+              }`}
+            >
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs">
+                  {combatActive ? (
+                    <Swords className="h-4 w-4 text-rose-400" />
+                  ) : (
+                    <BookOpen className="h-4 w-4 text-emerald-400" />
+                  )}
+                  <span className="font-semibold text-zinc-100">
+                    {combatActive ? 'Active Combat Encounter' : 'Adventure Chronicle'}
                   </span>
+                </div>
+                {!combatActive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPanel({ kind: 'closed' });
+                      setActiveThreadId(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Back to Exploring
+                  </button>
                 )}
               </div>
-              {!combatActive && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPanel({ kind: 'closed' });
-                    setActiveThreadId(null);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-800"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  Back to Exploring
-                </button>
+
+              {combatActive ? (
+                <div className="overflow-y-auto">
+                  <CombatStageBanner />
+                </div>
+              ) : (
+                <>
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    <StoryFeed filterThreadId={null} filterDay={world.clock?.day ?? 1} />
+                  </div>
+                  <WritingIndicatorBar />
+                  <Composer
+                    onOpenOoc={onOpenOoc ?? (() => {})}
+                    mode="chronicle"
+                    lockedTarget={null}
+                  />
+                </>
               )}
             </div>
-
-            {combatActive ? (
-              <div className="overflow-y-auto">
-                <CombatStageBanner />
-              </div>
-            ) : (
-              <>
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <StoryFeed
-                    filterThreadId={panel.kind === 'dialogue' ? activeThreadId : null}
-                    filterDay={world.clock?.day ?? 1}
-                  />
-                </div>
-                <WritingIndicatorBar />
-                <Composer
-                  onOpenOoc={onOpenOoc ?? (() => {})}
-                  mode={panel.kind === 'dialogue' ? 'dialogue' : 'chronicle'}
-                  lockedTarget={
-                    panel.kind === 'dialogue'
-                      ? {
-                          label: panel.title,
-                          ...(panel.targetKind === 'player' && panel.targetId
-                            ? { accountId: panel.targetId }
-                            : {}),
-                        }
-                      : null
-                  }
-                />
-              </>
-            )}
-          </div>
+          )}
         </div>
       )}
     </div>

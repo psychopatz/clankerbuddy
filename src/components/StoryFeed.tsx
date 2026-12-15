@@ -809,6 +809,7 @@ export function StoryFeed({
               {windowed.map((entry, idx) => {
                 const prevEntry = idx > 0 ? windowed[idx - 1] : null;
                 const showRoundDivider =
+                  !filterThreadId &&
                   entry.roundNumber !== undefined &&
                   entry.roundNumber !== prevEntry?.roundNumber &&
                   !(idx === 0 && entry.kind === 'gm');
