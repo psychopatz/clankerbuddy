@@ -559,6 +559,31 @@ export async function judgePreRollAction(params: {
   const localRisk = assessActionRisk(kind, clean, { forceRoll });
   const localHarm = kind === 'action' ? detectDeliberateHarmIntent({ text: clean }) : null;
   const isDeliberateHarm = Boolean(localHarm && localHarm.kind !== 'none');
+
+  // Routine non-combat self-care (eating, drinking, taking painkillers/antibiotics, sleeping/resting)
+  // NEVER triggers an accidental 3d6 Stunt roll unless the player explicitly forced a roll or is in combat!
+  const isRoutineSelfCare =
+    kind === 'action' &&
+    !forceRoll &&
+    !isDeliberateHarm &&
+    !world.combat?.active &&
+    /^\s*(?:i(?:'ll| will|'m going to)?\s+)?(?:eat|drink|sip|gulp|consume|snack on|sleep|nap|doze|rest|take\s+(?:my\s+|some\s+)?(?:painkiller|painkillers|pills|antibiotic|antibiotics|medicine|water|food))\b/i.test(
+      clean
+    );
+  if (isRoutineSelfCare) {
+    return {
+      requiresRoll: false,
+      category: 'Safe',
+      diceCount: getDiceSpec(world.dicePreset || '2d6').count,
+      diceId: world.dicePreset || '2d6',
+      missConsequence: 'threat_spike',
+      claimsImpossible: false,
+      reason: 'Routine self-care (no roll)',
+      source: 'heuristic',
+      model: 'engine-law',
+      latencyMs: 0,
+    };
+  }
   const capability = player
     ? inspectActionCapabilities({
         content: clean,

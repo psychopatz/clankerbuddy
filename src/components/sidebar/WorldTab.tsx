@@ -242,6 +242,14 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
               <span className="rounded bg-zinc-950 px-1.5 py-0.5 text-zinc-300">
                 {myNode.indoor ? 'INDOOR' : 'OUTDOOR'}
               </span>
+              {myNode.renewable && (
+                <span
+                  className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-200"
+                  title={`Natural/renewable area — searched spots refresh every ~${myNode.renewHours ?? 24}h`}
+                >
+                  ♻️ RENEWABLE
+                </span>
+              )}
               {myNode.heatSource && (
                 <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
                   HEATED

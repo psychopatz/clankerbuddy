@@ -527,7 +527,7 @@ export function detectDeliberateHarmIntent(params: {
 }
 
 const ROUTINE_SAFE_PATTERN =
-  /^\s*(i\s+)?(look around|glance around|wait|sit|stand|nod|shrug|listen|watch|observe|breathe|sigh|smile|frown|check (my )?(pocket|bag|backpack|gear|hud|watch)|follow|walk over|step closer|take a seat|drink|eat)\b/i;
+  /^\s*(i\s+)?(look around|glance around|wait|sit|stand|nod|shrug|listen|watch|observe|breathe|sigh|smile|frown|check (my )?(pocket|bag|backpack|gear|hud|watch)|follow|walk over|step closer|take a seat|drink|sip|gulp|eat|snack|chew|sleep|nap|doze|rest|take (?:my |some )?(?:painkiller|painkillers|pills|antibiotic|antibiotics|medicine))\b/i;
 
 /**
  * Smart deterministic risk detector shared by both the live Composer preview

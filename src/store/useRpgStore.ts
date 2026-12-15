@@ -247,11 +247,15 @@ import {
   trackUpgradeMacGuffin,
 } from '../services/sim/safehouse';
 import {
-  consumeNutritionItem,
   createInitialNeeds,
   ensurePhysiologyNeeds,
 } from '../services/sim/physiology';
-import { ingestFoodIntoStomach } from '../services/sim/metabolism';
+import {
+  executeConsumableItemEffect,
+  isAntibioticItem,
+  isFoodOrDrinkItem,
+  isPainkillerItem,
+} from '../services/sim/metabolism';
 import {
   applyNpcSocialReaction,
   extractFallbackNpcSpeech,
@@ -296,7 +300,6 @@ import {
 } from '../services/sim/worldGraph';
 import {
   adjustCharacterMeter,
-  applyItemMeterDeltas,
   ensureCharacterMeters,
   resolveAfflictionDisplayName,
 } from '../services/sim/worldSchema';
@@ -1555,77 +1558,48 @@ export const useRpgStore = create<RpgState>((set, get) => {
     });
   };
 
-  /** Host-authoritative food/water/custom-meter item consumption updating Hunger/Thirst/Meters/Clock. */
+  /** Host-authoritative food/water/painkiller/antibiotic/meter item consumption (Unified Canonical Engine). */
   const applyConsumeItemAsHost = (actorAccountId: string, itemId: string) => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
     const actor = state.participants[actorAccountId];
     if (!actor) return;
     const item = actor.gear.find((g) => g.id === itemId);
-    if (!item || (item.kind !== 'food' && item.kind !== 'water' && !item.meterDeltas)) return;
-
-    let nextNeeds = ensurePhysiologyNeeds(actor.needs);
-    const summaryParts: string[] = [];
-    if (item.nutrition) {
-      const nutRes = consumeNutritionItem(nextNeeds, item);
-      nextNeeds = nutRes.needs;
-      summaryParts.push(nutRes.summary);
-    }
-    // Unified DinoSystem-style Stomach & Nutrient Ingestion (active whenever Hunger or Thirst is enabled)
     if (
-      (state.world.schema?.coreNeeds?.hunger !== false || state.world.schema?.coreNeeds?.thirst !== false) &&
-      (item.kind === 'food' || item.kind === 'water' || item.nutrition)
+      !item ||
+      (!isFoodOrDrinkItem(item) &&
+        !isPainkillerItem(item) &&
+        !isAntibioticItem(item) &&
+        !item.meterDeltas)
     ) {
-      const ingest = ingestFoodIntoStomach({
-        needs: nextNeeds,
-        item,
-        clockTotalMinutes: state.world.clock?.totalMinutes ?? 0,
-      });
-      nextNeeds = ingest.needs;
-      summaryParts.push(ingest.summary);
-      if (ingest.vomited) {
-        get().pushToast({
-          variant: 'error',
-          title: `${actor.name} Vomited! 🤢`,
-          description: ingest.summary,
-          durationMs: 4800,
-        });
-      }
+      return;
     }
 
-    let nextMeters = actor.customMeters;
-    if (item.meterDeltas && state.world.schema) {
-      const mRes = applyItemMeterDeltas({
-        meters: actor.customMeters,
-        schema: state.world.schema,
-        item,
+    const res = executeConsumableItemEffect({
+      actor,
+      item,
+      schema: state.world.schema,
+      clockTotalMinutes: state.world.clock?.totalMinutes ?? 0,
+    });
+    if (res.vomited) {
+      get().pushToast({
+        variant: 'error',
+        title: `${actor.name} Vomited! 🤢`,
+        description: res.summary,
+        durationMs: 4800,
       });
-      nextMeters = mRes.meters;
-      if (mRes.notes.length > 0) {
-        summaryParts.push(`Used ${item.name} (${mRes.notes.join(', ')})`);
-      }
-      for (const bev of mRes.boundaryEvents) {
-        get().pushToast({
-          variant: bev.behavior === 'terminal' ? 'error' : 'info',
-          title: bev.meterLabel,
-          description: bev.message,
-          durationMs: 4200,
-        });
-      }
+    }
+    for (const bev of res.boundaryEvents) {
+      get().pushToast({
+        variant: bev.behavior === 'terminal' ? 'error' : 'info',
+        title: bev.meterLabel,
+        description: bev.message,
+        durationMs: 4200,
+      });
     }
 
-    const summary = summaryParts.join(' · ') || `Used ${item.name}.`;
-    const nextGear = actor.gear
-      .map((g) => (g.id === item.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
-      .filter((g) => g.uses === undefined || g.uses > 0);
-
-    const updated: CharacterProfile = {
-      ...actor,
-      needs: nextNeeds,
-      ...(nextMeters ? { customMeters: nextMeters } : {}),
-      gear: nextGear,
-      inventory: nextGear.map((g) => g.name),
-    };
+    const summary = res.summary;
+    const updated: CharacterProfile = res.actor;
     const sim = advanceSimulationTime({
       world: state.world,
       participants: { ...state.participants, [actor.accountId]: updated },
@@ -3015,6 +2989,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             inspection,
             isPass,
             blockObjectiveProgress: Boolean(compiledIntent?.blockObjectiveProgress),
+            alreadyConsumedItemId: compiledIntent?.consumedItemId,
           })
         : null;
 
@@ -3361,8 +3336,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
             }
           }
         }
-        // World Event Director: grounded, shelter-aware stat micro-events (skip dialogue/pass turns!)
-        if (!isPass && params.kind !== 'dialogue' && activeNode) {
+        // World Event Director: grounded, shelter-aware stat micro-events (skip dialogue/pass/self-care/sleep turns!)
+        if (!isPass && params.kind !== 'dialogue' && !compiledIntent?.skipMicroEvent && activeNode) {
           const micro = evaluateWorldMicroEvent({
             world: nextWorld,
             actor: simActor,

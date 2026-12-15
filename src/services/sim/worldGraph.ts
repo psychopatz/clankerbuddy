@@ -199,6 +199,25 @@ function inferNodeLootTags(node: CampaignMapNode): ScavengeLootTag[] {
  * - Darkness, indoor shelter, heat source, noise level, room enemies & corpse storage
  */
 /**
+ * Determines whether a room's loot spots renew over simulated time (e.g., Forest, River, Farm)
+ * or stay finitely picked clean once searched (indoor houses, offices, basements, pharmacies).
+ */
+export function inferNodeRenewable(
+  node: Pick<CampaignMapNode, 'title' | 'summary' | 'renewable'>,
+  schema?: WorldSchema
+): boolean {
+  if (typeof node.renewable === 'boolean') return node.renewable;
+  const hay = `${node.title} ${node.summary || ''}`.toLowerCase();
+  for (const pt of schema?.geography?.renewablePlaceTypes ?? []) {
+    const clean = pt.trim().toLowerCase();
+    if (clean.length >= 3 && hay.includes(clean)) return true;
+  }
+  return /\b(forest|woods|woodland|river|riverbank|lake|creek|stream|park|farm|orchard|garden|wilderness|swamp|marsh|coast|shore|meadow|grove|jungle)\b/.test(
+    hay
+  );
+}
+
+/**
  * Deterministically builds 3–4 grounded searchable container spots for a room
  * based on its place type so scavenging & GM narration always agree on WHERE items were found.
  */
@@ -410,13 +429,22 @@ export function ensureWorldGraph(
             }
 
             const isKeyHolder = Boolean(lockedTargetNode && node.id === keyCarrierNode.id);
+            const rawEntName = node.entities[0]?.name?.trim() || '';
+            const isValidPhysicalFeature =
+              rawEntName.length >= 3 &&
+              rawEntName.toLowerCase() !== node.title.trim().toLowerCase() &&
+              !/^(break through|escape|survive|find|secure|reach|defeat|clear|immediate stakes|day \d+)/i.test(
+                rawEntName
+              );
             list.push({
               id: `feat-${node.id}-cache`,
               name: isKeyHolder
                 ? coreGenre === 'scifi'
                   ? 'Supervisor Terminal & Locker'
                   : 'Locked Desk & Storage Cabinet'
-                : node.entities[0]?.name || 'Cluttered Workbench & Debris',
+                : isValidPhysicalFeature
+                  ? rawEntName
+                  : 'Cluttered Workbench & Debris',
               kind: isKeyHolder ? 'container' : 'clue',
               inspected: false,
               ...(isKeyHolder
@@ -484,6 +512,7 @@ export function ensureWorldGraph(
 
     const spots: RoomLootSpot[] =
       node.spots && node.spots.length > 0 ? node.spots : generateRoomSpotsForNode(node);
+    const renewable = inferNodeRenewable(node, world?.schema);
 
     return {
       ...node,
@@ -492,6 +521,8 @@ export function ensureWorldGraph(
       roofIntact,
       windowsBroken: node.windowsBroken ?? false,
       spots,
+      renewable,
+      renewHours: node.renewHours ?? 24,
       roomFacts: node.roomFacts ?? [],
       heatSource,
       lightLevel,
@@ -1184,26 +1215,48 @@ export function scavengeCurrentRoom(params: {
 }
 
 /**
- * Slowly regenerates hidden room `scavengeResource` over simulated hours/days (+4 per 12h,
- * capped at min(scavengeMax, 50)) and decays acoustic `noiseLevel`.
+ * Decays acoustic `noiseLevel` across all rooms, and regenerates `scavengeResource` + refreshes
+ * searched `spots[]` ONLY in `renewable: true` rooms (e.g., Forests, Rivers, Farms).
+ * Finite indoor rooms stay authentically picked clean!
  */
 export function regenWorldGraphOverMinutes(map: CampaignMap, minutes: number): CampaignMap {
   if (minutes <= 0) return map;
   const hours = minutes / 60;
-  const scavengeRegen = (hours / 12) * 4;
+  const scavengeRegen = (hours / 12) * 8;
   const noiseDecay = hours * 18;
 
   return {
     ...map,
     nodes: map.nodes.map((n) => {
-      const cap = Math.min(n.scavengeMax ?? 60, 50);
+      const nextNoise = Math.max(0, Math.round((n.noiseLevel ?? 0) - noiseDecay));
+      if (!n.renewable) {
+        return {
+          ...n,
+          noiseLevel: nextNoise,
+        };
+      }
+      const cap = Math.min(n.scavengeMax ?? 65, 65);
       const cur = n.scavengeResource ?? 0;
       const nextPool = cur < cap ? Math.min(cap, Number((cur + scavengeRegen).toFixed(2))) : cur;
-      const nextNoise = Math.max(0, Math.round((n.noiseLevel ?? 0) - noiseDecay));
+      const renewThresholdMins = Math.max(60, (n.renewHours ?? 24) * 60);
+      const hasSearchedSpot = Boolean(n.spots?.some((s) => s.searched));
+      const nextAccum = hasSearchedSpot ? (n.renewAccumMinutes ?? 0) + minutes : 0;
+      const shouldResetSpots = hasSearchedSpot && nextAccum >= renewThresholdMins;
       return {
         ...n,
-        scavengeResource: nextPool,
+        scavengeResource: shouldResetSpots ? cap : nextPool,
         noiseLevel: nextNoise,
+        renewAccumMinutes: shouldResetSpots ? 0 : nextAccum,
+        ...(shouldResetSpots && n.spots
+          ? {
+              spots: n.spots.map((s) => ({
+                ...s,
+                searched: false,
+                pickedClean: false,
+                foundItemNames: undefined,
+              })),
+            }
+          : {}),
       };
     }),
   };

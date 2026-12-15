@@ -524,6 +524,7 @@ function buildSensoryAnchors(participants: CharacterProfile[], world: WorldConfi
     if (p.needs) {
       if (p.needs.wetness >= 60) cues.push(`${p.name}: soaked clothes clinging`);
       if (p.needs.fatigue >= 75) cues.push(`${p.name}: heavy exhaustion`);
+      if (p.needs.pain >= 55) cues.push(`${p.name}: sharp throbbing pain`);
       if (world.schema?.coreNeeds?.hunger !== false || world.schema?.coreNeeds?.thirst !== false) {
         const metaCue = formatMetabolismSensoryCue(p.needs);
         if (metaCue) cues.push(`${p.name}: ${metaCue}`);
@@ -692,7 +693,8 @@ export function buildLiveWorldTruthBlock(params: {
               : `${sp.name} [Unsearched]`
           )
           .join(', ');
-        lines.push(`  Searchable spots: ${spotSummary}`);
+        const renewTag = node.renewable ? ' (Renewable foraging area)' : ' (Finite — stays picked clean)';
+        lines.push(`  Searchable spots${renewTag}: ${spotSummary}`);
       }
 
       const activeEnemies = (node.enemies ?? []).filter((e) => !e.defeated);

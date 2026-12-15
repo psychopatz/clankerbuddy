@@ -142,10 +142,12 @@ describe('Split-Party World Graph, Inspection, Puzzles, Scavenging & Corpses (Ph
     expect(scav.foundItem).toBeTruthy();
     expect(scav.map.nodes[0].scavengeResource!).toBeLessThan(beforePool);
 
-    // Slow time-based regeneration over 24 hours recovers part of the pool (never instant)
+    // Slow time-based regeneration over 24 hours recovers part of the pool in renewable rooms (never instant)
     const strippedMap = {
       ...scav.map,
-      nodes: scav.map.nodes.map((n, i) => (i === 0 ? { ...n, scavengeResource: 10, noiseLevel: 60 } : n)),
+      nodes: scav.map.nodes.map((n, i) =>
+        i === 0 ? { ...n, renewable: true, scavengeResource: 10, noiseLevel: 60 } : n
+      ),
     };
     const regened = regenWorldGraphOverMinutes(strippedMap, 1440);
     expect(regened.nodes[0].scavengeResource!).toBeGreaterThan(10);

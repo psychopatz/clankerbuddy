@@ -16,11 +16,11 @@ import {
   Sparkles,
   Swords,
   Target,
-  Zap,
 } from 'lucide-react';
 import { judgePreRollAction } from '../services/decision/client';
 import { getAvailableNextNodes } from '../services/rpg/campaignMap';
 import { getFogSafeNodeDisplay, getPlayerNode } from '../services/sim/worldGraph';
+import { getNpcDisplayNameForActor } from '../services/sim/socialFeelings';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { assessActionRisk, getDiceSpec } from '../services/rpg/mechanics';
 import { resolveWorldRuleset } from '../services/rpg/ruleset';
@@ -647,18 +647,9 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               </div>
             )}
 
-            {/* Owned Loadout & Target Bar (Collapsible on mobile to keep typing bar slim) */}
+            {/* Owned Loadout & Target Bar (Collapsible; excludes worn clothing & duplicate HP/Stamina pills) */}
             {!disconnectedGuest && myProfile && ruleset && shelfExpanded && (
               <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800/90 bg-zinc-950/92 px-2.5 py-1.5 text-[11px] shadow-md backdrop-blur-md">
-                <span className="inline-flex items-center gap-1 rounded-md bg-zinc-950/80 px-2 py-0.5 font-mono text-[10px] text-rose-300">
-                  <Heart className="h-2.5 w-2.5" />
-                  {myProfile.hp}/{myProfile.maxHp}
-                </span>
-                <span className="inline-flex items-center gap-0.5 rounded-md bg-zinc-950/80 px-2 py-0.5 font-mono text-[10px] text-sky-300">
-                  <Zap className="h-2.5 w-2.5" />
-                  {ruleset.resourceLabel} {myProfile.energy ?? 4}/{myProfile.maxEnergy ?? 4}
-                </span>
-
                 {myProfile.gear
                   .filter((item) => !(item.clothing && item.equipped))
                   .map((item) => {
@@ -786,22 +777,25 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               }
               return (
                 <div className="flex items-center gap-1.5 overflow-x-auto px-0.5 text-[11px] [scrollbar-width:none]">
-                  {roomNpcs.slice(0, 2).map((npc) => (
-                    <button
-                      key={`qnpc-${npc.id}`}
-                      type="button"
-                      onClick={() => {
-                        setKind('dialogue');
-                        setSelectedTarget({ label: npc.name });
-                        textareaRef.current?.focus();
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/40 px-2.5 py-0.5 font-medium text-sky-200 transition hover:border-sky-400 hover:bg-sky-900/50"
-                      title={`Speak directly to ${npc.name} (${npc.role})`}
-                    >
-                      <span>💬</span>
-                      <span>Talk to {npc.name}</span>
-                    </button>
-                  ))}
+                  {roomNpcs.slice(0, 2).map((npc) => {
+                    const shownNpcName = getNpcDisplayNameForActor(npc, myAccountId || '');
+                    return (
+                      <button
+                        key={`qnpc-${npc.id}`}
+                        type="button"
+                        onClick={() => {
+                          setKind('dialogue');
+                          setSelectedTarget({ label: shownNpcName });
+                          textareaRef.current?.focus();
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/35 bg-sky-950/40 px-2.5 py-0.5 font-medium text-sky-200 transition hover:border-sky-400 hover:bg-sky-900/50"
+                        title={`Speak directly to ${shownNpcName} (${npc.role})`}
+                      >
+                        <span>💬</span>
+                        <span>Talk to {shownNpcName}</span>
+                      </button>
+                    );
+                  })}
                   {!world.combat?.active &&
                     unsearchedSpots.map((spot) => (
                       <button
@@ -922,17 +916,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   </button>
                 </div>
 
-                {/* Compact Vitals Pill + Toggleable Gear Drawer */}
-                {myProfile && (
-                  <span
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800/80 bg-zinc-900/80 px-2 py-1 font-mono text-[10px]"
-                    title="Overall Health & Stamina"
-                  >
-                    <span className="text-rose-300">❤️ {myProfile.hp}</span>
-                    <span className="text-zinc-600">·</span>
-                    <span className="text-sky-300">⚡ {myProfile.energy ?? 100}</span>
-                  </span>
-                )}
+                {/* Toggleable Loadout Drawer & Hide Composer */}
                 <button
                   type="button"
                   onClick={() => setShelfExpanded((v) => !v)}
@@ -987,22 +971,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   </>
                 )}
 
-                {/* Optional opt-in Force Roll */}
-                {!effectiveNeedsRoll && (
-                  <button
-                    type="button"
-                    onClick={() => setForceRoll((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition ${
-                      forceRoll
-                        ? 'border-rose-500/50 bg-rose-500/15 font-medium text-rose-200'
-                        : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200'
-                    }`}
-                    title={`Optionally request a ${effectiveDiceNotation} roll even on a safe action or tense dialogue`}
-                  >
-                    <Dices className="h-3.5 w-3.5" />
-                    {forceRoll ? `${effectiveDiceNotation} Forced` : `+ Roll ${effectiveDiceNotation}`}
-                  </button>
-                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">

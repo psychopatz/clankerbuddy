@@ -1,8 +1,12 @@
 import type {
+  CharacterProfile,
   GearItem,
   MetabolismState,
   PhysiologyNeeds,
+  WorldSchema,
 } from '../../types/rpg';
+import { BODY_PART_ORDER, ensureBodyState, syncBodySummary } from './body';
+import { applyItemMeterDeltas, type MeterBoundaryEvent } from './worldSchema';
 
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
@@ -125,9 +129,47 @@ export interface IngestFoodResult {
   summary: string;
 }
 
+/** True when an item is a drink (works for `kind: 'water'` OR `kind: 'consumable'` with drink/water tags/name). */
+export function isDrinkItem(item: Pick<GearItem, 'name' | 'kind' | 'tags' | 'nutrition'>): boolean {
+  if (item.kind === 'water') return true;
+  if ((item.nutrition?.thirstDelta ?? 0) <= -15) return true;
+  const hay = `${item.name} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+  return /\b(water|canteen|drink|hydration|flask|juice|coffee|tea|soda|broth|milk|tonic|elixir)\b/.test(
+    hay
+  );
+}
+
+/** True when an item is edible or drinkable (works for `food`, `water`, AND scenario `consumable` items). */
+export function isFoodOrDrinkItem(item: Pick<GearItem, 'name' | 'kind' | 'tags' | 'nutrition'>): boolean {
+  if (item.kind === 'food' || item.kind === 'water' || Boolean(item.nutrition)) return true;
+  if (isDrinkItem(item)) return true;
+  const hay = `${item.name} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+  return /\b(food|canned|beans|ration|rations|jerky|meat|bread|apple|orange|citrus|berry|berries|fruit|soup|stew|chocolate|snack|meal|biscuit|crackers|fish|venison|mushroom|whiskey|alcohol)\b/.test(
+    hay
+  );
+}
+
+/** True when an item is an analgesic / painkiller. */
+export function isPainkillerItem(
+  item: Pick<GearItem, 'name' | 'kind' | 'tags' | 'medicalAction'>
+): boolean {
+  if (item.medicalAction === 'painkiller') return true;
+  const hay = `${item.name} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+  return /\b(painkiller|painkillers|ibuprofen|morphine|analgesic|aspirin|acetaminophen|opioid)\b/.test(
+    hay
+  );
+}
+
+/** True when an item is an antibiotic / anti-infection medicine. */
+export function isAntibioticItem(item: Pick<GearItem, 'name' | 'kind' | 'tags'>): boolean {
+  const hay = `${item.name} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+  return /\b(antibiotic|antibiotics|penicillin|amoxicillin|antiviral)\b/.test(hay);
+}
+
 /**
  * Ingests a food/drink item into the DinoSystem-style stomach:
  * - Adds `stomachFill` + queues pending Calories/Protein/Vitamin C for gradual digestion
+ * - Updates Hydration (`needs.thirst`) and legacy `needs.hunger` in sync
  * - Overeating (>92% stomach) or spoiled food spikes `nausea`
  * - If `nausea >= 80`, triggers Vomiting (empties stomach, spikes thirst & fatigue!)
  */
@@ -140,12 +182,17 @@ export function ingestFoodIntoStomach(params: {
   const { needs, item, clockTotalMinutes = 0, rng = Math.random } = params;
   const meta = ensureMetabolismState(needs.metabolism);
   const profile = classifyFoodNutrientsLocal(item);
+  const drink = isDrinkItem(item);
 
   const nextFill = clamp(meta.stomachFill + profile.stomachFill, 0, 100);
   let nextNausea = meta.nausea;
-  let nextPendingCal = meta.pendingCalories + profile.calories;
-  let nextPendingPro = meta.pendingProtein + profile.protein;
-  let nextPendingVit = meta.pendingVitaminC + profile.vitaminC;
+  // Absorb a small immediate fraction (~20%) so eating feels responsive right away, queue the rest
+  const instantCal = Math.round(profile.calories * 0.2);
+  const instantPro = Math.round(profile.protein * 0.2);
+  const instantVit = Math.round(profile.vitaminC * 0.2);
+  const nextPendingCal = meta.pendingCalories + Math.max(0, profile.calories - instantCal);
+  const nextPendingPro = meta.pendingProtein + Math.max(0, profile.protein - instantPro);
+  const nextPendingVit = meta.pendingVitaminC + Math.max(0, profile.vitaminC - instantVit);
 
   // Overstuffing stomach triggers nausea
   if (meta.stomachFill + profile.stomachFill > 92) {
@@ -156,11 +203,37 @@ export function ingestFoodIntoStomach(params: {
     nextNausea = clamp(nextNausea + Math.round(profile.spoilageRisk * 0.85), 0, 100);
   }
 
+  // Hydration & hunger sync (works even when scenario items omit `item.nutrition`)
+  const thirstDelta =
+    typeof item.nutrition?.thirstDelta === 'number'
+      ? item.nutrition.thirstDelta
+      : drink
+        ? -35
+        : /\b(soup|stew|fruit|apple|orange|citrus|berry|berries)\b/i.test(item.name)
+          ? -12
+          : 0;
+  const hungerDelta =
+    typeof item.nutrition?.hungerDelta === 'number'
+      ? item.nutrition.hungerDelta
+      : !drink
+        ? -Math.max(12, Math.round(profile.calories * 0.75))
+        : 0;
+  const boredomDelta = item.nutrition?.boredomDelta ?? 0;
+
   let vomited = false;
-  let nextNeeds: PhysiologyNeeds = { ...needs };
+  let nextNeeds: PhysiologyNeeds = {
+    ...needs,
+    thirst: clamp(needs.thirst + thirstDelta, 0, 100),
+    hunger: clamp(needs.hunger + hungerDelta, 0, 100),
+    boredom: clamp(needs.boredom + boredomDelta, 0, 100),
+    ...(item.nutrition?.tainted ? { sickness: clamp(needs.sickness + 32, 0, 100) } : {}),
+  };
   let finalMeta: MetabolismState = {
     ...meta,
     stomachFill: nextFill,
+    calories: clamp(Number((meta.calories + instantCal).toFixed(1)), 0, 100),
+    protein: clamp(Number((meta.protein + instantPro).toFixed(1)), 0, 100),
+    vitaminC: clamp(Number((meta.vitaminC + instantVit).toFixed(1)), 0, 100),
     nausea: nextNausea,
     pendingCalories: nextPendingCal,
     pendingProtein: nextPendingPro,
@@ -187,11 +260,168 @@ export function ingestFoodIntoStomach(params: {
   }
 
   nextNeeds = { ...nextNeeds, metabolism: finalMeta };
+  const hydrationPct = Math.round(100 - nextNeeds.thirst);
   const summary = vomited
-    ? `Vomited after consuming ${item.name}! Stomach emptied, Thirst +18, Fatigue +12.`
-    : `Ate ${item.name} (Stomach ${Math.round(finalMeta.stomachFill)}% · +${profile.calories} Cal / +${profile.protein} Pro / +${profile.vitaminC} VitC queued).`;
+    ? `Vomited after consuming ${item.name}! Stomach emptied (${Math.round(finalMeta.stomachFill)}%), Hydration ${hydrationPct}%, Fatigue +12.`
+    : drink
+      ? `Drank ${item.name} (Hydration ${hydrationPct}% · Stomach ${Math.round(finalMeta.stomachFill)}%).`
+      : `Ate ${item.name} (Stomach ${Math.round(finalMeta.stomachFill)}% · +${profile.calories} Cal / +${profile.protein} Pro / +${profile.vitaminC} VitC queued).`;
 
   return { needs: nextNeeds, vomited, profile, summary };
+}
+
+export interface ExecuteConsumableResult {
+  actor: CharacterProfile;
+  consumed: boolean;
+  vomited: boolean;
+  remainingUses: number;
+  summary: string;
+  boundaryEvents: MeterBoundaryEvent[];
+}
+
+/**
+ * Single Canonical Consumable Engine (shared identically by Sidebar Use button,
+ * typed `intentCompiler` actions, and `director` Loadout usage — ZERO split systems!):
+ * - Food & Drinks -> DinoSystem Stomach + Hydration + Nutrients + Nausea/Vomiting
+ * - Painkillers -> Reduces `needs.pain` (-35) + dulls active wound pain across all 17 parts
+ * - Antibiotics -> Reduces wound `infectionLevel` (-25) + `needs.sickness` (-20)
+ * - Custom Meters -> Applies `item.meterDeltas` (Stress, Infection, Generator Fuel, etc.)
+ * - Decrements `uses` once and reports exact `(X left)` or `(last — now empty)`.
+ */
+export function executeConsumableItemEffect(params: {
+  actor: CharacterProfile;
+  item: GearItem;
+  schema?: WorldSchema;
+  clockTotalMinutes?: number;
+  rng?: () => number;
+}): ExecuteConsumableResult {
+  const { actor, item, schema, clockTotalMinutes = 0, rng = Math.random } = params;
+  let nextNeeds: PhysiologyNeeds = {
+    hunger: actor.needs?.hunger ?? 15,
+    thirst: actor.needs?.thirst ?? 15,
+    fatigue: actor.needs?.fatigue ?? 10,
+    exertion: actor.needs?.exertion ?? 5,
+    boredom: actor.needs?.boredom ?? 10,
+    stress: actor.needs?.stress ?? 10,
+    pain: actor.needs?.pain ?? 0,
+    wetness: actor.needs?.wetness ?? 0,
+    sickness: actor.needs?.sickness ?? 0,
+    metabolism: ensureMetabolismState(actor.needs?.metabolism),
+  };
+  let nextBody = actor.body ? ensureBodyState(actor.body) : undefined;
+  let nextMeters = actor.customMeters ? { ...actor.customMeters } : undefined;
+  const boundaryEvents: MeterBoundaryEvent[] = [];
+  const summaryParts: string[] = [];
+  let vomited = false;
+
+  const isFoodDrink = isFoodOrDrinkItem(item);
+  const isPain = isPainkillerItem(item);
+  const isAbx = isAntibioticItem(item);
+
+  // 1. Food & Drink -> DinoSystem Stomach + Hydration + Nutrients
+  if (isFoodDrink) {
+    const ingest = ingestFoodIntoStomach({
+      needs: nextNeeds,
+      item,
+      clockTotalMinutes,
+      rng,
+    });
+    nextNeeds = ingest.needs;
+    vomited = ingest.vomited;
+    summaryParts.push(ingest.summary);
+  }
+
+  // 2. Painkillers -> Lower systemic pain & dull wound throbbing across all 17 parts
+  if (isPain) {
+    const prevPain = Math.round(nextNeeds.pain);
+    nextNeeds = { ...nextNeeds, pain: clamp(nextNeeds.pain - 35, 0, 100) };
+    let dulledWounds = 0;
+    if (nextBody) {
+      for (const pid of BODY_PART_ORDER) {
+        for (const w of nextBody.parts[pid].wounds) {
+          w.painLevel = Math.max(4, Math.round(w.painLevel * 0.55));
+          dulledWounds += 1;
+        }
+      }
+      nextBody = syncBodySummary(nextBody);
+    }
+    const painDrop = prevPain - Math.round(nextNeeds.pain);
+    summaryParts.push(
+      dulledWounds > 0
+        ? `Took ${item.name} — dulled pain on ${dulledWounds} wound${dulledWounds === 1 ? '' : 's'}${painDrop > 0 ? ` (-${painDrop} Pain)` : ''}`
+        : `Took ${item.name}${painDrop > 0 ? ` (-${painDrop} Pain)` : ' (analgesic active)'}`
+    );
+  }
+
+  // 3. Antibiotics -> Fight wound infection & systemic sickness
+  if (isAbx) {
+    nextNeeds = { ...nextNeeds, sickness: clamp(nextNeeds.sickness - 20, 0, 100) };
+    if (nextBody) {
+      for (const pid of BODY_PART_ORDER) {
+        for (const w of nextBody.parts[pid].wounds) {
+          w.infectionLevel = Math.max(0, w.infectionLevel - 25);
+        }
+      }
+      nextBody = syncBodySummary(nextBody);
+    }
+    summaryParts.push(`Took ${item.name} — suppressed infection & sickness`);
+  }
+
+  // 4. Custom WorldSchema Meter Deltas (e.g. Stress -10, Infection -20, Generator Fuel +40)
+  if (item.meterDeltas && schema) {
+    const mRes = applyItemMeterDeltas({
+      meters: nextMeters,
+      schema,
+      item,
+    });
+    nextMeters = mRes.meters;
+    boundaryEvents.push(...mRes.boundaryEvents);
+    if (mRes.notes.length > 0) {
+      summaryParts.push(
+        summaryParts.length > 0
+          ? `(${mRes.notes.join(', ')})`
+          : `Used ${item.name} (${mRes.notes.join(', ')})`
+      );
+    }
+  }
+
+  // 5. Decrement uses ONCE and report exact remaining charges so the GM never calls a 1-left canteen "empty"
+  const prevUses = item.uses ?? 1;
+  const remainingUses = item.uses !== undefined ? Math.max(0, prevUses - 1) : 1;
+  const nextGear =
+    item.uses !== undefined
+      ? actor.gear
+          .map((g) => (g.id === item.id ? { ...g, uses: remainingUses } : g))
+          .filter((g) => g.uses === undefined || g.uses > 0)
+      : [...actor.gear];
+
+  const chargeTag =
+    item.uses !== undefined
+      ? remainingUses > 0
+        ? `[${remainingUses} left]`
+        : `[last — now empty]`
+      : '';
+
+  const updatedActor: CharacterProfile = {
+    ...actor,
+    needs: nextNeeds,
+    ...(nextBody ? { body: nextBody } : {}),
+    ...(nextMeters ? { customMeters: nextMeters } : {}),
+    gear: nextGear,
+    inventory: nextGear.map((g) => g.name),
+  };
+
+  const baseSummary = summaryParts.join(' · ') || `Used ${item.name}.`;
+  const summary = chargeTag ? `${baseSummary} ${chargeTag}` : baseSummary;
+
+  return {
+    actor: updatedActor,
+    consumed: true,
+    vomited,
+    remainingUses,
+    summary,
+    boundaryEvents,
+  };
 }
 
 export interface MetabolismTickResult {

@@ -18,7 +18,14 @@ import { getDaylightPhase } from './clock';
 import { CRAFT_RECIPES, executeCraftRecipe } from './crafting';
 import { getPartClothingProtection, tearClothingToRags, toggleEquipItem } from './equipment';
 import { detectDeliberateHarmIntent } from '../rpg/mechanics';
-import { consumeNutritionItem, ensurePhysiologyNeeds } from './physiology';
+import {
+  executeConsumableItemEffect,
+  isAntibioticItem,
+  isDrinkItem,
+  isFoodOrDrinkItem,
+  isPainkillerItem,
+} from './metabolism';
+import { ensurePhysiologyNeeds } from './physiology';
 import { executeNpcTrade, getNpcsInRoom, recruitOrDismissFollower } from './npcs';
 import { getActorBasePrimitives } from './primitives';
 import { awardSkillXp, ensureCharacterSkills } from './skills';
@@ -30,7 +37,7 @@ import {
   scavengeCurrentRoom,
   unlockRoomExit,
 } from './worldGraph';
-import { applyItemMeterDeltas, resolveAfflictionDisplayName } from './worldSchema';
+import { resolveAfflictionDisplayName } from './worldSchema';
 
 function escapeRx(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -149,6 +156,12 @@ export interface CompiledIntentResult {
   warnings: string[];
   /** True when the action is self-harm/PvP or non-constructive and must NOT grant +1 Objective. */
   blockObjectiveProgress?: boolean;
+  /** Item ID already consumed by intentCompiler so director.ts NEVER double-consumes it! */
+  consumedItemId?: string;
+  /** True when the player explicitly slept/rested this turn (skips Lingering stress micro-event). */
+  isSleepAction?: boolean;
+  /** True when this was a routine self-care turn (eat/drink/sleep/painkillers) — skip Lingering stress spam. */
+  skipMicroEvent?: boolean;
 }
 
 /**
@@ -177,9 +190,24 @@ export function compileAndExecuteTextIntents(params: {
   let extraMinutes = 0;
   let mutated = false;
   let blockObjectiveProgress = false;
+  let consumedItemId: string | undefined;
+  let isSleepAction = false;
+  let skipMicroEvent = false;
 
   if (kind !== 'action' || actor.body?.deceased) {
-    return { actor, updatedPeers, world, deltas, extraMinutes, mutated, warnings };
+    return {
+    actor,
+    updatedPeers,
+    world,
+    deltas,
+    extraMinutes,
+    mutated,
+    warnings,
+    ...(blockObjectiveProgress ? { blockObjectiveProgress } : {}),
+    ...(consumedItemId ? { consumedItemId } : {}),
+    ...(isSleepAction ? { isSleepAction } : {}),
+    ...(skipMicroEvent ? { skipMicroEvent } : {}),
+  };
   }
 
   const lower = text.toLowerCase();
@@ -442,57 +470,89 @@ export function compileAndExecuteTextIntents(params: {
     }
   }
 
-  // 3. EAT / DRINK / USE CONSUMABLES & CUSTOM METER ITEMS ("I eat the apple", "drink mana tonic")
-  if (/\b(eat|bite into|chew|snack on|consume|drink|sip|gulp|hydrate|take|use|apply|pop)\b/.test(lower)) {
-    const wantsDrink = /\b(drink|sip|gulp|hydrate|water|canteen|bottle|tonic|potion|elixir)\b/.test(lower);
-    const wantsEat = /\b(eat|bite into|chew|snack|rations|apple|beans|jerky|food)\b/.test(lower);
+  // 3. EAT / DRINK / TAKE PAINKILLERS, ANTIBIOTICS & CUSTOM CONSUMABLES (Single Canonical Engine!)
+  if (/\b(eat|bite into|chew|snack on|consume|drink|sip|gulp|hydrate|take|use|apply|pop|swallow)\b/.test(lower)) {
+    const wantsDrink = /\b(drink|sip|gulp|hydrate|water|canteen|bottle|tonic|potion|elixir|coffee|tea)\b/.test(lower);
+    const wantsEat = /\b(eat|bite into|chew|snack|rations|apple|beans|jerky|food|canned)\b/.test(lower);
+    const wantsPain = /\b(painkiller|painkillers|pills|ibuprofen|morphine|analgesic)\b/.test(lower);
+    const wantsAbx = /\b(antibiotic|antibiotics)\b/.test(lower);
+    const isEligible = (g: GearItem) =>
+      (g.uses === undefined || g.uses > 0) &&
+      (isFoodOrDrinkItem(g) || isPainkillerItem(g) || isAntibioticItem(g) || Boolean(g.meterDeltas));
+
     const consumable =
-      matchOwnedItemInText(
-        text,
-        actor.gear,
-        (g) =>
-          (g.kind === 'food' || g.kind === 'water' || Boolean(g.meterDeltas)) &&
-          (g.uses === undefined || g.uses > 0)
-      ) ??
-      (wantsDrink
-        ? actor.gear.find((g) => g.kind === 'water' && (g.uses === undefined || g.uses > 0)) ?? null
-        : wantsEat
-          ? actor.gear.find((g) => g.kind === 'food' && (g.uses === undefined || g.uses > 0)) ?? null
-          : null);
+      matchOwnedItemInText(text, actor.gear, isEligible) ??
+      (wantsPain
+        ? actor.gear.find((g) => isPainkillerItem(g) && (g.uses === undefined || g.uses > 0)) ?? null
+        : wantsAbx
+          ? actor.gear.find((g) => isAntibioticItem(g) && (g.uses === undefined || g.uses > 0)) ?? null
+          : wantsDrink
+            ? actor.gear.find((g) => isDrinkItem(g) && (g.uses === undefined || g.uses > 0)) ?? null
+            : wantsEat
+              ? actor.gear.find((g) => isFoodOrDrinkItem(g) && !isDrinkItem(g) && (g.uses === undefined || g.uses > 0)) ?? null
+              : null);
 
     if (consumable) {
-      const summaryBits: string[] = [];
-      if (consumable.nutrition) {
-        const res = consumeNutritionItem(ensurePhysiologyNeeds(actor.needs), consumable);
-        actor.needs = res.needs;
-        summaryBits.push(res.summary);
-      }
-      if (consumable.meterDeltas && world.schema) {
-        const mRes = applyItemMeterDeltas({
-          meters: actor.customMeters,
-          schema: world.schema,
-          item: consumable,
-        });
-        actor.customMeters = mRes.meters;
-        if (mRes.notes.length > 0) {
-          summaryBits.push(`Used ${consumable.name} (${mRes.notes.join(', ')})`);
-        }
-      }
-      if (consumable.uses !== undefined) {
-        actor.gear = actor.gear
-          .map((g) => (g.id === consumable.id ? { ...g, uses: Math.max(0, (g.uses ?? 1) - 1) } : g))
-          .filter((g) => g.uses === undefined || g.uses > 0);
-        actor.inventory = actor.gear.map((g) => g.name);
-      }
+      const res = executeConsumableItemEffect({
+        actor,
+        item: consumable,
+        schema: world.schema,
+        clockTotalMinutes: world.clock?.totalMinutes ?? 0,
+      });
+      actor = res.actor;
+      consumedItemId = consumable.id;
+      skipMicroEvent = true;
       mutated = true;
       extraMinutes += 5;
       deltas.push({
         actorAccountId: actor.accountId,
         actorName: actor.name,
-        summary: summaryBits.join(' · ') || `Used ${consumable.name}`,
+        summary: res.summary,
         itemUsed: consumable.name,
       });
     }
+  }
+
+  // 3b. SLEEP / NAP / REST ("i sleep fo 7 hours", "nap 2 hours", "rest for 30 minutes")
+  if (!world.combat?.active && /\b(sleep|nap|doze|slumber|rest)\b/i.test(lower)) {
+    const hrMatch = /\b(?:fo[r]?\s+)?(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b/i.exec(lower);
+    const minMatch = /\b(?:fo[r]?\s+)?(\d+)\s*(?:m|min|mins|minute|minutes)\b/i.exec(lower);
+    const sleepMins = hrMatch
+      ? Math.max(30, Math.min(12 * 60, Math.round(Number(hrMatch[1]) * 60)))
+      : minMatch
+        ? Math.max(15, Math.min(12 * 60, Math.round(Number(minMatch[1]))))
+        : /\b(sleep|slumber)\b/i.test(lower)
+          ? 360
+          : 60;
+    const isFullSleep = /\b(sleep|nap|doze|slumber)\b/i.test(lower) || sleepMins >= 120;
+    const curNeeds = ensurePhysiologyNeeds(actor.needs);
+    const fatDrop = isFullSleep
+      ? Math.min(curNeeds.fatigue, Math.round((sleepMins / 60) * 11))
+      : Math.min(curNeeds.fatigue, Math.round((sleepMins / 60) * 4));
+    const exertDrop = Math.min(curNeeds.exertion, Math.round((sleepMins / 60) * 45));
+    actor = {
+      ...actor,
+      needs: {
+        ...curNeeds,
+        fatigue: Math.max(0, Math.round(curNeeds.fatigue - fatDrop)),
+        exertion: Math.max(0, Math.round(curNeeds.exertion - exertDrop)),
+      },
+      energy: Math.min(100, Math.max(0, Math.round(100 - Math.max(0, curNeeds.exertion - exertDrop)))),
+    };
+    isSleepAction = isFullSleep;
+    skipMicroEvent = true;
+    blockObjectiveProgress = true;
+    mutated = true;
+    extraMinutes = Math.max(extraMinutes, sleepMins);
+    const durLabel =
+      sleepMins >= 60
+        ? `${Number((sleepMins / 60).toFixed(1))}h`
+        : `${sleepMins}m`;
+    deltas.push({
+      actorAccountId: actor.accountId,
+      actorName: actor.name,
+      summary: `${isFullSleep ? 'Slept' : 'Rested'} ${durLabel} (Tiredness -${fatDrop}%, Stamina ${actor.energy}/100).`,
+    });
   }
 
   // 4. WEAR / REMOVE CLOTHING OR TOGGLE FLASHLIGHT ("I put on the fur jacket", "switch on flashlight")
@@ -816,5 +876,9 @@ export function compileAndExecuteTextIntents(params: {
     extraMinutes,
     mutated,
     warnings,
+    ...(blockObjectiveProgress ? { blockObjectiveProgress } : {}),
+    ...(consumedItemId ? { consumedItemId } : {}),
+    ...(isSleepAction ? { isSleepAction } : {}),
+    ...(skipMicroEvent ? { skipMicroEvent } : {}),
   };
 }

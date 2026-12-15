@@ -701,6 +701,8 @@ export interface WorldGeography {
   regionAnchor: string;
   /** Comma-separated allowed local place types. */
   allowedPlaceTypes: string[];
+  /** Optional list of place types/keywords that renew loot spots over time (e.g. ["Forest", "Riverbank", "Orchard"]). */
+  renewablePlaceTypes?: string[];
   /** Explicit negative constraints (e.g., "No alpine peaks / Mt. Everest, no deserts"). */
   forbiddenMotifs: string[];
   /** Configurable total room count on the World Graph (5..24, default 7). */
@@ -1472,6 +1474,12 @@ export interface CampaignMapNode {
   features?: RoomFeature[];
   /** Abstracted searchable containers/spots (Kitchen Cabinets, Med Chest, Tool Drawer) for grounded looting. */
   spots?: RoomLootSpot[];
+  /** True for natural/renewable biomes (Forest, River, Farm) whose spots regrow over simulated hours; false for finite indoor rooms. */
+  renewable?: boolean;
+  /** Hours of simulated time before searched spots in a renewable room refresh (default 24h). */
+  renewHours?: number;
+  /** Accumulated simulated minutes since last spot renewal in a renewable room. */
+  renewAccumMinutes?: number;
   /** Persisted deceased characters & their recoverable gear/keys. */
   corpses?: RoomCorpse[];
   /** Optional claimed/rented safehouse & upgradeable building state (0 overhead on normal rooms). */

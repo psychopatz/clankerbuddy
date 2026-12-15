@@ -20,6 +20,12 @@ import type {
 import { sanitizeGoalDef } from '../sim/goals';
 import { slugifyMeterId } from '../sim/worldSchema';
 import { BODY_PART_ORDER, ensureBodyState, treatBodyWound } from '../sim/body';
+import {
+  executeConsumableItemEffect,
+  isAntibioticItem,
+  isFoodOrDrinkItem,
+  isPainkillerItem,
+} from '../sim/metabolism';
 import { recoverActorStamina, spendActorStamina } from '../sim/primitives';
 import { inferDefaultMissConsequence } from '../decision/client';
 import { getActiveMapNode, markActiveNodeCleared } from './campaignMap';
@@ -168,6 +174,8 @@ export function resolveTurnConsequences(params: {
   inspection: CapabilityInspection;
   isPass?: boolean;
   blockObjectiveProgress?: boolean;
+  /** Item ID already consumed by intentCompiler this turn — NEVER double-consume! */
+  alreadyConsumedItemId?: string;
 }): ResolveConsequenceResult {
   const { world, roll, inspection, isPass, actionContent = '' } = params;
   const ruleset = resolveWorldRuleset(world);
@@ -263,10 +271,37 @@ export function resolveTurnConsequences(params: {
     summaryParts.push(`used ${ability.name}`);
   }
 
-  // 2 & 3. Direct Heal / Consumable Item Usage (never waste a bandage on a 100/100 unwounded target!)
-  const item: GearItem | null = inspection.linkedItem;
+  // 2 & 3. Direct Heal / Consumable Item Usage (never double-consume if intentCompiler already consumed it!)
+  const rawLinkedItem: GearItem | null = inspection.linkedItem;
+  const item: GearItem | null =
+    rawLinkedItem && rawLinkedItem.id === params.alreadyConsumedItemId ? null : rawLinkedItem;
   const healTriggered = item?.effect === 'heal' || ability?.effect === 'heal';
   let skipItemConsumption = false;
+
+  // Route food/drink/painkiller/antibiotic/meter consumables through the single canonical engine!
+  if (
+    item &&
+    !healTriggered &&
+    (isFoodOrDrinkItem(item) ||
+      isPainkillerItem(item) ||
+      isAntibioticItem(item) ||
+      Boolean(item.meterDeltas))
+  ) {
+    const cRes = executeConsumableItemEffect({
+      actor,
+      item,
+      schema: world.schema,
+      clockTotalMinutes: world.clock?.totalMinutes ?? 0,
+    });
+    actor.needs = cRes.actor.needs;
+    if (cRes.actor.body) actor.body = cRes.actor.body;
+    if (cRes.actor.customMeters) actor.customMeters = cRes.actor.customMeters;
+    actor.gear = cRes.actor.gear;
+    actor.inventory = cRes.actor.inventory;
+    itemUsed = item.name;
+    skipItemConsumption = true;
+    summaryParts.push(cRes.summary);
+  }
 
   if (healTriggered) {
     const recipient = targetActor ?? actor;

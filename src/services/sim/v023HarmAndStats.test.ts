@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { CharacterProfile, WorldConfig } from '../../types/rpg';
-import { auditNarrationConsistencyFast } from '../decision/client';
+import { auditNarrationConsistencyFast, judgePreRollAction } from '../decision/client';
 import { buildLiveWorldTruthBlock } from '../llm/promptBuilder';
 import { extractGmSceneUpdate, resolveTurnConsequences } from '../rpg/director';
 import { inspectActionCapabilities } from '../rpg/loadout';
 import { computeCharacterRollModifiers, detectDeliberateHarmIntent, parseGmResponseWithChoices } from '../rpg/mechanics';
 import { createHealthyBody, inflictWound } from './body';
 import { compileAndExecuteTextIntents } from './intentCompiler';
+import { executeConsumableItemEffect } from './metabolism';
 import { createInitialNeeds } from './physiology';
 import { createInitialSkills } from './skills';
-import { generateRoomSpotsForNode } from './worldGraph';
+import { generateRoomSpotsForNode, inferNodeRenewable, regenWorldGraphOverMinutes } from './worldGraph';
 import { createDefaultWorldSchema } from './worldSchema';
 
 function makeActor(id: string, name: string, overrides: Partial<CharacterProfile> = {}): CharacterProfile {
@@ -301,5 +302,170 @@ describe('v0.23.5 Semantic Harm, Unified Primitives, Bandaging & Stamina Rest', 
     const afterChoices = parseGmResponseWithChoices(leaked, ['bob']);
     const afterDirector = extractGmSceneUpdate(afterChoices.content);
     expect(afterDirector.cleanedProse).toBe('The hatch slams shut behind him.');
+  });
+
+  it('updates Stomach Fill, Hydration, Pain, and Stress for scenario consumable items with zero double-consumption', () => {
+    const world = makeWorld();
+    const beans = {
+      id: 'item-canned-beans',
+      name: 'Canned Beans',
+      kind: 'consumable' as const,
+      effect: 'utility' as const,
+      uses: 2,
+      tags: ['food', 'canned'],
+    };
+    const water = {
+      id: 'item-water-bottle',
+      name: 'Water Bottle',
+      kind: 'consumable' as const,
+      effect: 'utility' as const,
+      uses: 2,
+      tags: ['drink', 'water'],
+    };
+    const painkillers = {
+      id: 'item-painkillers',
+      name: 'Painkillers',
+      kind: 'consumable' as const,
+      effect: 'utility' as const,
+      uses: 3,
+      tags: ['medical', 'pills'],
+    };
+    const actor = makeActor('a1', 'Bob', {
+      needs: { ...createInitialNeeds(), thirst: 60, pain: 50 },
+      gear: [beans, water, painkillers],
+      inventory: ['Canned Beans', 'Water Bottle', 'Painkillers'],
+    });
+
+    // Eat Canned Beans -> fills stomach & queues calories/protein
+    const ate = executeConsumableItemEffect({ actor, item: beans, schema: world.schema });
+    expect(ate.actor.needs!.metabolism!.stomachFill).toBeGreaterThan(25);
+    expect(ate.remainingUses).toBe(1);
+    expect(ate.summary).toContain('[1 left]');
+
+    // Drink Water Bottle via intentCompiler -> boosts Hydration & Stomach, and director does NOT double-consume!
+    const compiled = compileAndExecuteTextIntents({
+      text: 'i drink water bottle',
+      kind: 'action',
+      actor: ate.actor,
+      participants: { a1: ate.actor },
+      world,
+    });
+    expect(compiled.consumedItemId).toBe('item-water-bottle');
+    expect(compiled.actor.needs!.thirst).toBeLessThan(60);
+    expect(compiled.actor.gear.find((g) => g.id === 'item-water-bottle')?.uses).toBe(1);
+
+    const insp = inspectActionCapabilities({
+      content: 'i drink water bottle',
+      player: compiled.actor,
+      world,
+      usedItemId: 'item-water-bottle',
+    });
+    const afterDir = resolveTurnConsequences({
+      actor: compiled.actor,
+      targetActor: null,
+      world,
+      actionContent: 'i drink water bottle',
+      inspection: insp,
+      alreadyConsumedItemId: compiled.consumedItemId,
+    });
+    // Still 1 left (NOT double-consumed to 0!)
+    expect(afterDir.updatedActor.gear.find((g) => g.id === 'item-water-bottle')?.uses).toBe(1);
+
+    // Take Painkillers -> lowers pain
+    const pained = executeConsumableItemEffect({
+      actor: afterDir.updatedActor,
+      item: painkillers,
+      schema: world.schema,
+    });
+    expect(pained.actor.needs!.pain).toBeLessThan(50);
+  });
+
+  it('short-circuits routine drinking and sleeping (with typos) to no-roll and renews only renewable biomes', async () => {
+    const world = makeWorld();
+    const actor = makeActor('a1', 'Bob');
+    const settings = {
+      provider: 'heuristic' as const,
+      onnxModel: '',
+      apiBaseUrl: '',
+      apiKey: '',
+      apiModel: '',
+      driftGateEnabled: false,
+    };
+
+    const drinkJudge = await judgePreRollAction({
+      world,
+      player: actor,
+      kind: 'action',
+      content: 'i drink water canteen',
+      settings,
+    });
+    expect(drinkJudge.requiresRoll).toBe(false);
+
+    const sleepJudge = await judgePreRollAction({
+      world,
+      player: actor,
+      kind: 'action',
+      content: 'i sleep fo 7 hours',
+      settings,
+    });
+    expect(sleepJudge.requiresRoll).toBe(false);
+
+    // Renewable forest refreshes spots after 24h; finite house stays picked clean!
+    expect(inferNodeRenewable({ title: 'Pine Forest Trail', summary: 'Dense woods' })).toBe(true);
+    expect(inferNodeRenewable({ title: 'Quiet Suburban House', summary: 'Indoor home' })).toBe(false);
+
+    const regened = regenWorldGraphOverMinutes(
+      {
+        sectorNumber: 1,
+        source: 'procedural',
+        activeNodeId: 'n-forest',
+        completed: false,
+        goalSummary: 'Survive',
+        nodes: [
+          {
+            id: 'n-forest',
+            layer: 0,
+            lane: 0,
+            nextNodeIds: [],
+            kind: 'loot',
+            title: 'Pine Forest',
+            summary: 'Woods',
+            objectiveLabel: 'Forage',
+            threatLabel: 'Wolves',
+            entities: [],
+            progressMax: 2,
+            visited: true,
+            cleared: true,
+            renewable: true,
+            renewHours: 24,
+            scavengeResource: 0,
+            scavengeMax: 60,
+            spots: [{ id: 's1', name: 'Berry Bush', category: 'food', searched: true, pickedClean: true }],
+          },
+          {
+            id: 'n-house',
+            layer: 0,
+            lane: 1,
+            nextNodeIds: [],
+            kind: 'start',
+            title: 'Quiet Suburban House',
+            summary: 'Indoor house',
+            objectiveLabel: 'Secure',
+            threatLabel: 'Dead',
+            entities: [],
+            progressMax: 2,
+            visited: true,
+            cleared: true,
+            renewable: false,
+            scavengeResource: 0,
+            scavengeMax: 60,
+            spots: [{ id: 's2', name: 'Kitchen Cabinets', category: 'food', searched: true, pickedClean: true }],
+          },
+        ],
+      },
+      24 * 60
+    );
+    expect(regened.nodes[0].spots![0].searched).toBe(false);
+    expect(regened.nodes[1].spots![0].searched).toBe(true);
   });
 });
