@@ -289,6 +289,12 @@ import {
   SKILL_CATALOG,
 } from '../services/sim/skills';
 import {
+  deriveOverworldSeed,
+  maybeSpawnChunkEntities,
+  revealFogRadius,
+  tickOverworldEntities,
+} from '../services/sim/overworldChunks';
+import {
   computeCoopRoomBonus,
   dropCorpseInRoom,
   ensureWorldGraph,
@@ -6630,6 +6636,29 @@ export const useRpgStore = create<RpgState>((set, get) => {
             },
           };
         });
+        // Host merges shared party Overworld Fog of War & lazy chunk encounter spawns when any peer explores!
+        if (get().role === 'host' && message.pos.mode === 'overworld') {
+          const curWorld = get().world;
+          if (curWorld) {
+            const daylight = getDaylightPhase(curWorld.clock);
+            const vision = daylight === 'night' ? 3 : 5;
+            const fogRes = revealFogRadius(curWorld.overworldFog, message.pos.x, message.pos.y, vision);
+            if (fogRes.changed) {
+              let nextEnts = curWorld.overworldEntities ?? [];
+              for (const ck of fogRes.newlyRevealedChunks) {
+                nextEnts = maybeSpawnChunkEntities(curWorld, ck, nextEnts);
+              }
+              const nextWorld: WorldConfig = {
+                ...curWorld,
+                overworldSeed: deriveOverworldSeed(curWorld),
+                overworldFog: fogRes.nextFog,
+                overworldEntities: nextEnts,
+              };
+              set({ world: nextWorld });
+              broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+            }
+          }
+        }
         break;
       }
 
@@ -9588,7 +9617,9 @@ export const useRpgStore = create<RpgState>((set, get) => {
         cur.spatialPos.nodeId === pos.nodeId &&
         cur.spatialPos.x === pos.x &&
         cur.spatialPos.y === pos.y &&
-        cur.spatialPos.facing === pos.facing
+        cur.spatialPos.facing === pos.facing &&
+        (cur.spatialPos.activeConversationId ?? null) === (pos.activeConversationId ?? null) &&
+        (cur.spatialPos.talkingTargetId ?? null) === (pos.talkingTargetId ?? null)
       ) {
         return;
       }
@@ -9601,6 +9632,27 @@ export const useRpgStore = create<RpgState>((set, get) => {
           },
         },
       });
+      // Host reveals shared party Fog of War & lazily spawns chunk roaming encounters on Overworld movement
+      if (state.role === 'host' && pos.mode === 'overworld' && state.world) {
+        const daylight = getDaylightPhase(state.world.clock);
+        const vision = daylight === 'night' ? 3 : 5;
+        const fogRes = revealFogRadius(state.world.overworldFog, pos.x, pos.y, vision);
+        if (fogRes.changed || state.world.overworldSeed === undefined) {
+          let nextEnts = state.world.overworldEntities ?? [];
+          for (const ck of fogRes.newlyRevealedChunks) {
+            nextEnts = maybeSpawnChunkEntities(state.world, ck, nextEnts);
+          }
+          const nextWorld: WorldConfig = {
+            ...state.world,
+            overworldSeed: deriveOverworldSeed(state.world),
+            overworldFog: fogRes.nextFog,
+            overworldEntities: nextEnts,
+          };
+          set({ world: nextWorld });
+          persistCurrentRoom();
+          broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+        }
+      }
       // Lightweight throttled P2P broadcast so online teammates see real-time walking with 0ms lag
       const now = Date.now();
       if (state.roomId && now - lastSpatialBroadcastAt >= 90) {
@@ -9661,6 +9713,18 @@ export const useRpgStore = create<RpgState>((set, get) => {
         };
       }
 
+      let engagedOverworldHostile: string | null = null;
+      if (state.role === 'host' && mins > 0 && (nextWorld.overworldEntities?.length ?? 0) > 0) {
+        const owPlayers = Object.values(state.participants)
+          .filter((p) => p.spatialPos?.mode === 'overworld')
+          .map((p) => ({ accountId: p.accountId, x: p.spatialPos!.x, y: p.spatialPos!.y }));
+        const ticked = tickOverworldEntities(nextWorld, owPlayers);
+        nextWorld = { ...nextWorld, overworldEntities: ticked.nextEntities };
+        if (ticked.engagedHostile) {
+          engagedOverworldHostile = ticked.engagedHostile.entity.name;
+        }
+      }
+
       set({
         world: nextWorld,
         participants: {
@@ -9670,6 +9734,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
       });
       if (state.role === 'host') {
         broadcast({ type: 'PROFILE_UPDATE', profile: nextActor });
+        if (mins > 0) {
+          broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+        }
+      }
+      if (engagedOverworldHostile) {
+        get().triggerTouchCombat(engagedOverworldHostile);
       }
       return true;
     },

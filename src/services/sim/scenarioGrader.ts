@@ -94,6 +94,9 @@ function auditStoryPillar(
   } else {
     gaps.push('Set geography.regionAnchor and 3+ allowedPlaceTypes');
   }
+  if (!schema.geography?.worldBorder?.kind) {
+    gaps.push('Define geography.worldBorder (ocean_island, mountain_ring, quarantine_wall, etc.) for natural Overworld edges');
+  }
 
   if (schema.lootLore && schema.lootLore.trim().length >= 20) s += 3;
   else gaps.push('Add lootLore (era/material palette guide for grounded scavenging)');

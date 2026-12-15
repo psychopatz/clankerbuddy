@@ -750,6 +750,44 @@ export interface WorldUiTheme {
   moodleOverrides?: Partial<Record<MoodleId, { label?: string; icon?: UiIconSpec }>>;
 }
 
+export type WorldBorderKind =
+  | 'ocean_island'
+  | 'mountain_ring'
+  | 'quarantine_wall'
+  | 'canyon_chasm'
+  | 'wasteland_storm'
+  | 'dense_wilderness';
+
+export interface WorldBorderConfig {
+  /** Natural/narrative impassable boundary surrounding the Overworld region. */
+  kind: WorldBorderKind;
+  /** Human-readable name (e.g. "Blackwater Reef", "Jagged Alpine Peaks", "Military Containment Wall"). */
+  label: string;
+  /** Playable radius in 16x16 chunks from world origin (1..4, default 2 -> ~64x64 tiles). */
+  radiusChunks?: number;
+  /** Short flavor message when a player bumps into the world boundary. */
+  impassableReason?: string;
+}
+
+export interface OverworldEntity {
+  id: string;
+  kind: 'hostile' | 'trader' | 'survivor' | 'wildlife';
+  name: string;
+  role: string;
+  /** Global Overworld tile coordinates (unbounded integer grid). */
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  behavior: 'patrol' | 'stalker' | 'wander' | 'camp';
+  homeX: number;
+  homeY: number;
+  /** Chunk key (`"cx,cy"`) where this entity spawned so defeated entities never phantom-respawn. */
+  spawnChunk: string;
+  accent?: string;
+  defeated?: boolean;
+}
+
 export interface WorldGeography {
   /** Concrete region anchor preventing biome drift (e.g., "San Francisco — Foggy Coastal Metropolis"). */
   regionAnchor: string;
@@ -763,6 +801,8 @@ export interface WorldGeography {
   mapRoomCount: number;
   /** 'expedition' has a final boss/goal room; 'sandbox' creates interconnected living loops. */
   mapMode: 'expedition' | 'sandbox';
+  /** Scenario-defined natural boundary surrounding the chunked Overworld (island, mountains, wall, etc.). */
+  worldBorder?: WorldBorderConfig;
 }
 
 export interface ScenarioCurrency {
@@ -1929,6 +1969,14 @@ export interface WorldConfig {
   weather?: WorldWeather;
   /** Deterministic meteorological seed so multi-day forecasts always match actual weather. */
   weatherSeed?: number;
+  /** Deterministic 32-bit Overworld terrain seed so all P2P clients generate identical chunks without transferring maps. */
+  overworldSeed?: number;
+  /** Shared party Fog of War: chunk key `"cx,cy"` -> 16-bit bitmask of explored 4×4 tile cells (0..65535). */
+  overworldFog?: Record<string, number>;
+  /** Chunks whose lazy Overworld encounter roll has already been resolved by the Host. */
+  overworldSpawnedChunks?: string[];
+  /** Persistent, host-authoritative roaming Overworld encounters/entities synced lightly across all clients. */
+  overworldEntities?: OverworldEntity[];
   /** Persistent recurring NPCs & factions tracked across rooms. */
   npcs?: CampaignNpc[];
   /** Active JRPG-style tactical combat encounter (synced to all peers). */

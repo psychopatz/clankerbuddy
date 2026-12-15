@@ -22,11 +22,17 @@ import { getDaylightPhase, getLunarPhaseInfo } from '../services/sim/clock';
 import { computeEnemyDangerTiles, type GridCoord } from '../services/sim/entityAi';
 import { getFollowersOfAccount } from '../services/sim/npcs';
 import {
+  computeOverworldDangerTiles,
+  getOverworldTileAt,
+  getWorldLandmarkAnchors,
+  isTileFogRevealed,
+  resolveWorldBorder,
+} from '../services/sim/overworldChunks';
+import {
   findAdjacentInteractables,
   generateInteriorLayout,
-  generateOverworldLayout,
   isInteriorWalkable,
-  isOverworldWalkable,
+  resolveBiomePalette,
   type SpatialEntityMarker,
 } from '../services/sim/spatialWorld';
 import { getPlayerNode, hasActiveLightInRoom, inferNodeShelter } from '../services/sim/worldGraph';
@@ -130,9 +136,19 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     [map]
   );
 
-  const overworld = useMemo(
-    () => (world ? generateOverworldLayout(world, visibleIds) : null),
-    [world, visibleIds]
+  const overworldPalette = useMemo(
+    () => (world ? resolveBiomePalette(world) : null),
+    [world?.title, world?.setting, world?.schema?.geography?.regionAnchor]
+  );
+
+  const worldBorder = useMemo(
+    () => (world ? resolveWorldBorder(world) : null),
+    [world?.title, world?.setting, world?.schema?.geography]
+  );
+
+  const worldLandmarkAnchors = useMemo(
+    () => (world ? getWorldLandmarkAnchors(world) : []),
+    [world?.overworldSeed, world?.campaignMap?.nodes, world?.schema?.geography]
   );
 
   const interior = useMemo(
@@ -249,14 +265,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     if (viewMode === 'interior' && interior) {
       setPos({ x: interior.spawnX, y: interior.spawnY });
       setFollowerPos({ x: Math.max(1, interior.spawnX - 1), y: interior.spawnY });
-    } else if (viewMode === 'overworld' && overworld) {
-      const lm = overworld.landmarks.find((l) => l.refId === currentNode.id);
+    } else if (viewMode === 'overworld' && world) {
+      const lm = worldLandmarkAnchors.find((l) => l.nodeId === currentNode.id);
       if (lm) {
         // Spawn 1 tile below the landmark so the player doesn't instantly re-trigger auto-enter
-        const exitY = Math.min(overworld.height - 1, lm.y + 1);
-        const safeY = isOverworldWalkable(overworld, lm.x, exitY) ? exitY : lm.y;
+        const exitY = lm.y + 1;
+        const safeY = getOverworldTileAt(world, lm.x, exitY, worldLandmarkAnchors).walkable ? exitY : lm.y;
         setPos({ x: lm.x, y: safeY });
-        setFollowerPos({ x: Math.max(1, lm.x - 1), y: safeY });
+        setFollowerPos({ x: lm.x - 1, y: safeY });
       }
     }
   }, [currentNode?.id, viewMode]);
@@ -288,9 +304,45 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   ]);
 
   const activeEntities: SpatialEntityMarker[] = useMemo(() => {
-    if (viewMode === 'overworld') return overworld?.landmarks ?? [];
+    if (viewMode === 'overworld' && world) {
+      const markers: SpatialEntityMarker[] = [];
+      for (const a of worldLandmarkAnchors) {
+        const revealed = visibleIds.has(a.nodeId) || isTileFogRevealed(world.overworldFog, a.x, a.y);
+        if (!revealed) continue;
+        markers.push({
+          id: `lm-${a.nodeId}`,
+          kind: 'landmark',
+          x: a.x,
+          y: a.y,
+          label: a.visited ? a.title : 'Unexplored Area',
+          sublabel: a.cleared ? 'Cleared' : a.kind,
+          glyph: '🏛️',
+          color: a.cleared ? '#34d399' : '#f59e0b',
+          refId: a.nodeId,
+          interactAction: 'enter_landmark',
+        });
+      }
+      for (const ent of world.overworldEntities ?? []) {
+        if (ent.defeated || ent.hp <= 0) continue;
+        const distToMe = Math.abs(ent.x - pos.x) + Math.abs(ent.y - pos.y);
+        if (!isTileFogRevealed(world.overworldFog, ent.x, ent.y) && distToMe > 5) continue;
+        markers.push({
+          id: ent.id,
+          kind: ent.kind === 'hostile' ? 'enemy' : 'npc',
+          x: ent.x,
+          y: ent.y,
+          label: ent.name,
+          sublabel: ent.role,
+          glyph: ent.kind === 'hostile' ? '💀' : '🧑',
+          color: ent.accent || (ent.kind === 'hostile' ? '#f43f5e' : '#38bdf8'),
+          refId: ent.id,
+          interactAction: ent.kind === 'hostile' ? 'engage_enemy' : 'talk_npc',
+        });
+      }
+      return markers;
+    }
     return interior?.entities ?? [];
-  }, [viewMode, overworld, interior]);
+  }, [viewMode, world, worldLandmarkAnchors, visibleIds, interior, pos.x, pos.y]);
 
   // Exclude exit_door & landmark from manual [E] list since stepping onto them auto-transitions!
   const nearbyInteractables = useMemo(
@@ -377,21 +429,19 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         const nx = targetX + dx;
         const ny = targetY + dy;
 
-        // Auto-Combat when touching a hostile enemy in the room!
-        if (viewMode === 'interior' && interior) {
-          const hitEnemy = interior.entities.find(
-            (e) => e.kind === 'enemy' && e.x === nx && e.y === ny
-          );
-          if (hitEnemy) {
-            emitNoiseRipple(nx, ny, '#f43f5e');
-            triggerTouchCombat(hitEnemy.label);
-            return;
-          }
+        // Auto-Combat when touching a hostile enemy (Interior OR Overworld roaming pack!)
+        const hitEnemy = activeEntities.find(
+          (e) => e.kind === 'enemy' && e.x === nx && e.y === ny
+        );
+        if (hitEnemy) {
+          emitNoiseRipple(nx, ny, '#f43f5e');
+          triggerTouchCombat(hitEnemy.label);
+          return;
         }
 
         const walkable =
           viewMode === 'overworld'
-            ? Boolean(overworld && isOverworldWalkable(overworld, nx, ny))
+            ? Boolean(world && getOverworldTileAt(world, nx, ny, worldLandmarkAnchors).walkable)
             : Boolean(interior && isInteriorWalkable(interior, nx, ny));
         if (!walkable) break;
         targetX = nx;
@@ -402,7 +452,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         if (viewMode === 'interior' && interior?.tiles[ny]?.[nx] === 'door_exit') break;
         if (
           viewMode === 'overworld' &&
-          overworld?.landmarks.some((lm) => lm.x === nx && lm.y === ny)
+          worldLandmarkAnchors.some((lm) => lm.x === nx && lm.y === ny)
         ) {
           break;
         }
@@ -431,15 +481,15 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       }
 
       // 2. Auto-Enter Landmark when physically stepping onto it on the Overworld!
-      if (viewMode === 'overworld' && overworld) {
-        const lm = overworld.landmarks.find((l) => l.x === targetX && l.y === targetY);
+      if (viewMode === 'overworld') {
+        const lm = worldLandmarkAnchors.find((l) => l.x === targetX && l.y === targetY);
         if (lm) {
-          if (currentNode && lm.refId !== currentNode.id) {
-            travelToMapNode(lm.refId);
+          if (currentNode && lm.nodeId !== currentNode.id) {
+            travelToMapNode(lm.nodeId);
             const after = useRpgStore.getState();
             const acctId = getActiveAccount(after)?.id || after.selfPeerId;
             const movedNodeId = acctId ? after.participants[acctId]?.currentNodeId : undefined;
-            if (movedNodeId !== lm.refId) return;
+            if (movedNodeId !== lm.nodeId) return;
           }
           triggerPerspectiveShift('interior');
         }
@@ -449,7 +499,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       pos,
       stance,
       viewMode,
-      overworld,
+      world,
+      worldLandmarkAnchors,
+      activeEntities,
       interior,
       currentNode,
       spendAdventureStep,
@@ -515,15 +567,21 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
   if (!world || world.gameMode !== 'adventure' || !currentNode) return null;
 
-  const gridW = viewMode === 'overworld' ? (overworld?.width ?? 28) : (interior?.width ?? 14);
-  const gridH = viewMode === 'overworld' ? (overworld?.height ?? 18) : (interior?.height ?? 10);
-  const palette = viewMode === 'overworld' ? overworld?.palette : interior?.palette;
+  const gridW = viewMode === 'overworld' ? CAM_TILES_W : (interior?.width ?? 14);
+  const gridH = viewMode === 'overworld' ? CAM_TILES_H : (interior?.height ?? 10);
+  const palette = viewMode === 'overworld' ? overworldPalette : interior?.palette;
 
-  // Smooth player-centered camera viewport (14x10 window) with tile culling for locked 60fps!
-  const camW = Math.min(gridW, CAM_TILES_W);
-  const camH = Math.min(gridH, CAM_TILES_H);
-  const camTileX = Math.max(0, Math.min(gridW - camW, Math.round(pos.x - camW / 2)));
-  const camTileY = Math.max(0, Math.min(gridH - camH, Math.round(pos.y - camH / 2)));
+  // Smooth player-centered camera viewport (14x10 window): unbounded on Overworld chunks, clamped in Interiors!
+  const camW = viewMode === 'overworld' ? CAM_TILES_W : Math.min(gridW, CAM_TILES_W);
+  const camH = viewMode === 'overworld' ? CAM_TILES_H : Math.min(gridH, CAM_TILES_H);
+  const camTileX =
+    viewMode === 'overworld'
+      ? Math.round(pos.x - camW / 2)
+      : Math.max(0, Math.min(gridW - camW, Math.round(pos.x - camW / 2)));
+  const camTileY =
+    viewMode === 'overworld'
+      ? Math.round(pos.y - camH / 2)
+      : Math.max(0, Math.min(gridH - camH, Math.round(pos.y - camH / 2)));
   const viewX = camTileX * TILE_PX;
   const viewY = camTileY * TILE_PX;
   const viewW = camW * TILE_PX;
@@ -557,9 +615,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     !lightInfo.moonlightLit &&
     (world.schema?.darknessMode === 'hardcore' || currentNode.lightSource === 'none');
 
-  // Terminus-style Danger Tiles when hovering a hostile enemy
+  // Terminus-style Danger Tiles when hovering a hostile enemy (Interior OR Overworld!)
   const dangerTiles: GridCoord[] = useMemo(() => {
-    if (viewMode !== 'interior' || !interior || !hoveredEnemyId) return [];
+    if (!hoveredEnemyId) return [];
+    if (viewMode === 'overworld' && world) {
+      const owEnt = (world.overworldEntities ?? []).find((e) => e.id === hoveredEnemyId);
+      return owEnt ? computeOverworldDangerTiles(owEnt, world) : [];
+    }
+    if (!interior) return [];
     const enemy = activeEntities.find((e) => e.id === hoveredEnemyId && e.kind === 'enemy');
     if (!enemy) return [];
     const sightRange = Math.max(
@@ -567,7 +630,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       (stance === 'sneak' ? 2 : 5) - (lightInfo.isDark && !lightInfo.hasLight ? 2 : 0)
     );
     return computeEnemyDangerTiles(interior, { x: enemy.x, y: enemy.y }, sightRange);
-  }, [viewMode, interior, hoveredEnemyId, activeEntities, stance, lightInfo.isDark, lightInfo.hasLight]);
+  }, [viewMode, world, interior, hoveredEnemyId, activeEntities, stance, lightInfo.isDark, lightInfo.hasLight]);
 
   const getGridCoords = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
@@ -652,11 +715,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const staminaPct = Math.round((curStamina / maxStamina) * 100);
   const roomHash = currentNode.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
-  // Exact viewport culling bounds (strictly inside viewBox so zero unshaded strips ever leak on 16:9 screens!)
+  // Exact viewport culling bounds (unbounded seamless chunks on Overworld, clamped in Interiors!)
   const minTileX = camTileX;
-  const maxTileX = Math.min(gridW - 1, camTileX + camW - 1);
+  const maxTileX = viewMode === 'overworld' ? camTileX + camW - 1 : Math.min(gridW - 1, camTileX + camW - 1);
   const minTileY = camTileY;
-  const maxTileY = Math.min(gridH - 1, camTileY + camH - 1);
+  const maxTileY = viewMode === 'overworld' ? camTileY + camH - 1 : Math.min(gridH - 1, camTileY + camH - 1);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-zinc-950">
@@ -676,7 +739,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           overflow="hidden"
           aria-label={
             viewMode === 'overworld'
-              ? `Adventure Overworld: ${overworld?.palette.label}`
+              ? `Adventure Overworld: ${overworldPalette?.label ?? 'Wilds'}`
               : `Adventure Area: ${currentNode.title}`
           }
           className={`h-full w-full max-h-full max-w-full cursor-pointer select-none rounded-2xl border border-zinc-800/90 bg-black shadow-2xl transition-opacity duration-150 ${
@@ -685,30 +748,58 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         >
           <StageSpriteDefs />
 
-          {/* 1. Viewport-Culled Tile Grid Layer */}
-          {viewMode === 'overworld' && overworld
-            ? overworld.tiles.slice(minTileY, maxTileY + 1).map((row, rIdx) => {
+          {/* 1. Viewport-Culled Seamless Chunk / Interior Tile Grid Layer */}
+          {viewMode === 'overworld' && overworldPalette
+            ? Array.from({ length: maxTileY - minTileY + 1 }, (_, rIdx) => {
                 const y = minTileY + rIdx;
-                return row.slice(minTileX, maxTileX + 1).map((tile, cIdx) => {
+                return Array.from({ length: maxTileX - minTileX + 1 }, (_, cIdx) => {
                   const x = minTileX + cIdx;
-                  const pal = overworld.palette;
+                  const cell = getOverworldTileAt(world, x, y, worldLandmarkAnchors);
+                  const pal = overworldPalette;
                   const fill =
-                    tile === 'water'
-                      ? pal.overworldWater
-                      : tile === 'road' || tile === 'landmark'
-                        ? pal.overworldRoad
-                        : (x + y) % 2 === 0
-                          ? pal.overworldGround
-                          : pal.overworldGroundAlt;
+                    cell.kind === 'border'
+                      ? worldBorder?.tileColor || '#18181b'
+                      : cell.kind === 'water'
+                        ? pal.overworldWater
+                        : cell.kind === 'road' || cell.kind === 'landmark'
+                          ? pal.overworldRoad
+                          : (Math.abs(x + y)) % 2 === 0
+                            ? pal.overworldGround
+                            : pal.overworldGroundAlt;
+                  const distToMe = Math.hypot(x - pos.x, y - pos.y);
+                  const fogged =
+                    distToMe > 4.6 && !isTileFogRevealed(world.overworldFog, x, y);
                   return (
                     <g key={`ow-${x}-${y}`} transform={`translate(${x * TILE_PX}, ${y * TILE_PX})`}>
                       <rect width={TILE_PX} height={TILE_PX} fill={fill} />
-                      {tile === 'prop' && (
+                      {cell.kind === 'border' && (
+                        <path
+                          d={
+                            worldBorder?.kind === 'ocean_island'
+                              ? 'M4 16 Q11 12 18 16 T32 16 M6 26 Q13 22 20 26 T32 26'
+                              : worldBorder?.kind === 'quarantine_wall'
+                                ? 'M4 8 H32 M4 18 H32 M4 28 H32 M14 8 V18 M24 18 V28'
+                                : 'M4 30 L14 10 L22 22 L28 12 L34 30 Z'
+                          }
+                          fill={
+                            worldBorder?.kind === 'ocean_island' || worldBorder?.kind === 'quarantine_wall'
+                              ? 'none'
+                              : 'rgba(255,255,255,0.08)'
+                          }
+                          stroke={worldBorder?.accentColor || '#71717a'}
+                          strokeOpacity="0.35"
+                          strokeWidth="1.4"
+                        />
+                      )}
+                      {cell.kind === 'prop' && (
                         <BiomePropSvg
                           biomeId={pal.id}
                           accent={pal.interiorAccent}
                           groundAlt={pal.overworldGroundAlt}
                         />
+                      )}
+                      {fogged && (
+                        <rect width={TILE_PX} height={TILE_PX} fill="rgba(4, 4, 8, 0.78)" />
                       )}
                     </g>
                   );
@@ -851,11 +942,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           {visibleTeammates.map((peer, idx) => {
             let tx = peer.spatialPos?.x ?? (viewMode === 'interior' ? 5 + idx : 2 + idx);
             let ty = peer.spatialPos?.y ?? (viewMode === 'interior' ? 7 : 2);
-            if (viewMode === 'overworld' && overworld && peer.spatialPos?.mode !== 'overworld') {
+            if (viewMode === 'overworld' && peer.spatialPos?.mode !== 'overworld') {
               const peerNodeId = peer.currentNodeId || map?.activeNodeId;
-              const lm = overworld.landmarks.find((l) => l.refId === peerNodeId);
+              const lm = worldLandmarkAnchors.find((l) => l.nodeId === peerNodeId);
               if (lm) {
-                tx = Math.min(gridW - 1, lm.x + 1);
+                tx = lm.x + 1;
                 ty = lm.y;
               }
             }
@@ -1010,7 +1101,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-200">
               {viewMode === 'overworld' ? (
                 <>
-                  <Compass className="h-3 w-3" /> Overworld · {overworld?.palette.label}
+                  <Compass className="h-3 w-3" /> Overworld · {overworldPalette?.label ?? 'Wilds'}
                 </>
               ) : (
                 <>

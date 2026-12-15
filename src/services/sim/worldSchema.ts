@@ -579,6 +579,34 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     }
   }
 
+  const validBorderKinds = new Set([
+    'ocean_island',
+    'mountain_ring',
+    'quarantine_wall',
+    'canyon_chasm',
+    'wasteland_storm',
+    'dense_wilderness',
+  ]);
+  const rawBorder = raw.geography?.worldBorder;
+  const worldBorder =
+    rawBorder && typeof rawBorder === 'object'
+      ? {
+          kind: (validBorderKinds.has(String(rawBorder.kind))
+            ? rawBorder.kind
+            : 'mountain_ring') as NonNullable<WorldGeography['worldBorder']>['kind'],
+          label:
+            typeof rawBorder.label === 'string' && rawBorder.label.trim()
+              ? rawBorder.label.trim().slice(0, 64)
+              : 'Impassable Frontier',
+          radiusChunks: Number.isFinite(rawBorder.radiusChunks)
+            ? clamp(Math.round(Number(rawBorder.radiusChunks)), 1, 4)
+            : 2,
+          ...(typeof rawBorder.impassableReason === 'string' && rawBorder.impassableReason.trim()
+            ? { impassableReason: rawBorder.impassableReason.trim().slice(0, 120) }
+            : {}),
+        }
+      : undefined;
+
   const geography: WorldGeography = {
     regionAnchor:
       typeof raw.geography?.regionAnchor === 'string'
@@ -603,6 +631,7 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
       raw.geography?.mapMode === 'sandbox' || String(raw.geography?.mapMode ?? '').toLowerCase() === 'hybrid'
         ? 'sandbox'
         : 'expedition',
+    ...(worldBorder ? { worldBorder } : {}),
   };
 
   const currencyIcon = sanitizeUiIconSpec(raw.currency?.icon);
