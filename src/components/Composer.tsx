@@ -58,8 +58,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const triggerGm = useRpgStore((s) => s.triggerGm);
   const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
   const voteForMapNode = useRpgStore((s) => s.voteForMapNode);
-  const inspectRoomAction = useRpgStore((s) => s.inspectRoomAction);
-  const scavengeRoomAction = useRpgStore((s) => s.scavengeRoomAction);
   const setTyping = useRpgStore((s) => s.setTyping);
 
   const [kind, setKind] = useState<IcKind>('action');
@@ -216,7 +214,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     return opts;
   }, [participants, myAccountId, onlineAccountIds, world?.scene?.entities, world?.npcs, world?.campaignMap, myProfile?.currentNodeId]);
 
-  const atMatch = /(?:^|\s)@([^\s@]*)$/.exec(text);
+  const atMatch = /(?:^|\s)@(walk(?:\s+[^@]*)?|[^\s@]*)$/i.exec(text);
   const atSuggestions = useMemo(() => {
     if (!atMatch || icLocked) return [];
     return buildAtSuggestions({
@@ -568,9 +566,18 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                         key={node.id}
                         type="button"
                         disabled={aiBusy || diceRolling}
-                        onClick={() =>
-                          multiVote ? voteForMapNode(node.id) : travelToMapNode(node.id)
-                        }
+                        onClick={() => {
+                          if (/^\s*@walk\b/i.test(text)) {
+                            setText(`@walk ${fog.title}`);
+                            textareaRef.current?.focus();
+                            return;
+                          }
+                          if (multiVote) {
+                            voteForMapNode(node.id);
+                          } else {
+                            travelToMapNode(node.id);
+                          }
+                        }}
                         className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-zinc-900/90 px-2.5 py-2 text-left transition hover:border-amber-400 hover:bg-amber-950/30 disabled:opacity-45"
                       >
                         {fog.revealed ? (
@@ -794,9 +801,11 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                     <button
                       key={`qfeat-${feat.id}`}
                       type="button"
-                      onClick={() => inspectRoomAction(feat.id)}
+                      onClick={() =>
+                        submitEntry('action', `Inspect ${feat.name}`, { forceRoll: false })
+                      }
                       className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-950/35 px-2.5 py-0.5 font-medium text-amber-200 transition hover:border-amber-400 hover:bg-amber-900/45"
-                      title={`Inspect ${feat.name} in this area`}
+                      title={`Inspect ${feat.name} in this area (unified action turn + GM narration)`}
                     >
                       <span>🔎</span>
                       <span>Inspect {feat.name}</span>
@@ -805,9 +814,11 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   {canScavenge && (
                     <button
                       type="button"
-                      onClick={() => scavengeRoomAction()}
+                      onClick={() =>
+                        submitEntry('action', 'Scavenge this area for supplies', { forceRoll: false })
+                      }
                       className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-950/35 px-2.5 py-0.5 font-medium text-emerald-200 transition hover:border-emerald-400 hover:bg-emerald-900/45"
-                      title="Search this area for supplies"
+                      title="Search this area for supplies (unified action turn + GM narration)"
                     >
                       <span>📦</span>
                       <span>Scavenge Area</span>
@@ -829,13 +840,18 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                       key={sug.id}
                       type="button"
                       onClick={() => {
-                        setText((prev) => prev.replace(/(?:^|\s)@([^\s@]*)$/, (m) => `${m.startsWith(' ') ? ' ' : ''}${sug.insertText}`));
+                        setText((prev) =>
+                          prev.replace(/(?:^|\s)@(walk(?:\s+[^@]*)?|[^\s@]*)$/i, (m) =>
+                            `${m.startsWith(' ') ? ' ' : ''}${sug.insertText}`
+                          )
+                        );
                         if (sug.targetLabel) {
                           setSelectedTarget({
                             label: sug.targetLabel,
                             ...(sug.targetAccountId ? { accountId: sug.targetAccountId } : {}),
                           });
                         }
+                        textareaRef.current?.focus();
                       }}
                       className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/75 px-2.5 py-1.5 text-left text-xs transition hover:border-amber-500/50 hover:bg-zinc-900"
                     >

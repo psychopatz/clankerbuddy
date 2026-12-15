@@ -13,6 +13,7 @@ import {
   ensureBodyState,
   treatBodyWound,
 } from './body';
+import { getDaylightPhase } from './clock';
 import { CRAFT_RECIPES, executeCraftRecipe } from './crafting';
 import { tearClothingToRags, toggleEquipItem } from './equipment';
 import { consumeNutritionItem, ensurePhysiologyNeeds } from './physiology';
@@ -23,6 +24,7 @@ import {
   getPlayerNode,
   getPlayerNodeId,
   inspectRoomFeature,
+  scavengeCurrentRoom,
   unlockRoomExit,
 } from './worldGraph';
 import { applyItemMeterDeltas } from './worldSchema';
@@ -473,7 +475,7 @@ export function compileAndExecuteTextIntents(params: {
   // 7. INSPECT ROOM / UNCOVER EXITS & PLANTED KEYS ("I inspect the desk", "search for exits")
   if (
     world.campaignMap &&
-    /\b(inspect|examine|check the|look around|search the room|search for exits|look for a way out|investigate)\b/.test(
+    /\b(insp[ei]ct\w*|examin\w*|check the|look around|search the room|search for exits|look for a way out|inv[ei]st[ei]gat\w*)\b/.test(
       lower
     )
   ) {
@@ -508,6 +510,40 @@ export function compileAndExecuteTextIntents(params: {
         ...(res.foundKey ? { itemGained: res.foundKey.name } : {}),
       });
     }
+  }
+
+  // 7b. SCAVENGE ROOM FOR SUPPLIES (unified with Scavenge Area quick chip & natural language)
+  if (
+    world.campaignMap &&
+    !world.combat?.active &&
+    /\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|search.*suppl\w*)\b/.test(lower)
+  ) {
+    const map = ensureWorldGraph(world.campaignMap, world);
+    const daylight = getDaylightPhase(world.clock);
+    const res = scavengeCurrentRoom({
+      map,
+      actor,
+      participants: params.participants,
+      daylight,
+      currentMinute: world.clock?.totalMinutes ?? 510,
+      schema: world.schema,
+    });
+    world = { ...world, campaignMap: res.map };
+    actor = res.actor;
+    const xpRes = awardSkillXp(
+      ensureCharacterSkills(actor.skills, actor.occupation),
+      'scavenging',
+      res.xpGained
+    );
+    actor.skills = xpRes.skills;
+    mutated = true;
+    extraMinutes += res.minutesSpent;
+    deltas.push({
+      actorAccountId: actor.accountId,
+      actorName: actor.name,
+      summary: res.summary,
+      ...(res.foundItem ? { itemGained: res.foundItem.name } : {}),
+    });
   }
 
   // 8. UNLOCK SEALED DOOR / EXIT WITH PLANTED KEY ("I unlock the door with the key")

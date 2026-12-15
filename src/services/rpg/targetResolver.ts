@@ -299,10 +299,10 @@ export function buildAtSuggestions(params: {
         targetLabel: feat.name,
       });
     }
-    // Include direct discovered exits (using passageLabel + lock badge) so `@walk <passageLabel>` works identically to clicking the exit!
+    // Include direct discovered exits AND unlocked nextNodeIds when room is cleared (matches Path Unlocked!)
     const suggestedNodeIds = new Set<string>();
     for (const ex of current.exits ?? []) {
-      if (!ex.discovered) continue;
+      if (!ex.discovered && !current.cleared) continue;
       const destNode = params.map.nodes.find((n) => n.id === ex.toNodeId);
       if (!destNode) continue;
       suggestedNodeIds.add(destNode.id);
@@ -320,6 +320,26 @@ export function buildAtSuggestions(params: {
         group: 'place',
         emoji: isLocked ? '🔒' : '🚪',
       });
+    }
+    if (current.cleared) {
+      for (const nextId of current.nextNodeIds ?? []) {
+        if (suggestedNodeIds.has(nextId)) continue;
+        const destNode = params.map.nodes.find((n) => n.id === nextId);
+        if (!destNode) continue;
+        suggestedNodeIds.add(destNode.id);
+        const ex = (current.exits ?? []).find((e) => e.toNodeId === nextId);
+        const label = destNode.visited
+          ? cleanRoomTitleForDisplay(destNode.title)
+          : ex?.passageLabel || cleanRoomTitleForDisplay(destNode.title);
+        items.push({
+          id: `next-${nextId}`,
+          insertText: `@walk ${label}`,
+          label,
+          sublabel: '1 hop · ~12m',
+          group: 'place',
+          emoji: '🚪',
+        });
+      }
     }
     for (const node of params.map.nodes) {
       if (node.id === currentId || !node.visited || suggestedNodeIds.has(node.id)) continue;
@@ -339,6 +359,23 @@ export function buildAtSuggestions(params: {
   }
 
   if (!q) return items.slice(0, 10);
+
+  // When typing `@walk` or `@walk <place>`, prioritize reachable places directly!
+  if (/^walk(?:\s+(.*))?$/i.test(q)) {
+    const placeQuery = (q.replace(/^walk\s*/i, '') || '').trim();
+    const places = items.filter((it) => it.group === 'place');
+    const matchedPlaces = placeQuery
+      ? places.filter(
+          (p) =>
+            p.label.toLowerCase().includes(placeQuery) ||
+            p.insertText.toLowerCase().includes(placeQuery)
+        )
+      : places;
+    if (matchedPlaces.length > 0) {
+      return matchedPlaces.slice(0, 10);
+    }
+  }
+
   return items
     .filter(
       (it) =>
