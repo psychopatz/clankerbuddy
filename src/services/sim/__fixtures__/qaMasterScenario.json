@@ -1,0 +1,608 @@
+{
+  "title": "Blackwater Quarantine (QA Suite)",
+  "location": "Elmwood Clinic Basement",
+  "sceneThreat": "Failing backup generator & prowling infected outside",
+  "setting": "A grounded river-town quarantine zone swallowed by a fast-moving hemorrhagic outbreak. Power grids fail nightly, rain seeps through cracked roofs, and survivors trade clean water, antibiotics, and fuel to hold out until evacuation.",
+  "openingScene": "Rain hammers the basement grate of Elmwood Clinic as the backup generator coughs and settles into a ragged hum. Across the supply table, your partner Elena checks the seal on a crate of rations while wet, uneven footsteps scrape past the boarded stairwell door.",
+  "memoryNotes": "- Elmwood Clinic Basement is an indoor shelter with a flickering backup generator.\n- Emergency Weather Radio broadcasts on 162.55 MHz unlock 24h weather forecasts.\n- River Docks hold spare generator relays and military fuel cans, but Shambler Packs patrol after dusk.",
+  "schema": {
+    "schemaVersion": 1,
+    "contentTone": "gritty",
+    "narratorVoice": {
+      "presetId": "custom",
+      "customPrompt": "Write taut, grounded 3rd-person survival prose. Strictly match canonical inventory, exact wounded limbs, exact items found, and current room/weather. Never invent unseen items, phantom deaths, or unintroduced NPC names."
+    },
+    "gmPersona": {
+      "id": "unforgiving",
+      "name": "The Quartermaster",
+      "icon": { "kind": "emoji", "value": "🕯️" },
+      "style": "balanced",
+      "demeanor": "Sharp, grounded, and impartial — tracks every bandage, calorie, wound, and noise spike with zero plot armor."
+    },
+    "lootLore": "Strictly grounded modern survival gear: clinics hold bandages, antiseptic, painkillers, and antibiotics; kitchens hold canned beans, citrus, jerky, and water; garages hold tools, flashlights, and gas cans.",
+    "fateToken": {
+      "name": "Second Wind",
+      "icon": { "kind": "emoji", "value": "🕯️" },
+      "startingCount": 3,
+      "maxCount": 5
+    },
+    "characterCreation": {
+      "startingPrimitivePoints": 4,
+      "maxPrimitiveAtStart": 4,
+      "allowPrimitiveGamble": true
+    },
+    "forecastAccess": {
+      "label": "NOAA Emergency Weather Radio",
+      "horizonHours": 24,
+      "requiredItemTag": "radio",
+      "requiredFacilityId": "ham_radio",
+      "lockedHint": "Requires a Weather Radio (tag: radio) or Safehouse Ham Radio to receive 24h forecasts."
+    },
+    "coreNeeds": {
+      "hunger": true,
+      "thirst": true,
+      "fatigue": true,
+      "boredom": true,
+      "temperature": true,
+      "lethalMode": true
+    },
+    "odds": {
+      "needsPace": 1.0,
+      "scavengeFindChance": 70,
+      "scavengeWoundChance": 45,
+      "encounterChance": 45,
+      "clothingProtectionScale": 1.0,
+      "weatherShiftChance": 35
+    },
+    "uiTheme": {
+      "accentHex": "#b91c1c",
+      "heartIcon": { "kind": "emoji", "value": "🩸" },
+      "incapacitatedLabel": "Down & Bleeding",
+      "terminalLabel": "Deceased"
+    },
+    "afflictions": {
+      "toneHint": "clinical survival trauma with bleeding, fractures, and wound infection",
+      "archetypeLabels": {
+        "laceration": "Deep Gash",
+        "bite": "Infected Bite",
+        "fracture": "Hairline Fracture",
+        "burn": "Chemical Burn"
+      }
+    },
+    "currency": {
+      "name": "Scrip",
+      "symbol": "$",
+      "startingBalance": 75,
+      "icon": { "kind": "emoji", "value": "💵" }
+    },
+    "geography": {
+      "regionAnchor": "Blackwater, a rain-soaked Kentucky river town with a clinic, suburban houses, pawn shop, hardware store, and river docks",
+      "allowedPlaceTypes": [
+        "Clinic Basement",
+        "Suburban House",
+        "Corner Pharmacy",
+        "Hardware Store",
+        "Pawn Shop",
+        "River Dock Warehouse"
+      ],
+      "forbiddenMotifs": [
+        "No magic or fantasy dungeons",
+        "No sci-fi spaceships",
+        "No desert biomes"
+      ],
+      "mapRoomCount": 10,
+      "mapMode": "sandbox"
+    },
+    "meters": [
+      {
+        "id": "infection",
+        "label": "Infection",
+        "description": "Hidden countdown triggered by bites or dirty wounds. Antibiotics slow it.",
+        "colorHex": "#65a30d",
+        "icon": { "kind": "emoji", "value": "🦠" },
+        "min": 0,
+        "max": 100,
+        "initial": 0,
+        "polarity": "lower_good",
+        "driftPerHour": 0,
+        "thresholds": [
+          { "at": 40, "label": "Feverish", "rollMod": -1 },
+          { "at": 75, "label": "Delirious", "rollMod": -2 }
+        ],
+        "onMax": "drain_hp",
+        "hpDrainPerHour": 20,
+        "hiddenUntilTriggered": true
+      },
+      {
+        "id": "stress",
+        "label": "Stress",
+        "description": "Panic and dread from gore, ambushes, and lingering in danger.",
+        "colorHex": "#f97316",
+        "icon": { "kind": "emoji", "value": "😰" },
+        "min": 0,
+        "max": 100,
+        "initial": 10,
+        "polarity": "lower_good",
+        "driftPerHour": -2,
+        "thresholds": [
+          { "at": 50, "label": "Rattled", "rollMod": -1 },
+          { "at": 80, "label": "Panicked", "rollMod": -2 }
+        ],
+        "onMax": "drain_hp",
+        "hpDrainPerHour": 10
+      },
+      {
+        "id": "noise",
+        "label": "Noise",
+        "description": "Sound profile. High noise draws roaming infected from nearby blocks.",
+        "colorHex": "#facc15",
+        "icon": { "kind": "emoji", "value": "🔊" },
+        "min": 0,
+        "max": 100,
+        "initial": 5,
+        "polarity": "lower_good",
+        "driftPerHour": -12,
+        "thresholds": [
+          { "at": 50, "label": "Loud", "rollMod": -1 },
+          { "at": 85, "label": "Horde Drawn", "rollMod": -2 }
+        ]
+      },
+      {
+        "id": "generator_fuel",
+        "label": "Generator Fuel",
+        "description": "Powers shelter lights and fridge. Running dry plunges the base into cold dark.",
+        "colorHex": "#38bdf8",
+        "icon": { "kind": "emoji", "value": "⚡" },
+        "min": 0,
+        "max": 100,
+        "initial": 65,
+        "polarity": "higher_good",
+        "driftPerHour": -3,
+        "thresholds": [
+          { "at": 20, "label": "Sputtering", "rollMod": -1 }
+        ],
+        "onZero": "drain_hp",
+        "hpDrainPerHour": 12
+      }
+    ],
+    "weathers": [
+      {
+        "id": "thunderstorm",
+        "label": "Thunderstorm",
+        "description": "Heavy rain masks noise but soaks anyone outdoors.",
+        "accentHex": "#64748b",
+        "icon": { "kind": "emoji", "value": "⛈️" },
+        "tempOffsetC": -4,
+        "wind": 30,
+        "wetnessPerHour": 25,
+        "ambienceStyle": "wind",
+        "meterEffects": [{ "meterId": "noise", "deltaPerHour": -10 }]
+      },
+      {
+        "id": "cold_snap",
+        "label": "Cold Snap",
+        "description": "Biting river chill that punishes thin clothing.",
+        "accentHex": "#93c5fd",
+        "icon": { "kind": "emoji", "value": "🥶" },
+        "tempOffsetC": -12,
+        "wind": 18,
+        "wetnessPerHour": 0,
+        "ambienceStyle": "wind",
+        "meterEffects": [{ "meterId": "stress", "deltaPerHour": 2 }]
+      },
+      {
+        "id": "river_fog",
+        "label": "River Fog",
+        "description": "Dense fog off the water reduces visibility.",
+        "accentHex": "#94a3b8",
+        "icon": { "kind": "emoji", "value": "🌫️" },
+        "tempOffsetC": -2,
+        "wind": 6,
+        "wetnessPerHour": 6,
+        "ambienceStyle": "eerie",
+        "meterEffects": [{ "meterId": "stress", "deltaPerHour": 3 }]
+      },
+      {
+        "id": "overcast_quiet",
+        "label": "Overcast Hush",
+        "description": "Still grey skies over the quarantined streets.",
+        "accentHex": "#a8a29e",
+        "icon": { "kind": "emoji", "value": "☁️" },
+        "tempOffsetC": 0,
+        "wind": 8,
+        "wetnessPerHour": 0,
+        "ambienceStyle": "wind"
+      }
+    ],
+    "skills": [
+      {
+        "id": "field_medicine",
+        "name": "Field Medicine",
+        "icon": { "kind": "emoji", "value": "🩺" },
+        "primitive": "perception",
+        "keywords": ["bandage", "stitch", "triage", "disinfect", "treat", "heal"],
+        "synergyWith": ["scavenging_craft"]
+      },
+      {
+        "id": "scavenging_craft",
+        "name": "Scavenging & Rigging",
+        "icon": { "kind": "emoji", "value": "🔧" },
+        "primitive": "perception",
+        "keywords": ["scavenge", "search", "craft", "barricade", "repair", "pry"],
+        "synergyWith": ["field_medicine"]
+      },
+      {
+        "id": "close_quarters",
+        "name": "Close Quarters",
+        "icon": { "kind": "emoji", "value": "🪓" },
+        "primitive": "vitality",
+        "keywords": ["strike", "swing", "bash", "shove", "fight", "melee"],
+        "synergyWith": ["evasive_footwork"]
+      },
+      {
+        "id": "evasive_footwork",
+        "name": "Stealth & Footwork",
+        "icon": { "kind": "emoji", "value": "👟" },
+        "primitive": "speed",
+        "keywords": ["sneak", "dodge", "sprint", "slip", "quiet", "hide"],
+        "synergyWith": ["close_quarters"]
+      },
+      {
+        "id": "barter_rapport",
+        "name": "Barter & Rapport",
+        "icon": { "kind": "emoji", "value": "🤝" },
+        "primitive": "charisma",
+        "keywords": ["persuade", "trade", "barter", "calm", "recruit", "negotiate"]
+      }
+    ],
+    "customItems": [
+      {
+        "id": "qa-beef-jerky",
+        "name": "Smoked Beef Jerky",
+        "kind": "consumable",
+        "effect": "utility",
+        "uses": 2,
+        "weightKg": 0.3,
+        "baseValue": 14,
+        "tags": ["food", "protein", "meat", "jerky"],
+        "meterDeltas": { "stress": -3 }
+      },
+      {
+        "id": "qa-citrus-pack",
+        "name": "Canned Mandarin Oranges",
+        "kind": "consumable",
+        "effect": "utility",
+        "uses": 2,
+        "weightKg": 0.4,
+        "baseValue": 12,
+        "tags": ["food", "fruit", "citrus", "vitamin_c"],
+        "meterDeltas": { "stress": -2 }
+      },
+      {
+        "id": "qa-clean-water",
+        "name": "Purified Water Bottle",
+        "kind": "consumable",
+        "effect": "utility",
+        "uses": 3,
+        "weightKg": 0.6,
+        "baseValue": 10,
+        "tags": ["drink", "water", "hydration"]
+      },
+      {
+        "id": "qa-gas-can",
+        "name": "Red Gas Can",
+        "kind": "consumable",
+        "effect": "utility",
+        "uses": 1,
+        "weightKg": 4.0,
+        "baseValue": 35,
+        "tags": ["fuel", "gas", "generator"],
+        "meterDeltas": { "generator_fuel": 40 }
+      },
+      {
+        "id": "qa-antibiotics",
+        "name": "Broad-Spectrum Antibiotics",
+        "kind": "consumable",
+        "effect": "heal",
+        "uses": 2,
+        "weightKg": 0.1,
+        "baseValue": 65,
+        "tags": ["medical", "antibiotics", "infection", "pills"],
+        "meterDeltas": { "infection": -25 }
+      },
+      {
+        "id": "qa-weather-radio",
+        "name": "NOAA Weather Radio",
+        "kind": "tool",
+        "effect": "utility",
+        "weightKg": 0.4,
+        "baseValue": 45,
+        "tags": ["radio", "forecast", "electronics"]
+      }
+    ],
+    "customRecipes": [
+      {
+        "id": "qa-recipe-bandage",
+        "name": "Improvised Bandage",
+        "description": "Tear clean cloth into a field dressing.",
+        "minutesSpent": 10,
+        "ingredientTags": ["cloth"],
+        "outputItem": {
+          "id": "qa-imp-bandage",
+          "name": "Improvised Bandage",
+          "kind": "consumable",
+          "effect": "heal",
+          "uses": 1,
+          "weightKg": 0.2,
+          "tags": ["medical", "bandage", "cloth"]
+        }
+      },
+      {
+        "id": "qa-recipe-broth",
+        "name": "Hot Ration Broth",
+        "description": "Warm water and rations into a hearty, hydrating meal.",
+        "minutesSpent": 15,
+        "ingredientTags": ["water", "food"],
+        "outputItem": {
+          "id": "qa-hot-broth",
+          "name": "Hot Ration Broth",
+          "kind": "consumable",
+          "effect": "utility",
+          "uses": 2,
+          "weightKg": 0.5,
+          "tags": ["food", "drink", "soup", "protein", "hydration"]
+        }
+      }
+    ],
+    "customActions": [
+      {
+        "id": "barricade_shelter",
+        "label": "Reinforce Barricade",
+        "icon": { "kind": "emoji", "value": "🪚" },
+        "keywords": ["barricade", "board", "fortify", "nail"],
+        "skill": "mechanics",
+        "difficultyDice": 2,
+        "onSuccessMeters": { "stress": -6 },
+        "onFailMeters": { "noise": 20, "stress": 6 },
+        "narrativeHint": "Secures the room entryways; hammering creates loud noise."
+      },
+      {
+        "id": "refuel_gen",
+        "label": "Top Up Generator",
+        "icon": { "kind": "emoji", "value": "⛽" },
+        "keywords": ["refuel", "generator", "gas"],
+        "skill": "mechanics",
+        "difficultyDice": 1,
+        "onSuccessMeters": { "generator_fuel": 35, "noise": 8 },
+        "onFailMeters": { "noise": 18, "stress": 5 },
+        "narrativeHint": "Pours fuel into the shelter generator."
+      }
+    ],
+    "customFacilities": [
+      {
+        "id": "ham_radio",
+        "name": "Emergency Ham Radio Desk",
+        "icon": { "kind": "emoji", "value": "📻" },
+        "description": "Unlocks 24h weather forecasts and distress-band chatter.",
+        "materialsCost": 2,
+        "minutesSpent": 25,
+        "macGuffinItemName": "Copper Relay Coil",
+        "modifiers": {
+          "unlocksForecast": true,
+          "stressReliefPerRest": 6
+        }
+      },
+      {
+        "id": "perimeter_chimes",
+        "name": "Perimeter Trip-Chimes",
+        "icon": { "kind": "emoji", "value": "🔔" },
+        "description": "Early warning perimeter wire that cuts ambush odds in half.",
+        "materialsCost": 2,
+        "minutesSpent": 20,
+        "modifiers": {
+          "ambushChanceDelta": -25,
+          "sleepSafetyBonus": 2
+        }
+      }
+    ],
+    "goals": [
+      {
+        "id": "goal-survive-3",
+        "title": "Hold Out 3 Days",
+        "kind": "main",
+        "description": "Keep your party alive and fed through Day 3 of the quarantine.",
+        "conditions": [{ "kind": "survive_days", "days": 3 }],
+        "rewardMoney": 100
+      },
+      {
+        "id": "goal-bond-elena",
+        "title": "Keep Elena's Trust High",
+        "kind": "personal",
+        "description": "Build strong trust with Elena Vance through honest talk and shared supplies.",
+        "conditions": [{ "kind": "npc_relation", "npcName": "Elena Vance", "minTrust": 25 }],
+        "rewardMoney": 40
+      }
+    ],
+    "jobs": [
+      {
+        "id": "job-perimeter-sweep",
+        "title": "Clinic Perimeter Watch",
+        "description": "Log patrol notes and check window seals for Gus's network.",
+        "payMoney": 25,
+        "minutesSpent": 45,
+        "staminaCost": 18,
+        "locationHint": "Elmwood Clinic"
+      }
+    ],
+    "recurringBills": [
+      {
+        "id": "bill-generator-upkeep",
+        "label": "Shelter Fuel Levy",
+        "amount": 20,
+        "everyDays": 2,
+        "graceDays": 1
+      }
+    ],
+    "inhabitants": [
+      {
+        "id": "npc-elena",
+        "name": "Elena Vance",
+        "faction": "friendly",
+        "role": "Field Medic & Partner",
+        "description": "A sharp-eyed ER nurse who stays calm under pressure and shares your clinic shelter.",
+        "icon": { "kind": "emoji", "value": "👩‍⚕️" },
+        "startsWithPlayer": true,
+        "initialRelationship": "partner",
+        "relationLabel": "Partner",
+        "speed": 4,
+        "vitality": 4,
+        "personality": {
+          "temperament": "calm, pragmatic, protective",
+          "speechStyle": "direct, warm with trusted allies, curt when insulted"
+        },
+        "likes": ["coffee", "bandages", "citrus", "water"],
+        "dislikes": ["recklessness", "insults", "noise"]
+      },
+      {
+        "id": "npc-gus",
+        "name": "Gus Dalton",
+        "faction": "friendly",
+        "role": "Pawn Shop Trader",
+        "description": "A gruff pawnbroker trading fuel, radios, jerky, and citrus for Scrip.",
+        "icon": { "kind": "emoji", "value": "🧔" },
+        "speed": 2,
+        "schedule": [
+          { "startHour": 7, "endHour": 19, "locationHint": "Pawn Shop", "activity": "Trading from behind a barred counter" },
+          { "startHour": 19, "endHour": 24, "locationHint": "Pawn Shop", "activity": "Auditing stock by lantern light" },
+          { "startHour": 0, "endHour": 7, "locationHint": "Pawn Shop", "activity": "Sleeping behind locked shutters" }
+        ],
+        "likes": ["fuel", "radio", "batteries"],
+        "dislikes": ["theft", "threats"]
+      },
+      {
+        "id": "enemy-shambler",
+        "name": "Shambler Pack",
+        "faction": "enemy",
+        "role": "Infected Pack",
+        "description": "A snarling cluster of infected drawn by noise and blood.",
+        "icon": { "kind": "emoji", "value": "🧟" },
+        "threatLevel": 2,
+        "vitality": 3,
+        "speed": 3,
+        "pursuitSpeedMinutes": 20,
+        "respawnable": true,
+        "attackEffects": [
+          { "kind": "wound", "woundType": "laceration", "severity": 2 },
+          { "kind": "meter", "meterId": "stress", "delta": 8 }
+        ],
+        "drops": [
+          { "itemName": "Purified Water Bottle", "chancePercent": 60, "moneyMin": 5, "moneyMax": 15 }
+        ]
+      },
+      {
+        "id": "boss-breacher",
+        "name": "Armored Breacher",
+        "faction": "boss",
+        "role": "Riot-Gear Infected",
+        "description": "A towering riot-armored infected swinging a fractured baton.",
+        "icon": { "kind": "emoji", "value": "🛡️" },
+        "threatLevel": 3,
+        "vitality": 5,
+        "speed": 2,
+        "pursuitSpeedMinutes": 25,
+        "respawnable": false,
+        "attackEffects": [
+          { "kind": "wound", "woundType": "fracture", "severity": 3 },
+          { "kind": "meter", "meterId": "stress", "delta": 14 }
+        ],
+        "drops": [
+          { "itemName": "NOAA Weather Radio", "chancePercent": 100, "moneyMin": 30, "moneyMax": 50 }
+        ]
+      }
+    ],
+    "occupations": [
+      { "id": "occ-paramedic", "name": "Paramedic", "icon": { "kind": "emoji", "value": "🚑" }, "skills": { "firstAid": 2, "scavenging": 1 } },
+      { "id": "occ-mechanic", "name": "Mechanic", "icon": { "kind": "emoji", "value": "🔧" }, "skills": { "mechanics": 2, "scavenging": 1 } },
+      { "id": "occ-scout", "name": "River Scout", "icon": { "kind": "emoji", "value": "🧭" }, "skills": { "scouting": 2, "perception": 1 } }
+    ],
+    "traitPool": {
+      "strengths": [
+        { "id": "steady_nerves", "name": "Steady Nerves", "description": "Resists panic in combat.", "icon": { "kind": "emoji", "value": "🧠" } },
+        { "id": "quiet_feet", "name": "Quiet Feet", "description": "Generates less noise when moving.", "icon": { "kind": "emoji", "value": "🤫" } },
+        { "id": "fast_healer", "name": "Fast Healer", "description": "Wounds close faster.", "icon": { "kind": "emoji", "value": "💪" } },
+        { "id": "handy", "name": "Handy", "description": "Repairs and crafts faster.", "icon": { "kind": "emoji", "value": "🔧" } }
+      ],
+      "flaws": [
+        { "id": "weak_stomach", "name": "Weak Stomach", "description": "Spoiled food triggers nausea.", "icon": { "kind": "emoji", "value": "🤢" } },
+        { "id": "anxious", "name": "Anxious", "description": "Stress rises faster in dark rooms.", "icon": { "kind": "emoji", "value": "😰" } },
+        { "id": "clumsy", "name": "Clumsy", "description": "More likely to make noise.", "icon": { "kind": "emoji", "value": "🦶" } },
+        { "id": "thin_blooded", "name": "Thin Blooded", "description": "Chills faster in cold weather.", "icon": { "kind": "emoji", "value": "🥶" } }
+      ]
+    },
+    "starterItemPool": [
+      { "id": "st-jerky", "name": "Smoked Beef Jerky", "icon": { "kind": "emoji", "value": "🥩" }, "rarity": "common", "kind": "consumable", "tags": ["food", "protein", "jerky"] },
+      { "id": "st-oranges", "name": "Canned Mandarin Oranges", "icon": { "kind": "emoji", "value": "🍊" }, "rarity": "common", "kind": "consumable", "tags": ["food", "fruit", "citrus", "vitamin_c"] },
+      { "id": "st-water", "name": "Purified Water Bottle", "icon": { "kind": "emoji", "value": "💧" }, "rarity": "common", "kind": "consumable", "tags": ["drink", "water"] },
+      { "id": "st-bandage", "name": "Sterile Bandages", "icon": { "kind": "emoji", "value": "🩹" }, "rarity": "common", "kind": "consumable", "tags": ["medical", "bandage"] },
+      { "id": "st-crowbar", "name": "Steel Crowbar", "icon": { "kind": "emoji", "value": "🪛" }, "rarity": "uncommon", "kind": "weapon", "tags": ["melee", "tool", "pry"] },
+      { "id": "st-flashlight", "name": "Hand Flashlight", "icon": { "kind": "emoji", "value": "🔦" }, "rarity": "uncommon", "kind": "light", "tags": ["light", "flashlight"] },
+      { "id": "st-radio", "name": "NOAA Weather Radio", "icon": { "kind": "emoji", "value": "📻" }, "rarity": "rare", "kind": "tool", "tags": ["radio", "forecast"] },
+      { "id": "st-antibiotics", "name": "Broad-Spectrum Antibiotics", "icon": { "kind": "emoji", "value": "💉" }, "rarity": "rare", "kind": "consumable", "tags": ["medical", "antibiotics", "infection"] }
+    ],
+    "rules": [
+      {
+        "id": "rule-storm-exposure",
+        "name": "Exposed to the Storm",
+        "enabled": true,
+        "trigger": "on_tick",
+        "logic": "ALL",
+        "conditions": [
+          { "kind": "room_shelter", "shelter": "outdoor" },
+          { "kind": "weather", "weatherId": "thunderstorm" }
+        ],
+        "actions": [
+          { "kind": "adjust_meter", "meterId": "stress", "delta": 5, "perHour": true },
+          { "kind": "toast", "text": "Cold storm rain batters you outdoors.", "tone": "warning" }
+        ],
+        "narrativeHint": "Being outdoors in a storm spikes stress and drenches clothing."
+      },
+      {
+        "id": "rule-combat-noise",
+        "name": "Combat Draws Infected",
+        "enabled": true,
+        "trigger": "on_combat_round",
+        "logic": "ALL",
+        "conditions": [],
+        "actions": [
+          { "kind": "adjust_meter", "meterId": "noise", "delta": 20 }
+        ],
+        "narrativeHint": "Fighting echoes down the street and raises Noise."
+      },
+      {
+        "id": "rule-wound-shock",
+        "name": "Trauma Shock",
+        "enabled": true,
+        "trigger": "on_wound_inflicted",
+        "logic": "ALL",
+        "conditions": [],
+        "actions": [
+          { "kind": "adjust_meter", "meterId": "stress", "delta": 6 },
+          { "kind": "adjust_meter", "meterId": "infection", "delta": 5 }
+        ],
+        "narrativeHint": "Fresh wounds spike stress and risk infection."
+      },
+      {
+        "id": "rule-broken-window-nerves",
+        "name": "Drafty Broken Windows",
+        "enabled": true,
+        "trigger": "on_enter_room",
+        "logic": "ALL",
+        "conditions": [{ "kind": "room_windows_broken", "value": true }],
+        "actions": [
+          { "kind": "adjust_meter", "meterId": "stress", "delta": 4 }
+        ],
+        "narrativeHint": "Shattered windows leave the room exposed."
+      }
+    ]
+  }
+}

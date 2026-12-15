@@ -657,8 +657,13 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         .filter((b): b is NonNullable<typeof b> => Boolean(b))
         .slice(0, SCHEMA_CAPS.recurringBills)
     : undefined;
-  const cleanFacilities = Array.isArray(raw.facilities)
+  const rawFacilities = Array.isArray(raw.facilities)
     ? raw.facilities
+    : Array.isArray((raw as { customFacilities?: unknown[] }).customFacilities)
+      ? (raw as { customFacilities?: unknown[] }).customFacilities
+      : null;
+  const cleanFacilities = rawFacilities
+    ? rawFacilities
         .map((f) => sanitizeFacilityDef(f))
         .filter((f): f is NonNullable<typeof f> => Boolean(f))
         .slice(0, SCHEMA_CAPS.facilities)

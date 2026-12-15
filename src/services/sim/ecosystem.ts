@@ -38,9 +38,11 @@ export function sanitizeJobDef(raw: unknown): WorldJobDef | null {
   const title = typeof r.title === 'string' ? r.title.trim().slice(0, 40) : '';
   if (!title || title.length < 2) return null;
   const id = slugifyMeterId(typeof r.id === 'string' && r.id.trim() ? r.id : title) || `job-${Date.now().toString(36).slice(-3)}`;
-  const payPerShift = clamp(Math.round(Number(r.payPerShift ?? r.pay ?? 35) || 35), 1, 9999);
-  const hoursSpent = clamp(Math.round(Number(r.hoursSpent ?? r.hours ?? 4) || 4), 1, 12);
-  const fatigueCost = clamp(Math.round(Number(r.fatigueCost ?? hoursSpent * 5) || hoursSpent * 5), 0, 60);
+  const payPerShift = clamp(Math.round(Number(r.payPerShift ?? r.payMoney ?? r.pay ?? 35) || 35), 1, 9999);
+  const derivedHours =
+    r.hoursSpent ?? r.hours ?? (Number.isFinite(Number(r.minutesSpent)) ? Math.max(1, Math.round(Number(r.minutesSpent) / 60)) : 4);
+  const hoursSpent = clamp(Math.round(Number(derivedHours) || 4), 1, 12);
+  const fatigueCost = clamp(Math.round(Number(r.fatigueCost ?? r.staminaCost ?? hoursSpent * 5) || hoursSpent * 5), 0, 60);
   const skill = typeof r.skill === 'string' && VALID_SKILLS.has(r.skill as SkillId) ? (r.skill as SkillId) : undefined;
   return {
     id,
@@ -63,7 +65,7 @@ export function sanitizeRecurringBillDef(raw: unknown): WorldRecurringBillDef | 
   if (!label || label.length < 2) return null;
   const id = slugifyMeterId(typeof r.id === 'string' && r.id.trim() ? r.id : label) || `bill-${Date.now().toString(36).slice(-3)}`;
   const amount = clamp(Math.round(Number(r.amount ?? 100) || 100), 1, 99999);
-  const everyNDays = clamp(Math.round(Number(r.everyNDays ?? r.intervalDays ?? 7) || 7), 1, 60);
+  const everyNDays = clamp(Math.round(Number(r.everyNDays ?? r.everyDays ?? r.intervalDays ?? 7) || 7), 1, 60);
   const lastPaidDay = Number.isFinite(Number(r.lastPaidDay)) ? Math.max(0, Math.round(Number(r.lastPaidDay))) : 1;
   const onUnpaidFlag =
     typeof r.onUnpaidFlag === 'string' && r.onUnpaidFlag.trim()

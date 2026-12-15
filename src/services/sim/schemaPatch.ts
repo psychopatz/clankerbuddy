@@ -645,8 +645,13 @@ export function parseAndLintSchemaPaste(
       .slice(0, SCHEMA_CAPS.recurringBills);
     if (cleanBills.length > 0) schemaPatch.recurringBills = cleanBills;
   }
-  if (Array.isArray(rawSchemaObj.facilities)) {
-    const cleanFacs = rawSchemaObj.facilities
+  const rawFacilitiesPatch = Array.isArray(rawSchemaObj.facilities)
+    ? rawSchemaObj.facilities
+    : Array.isArray(rawSchemaObj.customFacilities)
+      ? rawSchemaObj.customFacilities
+      : null;
+  if (rawFacilitiesPatch) {
+    const cleanFacs = rawFacilitiesPatch
       .map((f) => sanitizeFacilityDef(f))
       .filter((f): f is NonNullable<typeof f> => Boolean(f))
       .slice(0, SCHEMA_CAPS.facilities);
