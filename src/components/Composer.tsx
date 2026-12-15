@@ -6,21 +6,17 @@ import {
   Dices,
   Heart,
   Loader2,
-  Lock,
-  MessageCircle,
   MessageSquare,
   PenLine,
   Send,
   ShieldCheck,
-  SkipForward,
   Sparkles,
   Swords,
   Target,
 } from 'lucide-react';
 import { judgePreRollAction } from '../services/decision/client';
-import { getAvailableNextNodes } from '../services/rpg/campaignMap';
 import { getDaylightPhase } from '../services/sim/clock';
-import { getFogSafeNodeDisplay, getPlayerNode, hasActiveLightInRoom } from '../services/sim/worldGraph';
+import { getPlayerNode, hasActiveLightInRoom } from '../services/sim/worldGraph';
 import { getNpcDisplayNameForActor } from '../services/sim/socialFeelings';
 import { inspectActionCapabilities } from '../services/rpg/loadout';
 import { assessActionRisk, getDiceSpec } from '../services/rpg/mechanics';
@@ -36,10 +32,10 @@ import { AutoTextarea } from './AutoTextarea';
 type IcKind = 'action' | 'dialogue';
 
 interface ComposerProps {
-  onOpenOoc: () => void;
+  onOpenOoc?: () => void;
 }
 
-export function Composer({ onOpenOoc }: ComposerProps) {
+export function Composer(_props: ComposerProps) {
   const entries = useRpgStore((s) => s.entries);
   const participants = useRpgStore((s) => s.participants);
   const onlineAccountIds = useRpgStore((s) => s.onlineAccountIds);
@@ -47,17 +43,13 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const activeAccount = useRpgStore(getActiveAccount);
   const world = useRpgStore((s) => s.world);
   const decisionSettings = useRpgStore((s) => s.decisionSettings);
-  const roundState = useRpgStore((s) => s.roundState);
   const role = useRpgStore((s) => s.role);
   const synced = useRpgStore((s) => s.synced);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const activeDiceEvent = useRpgStore((s) => s.activeDiceEvent);
-  const typingPeers = useRpgStore((s) => s.typingPeers);
   const submitEntry = useRpgStore((s) => s.submitEntry);
   const openRollTray = useRpgStore((s) => s.openRollTray);
   const triggerGm = useRpgStore((s) => s.triggerGm);
-  const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
-  const voteForMapNode = useRpgStore((s) => s.voteForMapNode);
   const setTyping = useRpgStore((s) => s.setTyping);
 
   const [kind, setKind] = useState<IcKind>('action');
@@ -78,16 +70,11 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
   const diceRolling = Boolean(activeDiceEvent);
   const disconnectedGuest = role === 'guest' && (!synced || connectedPeerIds.length === 0);
-  const isRoundRobin = false;
   const myAccountId = activeAccount?.id;
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
   const ruleset = world ? resolveWorldRuleset(world) : null;
   const activeDiceId = world?.dicePreset || '2d6';
   const activeScenePhase = world?.scene?.phase || 'standard';
-  const availableNextNodes = useMemo(
-    () => getAvailableNextNodes(world?.campaignMap),
-    [world?.campaignMap]
-  );
   const isDowned = Boolean(
     myProfile && (myProfile.hp <= 0 || myProfile.condition.toLowerCase() === 'downed')
   );
@@ -114,29 +101,10 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     }
   }, [myProfile, selectedItemId, selectedAbilityId]);
 
-  const isMyTurnInRoundRobin =
-    !isRoundRobin ||
-    (roundState.phase === 'collecting' &&
-      (!roundState.activeTurnAccountId || roundState.activeTurnAccountId === myAccountId));
-
-  const waitingOnName =
-    isRoundRobin && roundState.activeTurnAccountId
-      ? participants[roundState.activeTurnAccountId]?.name || 'another player'
-      : null;
-
-  const waitingOnIsWriting =
-    isRoundRobin &&
-    Boolean(
-      roundState.activeTurnAccountId && typingPeers[roundState.activeTurnAccountId]
-    );
-
   const maxChars = world?.maxTurnChars ?? 350;
   const overCharCap = maxChars > 0 && text.trim().length > maxChars;
 
-  const icLocked =
-    disconnectedGuest ||
-    diceRolling ||
-    (isRoundRobin && (roundState.phase === 'resolving' || aiBusy || !isMyTurnInRoundRobin));
+  const icLocked = disconnectedGuest || diceRolling;
 
   const freeformTracker = computeFreeformTurnTracker(entries, participants, onlineAccountIds);
 
@@ -279,14 +247,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
       inCombat: Boolean(world?.combat?.active),
     });
 
-    if (intent.travelTargetNodeId) {
-      travelToMapNode(intent.travelTargetNodeId);
-      setText('');
-      setForceRoll(false);
-      setTyping(false, 'ic');
-      return;
-    }
-
     const finalTargetLabel = selectedTarget?.label || intent.targetLabel;
     const finalTargetAccountId = selectedTarget?.accountId || intent.targetAccountId;
 
@@ -378,14 +338,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
     setTyping(false, 'ic');
   };
 
-  const handlePass = () => {
-    if (icLocked) return;
-    submitEntry('pass', 'Holds position and observes.');
-    setText('');
-    setForceRoll(false);
-    setTyping(false, 'ic');
-  };
-
   const placeholder =
     kind === 'action'
       ? 'Describe what your character tries to do... (auto-rolls dice on risky moves)'
@@ -402,9 +354,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
           >
             <PenLine className="h-3.5 w-3.5 text-amber-400" />
             <span>Act / Say</span>
-            {isRoundRobin && isMyTurnInRoundRobin && !aiBusy && (
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
-            )}
           </button>
         </div>
       </div>
@@ -414,234 +363,7 @@ export function Composer({ onOpenOoc }: ComposerProps) {
   return (
     <div className="pointer-events-none shrink-0 bg-transparent px-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1 sm:px-3.5">
       <div className="pointer-events-auto mx-auto max-w-6xl space-y-1.5">
-        {isRoundRobin &&
-        !disconnectedGuest &&
-        (roundState.phase === 'resolving' || !isMyTurnInRoundRobin) ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/92 px-4 py-3 text-sm text-zinc-200 shadow-lg backdrop-blur-md">
-            <div className="flex items-center gap-2.5">
-              {waitingOnIsWriting ? (
-                <PenLine className="h-4 w-4 shrink-0 animate-pulse text-amber-400" />
-              ) : (
-                <Lock className="h-4 w-4 shrink-0 text-amber-400" />
-              )}
-              <span>
-                {roundState.phase === 'resolving' ? (
-                  <>
-                    <strong className="text-amber-200">
-                      Resolving Round {roundState.roundNumber}
-                    </strong>{' '}
-                    — Waiting for the Game Master to narrate the outcome.
-                  </>
-                ) : aiBusy ? (
-                  <>
-                    <strong className="text-amber-200">Game Master narrating</strong> — Next up:{' '}
-                    <strong className="text-zinc-100">{waitingOnName}</strong> (Round{' '}
-                    {roundState.roundNumber}).
-                  </>
-                ) : waitingOnIsWriting ? (
-                  <span className="inline-flex items-center gap-1.5">
-                    <span>
-                      <strong className="text-amber-200">{waitingOnName}</strong> is writing their
-                      turn in Round {roundState.roundNumber}
-                    </span>
-                    <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-                      <span className="h-1 w-1 animate-bounce rounded-full bg-amber-400 [animation-delay:-0.3s]" />
-                      <span className="h-1 w-1 animate-bounce rounded-full bg-amber-400 [animation-delay:-0.15s]" />
-                      <span className="h-1 w-1 animate-bounce rounded-full bg-amber-400" />
-                    </span>
-                  </span>
-                ) : (
-                  <>
-                    Waiting for <strong className="text-amber-200">{waitingOnName}</strong> to take
-                    their turn in Round {roundState.roundNumber}.
-                  </>
-                )}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              {roundState.phase === 'resolving' && !aiBusy && role === 'host' && (
-                <button
-                  type="button"
-                  onClick={() => void triggerGm('respond')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/30"
-                  title="No GM generation is currently active — click to trigger narration now"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                  Retry GM
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onOpenOoc}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/40 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-950/70"
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                Chat in OOC
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* JRPG Combat Command Strip — quick tactical actions alongside freeform input */}
-            {!disconnectedGuest && world?.combat?.active && myProfile && (
-              <div className="cb-animate-card flex flex-wrap items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-950/35 px-2.5 py-1.5 shadow-md backdrop-blur-md">
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-rose-300">
-                  <Swords className="h-3 w-3 text-rose-400" />
-                  Battle Commands:
-                </span>
-                {(() => {
-                  const enemy = world.campaignMap?.nodes
-                    .find((n) => n.id === world.combat?.nodeId)
-                    ?.enemies?.find((e) => !e.defeated && e.vitality > 0);
-                  const eName = enemy?.name || 'the hostile';
-                  const weapon = myProfile.gear.find(
-                    (g) => g.kind === 'weapon' && (g.uses === undefined || g.uses > 0)
-                  );
-                  const med = myProfile.gear.find(
-                    (g) => (g.kind === 'medical' || g.effect === 'heal') && (g.uses === undefined || g.uses > 0)
-                  );
-                  const cmds = [
-                    {
-                      label: 'Strike',
-                      tone: 'border-rose-500/50 bg-rose-950/60 text-rose-100 hover:bg-rose-900/70',
-                      fill: weapon
-                        ? `Strike ${eName} directly with my ${weapon.name}`
-                        : `Strike ${eName} with a fierce close-quarters attack`,
-                      itemId: weapon?.id ?? null,
-                    },
-                    {
-                      label: 'Tactical',
-                      tone: 'border-amber-500/50 bg-amber-950/55 text-amber-100 hover:bg-amber-900/65',
-                      fill: `Execute an aimed tactical move to stagger ${eName} and break their stance`,
-                      itemId: null,
-                    },
-                    {
-                      label: 'Guard',
-                      tone: 'border-sky-500/50 bg-sky-950/55 text-sky-100 hover:bg-sky-900/65',
-                      fill: `Brace in Guard behind cover, watching ${eName}'s attack to counter`,
-                      itemId: null,
-                    },
-                    ...(med
-                      ? [
-                          {
-                            label: `Item (${med.name})`,
-                            tone: 'border-emerald-500/50 bg-emerald-950/55 text-emerald-100 hover:bg-emerald-900/65',
-                            fill: `Use ${med.name} to patch myself up mid-combat`,
-                            itemId: med.id,
-                          },
-                        ]
-                      : []),
-                    {
-                      label: 'Flee',
-                      tone: 'border-zinc-600/60 bg-zinc-900/80 text-zinc-200 hover:bg-zinc-800',
-                      fill: `Disengage and flee from ${eName} back toward safety`,
-                      itemId: null,
-                    },
-                  ];
-                  return cmds.map((cmd) => (
-                    <button
-                      key={cmd.label}
-                      type="button"
-                      disabled={icLocked}
-                      onClick={() => {
-                        setKind('action');
-                        setText(cmd.fill);
-                        setSelectedItemId(cmd.itemId);
-                        setSelectedAbilityId(null);
-                        textareaRef.current?.focus();
-                      }}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${cmd.tone}`}
-                    >
-                      {cmd.label}
-                    </button>
-                  ));
-                })()}
-              </div>
-            )}
-
-            {/* Unified Branching Path Selector — only shows genuinely discovered & clickable exits for the player's current room */}
-            {!disconnectedGuest &&
-              (() => {
-                const currentNode = getPlayerNode(world?.campaignMap, myProfile);
-                if (!currentNode || (!currentNode.cleared && currentNode.kind !== 'camp')) {
-                  return null;
-                }
-                const clickableNextNodes = availableNextNodes.filter((node) => {
-                  const ex = currentNode.exits?.find((e) => e.toNodeId === node.id);
-                  return !ex || ex.discovered || node.visited;
-                });
-                if (clickableNextNodes.length === 0) return null;
-                return (
-                  <div className="cb-animate-card rounded-xl border border-emerald-500/45 bg-zinc-950/94 p-2.5 shadow-xl backdrop-blur-md">
-                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        {onlineAccountIds.length > 1
-                          ? 'Path Unlocked — Vote Your Next Room'
-                          : 'Path Unlocked — Choose Your Next Room'}
-                      </span>
-                      <span className="font-mono text-[10px] text-zinc-400">
-                        {world?.schema?.geography?.mapMode === 'sandbox'
-                          ? `${clickableNextNodes.length} route${clickableNextNodes.length === 1 ? '' : 's'}`
-                          : `Sector ${world?.campaignMap?.sectorNumber ?? 1}`}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {clickableNextNodes.map((node) => {
-                        const exitForNode = currentNode.exits?.find((ex) => ex.toNodeId === node.id);
-                        const isLockedExit = Boolean(exitForNode?.locked && !exitForNode?.unlocked);
-                        const fog = getFogSafeNodeDisplay(node, exitForNode);
-                        const multiVote = onlineAccountIds.length > 1;
-                        const voteCount = Object.values(world?.campaignMap?.pathVotes ?? {}).filter(
-                          (id) => id === node.id
-                        ).length;
-                        return (
-                          <button
-                            key={node.id}
-                            type="button"
-                            disabled={aiBusy || diceRolling}
-                            onClick={() => {
-                              if (/^\s*@walk\b/i.test(text)) {
-                                setText(`@walk ${fog.title}`);
-                                textareaRef.current?.focus();
-                                return;
-                              }
-                              if (multiVote) {
-                                voteForMapNode(node.id);
-                              } else {
-                                travelToMapNode(node.id);
-                              }
-                            }}
-                            title={isLockedExit ? exitForNode?.puzzleHint || 'Locked exit' : fog.subtitle}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px] font-semibold transition disabled:opacity-45 ${
-                              isLockedExit
-                                ? 'border-rose-500/45 bg-rose-950/25 text-rose-200 hover:border-rose-400'
-                                : 'border-amber-500/40 bg-zinc-900/90 text-zinc-100 hover:border-amber-400 hover:bg-amber-950/35'
-                            }`}
-                          >
-                            <span className={isLockedExit ? 'text-rose-300' : 'text-amber-300'}>
-                              {isLockedExit ? '🔒' : '🚪'}
-                            </span>
-                            <span className="max-w-[180px] truncate">{fog.title}</span>
-                            {!fog.revealed && (
-                              <span className="rounded bg-zinc-800 px-1 font-mono text-[8px] uppercase text-zinc-400">
-                                unexplored
-                              </span>
-                            )}
-                            {multiVote && voteCount > 0 && (
-                              <span className="rounded bg-emerald-500/20 px-1 font-mono text-[9px] font-bold text-emerald-200">
-                                {voteCount}/{onlineAccountIds.length}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
-
-            {/* Special Round Beat Banner (Loot Round, Bonus Round, Breather, Ambush, Climax) */}
+        {/* Special Round Beat Banner (Loot Round, Bonus Round, Breather, Ambush, Climax) */}
             {!disconnectedGuest && activeScenePhase !== 'standard' && world?.scene?.phaseNote && (
               <div
                 className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
@@ -1016,38 +738,23 @@ export function Composer({ onOpenOoc }: ComposerProps) {
                   </span>
                 )}
 
-                {isRoundRobin ? (
-                  <button
-                    type="button"
-                    disabled={icLocked}
-                    onClick={handlePass}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 hover:text-white disabled:opacity-40"
-                    title="Hold position and pass your turn to the next player"
-                  >
-                    <SkipForward className="h-3.5 w-3.5" />
-                    Pass Turn
-                  </button>
-                ) : (
-                  <>
-                    {world?.triggerMode === 'all_acted' && freeformTracker.totalPlayers > 1 && (
-                      <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs">
-                        {freeformTracker.waitingNames.length > 0
-                          ? `Waiting on: ${freeformTracker.waitingNames.join(', ')}`
-                          : 'All players acted'}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      disabled={aiBusy || disconnectedGuest}
-                      onClick={() => void triggerGm('respond')}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-                      title="Ask the AI Game Master to narrate the next scene"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Ask GM
-                    </button>
-                  </>
+                {world?.triggerMode === 'all_acted' && freeformTracker.totalPlayers > 1 && (
+                  <span className="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs">
+                    {freeformTracker.waitingNames.length > 0
+                      ? `Waiting on: ${freeformTracker.waitingNames.join(', ')}`
+                      : 'All players acted'}
+                  </span>
                 )}
+                <button
+                  type="button"
+                  disabled={aiBusy || disconnectedGuest}
+                  onClick={() => void triggerGm('respond')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                  title="Ask the AI Game Master to narrate the next scene"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Ask GM
+                </button>
               </div>
             </div>
 
@@ -1102,8 +809,6 @@ export function Composer({ onOpenOoc }: ComposerProps) {
               </button>
             </div>
             </div>
-          </>
-        )}
       </div>
     </div>
   );

@@ -32,7 +32,7 @@ import {
 } from '../services/storage/localStore';
 import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import type { DicePresetId, GameMode, GmTriggerMode, WorldSchema } from '../types/rpg';
+import type { DicePresetId, GmTriggerMode, WorldSchema } from '../types/rpg';
 import { generateRoomId } from '../utils/invite';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
@@ -72,9 +72,7 @@ export function LobbyView({
   const [tab, setTab] = useState<LobbyTab>(initialJoinRoomId ? 'join' : 'host');
 
   // Host session config
-  const [gameMode, setGameMode] = useState<GameMode>('adventure');
   const [dicePreset, setDicePreset] = useState<DicePresetId>('2d6');
-  const [turnTimerSec, setTurnTimerSec] = useState<number>(90);
   const [maxTurnChars, setMaxTurnChars] = useState<number>(350);
   const [triggerMode, setTriggerMode] = useState<GmTriggerMode>('all_acted');
   const [showAdvancedStory, setShowAdvancedStory] = useState(false);
@@ -482,10 +480,10 @@ export function LobbyView({
         memoryNotes: memoryNotes.trim(),
         ...(preset?.world.ruleset ? { ruleset: preset.world.ruleset } : {}),
         schema: ensureWorldSchema(worldSchema),
-        gameMode,
+        gameMode: 'adventure',
         dicePreset,
         triggerMode,
-        turnTimerSec,
+        turnTimerSec: 0,
         maxTurnChars,
         roomLocked: false,
         publicListing,
@@ -1097,12 +1095,8 @@ export function LobbyView({
             </div>
 
             <HostSetupPanel
-              gameMode={gameMode}
-              onGameModeChange={setGameMode}
               dicePreset={dicePreset}
               onDicePresetChange={setDicePreset}
-              turnTimerSec={turnTimerSec}
-              onTurnTimerSecChange={setTurnTimerSec}
               maxTurnChars={maxTurnChars}
               onMaxTurnCharsChange={setMaxTurnChars}
               triggerMode={triggerMode}

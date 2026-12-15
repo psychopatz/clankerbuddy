@@ -71,7 +71,6 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
   const entries = useRpgStore((s) => s.entries);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const summarizeStoryToMemory = useRpgStore((s) => s.summarizeStoryToMemory);
-  const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
   const submitEntry = useRpgStore((s) => s.submitEntry);
   const lootCorpseAction = useRpgStore((s) => s.lootCorpseAction);
   const tradeWithNpcAction = useRpgStore((s) => s.tradeWithNpcAction);
@@ -446,24 +445,14 @@ export function WorldTab({ onOpenMapModal }: { onOpenMapModal?: () => void }) {
                       )}
                     </div>
                     {isLocked ? (
-                      <button
-                        type="button"
-                        disabled={aiBusy || isDead}
-                        onClick={() => travelToMapNode(ex.toNodeId)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
-                      >
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[9px] font-semibold text-amber-200">
                         <KeyRound className="h-2.5 w-2.5" />
-                        Unlock &amp; Go
-                      </button>
+                        Locked
+                      </span>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={aiBusy || isDead}
-                        onClick={() => travelToMapNode(ex.toNodeId)}
-                        className="shrink-0 rounded border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40"
-                      >
-                        Move
-                      </button>
+                      <span className="shrink-0 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9px] text-emerald-300">
+                        Open Path
+                      </span>
                     )}
                   </div>
                 );

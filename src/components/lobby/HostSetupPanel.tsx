@@ -10,17 +10,13 @@ import {
 } from 'lucide-react';
 import { DICE_PRESETS } from '../../services/rpg/mechanics';
 import { useRpgStore } from '../../store/useRpgStore';
-import type { DicePresetId, GameMode, GmTriggerMode } from '../../types/rpg';
+import type { DicePresetId, GmTriggerMode } from '../../types/rpg';
 import { generatePassphrase, generateRoomId } from '../../utils/invite';
 import { ModelQuickPicker } from '../ModelQuickPicker';
 
 interface HostSetupPanelProps {
-  gameMode: GameMode;
-  onGameModeChange: (mode: GameMode) => void;
   dicePreset: DicePresetId;
   onDicePresetChange: (preset: DicePresetId) => void;
-  turnTimerSec: number;
-  onTurnTimerSecChange: (sec: number) => void;
   maxTurnChars: number;
   onMaxTurnCharsChange: (chars: number) => void;
   triggerMode: GmTriggerMode;

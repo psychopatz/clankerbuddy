@@ -163,14 +163,8 @@ export function getVisibleMapNodeIds(map: CampaignMap): Set<string> {
  */
 export function SectorMapView({
   map,
-  onTravel,
-  onVote,
-  onlineCount = 1,
-  myAccountId,
   playerNodeId,
   participants,
-  isHost = false,
-  disabled = false,
 }: SectorMapViewProps) {
   const active =
     (playerNodeId ? map.nodes.find((n) => n.id === playerNodeId) : undefined) ??
@@ -210,19 +204,6 @@ export function SectorMapView({
   const svgWidth = Math.max(318, COL_START_X * 2 + maxLayer * COL_STEP_X);
   const sectorNum = map.sectorNumber ?? 1;
   const isSandbox = map.mapMode === 'sandbox';
-  const isMultiplayerVote = onlineCount > 1 && Boolean(onVote);
-  const votesByNode = new Map<string, number>();
-  for (const targetId of Object.values(map.pathVotes ?? {})) {
-    votesByNode.set(targetId, (votesByNode.get(targetId) ?? 0) + 1);
-  }
-  const myVote = myAccountId ? map.pathVotes?.[myAccountId] : undefined;
-  const handleSelectNode = (nodeId: string) => {
-    if (isMultiplayerVote) {
-      onVote?.(nodeId);
-    } else {
-      onTravel?.(nodeId);
-    }
-  };
 
   return (
     <div className="space-y-2 rounded-xl border border-zinc-800/85 bg-zinc-950/75 p-2.5">
@@ -319,18 +300,11 @@ export function SectorMapView({
             const isCurrent = node.id === active?.id;
             const isAvailable = availableIds.has(node.id);
             const isFrontierLocked = !node.visited && !isAvailable;
-            const canClick = Boolean(isAvailable && onTravel && !disabled);
             const ringColor = fog.revealed ? style.ring : '#94a3b8';
             const fillColor = fog.revealed ? style.fill : '#18181b';
 
             return (
-              <g
-                key={node.id}
-                onClick={() => {
-                  if (canClick) handleSelectNode(node.id);
-                }}
-                className={canClick ? 'cursor-pointer' : 'cursor-default'}
-              >
+              <g key={node.id} className="cursor-default">
                 <title>
                   {!fog.revealed
                     ? `${fog.title} (Unexplored) — Step inside or attempt a Brutal Scout (4 Dice) check to reveal.`
@@ -445,86 +419,6 @@ export function SectorMapView({
           )}
         </svg>
       </div>
-
-      {/* Clickable Unlocked Paths Preview (Supports Solo Direct Travel & Multiplayer Path Voting) */}
-      {availableNext.length > 0 && (onTravel || onVote) && (
-        <div className="space-y-1.5 pt-0.5">
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-            <span>
-              {isMultiplayerVote
-                ? 'Path Unlocked — Vote Next Room:'
-                : 'Path Unlocked — Choose Next Room:'}
-            </span>
-            {isMultiplayerVote && (
-              <span className="font-mono text-[9px] text-zinc-400">
-                Majority / Host Go
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-1 gap-1.5">
-            {availableNext.map((next) => {
-              const exitForNext = active?.exits?.find((ex) => ex.toNodeId === next.id);
-              const fog = getFogSafeNodeDisplay(next, exitForNext);
-              const st = getNodeKindStyle(next.kind);
-              const voteCount = votesByNode.get(next.id) ?? 0;
-              const votedByMe = myVote === next.id;
-              return (
-                <div
-                  key={next.id}
-                  className={`flex items-stretch gap-1 rounded-lg border transition ${
-                    votedByMe
-                      ? 'border-emerald-400/70 bg-emerald-950/30'
-                      : 'border-amber-500/40 bg-zinc-900/90 hover:border-amber-400 hover:bg-amber-950/25'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => handleSelectNode(next.id)}
-                    className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left text-[11px] disabled:opacity-45"
-                  >
-                    {fog.revealed ? (
-                      <span
-                        className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${st.badge}`}
-                      >
-                        <NodeKindIcon kind={next.kind} className="h-2.5 w-2.5" />
-                        {st.label}
-                      </span>
-                    ) : (
-                      <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-zinc-600/60 bg-zinc-800/80 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-zinc-300">
-                        <HelpCircle className="h-2.5 w-2.5" />
-                        Unexplored
-                      </span>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-semibold text-zinc-100">{fog.title}</span>
-                        {isMultiplayerVote && voteCount > 0 && (
-                          <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
-                            {voteCount}/{onlineCount}
-                          </span>
-                        )}
-                      </div>
-                      <div className="truncate text-[10px] text-zinc-400">{fog.subtitle}</div>
-                    </div>
-                  </button>
-                  {isMultiplayerVote && isHost && onTravel && (
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => onTravel(next.id)}
-                      className="shrink-0 rounded-r-lg border-l border-zinc-800 bg-amber-500/15 px-2 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
-                      title="Host tie-break: travel immediately"
-                    >
-                      Go
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {/* Legend */}
       <div className="flex flex-wrap items-center gap-2 text-[9px] text-zinc-500">

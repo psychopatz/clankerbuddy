@@ -178,7 +178,6 @@ export function BodyInspectorPanel() {
   const craftRecipeAction = useRpgStore((s) => s.craftRecipeAction);
   const catchBreathAction = useRpgStore((s) => s.catchBreathAction);
   const workJobShiftAction = useRpgStore((s) => s.workJobShiftAction);
-  const travelToMapNode = useRpgStore((s) => s.travelToMapNode);
   const aiStatus = useRpgStore((s) => s.aiStatus);
   const respawnNewSurvivorAction = useRpgStore((s) => s.respawnNewSurvivorAction);
 
@@ -1541,14 +1540,9 @@ export function BodyInspectorPanel() {
                                 Here now
                               </span>
                             ) : walkPath && walkPath.length >= 2 ? (
-                              <button
-                                type="button"
-                                disabled={aiBusy || isDead}
-                                onClick={() => travelToMapNode(npcNode!.id)}
-                                className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
-                              >
-                                👣 Walk ({walkPath.length - 1}h)
-                              </button>
+                              <span className="font-mono text-[9px] text-amber-300/80">
+                                {walkPath.length - 1} {walkPath.length - 1 === 1 ? 'area' : 'areas'} away
+                              </span>
                             ) : null}
                           </div>
                           <NpcTraitRow

@@ -1,20 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check,
-  Clock,
   CloudRain,
   Flame,
   Lock,
   MapPin,
   Moon,
-  PauseCircle,
-  PenLine,
-  Play,
-  SkipForward,
   Sparkles,
   Sun,
-  Swords,
   Target,
   Thermometer,
 } from 'lucide-react';
@@ -25,39 +18,22 @@ import {
   getDaylightPhase,
 } from '../services/sim/clock';
 import { cleanRoomTitleForDisplay } from '../services/rpg/storybook';
-import { buildTurnOrderRibbonSlots } from '../services/sim/primitives';
 import { getPlayerNode } from '../services/sim/worldGraph';
 import { checkForecastAccess, resolveActiveWeatherDef } from '../services/sim/worldSchema';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
-import { AvatarBadge } from './AvatarBadge';
 import { MoodleStrip } from './MoodleStrip';
 import { SchemaIcon } from './SchemaIcon';
-
-function formatCountdown(deadlineAt: number | null, now: number): string | null {
-  if (!deadlineAt) return null;
-  const remainingSec = Math.max(0, Math.ceil((deadlineAt - now) / 1000));
-  const mins = Math.floor(remainingSec / 60);
-  const secs = remainingSec % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
 
 export function RoundHud() {
   const uiSettings = useRpgStore((s) => s.uiSettings);
   const timeFormat = uiSettings.timeFormat ?? '12h';
   const world = useRpgStore((s) => s.world);
-  const role = useRpgStore((s) => s.role);
-  const roundState = useRpgStore((s) => s.roundState);
   const participants = useRpgStore((s) => s.participants);
-  const typingPeers = useRpgStore((s) => s.typingPeers);
   const activeAccount = useRpgStore(getActiveAccount);
   const aiStatus = useRpgStore((s) => s.aiStatus);
-  const skipActiveTurn = useRpgStore((s) => s.skipActiveTurn);
-  const resumePausedRound = useRpgStore((s) => s.resumePausedRound);
-  const forceResolveRound = useRpgStore((s) => s.forceResolveRound);
 
   const submitEntry = useRpgStore((s) => s.submitEntry);
   const spendForecastMeterCostAction = useRpgStore((s) => s.spendForecastMeterCostAction);
-  const [now, setNow] = useState(() => Date.now());
   const [clockMenuOpen, setClockMenuOpen] = useState(false);
   const [hudExpanded, setHudExpanded] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
@@ -66,30 +42,11 @@ export function RoundHud() {
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({ top: 92, left: 16 });
   const clockBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    if (!world || roundState.phase !== 'collecting' || !roundState.turnDeadlineAt) {
-      return;
-    }
-    const id = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, [world, roundState.phase, roundState.turnDeadlineAt]);
-
   if (!world) return null;
 
-  const isRoundRobin = false;
-  const isHost = role === 'host';
   const aiBusy = aiStatus.state === 'queued' || aiStatus.state === 'generating';
-  const countdown =
-    isRoundRobin && roundState.phase === 'collecting'
-      ? formatCountdown(roundState.turnDeadlineAt, now)
-      : null;
-
   const myAccountId = activeAccount?.id;
   const myProfile = myAccountId ? participants[myAccountId] : undefined;
-  const isMyTurn =
-    isRoundRobin &&
-    roundState.phase === 'collecting' &&
-    roundState.activeTurnAccountId === myAccountId;
   const daylight = getDaylightPhase(world.clock);
   const weather = world.weather;
   const customWeatherDef = resolveActiveWeatherDef(weather, world.schema);
@@ -415,163 +372,6 @@ export function RoundHud() {
 
         {/* Live PZ Moodles & Custom Meter Thresholds Row */}
         {hudExpanded && <MoodleStrip profile={myProfile} schema={world.schema} compact />}
-
-        {/* Compact Row 2 (Round-Robin): Darkest Dungeon Speed Turn-Order Ribbon + Host Pacing Controls */}
-        {hudExpanded && isRoundRobin && (() => {
-          const ribbonSlots = buildTurnOrderRibbonSlots({
-            participants,
-            onlineAccountIds: roundState.turnOrder,
-            myAccountId: activeAccount?.id,
-            world,
-            roundState,
-          });
-          return (
-          <div className="flex items-center justify-between gap-2 border-t border-zinc-800/70 pt-1.5">
-            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
-              <span
-                className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500"
-                title="Darkest Dungeon Initiative Ribbon — ordered highest Effective Speed first (wounds & fatigue shift placement)"
-              >
-                ⚡ Order
-              </span>
-              {ribbonSlots.map((slot, idx) => {
-                const isWriting = slot.kind === 'player' && Boolean(typingPeers[slot.id]);
-                const speedTitle =
-                  slot.speedNotes.length > 0
-                    ? `Effective Speed ${slot.initiative} (${slot.speedNotes.join(', ')})`
-                    : `Effective Speed ${slot.initiative}`;
-
-                return (
-                  <span key={slot.id} className="inline-flex shrink-0 items-center gap-1.5">
-                    {idx > 0 && <span className="text-[10px] text-zinc-600" aria-hidden="true">&rarr;</span>}
-                    <span
-                      title={`${slot.name}${slot.roleHint ? ` (${slot.roleHint})` : ''}${slot.inSameRoom === false && slot.roomTitle ? ` · Elsewhere: ${slot.roomTitle}` : ''} · ${speedTitle}${slot.hpLabel ? ` · ${slot.hpLabel}` : ''}`}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 transition ${
-                        slot.kind === 'enemy'
-                          ? 'border-rose-500/45 bg-rose-950/45 text-rose-200'
-                          : slot.kind === 'ally'
-                            ? 'border-emerald-500/45 bg-emerald-950/40 text-emerald-200'
-                            : slot.isActive
-                              ? 'cb-turn-active border-amber-400/75 bg-amber-500/20 font-semibold text-amber-100'
-                              : slot.hasActed
-                                ? 'border-emerald-500/35 bg-emerald-950/35 text-emerald-300 opacity-75'
-                                : slot.inSameRoom === false
-                                  ? 'border-dashed border-zinc-700 bg-zinc-950/60 text-zinc-400 opacity-70'
-                                  : 'border-zinc-800 bg-zinc-950/80 text-zinc-300'
-                      }`}
-                    >
-                      <span className="font-mono text-[9px] text-zinc-500">{idx + 1}.</span>
-                      {slot.kind === 'enemy' ? (
-                        <Swords className="h-3 w-3 text-rose-400" />
-                      ) : slot.kind === 'ally' ? (
-                        <span className="text-[10px]" title={slot.roleHint || 'Allied Follower'}>🛡️</span>
-                      ) : (
-                        <AvatarBadge
-                          name={slot.name}
-                          color={slot.color}
-                          avatarDataUrl={slot.avatarUrl}
-                          size="xs"
-                        />
-                      )}
-                      <span className="max-w-[96px] truncate">{slot.name}</span>
-                      {slot.kind === 'player' && slot.inSameRoom === false && (
-                        <span className="rounded bg-zinc-800/90 px-1 font-mono text-[8px] uppercase text-zinc-400">
-                          away
-                        </span>
-                      )}
-                      <span
-                        className={`font-mono text-[9px] font-semibold ${
-                          slot.speedDelta < 0
-                            ? 'text-rose-400'
-                            : slot.speedDelta > 0
-                              ? 'text-emerald-300'
-                              : 'text-amber-300/80'
-                        }`}
-                      >
-                        ⚡{slot.initiative}
-                      </span>
-                      {slot.hasActed && <Check className="h-2.5 w-2.5 text-emerald-400" />}
-                      {isWriting && (
-                        <PenLine className="h-2.5 w-2.5 animate-pulse text-amber-300" />
-                      )}
-                      {slot.isActive && countdown && (
-                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-300">
-                          <Clock className="h-2.5 w-2.5" />
-                          {countdown}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                );
-              })}
-
-              <span className="text-zinc-600">&rarr;</span>
-
-              <span
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
-                  roundState.phase === 'resolving' || aiBusy
-                    ? 'animate-pulse border-amber-400/60 bg-amber-500/20 font-semibold text-amber-200'
-                    : 'border-zinc-800 bg-zinc-950/80 text-zinc-400'
-                }`}
-              >
-                <Sparkles className="h-2.5 w-2.5" />
-                GM
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {roundState.pausedReason && (
-                <span
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-950/50 px-2 py-0.5 text-[10px] font-semibold text-amber-200"
-                  title={roundState.pausedReason}
-                >
-                  <PauseCircle className="h-3 w-3 text-amber-400" />
-                  Paused (AFK)
-                </span>
-              )}
-              {isHost && roundState.pausedReason && !aiBusy && (
-                <button
-                  type="button"
-                  onClick={resumePausedRound}
-                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
-                >
-                  <Play className="h-2.5 w-2.5" />
-                  Resume
-                </button>
-              )}
-              {isMyTurn && !roundState.pausedReason && (
-                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                  Your Turn
-                </span>
-              )}
-              {isHost && roundState.phase === 'collecting' && !aiBusy && (
-                <>
-                  {roundState.activeTurnAccountId && (
-                    <button
-                      type="button"
-                      onClick={() => skipActiveTurn('Turn skipped by Host.')}
-                      className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-amber-500/40 hover:text-amber-200"
-                      title="Skip the active player's turn"
-                    >
-                      <SkipForward className="h-2.5 w-2.5" />
-                      Skip
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={forceResolveRound}
-                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25"
-                    title="Resolve the round with the Game Master right now"
-                  >
-                    <Sparkles className="h-2.5 w-2.5" />
-                    Resolve
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-          );
-        })()}
       </div>
     </div>
   );
