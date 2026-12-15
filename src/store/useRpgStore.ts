@@ -2712,7 +2712,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
   const maybeAutoTriggerFreeformGm = () => {
     const state = get();
     if (state.role !== 'host' || !state.world) return;
-    if (state.world.gameMode !== 'freeform' && state.world.gameMode !== 'jrpg_world') return;
+    if (state.world.gameMode !== 'freeform' && state.world.gameMode !== 'adventure') return;
     if (state.aiStatus.state === 'queued' || state.aiStatus.state === 'generating') return;
 
     const mode = state.world.triggerMode;

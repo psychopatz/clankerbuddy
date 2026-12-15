@@ -18,7 +18,7 @@ function makeTestWorld(overrides: Partial<WorldConfig> = {}): WorldConfig {
     openingScene: 'Rain drums against the roof.',
     gmInstructions: 'Be grounded.',
     memoryNotes: '',
-    gameMode: 'jrpg_world',
+    gameMode: 'adventure',
     triggerMode: 'every_turn',
     turnTimerSec: 0,
     maxTurnChars: 350,
@@ -143,7 +143,7 @@ function makeTestActor(overrides: Partial<CharacterProfile> = {}): CharacterProf
   };
 }
 
-describe('spatialWorld (jrpg_world 2D Overworld <-> Interior engine)', () => {
+describe('spatialWorld (adventure 2D Overworld <-> Interior engine)', () => {
   it('resolves genre-agnostic biome palettes from scenario setting & title', () => {
     const cyber = resolveBiomePalette(
       makeTestWorld({ title: 'Neon Spire', setting: 'Cyberpunk megacity of chrome towers and rain' })
@@ -199,13 +199,13 @@ describe('spatialWorld (jrpg_world 2D Overworld <-> Interior engine)', () => {
     expect(nearby.some((e) => e.id === npcMarker.id)).toBe(true);
   });
 
-  it('projects compact 2D spatial context ONLY in jrpg_world mode', () => {
+  it('projects compact 2D spatial context ONLY in adventure mode', () => {
     const actor = makeTestActor();
-    const jrpgWorld = makeTestWorld({ gameMode: 'jrpg_world' });
+    const adventureWorld = makeTestWorld({ gameMode: 'adventure' });
     const roundRobinWorld = makeTestWorld({ gameMode: 'round_robin' });
     const freeformWorld = makeTestWorld({ gameMode: 'freeform' });
 
-    const projection = formatSpatialProjectionForPrompt(jrpgWorld, actor);
+    const projection = formatSpatialProjectionForPrompt(adventureWorld, actor);
     expect(projection).toBeTruthy();
     expect(projection).toContain('Kael');
 

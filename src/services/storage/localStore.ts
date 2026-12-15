@@ -86,8 +86,8 @@ export function normalizeWorldConfig(raw: Partial<WorldConfig> | undefined): Wor
     gameMode:
       raw?.gameMode === 'freeform'
         ? 'freeform'
-        : raw?.gameMode === 'jrpg_world'
-          ? 'jrpg_world'
+        : raw?.gameMode === 'adventure' || (raw?.gameMode as string) === 'jrpg_world'
+          ? 'adventure'
           : 'round_robin',
     triggerMode: trigger,
     turnTimerSec:

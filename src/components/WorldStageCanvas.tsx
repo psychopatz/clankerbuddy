@@ -59,7 +59,7 @@ export function WorldStageCanvas() {
     [world?.npcs, myAccountId]
   );
 
-  // Latest NPC spoken line for floating JRPG speech bubble
+  // Latest NPC spoken line for floating speech bubble
   const latestNpcBubble = useMemo(() => {
     const recent = entries.slice(-3).reverse();
     const hit = recent.find((e) => e.kind === 'dialogue' && e.authorPeerId === 'npc');
@@ -87,7 +87,7 @@ export function WorldStageCanvas() {
 
   // Persist spatialPos to store for LLM Spatial Projection
   useEffect(() => {
-    if (!world || world.gameMode !== 'jrpg_world' || !currentNode) return;
+    if (!world || world.gameMode !== 'adventure' || !currentNode) return;
     updateMySpatialPos({
       mode: viewMode,
       nodeId: currentNode.id,
@@ -141,6 +141,11 @@ export function WorldStageCanvas() {
       if (target.interactAction === 'enter_landmark') {
         if (currentNode && target.refId !== currentNode.id) {
           travelToMapNode(target.refId);
+          // Only shift perspective into the interior if the unified travel pipeline accepted the move
+          const after = useRpgStore.getState();
+          const acctId = getActiveAccount(after)?.id || after.selfPeerId;
+          const movedNodeId = acctId ? after.participants[acctId]?.currentNodeId : undefined;
+          if (movedNodeId !== target.refId) return;
         }
         triggerPerspectiveShift('interior');
         return;
@@ -161,6 +166,10 @@ export function WorldStageCanvas() {
         submitEntry('dialogue', `Hey, got a minute?`, { targetLabel: target.label });
         return;
       }
+      if (target.interactAction === 'use_facility') {
+        submitEntry('action', `Use ${target.label}`, { forceRoll: false });
+        return;
+      }
       if (target.interactAction === 'engage_enemy') {
         submitEntry('action', `Strike ${target.label}`, { targetLabel: target.label });
       }
@@ -170,7 +179,7 @@ export function WorldStageCanvas() {
 
   // WASD / Arrow Keys + E to interact (ignored when typing inside an input/textarea)
   useEffect(() => {
-    if (!world || world.gameMode !== 'jrpg_world' || collapsed) return;
+    if (!world || world.gameMode !== 'adventure' || collapsed) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -344,7 +353,7 @@ export function WorldStageCanvas() {
     participants,
   ]);
 
-  if (!world || world.gameMode !== 'jrpg_world' || !currentNode) return null;
+  if (!world || world.gameMode !== 'adventure' || !currentNode) return null;
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;

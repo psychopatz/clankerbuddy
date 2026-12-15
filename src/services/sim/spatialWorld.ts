@@ -511,13 +511,13 @@ export function findAdjacentInteractables(
 }
 
 /**
- * Compact ~25-token Spatial Projection for the LLM prompt in `jrpg_world` mode.
+ * Compact ~25-token Spatial Projection for the LLM prompt in `adventure` mode.
  */
 export function formatSpatialProjectionForPrompt(
   world: WorldConfig,
   actor: CharacterProfile | undefined
 ): string | null {
-  if (world.gameMode !== 'jrpg_world' || !actor?.spatialPos || !world.campaignMap) return null;
+  if (world.gameMode !== 'adventure' || !actor?.spatialPos || !world.campaignMap) return null;
   const pos: SpatialPosition = actor.spatialPos;
   const node = getPlayerNode(world.campaignMap, actor);
   if (!node) return null;

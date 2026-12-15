@@ -1,8 +1,8 @@
 export type Role = 'host' | 'guest';
 
-export type GameMode = 'round_robin' | 'freeform' | 'jrpg_world';
+export type GameMode = 'round_robin' | 'freeform' | 'adventure';
 
-/** Lightweight 2D spatial position for `jrpg_world` mode (Overworld ↔ Zoomed Interior). */
+/** Lightweight 2D spatial position for `adventure` mode (Overworld ↔ Zoomed Interior). */
 export interface SpatialPosition {
   mode: 'overworld' | 'interior';
   nodeId: string;
@@ -1748,7 +1748,7 @@ export interface CharacterProfile {
   fateTokens?: number;
   /** Explicit flag marking that this character has completed session setup (prevents false modal re-triggers on Resume). */
   setupComplete?: boolean;
-  /** Optional 2D tile coordinate in `jrpg_world` mode (Overworld or zoomed-in Interior). */
+  /** Optional 2D tile coordinate in `adventure` mode (Overworld or zoomed-in Interior). */
   spatialPos?: SpatialPosition;
   /** Display names kept in sync with `gear` for backward compatibility. */
   inventory: string[];

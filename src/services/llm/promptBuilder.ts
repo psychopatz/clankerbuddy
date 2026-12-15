@@ -740,7 +740,7 @@ export function buildLiveWorldTruthBlock(params: {
         lines.push(`  NOT IN THIS ROOM (DO NOT NARRATE HERE): ${absentNpcs.join(', ')}`);
       }
 
-      if (world.gameMode === 'jrpg_world') {
+      if (world.gameMode === 'adventure') {
         for (const rp of roomPlayers) {
           const spatialLine = formatSpatialProjectionForPrompt(world, rp);
           if (spatialLine) {
