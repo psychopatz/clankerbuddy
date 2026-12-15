@@ -24,6 +24,7 @@ export type SceneVignetteState =
       kind: 'object';
       entity: SpatialEntityMarker;
       vignette: string;
+      revealVignette?: string;
       subRoomLabel?: string;
       alreadyDone: boolean;
       searchedNow?: boolean;
@@ -204,8 +205,18 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
   }
 
   // mode === 'object' (Container / Feature Scene Card)
-  const { entity, vignette, subRoomLabel, alreadyDone, searchedNow, foundItemNames, usableItem } = scene;
+  const {
+    entity,
+    vignette,
+    revealVignette,
+    subRoomLabel,
+    alreadyDone,
+    searchedNow,
+    foundItemNames,
+    usableItem,
+  } = scene;
   const isContainer = entity.kind === 'spot';
+  const displayedText = searchedNow && revealVignette ? revealVignette : vignette;
 
   return (
     <div
@@ -249,7 +260,7 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
         </div>
 
         <p className="text-xs leading-relaxed text-slate-200/95 bg-slate-900/65 border border-slate-800/80 rounded-xl p-3">
-          {vignette}
+          {displayedText}
         </p>
 
         {searchedNow && (

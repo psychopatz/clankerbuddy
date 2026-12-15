@@ -9799,7 +9799,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const { system, user } = buildRoomPrebakePrompt(state.world, node);
       const prebakeSettings = {
         ...state.llmSettings,
-        maxLength: Math.min(state.llmSettings.maxLength || 260, 260),
+        maxLength: Math.max(420, Math.min(state.llmSettings.maxLength || 480, 520)),
       };
 
       void generateGmResponse({
@@ -9825,14 +9825,47 @@ export const useRpgStore = create<RpgState>((set, get) => {
             const nextEntry = !n.entryVignette && payload.entry ? payload.entry : n.entryVignette;
             if (nextEntry !== n.entryVignette) changed = true;
             const nextSpots = (n.spots ?? []).map((s) => {
-              if (s.vignette || !payload.spots[s.id]) return s;
-              changed = true;
-              return { ...s, vignette: payload.spots[s.id] };
+              const copy = payload.spots[s.id];
+              if (!copy) return s;
+              const nextName = copy.label && !s.vignette ? copy.label : s.name;
+              const nextVignette = !s.vignette && copy.look ? copy.look : s.vignette;
+              const nextSearchVignette = !s.searchVignette && copy.reveal ? copy.reveal : s.searchVignette;
+              if (
+                nextName !== s.name ||
+                nextVignette !== s.vignette ||
+                nextSearchVignette !== s.searchVignette
+              ) {
+                changed = true;
+                return {
+                  ...s,
+                  name: nextName,
+                  vignette: nextVignette,
+                  searchVignette: nextSearchVignette,
+                };
+              }
+              return s;
             });
             const nextFeatures = (n.features ?? []).map((f) => {
-              if (f.vignette || !payload.features[f.id]) return f;
-              changed = true;
-              return { ...f, vignette: payload.features[f.id] };
+              const copy = payload.features[f.id];
+              if (!copy) return f;
+              const nextName = copy.label && !f.vignette ? copy.label : f.name;
+              const nextVignette = !f.vignette && copy.look ? copy.look : f.vignette;
+              const nextInspectVignette =
+                !f.inspectVignette && copy.reveal ? copy.reveal : f.inspectVignette;
+              if (
+                nextName !== f.name ||
+                nextVignette !== f.vignette ||
+                nextInspectVignette !== f.inspectVignette
+              ) {
+                changed = true;
+                return {
+                  ...f,
+                  name: nextName,
+                  vignette: nextVignette,
+                  inspectVignette: nextInspectVignette,
+                };
+              }
+              return f;
             });
             return {
               ...n,

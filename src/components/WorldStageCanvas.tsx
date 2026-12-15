@@ -19,6 +19,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { getDaylightPhase, getLunarPhaseInfo } from '../services/sim/clock';
+import {
+  buildGroundedObjectLookFallback,
+  buildGroundedObjectRevealFallback,
+} from '../store/slices/prebakeHelpers';
 import { SceneVignetteModal, type SceneVignetteState } from './stage/SceneVignetteModal';
 import { computeEnemyDangerTiles, type GridCoord } from '../services/sim/entityAi';
 import { getFollowersOfAccount } from '../services/sim/npcs';
@@ -114,6 +118,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const toggleSleepAction = useRpgStore((s) => s.toggleSleepAction);
   const advanceSleepingTick = useRpgStore((s) => s.advanceSleepingTick);
   const imageStatus = useRpgStore((s) => s.imageStatus);
+  const llmProvider = useRpgStore((s) => s.llmSettings.provider);
   const requestSceneImage = useRpgStore((s) => s.requestSceneImage);
   const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
   const prebakeRoomVignettes = useRpgStore((s) => s.prebakeRoomVignettes);
@@ -454,16 +459,23 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         const vignette =
           spot?.vignette ||
           feat?.vignette ||
-          feat?.clueText ||
-          (target.kind === 'spot'
-            ? `You pause beside ${target.label}${subRoom ? ` in the ${subRoom}` : ''}, sizing up whatever usable supplies might still be tucked inside.`
-            : `You take a closer look at ${target.label}${subRoom ? ` in the ${subRoom}` : ''}, checking for hidden mechanisms, clues, or structural wear.`);
+          buildGroundedObjectLookFallback({
+            kind: target.kind,
+            label: spot?.name || feat?.name || target.label,
+            spot,
+            feature: feat,
+            subRoom,
+          });
         setPromptTarget(null);
         setPromptPeerId(null);
         setSceneModal({
           kind: 'object',
-          entity: target,
+          entity: {
+            ...target,
+            label: spot?.name || feat?.name || target.label,
+          },
           vignette,
+          revealVignette: spot?.searchVignette || feat?.inspectVignette,
           subRoomLabel: subRoom,
           alreadyDone: Boolean(spot?.searched || feat?.inspected || target.searched),
         });
@@ -480,17 +492,35 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     if (!world || world.gameMode !== 'adventure' || !currentNode) return;
     if (viewMode !== 'interior') return;
     prebakeRoomVignettes(currentNode.id);
-    if (
-      !currentNode.entrySeenByAccountIds?.includes(myAccountId) &&
-      panel.kind === 'closed' &&
-      !combatActive
-    ) {
-      setSceneModal((prev) => {
-        if (prev?.kind === 'area_entry' && prev.node.id === currentNode.id) {
+    // Live-sync an open object card if background LLM pre-bake finishes while it's open
+    setSceneModal((prev) => {
+      if (prev?.kind === 'object') {
+        const spot = currentNode.spots?.find((s) => s.id === prev.entity.refId);
+        const feat = currentNode.features?.find((f) => f.id === prev.entity.refId);
+        const nextLabel = spot?.name || feat?.name || prev.entity.label;
+        const nextVignette = spot?.vignette || feat?.vignette || prev.vignette;
+        const nextReveal = spot?.searchVignette || feat?.inspectVignette || prev.revealVignette;
+        if (
+          nextLabel !== prev.entity.label ||
+          nextVignette !== prev.vignette ||
+          nextReveal !== prev.revealVignette
+        ) {
           return {
             ...prev,
-            node: currentNode,
+            entity: { ...prev.entity, label: nextLabel },
+            vignette: nextVignette,
+            revealVignette: nextReveal,
           };
+        }
+        return prev;
+      }
+      if (
+        !currentNode.entrySeenByAccountIds?.includes(myAccountId) &&
+        panel.kind === 'closed' &&
+        !combatActive
+      ) {
+        if (prev?.kind === 'area_entry' && prev.node.id === currentNode.id) {
+          return { ...prev, node: currentNode };
         }
         if (prev) return prev;
         return {
@@ -499,14 +529,18 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           weatherLabel: world.weather?.customLabel || world.weather?.kind || 'Clear',
           tempC: world.weather?.ambientTempC ?? 17,
         };
-      });
-    }
+      }
+      return prev;
+    });
   }, [
     world?.gameMode,
     currentNode?.id,
     currentNode?.imageDataUrl,
     currentNode?.entryVignette,
     currentNode?.entrySeenByAccountIds,
+    currentNode?.spots,
+    currentNode?.features,
+    llmProvider,
     viewMode,
     myAccountId,
     panel.kind,
@@ -826,6 +860,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             const freshState = useRpgStore.getState();
             const freshNode = freshState.world?.campaignMap?.nodes.find((n) => n.id === currentNode?.id);
             const freshSpot = freshNode?.spots?.find((s) => s.id === target.refId);
+            const freshFeat = freshNode?.features?.find((f) => f.id === target.refId);
             const freshGear = freshState.participants[myAccountId]?.gear ?? [];
             const foundNames = freshSpot?.foundItemNames ?? [];
             const usable =
@@ -837,10 +872,20 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     item.kind === 'medical' ||
                     item.kind === 'consumable')
               ) ?? null;
+            const revealText =
+              freshSpot?.searchVignette ||
+              freshFeat?.inspectVignette ||
+              buildGroundedObjectRevealFallback({
+                kind: target.kind === 'spot' ? 'spot' : 'feature',
+                label: freshSpot?.name || freshFeat?.name || target.label,
+                foundItemNames: foundNames,
+                feature: freshFeat,
+              });
             setSceneModal((prev) =>
               prev && prev.kind === 'object'
                 ? {
                     ...prev,
+                    revealVignette: revealText,
                     alreadyDone: true,
                     searchedNow: true,
                     foundItemNames: foundNames,
@@ -1938,6 +1983,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               (n) => n.id === currentNode?.id
             );
             const freshSpot = freshNode?.spots?.find((s) => s.id === target.refId);
+            const freshFeat = freshNode?.features?.find((f) => f.id === target.refId);
             const freshGear = freshState.participants[myAccountId]?.gear ?? [];
             const foundNames = freshSpot?.foundItemNames ?? [];
             const usable =
@@ -1949,10 +1995,20 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     item.kind === 'medical' ||
                     item.kind === 'consumable')
               ) ?? null;
+            const revealText =
+              freshSpot?.searchVignette ||
+              freshFeat?.inspectVignette ||
+              buildGroundedObjectRevealFallback({
+                kind: target.kind === 'spot' ? 'spot' : 'feature',
+                label: freshSpot?.name || freshFeat?.name || target.label,
+                foundItemNames: foundNames,
+                feature: freshFeat,
+              });
             setSceneModal((prev) =>
               prev && prev.kind === 'object'
                 ? {
                     ...prev,
+                    revealVignette: revealText,
                     alreadyDone: true,
                     searchedNow: true,
                     foundItemNames: foundNames,

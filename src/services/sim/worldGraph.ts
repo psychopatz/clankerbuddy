@@ -339,7 +339,10 @@ export function inferNodeRenewable(
  * Deterministically builds 3–4 grounded searchable container spots for a room
  * based on its place type so scavenging & GM narration always agree on WHERE items were found.
  */
-export function generateRoomSpotsForNode(node: Pick<CampaignMapNode, 'id' | 'title' | 'kind'>): RoomLootSpot[] {
+export function generateRoomSpotsForNode(
+  node: Pick<CampaignMapNode, 'id' | 'title' | 'kind'>,
+  schema?: WorldSchema
+): RoomLootSpot[] {
   const hay = `${node.title} ${node.kind}`.toLowerCase();
   let specs: Array<{ name: string; category: RoomLootSpot['category'] }>;
 
@@ -400,12 +403,51 @@ export function generateRoomSpotsForNode(node: Pick<CampaignMapNode, 'id' | 'tit
     ];
   }
 
-  return specs.map((sp, i) => ({
-    id: `spot-${node.id}-${i}`,
-    name: sp.name,
-    category: sp.category,
-    searched: false,
-  }));
+  const hashStr = (s: string): number => {
+    let h = 2166136261;
+    for (let idx = 0; idx < s.length; idx += 1) {
+      h ^= s.charCodeAt(idx);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  };
+
+  return specs.map((sp, i) => {
+    const id = `spot-${node.id}-${i}`;
+    const seed = hashStr(`${id}:${node.title}:${sp.name}`);
+    const hasLoot = (seed % 100) < 78;
+    let plannedLoot: GearItem[] = [];
+    if (hasLoot) {
+      const customPool = schema?.customItems ?? [];
+      if (customPool.length > 0 && (seed >>> 8) % 10 < 7) {
+        const picked = customPool[(seed >>> 12) % customPool.length];
+        plannedLoot = [
+          {
+            ...picked,
+            id: `plan-${id}`,
+            equipped: false,
+            tags: [...(picked.tags ?? [])],
+            ...(picked.meterDeltas ? { meterDeltas: { ...picked.meterDeltas } } : {}),
+            ...(picked.nutrition ? { nutrition: { ...picked.nutrition } } : {}),
+            ...(picked.clothing ? { clothing: { ...picked.clothing, covers: [...picked.clothing.covers] } } : {}),
+          },
+        ];
+      } else {
+        const tableKey =
+          sp.category === 'tools' || sp.category === 'gear' ? 'materials' : sp.category;
+        const builders = SCAVENGE_LOOT_TABLE[tableKey] ?? SCAVENGE_LOOT_TABLE.food;
+        const built = builders[(seed >>> 12) % builders.length]();
+        plannedLoot = [{ ...built, id: `plan-${id}` }];
+      }
+    }
+    return {
+      id,
+      name: sp.name,
+      category: sp.category,
+      searched: false,
+      plannedLoot,
+    };
+  });
 }
 
 export function ensureWorldGraph(
@@ -544,24 +586,24 @@ export function ensureWorldGraph(
             if (firstForward) {
               list.push({
                 id: `feat-${node.id}-route1`,
-                name: node.entities[2]?.name || 'Partially Blocked Passageway',
+                name: node.entities[2]?.name || 'A Partially Blocked Passage',
                 kind: 'door',
                 inspected: firstForward.discovered,
                 revealsExitTo: firstForward.toNodeId,
                 clueText: firstForward.locked
                   ? firstForward.puzzleHint
-                  : `Uncovers an unexplored passage: ${firstForward.passageLabel || 'Passage Ahead'}.`,
+                  : `Leads toward ${firstForward.passageLabel || 'an unexplored passage'}.`,
               });
             }
 
             if (secondForward) {
               list.push({
                 id: `feat-${node.id}-route2`,
-                name: 'Side Maintenance Hatch / Flanking Route',
+                name: 'A Semi-Open Maintenance Hatch',
                 kind: 'door',
                 inspected: secondForward.discovered,
                 revealsExitTo: secondForward.toNodeId,
-                clueText: `Uncovers an alternate passage: ${secondForward.passageLabel || 'Side Route'}.`,
+                clueText: `Opens onto ${secondForward.passageLabel || 'a narrow side passage'}.`,
               });
             }
 
@@ -649,7 +691,7 @@ export function ensureWorldGraph(
         : []);
 
     const spots: RoomLootSpot[] =
-      node.spots && node.spots.length > 0 ? node.spots : generateRoomSpotsForNode(node);
+      node.spots && node.spots.length > 0 ? node.spots : generateRoomSpotsForNode(node, world?.schema);
     const renewable = inferNodeRenewable(node, world?.schema);
 
     return {
@@ -1198,7 +1240,7 @@ export function scavengeCurrentRoom(params: {
   const spots: RoomLootSpot[] =
     current.spots && current.spots.length > 0
       ? current.spots.map((s) => ({ ...s, foundItemNames: s.foundItemNames ? [...s.foundItemNames] : undefined }))
-      : generateRoomSpotsForNode(current);
+      : generateRoomSpotsForNode(current, params.schema);
 
   const qSpot = (params.spotNameOrId || '').trim().toLowerCase();
   const targetSpot =
@@ -1243,6 +1285,18 @@ export function scavengeCurrentRoom(params: {
   });
 
   const drawRoomLootItem = (preferCustom = true): GearItem => {
+    if (targetSpot?.plannedLoot && targetSpot.plannedLoot.length > 0) {
+      const planned = targetSpot.plannedLoot[0];
+      return {
+        ...planned,
+        id: makeUid('scav-plan'),
+        equipped: false,
+        tags: [...(planned.tags ?? [])],
+        ...(planned.meterDeltas ? { meterDeltas: { ...planned.meterDeltas } } : {}),
+        ...(planned.nutrition ? { nutrition: { ...planned.nutrition } } : {}),
+        ...(planned.clothing ? { clothing: { ...planned.clothing, covers: [...planned.clothing.covers] } } : {}),
+      };
+    }
     const customPool = params.schema?.customItems ?? [];
     if (preferCustom && customPool.length > 0 && rng() < 0.8) {
       const picked = customPool[Math.floor(rng() * customPool.length)];

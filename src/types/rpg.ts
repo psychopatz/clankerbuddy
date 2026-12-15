@@ -1503,8 +1503,10 @@ export interface RoomFeature {
   /** Hidden exit revealed upon inspecting this feature. */
   revealsExitTo?: string;
   clueText?: string;
-  /** Pre-baked atmospheric LLM vignette describing this feature on first interaction. */
+  /** Pre-baked atmospheric LLM vignette describing the physical object before inspecting. */
   vignette?: string;
+  /** Pre-baked atmospheric LLM reveal describing what close inspection uncovers. */
+  inspectVignette?: string;
 }
 
 export interface RoomCorpse {
@@ -1603,8 +1605,12 @@ export interface RoomLootSpot {
   searched: boolean;
   foundItemNames?: string[];
   pickedClean?: boolean;
-  /** Pre-baked atmospheric LLM vignette describing this container/loot spot on interaction. */
+  /** Deterministically pre-rolled loot stored in this container so LLM pre-bake can ground visual hints. */
+  plannedLoot?: GearItem[];
+  /** Pre-baked atmospheric LLM vignette describing the physical container before opening. */
   vignette?: string;
+  /** Pre-baked atmospheric LLM reveal describing opening the container and finding its contents. */
+  searchVignette?: string;
 }
 
 export interface CampaignMapNode {
