@@ -11,13 +11,16 @@ import {
   BODY_PART_CATALOG,
   BODY_PART_ORDER,
   ensureBodyState,
+  inflictWound,
   treatBodyWound,
 } from './body';
 import { getDaylightPhase } from './clock';
 import { CRAFT_RECIPES, executeCraftRecipe } from './crafting';
-import { tearClothingToRags, toggleEquipItem } from './equipment';
+import { getPartClothingProtection, tearClothingToRags, toggleEquipItem } from './equipment';
+import { detectDeliberateHarmIntent } from '../rpg/mechanics';
 import { consumeNutritionItem, ensurePhysiologyNeeds } from './physiology';
 import { executeNpcTrade, getNpcsInRoom, recruitOrDismissFollower } from './npcs';
+import { getActorBasePrimitives } from './primitives';
 import { awardSkillXp, ensureCharacterSkills } from './skills';
 import {
   ensureWorldGraph,
@@ -27,7 +30,7 @@ import {
   scavengeCurrentRoom,
   unlockRoomExit,
 } from './worldGraph';
-import { applyItemMeterDeltas } from './worldSchema';
+import { applyItemMeterDeltas, resolveAfflictionDisplayName } from './worldSchema';
 
 function escapeRx(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -144,14 +147,17 @@ export interface CompiledIntentResult {
   mutated: boolean;
   /** Optional proximity or missing-supply warning to show cleanly. */
   warnings: string[];
+  /** True when the action is self-harm/PvP or non-constructive and must NOT grant +1 Objective. */
+  blockObjectiveProgress?: boolean;
 }
 
 /**
  * Unified Natural-Language Intent Compiler (Single-Pipeline Engine Law):
  * Parses grounded emergent actions ("I give Bob my apple", "I bandage Bob's arm",
  * "I eat dry rations", "I put on the fur jacket", "I craft a splint", "I inspect the desk",
- * "I unlock the door") and executes them atomically against canonical engine state so
- * typed text and UI buttons run through the EXACT same simulation truth!
+ * "I unlock the door", as well as deliberate self-harm / PvP trauma) and executes them
+ * atomically against canonical engine state so typed text and UI buttons run through the
+ * EXACT same simulation truth!
  */
 export function compileAndExecuteTextIntents(params: {
   text: string;
@@ -159,6 +165,7 @@ export function compileAndExecuteTextIntents(params: {
   actor: CharacterProfile;
   participants: Record<string, CharacterProfile>;
   world: WorldConfig;
+  targetAccountId?: string;
 }): CompiledIntentResult {
   const { text, kind } = params;
   let actor: CharacterProfile = { ...params.actor, gear: params.actor.gear.map((g) => ({ ...g })) };
@@ -168,12 +175,124 @@ export function compileAndExecuteTextIntents(params: {
   const warnings: string[] = [];
   let extraMinutes = 0;
   let mutated = false;
+  let blockObjectiveProgress = false;
 
   if (kind !== 'action' || actor.body?.deceased) {
     return { actor, updatedPeers, world, deltas, extraMinutes, mutated, warnings };
   }
 
   const lower = text.toLowerCase();
+
+  // 0. DELIBERATE SELF-HARM / MUTUAL HARM / PvP TRAUMA
+  // Ensures actions like "*kills self*" or "*banging our heads into the concrete*" inflict real
+  // 17-part PZ anatomical wounds, lower HP, and NEVER falsely award "+1 Obj"!
+  {
+    const actorNode = getPlayerNodeId(world.campaignMap, actor);
+    const explicitTarget =
+      params.targetAccountId && params.targetAccountId !== actor.accountId
+        ? params.participants[params.targetAccountId] ?? null
+        : null;
+    const explicitInRoom =
+      explicitTarget && getPlayerNodeId(world.campaignMap, explicitTarget) === actorNode
+        ? explicitTarget
+        : null;
+    const mentioned = explicitInRoom
+      ? { ally: explicitInRoom }
+      : resolveMentionedAlly(text, actor, params.participants, world.campaignMap);
+    const harmAlly = mentioned.ally;
+    const harm = detectDeliberateHarmIntent({
+      text,
+      targetIsAlly: Boolean(harmAlly),
+    });
+
+    if (harm.kind !== 'none') {
+      blockObjectiveProgress = true;
+      const protScale = world.schema?.odds?.clothingProtectionScale ?? 1.0;
+      const customLabel = resolveAfflictionDisplayName(harm.woundType, world.schema);
+
+      const applyHarmTo = (victim: CharacterProfile, isSelf: boolean): CharacterProfile => {
+        const prevHp = victim.hp;
+        const vit = getActorBasePrimitives(victim).vitality;
+        const prot = isSelf
+          ? { protection: 0, item: null }
+          : getPartClothingProtection(victim.gear, harm.partId);
+        let res = inflictWound({
+          body: ensureBodyState(victim.body),
+          partId: harm.partId,
+          baseType: harm.woundType,
+          severity: harm.severity,
+          cause: text.slice(0, 80),
+          displayName: customLabel,
+          clothingProtection: Math.round(prot.protection * protScale),
+          clothingItemName: prot.item?.name,
+          vitalityLevel: vit,
+          currentMinute: world.clock?.totalMinutes ?? 0,
+        });
+        // Severe lethal self-harm deals a second trauma impact on the vital part
+        if (harm.lethalAttempt && isSelf && !res.body.deceased) {
+          res = inflictWound({
+            body: res.body,
+            partId: harm.partId,
+            baseType: harm.woundType,
+            severity: 4,
+            cause: text.slice(0, 80),
+            displayName: customLabel,
+            clothingProtection: 0,
+            vitalityLevel: vit,
+            currentMinute: world.clock?.totalMinutes ?? 0,
+          });
+        }
+        const nextHp = Math.round(res.body.overallHealth);
+        const hpDiff = nextHp - prevHp;
+        const nextCond = res.body.deceased
+          ? 'Deceased'
+          : res.body.incapacitated
+            ? 'Downed'
+            : res.wound
+              ? 'Wounded'
+              : victim.condition;
+        deltas.push({
+          actorAccountId: victim.accountId,
+          actorName: victim.name,
+          summary: `${res.summary} (${nextHp}/100 HP${
+            nextCond === 'Deceased' ? ' — DECEASED' : nextCond === 'Downed' ? ' — DOWNED' : ''
+          })`,
+          hpDelta: hpDiff !== 0 ? hpDiff : undefined,
+          conditionSet: nextCond !== victim.condition ? nextCond : undefined,
+        });
+        return {
+          ...victim,
+          body: res.body,
+          hp: nextHp,
+          maxHp: 100,
+          condition: nextCond,
+        };
+      };
+
+      if (harm.kind === 'self_harm' || harm.kind === 'mutual_harm') {
+        actor = applyHarmTo(actor, true);
+        mutated = true;
+      }
+      if ((harm.kind === 'pvp_harm' || harm.kind === 'mutual_harm') && harmAlly) {
+        const peerBase = updatedPeers[harmAlly.accountId] ?? harmAlly;
+        updatedPeers[harmAlly.accountId] = applyHarmTo(peerBase, harm.kind === 'mutual_harm');
+        mutated = true;
+      }
+      if (mutated) {
+        extraMinutes += 3;
+        return {
+          actor,
+          updatedPeers,
+          world,
+          deltas,
+          extraMinutes,
+          mutated,
+          warnings,
+          blockObjectiveProgress,
+        };
+      }
+    }
+  }
 
   // 1. GIVE / PASS / HAND ITEM TO ALLY ("I give Bob my apple")
   if (/\b(give|hand|pass|toss|share|offer)\b/.test(lower)) {

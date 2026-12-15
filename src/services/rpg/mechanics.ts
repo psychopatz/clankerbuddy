@@ -1,4 +1,5 @@
 import type {
+  BodyPartId,
   CallMatchKind,
   CharacterAbility,
   CharacterProfile,
@@ -6,13 +7,17 @@ import type {
   DiceRoll,
   DiceSpec,
   GearItem,
+  PrimitiveId,
   RiskAssessment,
   RollBand,
   RollModifierItem,
   RoundState,
+  SkillId,
   SubmitEntryKind,
   SuggestedChoice,
   WorldRuleset,
+  WorldSchema,
+  WoundArchetype,
 } from '../../types/rpg';
 import { extractReasoningAndContent } from '../llm/reasoning';
 import { isBrokenChoiceText, trimAtWordBoundary } from './validator';
@@ -99,13 +104,107 @@ export function mapCategoryToStatKey(category?: string | null): 'body' | 'mind' 
   return 'craft';
 }
 
+const PRIMITIVE_SHORT: Record<PrimitiveId, string> = {
+  vitality: 'VIT',
+  speed: 'SPD',
+  charisma: 'CHA',
+  perception: 'PER',
+};
+
+const SKILL_TO_PRIMITIVE: Record<SkillId, PrimitiveId> = {
+  firstAid: 'perception',
+  combat: 'vitality',
+  stealth: 'speed',
+  scavenging: 'perception',
+  mechanics: 'perception',
+  endurance: 'vitality',
+  perception: 'perception',
+  persuasion: 'charisma',
+  scouting: 'perception',
+};
+
+function resolveEffectivePrimitiveValue(
+  player: Pick<
+    CharacterProfile,
+    'primitives' | 'stats' | 'body' | 'needs' | 'entryAfflictions'
+  >,
+  primitiveId: PrimitiveId
+): number {
+  let val: number;
+  if (player.primitives && typeof player.primitives[primitiveId] === 'number') {
+    val = Math.max(0, Math.min(5, Math.round(player.primitives[primitiveId])));
+  } else if (player.stats) {
+    // Seamless legacy fallback without double-counting
+    if (primitiveId === 'vitality') val = Math.max(0, Math.min(5, 1 + Math.round(player.stats.body ?? 0)));
+    else if (primitiveId === 'speed') val = Math.max(0, Math.min(5, 1 + Math.round(player.stats.craft ?? 0)));
+    else if (primitiveId === 'charisma') val = Math.max(0, Math.min(5, 1 + Math.max(0, Math.round((player.stats.mind ?? 0) * 0.5))));
+    else val = Math.max(0, Math.min(5, 1 + Math.round(player.stats.mind ?? 0)));
+  } else {
+    val = 1;
+  }
+
+  for (const aff of player.entryAfflictions ?? []) {
+    const pen = aff.primitivePenalties?.[primitiveId];
+    if (typeof pen === 'number' && pen !== 0) val += pen;
+  }
+
+  const parts = player.body?.parts;
+  if (parts) {
+    let legWounds = 0;
+    let headWounds = 0;
+    let bleeding = 0;
+    for (const part of Object.values(parts)) {
+      const active = (part.wounds ?? []).filter((w) => w.hoursToHeal > 0);
+      if (active.length === 0) continue;
+      if (/(Leg|Foot|Groin)/.test(part.partId)) legWounds += active.length;
+      if (/(Head|Neck)/.test(part.partId)) headWounds += active.length;
+      for (const w of active) {
+        if (w.bleedingRate > 0 && !w.bandaged) bleeding += 1;
+      }
+    }
+    if (primitiveId === 'speed' && legWounds > 0) val -= Math.min(2, legWounds);
+    if (primitiveId === 'perception' && headWounds > 0) val -= Math.min(2, headWounds);
+    if ((primitiveId === 'vitality' || primitiveId === 'charisma') && bleeding > 0) val -= 1;
+  }
+
+  if (player.needs) {
+    if (primitiveId === 'speed') {
+      if ((player.needs.exertion ?? 0) >= 95) val -= 2;
+      else if ((player.needs.exertion ?? 0) >= 75) val -= 1;
+    }
+    if (primitiveId === 'perception') {
+      if ((player.needs.fatigue ?? 0) >= 75) val -= 1;
+      if ((player.needs.pain ?? 0) >= 65) val -= 1;
+    }
+  }
+
+  return Math.max(0, Math.min(6, val));
+}
+
 /**
- * Computes transparent player-skill & character-sheet roll modifiers from
- * Stats, Traits, attached Gear/Ability, and Sweet-Spot Precision Toss.
+ * Unified single-source-of-truth roll modifier calculator (used identically by
+ * DiceRollModal preview, Host submitEntry, and worldGraph scouting):
+ * - Governing Universal Primitive (VIT/SPD/CHA/PER): 0 -> -1, 1–2 -> 0, 3–4 -> +1, 5+ -> +2
+ * - Core Skill OR Scenario-Authored Custom Skill + Cross-Skill Synergy
+ * - Matching Traits, Attached Gear/Ability, Circle Spot (+1), Assist, Improvised, Condition
+ * Zero legacy body/mind/craft double-counting!
  */
 export function computeCharacterRollModifiers(params: {
-  player?: Pick<CharacterProfile, 'stats' | 'traits' | 'skills' | 'condition' | 'assistFrom'> | null;
+  player?: Pick<
+    CharacterProfile,
+    | 'primitives'
+    | 'stats'
+    | 'traits'
+    | 'skills'
+    | 'customSkills'
+    | 'body'
+    | 'needs'
+    | 'entryAfflictions'
+    | 'condition'
+    | 'assistFrom'
+  > | null;
   ruleset?: WorldRuleset | null;
+  schema?: WorldSchema | null;
   category?: string | null;
   actionText?: string;
   linkedItem?: GearItem | null;
@@ -114,47 +213,94 @@ export function computeCharacterRollModifiers(params: {
   capabilityPenalty?: number;
 }): RollModifierItem[] {
   const mods: RollModifierItem[] = [];
-  const { player, ruleset, category, actionText = '', linkedItem, linkedAbility } = params;
+  const { player, schema, category, actionText = '', linkedItem, linkedAbility } = params;
+  const hay = `${category || ''} ${actionText}`.toLowerCase();
 
-  if (player?.stats) {
-    const statKey = mapCategoryToStatKey(category);
-    const statVal = player.stats[statKey] ?? 0;
-    if (statVal !== 0) {
-      const statLabel = ruleset?.statLabels?.[statKey] || statKey.toUpperCase();
-      mods.push({ label: statLabel, value: statVal });
+  // 1. Identify matching Core Skill and optional Scenario-Authored Custom Skill
+  const coreSkillKey: SkillId =
+    /\b(combat|attack|strike|slash|shoot|fight|parry|kill|stab|punch)\b/.test(hay)
+      ? 'combat'
+      : /\b(stealth|sneak|hide|lockpick)\b/.test(hay)
+        ? 'stealth'
+        : /\b(scout|survey|track|recon)\b/.test(hay)
+          ? 'scouting'
+          : /\b(bandage|heal|treat|stitch|medical|first aid)\b/.test(hay)
+            ? 'firstAid'
+            : /\b(scavenge|search|loot|forage)\b/.test(hay)
+              ? 'scavenging'
+              : /\b(repair|craft|hack|breach|barricade|build|tech)\b/.test(hay)
+                ? 'mechanics'
+                : /\b(social|persuade|negotiate|bluff|intimidate|trade)\b/.test(hay)
+                  ? 'persuasion'
+                  : /\b(notice|inspect|spot|listen|observe|investigat)\b/.test(hay)
+                    ? 'perception'
+                    : 'endurance';
+
+  let matchedCustom: NonNullable<WorldSchema['skills']>[number] | null = null;
+  if (schema?.skills && schema.skills.length > 0) {
+    let bestHits = 0;
+    for (const sk of schema.skills) {
+      let hits = 0;
+      const labelLow = sk.label.toLowerCase();
+      if (labelLow.length >= 3 && hay.includes(labelLow)) hits += 3;
+      for (const kw of sk.keywords ?? []) {
+        const clean = kw.trim().toLowerCase();
+        if (clean.length >= 3 && hay.includes(clean)) hits += 2;
+      }
+      if (hits > bestHits) {
+        bestHits = hits;
+        matchedCustom = sk;
+      }
     }
   }
 
-  // Learned practical skills add direct correctiveness toward your called number
-  if (player?.skills) {
-    const hay = `${category || ''} ${actionText}`.toLowerCase();
-    const skillKey =
-      /\b(combat|attack|strike|slash|shoot|fight|parry)\b/.test(hay)
-        ? 'combat'
-        : /\b(stealth|sneak|hide|lockpick)\b/.test(hay)
-          ? 'stealth'
-          : /\b(scout|survey|track|recon)\b/.test(hay)
-            ? 'scouting'
-            : /\b(bandage|heal|treat|stitch|medical|first aid)\b/.test(hay)
-              ? 'firstAid'
-              : /\b(scavenge|search|loot|forage)\b/.test(hay)
-                ? 'scavenging'
-                : /\b(repair|craft|hack|breach|barricade|build|tech)\b/.test(hay)
-                  ? 'mechanics'
-                  : /\b(social|persuade|negotiate|bluff|intimidate|trade)\b/.test(hay)
-                    ? 'persuasion'
-                    : /\b(notice|inspect|spot|listen|observe)\b/.test(hay)
-                      ? 'perception'
-                      : 'endurance';
-    const lvl = player.skills[skillKey]?.level ?? 0;
-    const skillBonus = lvl >= 4 ? 2 : lvl >= 2 ? 1 : 0;
-    if (skillBonus > 0) {
-      mods.push({ label: `${skillKey[0].toUpperCase()}${skillKey.slice(1)} Lv${lvl}`, value: skillBonus });
+  // 2. Governing Universal Primitive (single clean contribution — never double-counted with legacy stats!)
+  if (player) {
+    const governingPrimitive: PrimitiveId =
+      matchedCustom?.linkedPrimitive ?? SKILL_TO_PRIMITIVE[coreSkillKey];
+    const effPrim = resolveEffectivePrimitiveValue(player, governingPrimitive);
+    const primMod = effPrim >= 5 ? 2 : effPrim >= 3 ? 1 : effPrim === 0 ? -1 : 0;
+    if (primMod !== 0) {
+      const short = PRIMITIVE_SHORT[governingPrimitive];
+      mods.push({
+        label: primMod < 0 ? `Low ${short}` : `${short} ${effPrim}`,
+        value: primMod,
+      });
+    }
+  }
+
+  // 3. Learned Practical Skill (Custom Skill if matched, else Core Skill) + Cross-Skill Synergy
+  if (player) {
+    if (matchedCustom) {
+      const cLvl = player.customSkills?.[matchedCustom.id]?.level ?? 0;
+      const cBonus = cLvl >= 4 ? 2 : cLvl >= 1 ? 1 : 0;
+      if (cBonus > 0) {
+        mods.push({
+          label: `${matchedCustom.shortLabel || matchedCustom.label} Lv${cLvl}`,
+          value: cBonus,
+        });
+      }
+      for (const synId of matchedCustom.synergyWith ?? []) {
+        const coreSyn = (player.skills as Record<string, { level: number }> | undefined)?.[synId]?.level ?? 0;
+        const customSyn = player.customSkills?.[synId]?.level ?? 0;
+        if (Math.max(coreSyn, customSyn) >= 2) {
+          mods.push({ label: 'Cross-Skill Synergy', value: 1 });
+          break;
+        }
+      }
+    } else if (player.skills) {
+      const lvl = player.skills[coreSkillKey]?.level ?? 0;
+      const skillBonus = lvl >= 4 ? 2 : lvl >= 2 ? 1 : 0;
+      if (skillBonus > 0) {
+        mods.push({
+          label: `${coreSkillKey[0].toUpperCase()}${coreSkillKey.slice(1)} Lv${lvl}`,
+          value: skillBonus,
+        });
+      }
     }
   }
 
   if (player?.traits && player.traits.length > 0) {
-    const hay = `${category || ''} ${actionText}`.toLowerCase();
     for (const trait of player.traits) {
       const matched =
         trait.tags.some((t) => t.length >= 3 && hay.includes(t.toLowerCase())) ||
@@ -186,7 +332,7 @@ export function computeCharacterRollModifiers(params: {
 
   // Condition drag when wounded/impaired
   const cond = (player?.condition || '').trim().toLowerCase();
-  if (cond && cond !== 'healthy' && cond !== 'downed') {
+  if (cond && cond !== 'healthy' && cond !== 'downed' && cond !== 'deceased') {
     mods.push({ label: player!.condition, value: -1 });
   }
 
@@ -220,7 +366,7 @@ const RISK_RULES: RiskRule[] = [
   {
     category: 'Combat',
     pattern:
-      /\b(attack|strike|slash|stab|shoot|fire at|open fire|aim at|snipe|punch|kick|tackle|grapple|wrestle|shove|bash|smash|ambush|swing at|parry|block|dodge|duck under|throw|hurl|blast|knock out|subdue|restrain|disarm|draw (?:my )?(?:blade|sword|gun|weapon|pistol|dagger)|charge at|lunge|counterattack|kill|execute)\b/i,
+      /\b(attacks?|strikes?|slash(?:es|ing)?|stabs?|stabbing|shoots?|shooting|fire at|open fire|aim at|snipe|punch(?:es|ing)?|kicks?|tackle|grapple|wrestle|shove|bash(?:es|ing)?|smash(?:es|ing)?|ambush|swing at|parry|block|dodge|duck under|throw|hurl|blast|knock out|subdue|restrain|disarm|draw (?:my )?(?:blade|sword|gun|weapon|pistol|dagger)|charge at|lunge|counterattack|kills?|killing|execute|suicide|self[- ]?harm|slit(?:s|ting)?|strangle|chok(?:e|es|ing)|bludgeon|bang(?:s|ing)?\s+(?:my|our|his|her|their)\s+heads?)\b/i,
   },
   {
     category: 'Stealth',
@@ -253,6 +399,132 @@ const RISK_RULES: RiskRule[] = [
       /\b(cast|channel|conjure|summon|enchant|banish|ward|hex|curse|ritual|telekinesis|psychic|invoke)\b/i,
   },
 ];
+
+export interface DeliberateHarmIntent {
+  kind: 'none' | 'self_harm' | 'pvp_harm' | 'mutual_harm';
+  severity: 1 | 2 | 3 | 4;
+  partId: BodyPartId;
+  woundType: WoundArchetype;
+  lethalAttempt: boolean;
+  reason: string;
+}
+
+const SELF_HARM_LETHAL_RX =
+  /\b(kills?\s+(?:my\s*self|myself|self|ourselves|us)|commit(?:s|ting)?\s+suicide|attempts?\s+suicide|suicid(?:e|al)|end(?:s|ing)?\s+(?:my|our)\s+li(?:fe|ves)|take(?:s|ing)?\s+(?:my|our)\s+own\s+life|slit(?:s|ting)?\s+(?:my|our)\s+(?:throat|neck|wrists?)|hang(?:s|ing)?\s+(?:my\s*self|myself|self)|shoot(?:s|ing)?\s+(?:my\s*self|myself|self)\s+(?:in\s+the\s+head)?|overdos(?:e|es|ing)?)\b/i;
+
+const SELF_HARM_TRAUMA_RX =
+  /\b((?:bang(?:s|ing)?|slam(?:s|ming)?|smash(?:es|ing)?|bash(?:es|ing)?|ram(?:s|ming)?|beat(?:s|ing)?)\s+(?:my|our|his|her|their)\s+(?:head|heads|skull|face)(?:\s+(?:into|against|on)\s+[\w\s]+)?|(?:stab(?:s|bing)?|cut(?:s|ting)?|slice(?:s|ing)?|slash(?:es|ing)?|burn(?:s|ing)?|poison(?:s|ing)?|hurt(?:s|ing)?|injur(?:e|es|ing)?|impale(?:s|ing)?|choke(?:s|ing)?)\s+(?:my\s*self|myself|self|ourselves|my\s+(?:own\s+)?(?:throat|neck|wrist|wrists|chest|head|skull|heart|stomach|gut|arm|leg|hand))|(?:jump(?:s|ing)?|leap(?:s|ing)?|throw(?:s|ing)?\s+myself)\s+(?:off|out\s+of)\s+(?:the\s+)?(?:roof|ledge|window|balcony|cliff|bridge))\b/i;
+
+const MUTUAL_HARM_CUE_RX =
+  /\b(with\s+\w+|our\s+heads?|killing\s+us|kill\s+us|both\s+of\s+us|ourselves|together)\b/i;
+
+const PVP_VIOLENT_RX =
+  /\b(kills?|killing|stabs?|stabbing|shoots?|shooting|slash(?:es|ing)?|slice(?:s|ing)?|punch(?:es|ing)?|kicks?|bash(?:es|ing)?|smash(?:es|ing)?|strikes?|attacks?|chok(?:e|es|ing)|strangl(?:e|es|ing)|bludgeon|beats?|bang(?:s|ing)?\s+(?:our|his|her|their)\s+heads?|slams?\s+(?:his|her|their)\s+head|hurts?|injur(?:e|es|ing)?)\b/i;
+
+/**
+ * Deterministic semantic harm classifier for deliberate self-harm, mutual harm, and PvP trauma.
+ * Ensures actions like "*kills self*" or "*banging our heads into the concrete*" always
+ * inflict real 17-part PZ anatomical wounds instead of leaving HP at 100/100.
+ */
+export function detectDeliberateHarmIntent(params: {
+  text: string;
+  targetIsAlly?: boolean;
+  semanticHarmHint?: 'none' | 'self' | 'pvp' | 'mutual';
+}): DeliberateHarmIntent {
+  const clean = params.text.trim();
+  if (!clean) {
+    return {
+      kind: 'none',
+      severity: 1,
+      partId: 'Torso_Upper',
+      woundType: 'blunt',
+      lethalAttempt: false,
+      reason: '',
+    };
+  }
+
+  const lower = clean.toLowerCase();
+  const isLethalSelf = SELF_HARM_LETHAL_RX.test(clean);
+  const isTraumaSelf = SELF_HARM_TRAUMA_RX.test(clean);
+  const isSemanticSelf = params.semanticHarmHint === 'self' || params.semanticHarmHint === 'mutual';
+  const isSemanticPvp = params.semanticHarmHint === 'pvp';
+
+  const pickPartAndType = (): { partId: BodyPartId; woundType: WoundArchetype } => {
+    if (/\b(head|heads|skull|face|temple|brain|concrete|wall|floor)\b/.test(lower)) {
+      const wt: WoundArchetype = /\b(shoot|gun|bullet|pistol|rifle)\b/.test(lower)
+        ? 'projectile'
+        : /\b(bang|slam|smash|bash|ram|concrete|wall|floor|bludgeon)\b/.test(lower)
+          ? 'fracture'
+          : 'deep_wound';
+      return { partId: 'Head', woundType: wt };
+    }
+    if (/\b(neck|throat|hang|strangle|choke|slit)\b/.test(lower)) {
+      return {
+        partId: 'Neck',
+        woundType: /\b(slit|cut|slice|knife|blade|razor)\b/.test(lower) ? 'deep_wound' : 'blunt',
+      };
+    }
+    if (/\b(wrist|wrists|forearm|arm)\b/.test(lower)) {
+      return { partId: 'ForeArm_L', woundType: 'deep_wound' };
+    }
+    if (/\b(burn|fire|flame|torch|ignite)\b/.test(lower)) {
+      return { partId: 'Torso_Upper', woundType: 'burn' };
+    }
+    if (/\b(shoot|gun|bullet|pistol|rifle)\b/.test(lower)) {
+      return { partId: 'Torso_Upper', woundType: 'projectile' };
+    }
+    if (/\b(jump|leap|fall|roof|ledge|cliff|bridge|window)\b/.test(lower)) {
+      return { partId: 'Head', woundType: 'fracture' };
+    }
+    if (/\b(stab|knife|blade|sword|cut|slice|slash)\b/.test(lower)) {
+      return { partId: 'Torso_Upper', woundType: 'deep_wound' };
+    }
+    return { partId: isLethalSelf ? 'Head' : 'Torso_Upper', woundType: isLethalSelf ? 'deep_wound' : 'blunt' };
+  };
+
+  if (isLethalSelf || isTraumaSelf || isSemanticSelf) {
+    const { partId, woundType } = pickPartAndType();
+    const isMutual =
+      params.semanticHarmHint === 'mutual' ||
+      (Boolean(params.targetIsAlly) && MUTUAL_HARM_CUE_RX.test(clean));
+    const lethalAttempt =
+      isLethalSelf || /\b(killing|kill|fatal|death|die|suicide|slit|hang|shoot)\b/.test(lower);
+    return {
+      kind: isMutual ? 'mutual_harm' : 'self_harm',
+      severity: lethalAttempt ? 4 : 3,
+      partId,
+      woundType,
+      lethalAttempt,
+      reason: isMutual
+        ? 'Deliberate mutual physical harm'
+        : lethalAttempt
+          ? 'Severe self-inflicted lethal trauma'
+          : 'Deliberate self-inflicted injury',
+    };
+  }
+
+  if ((params.targetIsAlly && PVP_VIOLENT_RX.test(clean)) || isSemanticPvp) {
+    const { partId, woundType } = pickPartAndType();
+    const lethalAttempt = /\b(kill|kills|killing|execute|stab|shoot|slit|strangle)\b/.test(lower);
+    return {
+      kind: 'pvp_harm',
+      severity: lethalAttempt ? 3 : 2,
+      partId,
+      woundType,
+      lethalAttempt,
+      reason: 'Direct physical harm against ally',
+    };
+  }
+
+  return {
+    kind: 'none',
+    severity: 1,
+    partId: 'Torso_Upper',
+    woundType: 'blunt',
+    lethalAttempt: false,
+    reason: '',
+  };
+}
 
 const ROUTINE_SAFE_PATTERN =
   /^\s*(i\s+)?(look around|glance around|wait|sit|stand|nod|shrug|listen|watch|observe|breathe|sigh|smile|frown|check (my )?(pocket|bag|backpack|gear|hud|watch)|follow|walk over|step closer|take a seat|drink|eat)\b/i;

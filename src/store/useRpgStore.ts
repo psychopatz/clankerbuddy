@@ -267,9 +267,9 @@ import {
   clampCharacterPrimitives,
   deriveLegacyStatsFromPrimitives,
   derivePrimitivesFromLegacyStats,
+  getActorBasePrimitives,
   matchCustomSkillForAction,
   recoverActorStamina,
-  resolveSkillAndPrimitiveSynergy,
   spendActorStamina,
 } from '../services/sim/primitives';
 import {
@@ -2896,6 +2896,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const modifiers = computeCharacterRollModifiers({
         player: sender,
         ruleset,
+        schema: state.world.schema,
         category: rollCategory,
         actionText: clean,
         linkedItem: inspection.linkedItem,
@@ -2916,18 +2917,6 @@ export const useRpgStore = create<RpgState>((set, get) => {
             label: assist.note || 'Follower Assist',
             value: assist.modifier,
           });
-        }
-      }
-      // Universal Primitives & Scenario-Authored Custom Skill Synergy
-      if (sender) {
-        const matchedCustom = matchCustomSkillForAction(clean, rollCategory, state.world.schema);
-        const syn = resolveSkillAndPrimitiveSynergy({
-          actor: sender,
-          coreSkillId: mapCategoryToSkill(rollCategory),
-          customSkill: matchedCustom,
-        });
-        for (const m of syn.modifiers) {
-          modifiers.push(m);
         }
       }
       roll = evaluateDiceOutcome({
@@ -2952,6 +2941,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             actor: sender,
             participants: state.participants,
             world: state.world,
+            targetAccountId: params.targetAccountId,
           })
         : null;
 
@@ -3020,6 +3010,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             missConsequence: params.missConsequence,
             inspection,
             isPass,
+            blockObjectiveProgress: Boolean(compiledIntent?.blockObjectiveProgress),
           })
         : null;
 
@@ -3115,6 +3106,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
             displayName: customLabel,
             clothingProtection: Math.round(prot.protection * protScale),
             clothingItemName: prot.item?.name,
+            vitalityLevel: getActorBasePrimitives(simActor).vitality,
             currentMinute: nextClock.totalMinutes,
           });
           const nextGear =
@@ -3365,8 +3357,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
             }
           }
         }
-        // World Event Director: grounded, shelter-aware stat micro-events so World Mold modules come alive!
-        if (!isPass && activeNode) {
+        // World Event Director: grounded, shelter-aware stat micro-events (skip dialogue/pass turns!)
+        if (!isPass && params.kind !== 'dialogue' && activeNode) {
           const micro = evaluateWorldMicroEvent({
             world: nextWorld,
             actor: simActor,

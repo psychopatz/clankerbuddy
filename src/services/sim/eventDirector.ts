@@ -150,12 +150,15 @@ export function evaluateWorldMicroEvent(params: {
   // - 'brutal' (Iron Warden): shorter breathers (triggers even on turn 1 indoors), sharper penalties
   // - 'chaotic' (Chaos Gremlin): unpredictable variance (can trigger on any turn or grant surprise windfall!)
   // - 'balanced' (Chronicler): classic steady escalation
-  const minTurns = gmStyle === 'merciful' ? 3 : gmStyle === 'brutal' ? 1 : 2;
+  const minTurns = gmStyle === 'merciful' ? 3 : gmStyle === 'brutal' ? 2 : 2;
+  const turnsSinceLast = world.turnsSinceLastEvent ?? minTurns;
+  const cooldownReady = rollBand === 'miss' || turnsSinceLast >= minTurns;
   const shouldTrigger =
-    rollBand === 'miss' ||
-    turnsInRoom >= minTurns ||
-    (isExposedWeather && turnsInRoom >= 1) ||
-    (gmStyle === 'chaotic' && (world.turnsSinceLastEvent ?? 0) >= 1 && Math.random() < 0.38);
+    cooldownReady &&
+    (rollBand === 'miss' ||
+      turnsInRoom >= minTurns ||
+      (isExposedWeather && turnsInRoom >= 1) ||
+      (gmStyle === 'chaotic' && turnsSinceLast >= 2 && Math.random() < 0.38));
   if (!shouldTrigger) {
     return { triggered: false, actor };
   }
@@ -197,7 +200,6 @@ export function evaluateWorldMicroEvent(params: {
           actorAccountId: actor.accountId,
           actorName: actor.name,
           summary,
-          sceneEvent: summary,
         },
         toast: {
           variant: 'warning',
@@ -221,7 +223,6 @@ export function evaluateWorldMicroEvent(params: {
         actorAccountId: actor.accountId,
         actorName: actor.name,
         summary,
-        sceneEvent: summary,
       },
       toast: {
         variant: 'warning',

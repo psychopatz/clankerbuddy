@@ -91,6 +91,7 @@ export function DiceRollModal() {
     return computeCharacterRollModifiers({
       player,
       ruleset,
+      schema: world.schema,
       category: pendingLocalRoll.category,
       actionText: pendingLocalRoll.content,
       linkedItem,

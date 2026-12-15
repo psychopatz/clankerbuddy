@@ -1,0 +1,228 @@
+import { describe, expect, it } from 'vitest';
+import type { CharacterProfile, WorldConfig } from '../../types/rpg';
+import { auditNarrationConsistencyFast } from '../decision/client';
+import { resolveTurnConsequences } from '../rpg/director';
+import { inspectActionCapabilities } from '../rpg/loadout';
+import { computeCharacterRollModifiers, detectDeliberateHarmIntent } from '../rpg/mechanics';
+import { createHealthyBody, inflictWound } from './body';
+import { compileAndExecuteTextIntents } from './intentCompiler';
+import { createInitialNeeds } from './physiology';
+import { createInitialSkills } from './skills';
+import { createDefaultWorldSchema } from './worldSchema';
+
+function makeActor(id: string, name: string, overrides: Partial<CharacterProfile> = {}): CharacterProfile {
+  return {
+    accountId: id,
+    peerId: `peer-${id}`,
+    role: id === 'a1' ? 'host' : 'guest',
+    handle: name.toLowerCase().replace(/\s+/g, ''),
+    name,
+    color: '#f59e0b',
+    persona: 'Survivor',
+    hp: 100,
+    maxHp: 100,
+    energy: 100,
+    maxEnergy: 100,
+    condition: 'Healthy',
+    primitives: { vitality: 2, speed: 2, charisma: 1, perception: 1 },
+    body: createHealthyBody(),
+    needs: createInitialNeeds(),
+    bodyTempC: 37,
+    inventory: ['Clean Bandages'],
+    gear: [
+      {
+        id: 'item-bandage',
+        name: 'Clean Bandages',
+        kind: 'consumable',
+        effect: 'heal',
+        uses: 2,
+        tags: ['medical', 'bandage'],
+      },
+    ],
+    abilities: [],
+    skills: createInitialSkills('ranger'),
+    ...overrides,
+  };
+}
+
+function makeWorld(): WorldConfig {
+  return {
+    title: 'Ohio River Quarantine',
+    setting: 'Grounded zombie survival.',
+    openingScene: 'Sirens wail.',
+    gmInstructions: '',
+    memoryNotes: '',
+    gameMode: 'round_robin',
+    triggerMode: 'manual',
+    turnTimerSec: 0,
+    maxTurnChars: 350,
+    roomLocked: false,
+    location: 'Quiet Suburban House',
+    sceneThreat: 'Infected outside',
+    scene: {
+      sceneNumber: 1,
+      objectiveLabel: 'Secure the house',
+      objectiveProgress: 0,
+      objectiveMax: 2,
+      threatLabel: 'Infected outside',
+      threatProgress: 0,
+      threatMax: 6,
+      entities: [],
+      phase: 'standard',
+      turnsInRoom: 1,
+    },
+    schema: createDefaultWorldSchema(),
+  };
+}
+
+describe('v0.23.5 Semantic Harm, Unified Primitives, Bandaging & Stamina Rest', () => {
+  it('inflicts real PZ anatomical trauma on self-harm and blocks +1 Objective', () => {
+    const world = makeWorld();
+    const actor = makeActor('a1', 'Dddadad');
+
+    const harm = detectDeliberateHarmIntent({ text: '*kills self*' });
+    expect(harm.kind).toBe('self_harm');
+    expect(harm.lethalAttempt).toBe(true);
+
+    const compiled = compileAndExecuteTextIntents({
+      text: '*kills self*',
+      kind: 'action',
+      actor,
+      participants: { a1: actor },
+      world,
+    });
+
+    expect(compiled.mutated).toBe(true);
+    expect(compiled.blockObjectiveProgress).toBe(true);
+    expect(compiled.actor.hp).toBeLessThan(100);
+    expect(compiled.actor.body?.openWoundCount ?? 0).toBeGreaterThan(0);
+
+    const inspection = inspectActionCapabilities({
+      content: '*kills self*',
+      player: compiled.actor,
+      world,
+    });
+    const res = resolveTurnConsequences({
+      actor: compiled.actor,
+      targetActor: null,
+      world,
+      actionContent: '*kills self*',
+      inspection,
+      blockObjectiveProgress: compiled.blockObjectiveProgress,
+    });
+    expect(res.updatedScene.objectiveProgress).toBe(0);
+  });
+
+  it('inflicts Head trauma on BOTH players during mutual head-banging harm', () => {
+    const world = makeWorld();
+    const a1 = makeActor('a1', 'Dddadad');
+    const a2 = makeActor('a2', 'Roberta Fawkwad');
+
+    const compiled = compileAndExecuteTextIntents({
+      text: '*attempts suicide with Roberta Fawkwad by banging our heads into the concrete killing us*',
+      kind: 'action',
+      actor: a1,
+      participants: { a1, a2 },
+      world,
+      targetAccountId: 'a2',
+    });
+
+    expect(compiled.mutated).toBe(true);
+    expect(compiled.actor.hp).toBeLessThan(100);
+    expect(compiled.actor.body?.parts.Head.wounds.length).toBeGreaterThan(0);
+    expect(compiled.updatedPeers['a2']).toBeDefined();
+    expect(compiled.updatedPeers['a2'].hp).toBeLessThan(100);
+    expect(compiled.updatedPeers['a2'].body?.parts.Head.wounds.length).toBeGreaterThan(0);
+  });
+
+  it('does not waste Clean Bandages at 100/100 HP, but dresses wounds when injured', () => {
+    const world = makeWorld();
+    const healer = makeActor('a1', 'Roberta');
+    const healthyTarget = makeActor('a2', 'Dddadad');
+
+    const inspHealthy = inspectActionCapabilities({
+      content: 'bandage Dddadad',
+      player: healer,
+      world,
+      usedItemId: 'item-bandage',
+    });
+    const resHealthy = resolveTurnConsequences({
+      actor: healer,
+      targetActor: healthyTarget,
+      world,
+      actionContent: 'bandage Dddadad',
+      inspection: inspHealthy,
+    });
+    expect(resHealthy.updatedActor.gear[0].uses).toBe(2);
+    expect(resHealthy.deltas[0].summary).toContain('no Clean Bandages wasted');
+
+    // Now wound the target and bandage them
+    const woundedBody = inflictWound({
+      body: createHealthyBody(),
+      partId: 'ForeArm_L',
+      baseType: 'laceration',
+      severity: 2,
+      cause: 'Broken glass',
+    }).body;
+    const woundedTarget = makeActor('a2', 'Dddadad', {
+      body: woundedBody,
+      hp: Math.round(woundedBody.overallHealth),
+      condition: 'Wounded',
+    });
+    const resWounded = resolveTurnConsequences({
+      actor: healer,
+      targetActor: woundedTarget,
+      world,
+      actionContent: 'bandage Dddadad',
+      inspection: inspHealthy,
+    });
+    expect(resWounded.updatedActor.gear[0].uses).toBe(1);
+    expect(resWounded.updatedTargetActor?.body?.bandagedWoundCount).toBeGreaterThan(0);
+  });
+
+  it('restores real 0-100 Stamina on Pass instead of +1 legacy energy', () => {
+    const world = makeWorld();
+    const tiredActor = makeActor('a1', 'Roberta', {
+      needs: { ...createInitialNeeds(), exertion: 40, fatigue: 10 },
+    });
+    const insp = inspectActionCapabilities({ content: '', player: tiredActor, world });
+    const res = resolveTurnConsequences({
+      actor: tiredActor,
+      targetActor: null,
+      world,
+      inspection: insp,
+      isPass: true,
+    });
+    expect(res.deltas[0].energyDelta).toBeGreaterThanOrEqual(10);
+    expect(res.deltas[0].summary).toContain('Stamina');
+  });
+
+  it('computes roll modifiers strictly from Universal Primitives without double-counting legacy stats', () => {
+    const fragileActor = makeActor('a1', 'Fragile', {
+      primitives: { vitality: 0, speed: 2, charisma: 2, perception: 2 },
+      stats: { body: -1, mind: 1, craft: 1 },
+    });
+    const mods = computeCharacterRollModifiers({
+      player: fragileActor,
+      category: 'Combat',
+      actionText: 'I swing my crowbar',
+    });
+    // Only ONE -1 Low VIT modifier, never -2 from legacy body + Low VIT double-counting
+    const vitMods = mods.filter((m) => m.value < 0);
+    expect(vitMods).toHaveLength(1);
+    expect(vitMods[0].label).toBe('Low VIT');
+  });
+
+  it('flags phantom death narration when a player is alive at 100 HP', () => {
+    const world = makeWorld();
+    const alive = makeActor('a1', 'Dddadad', { hp: 100 });
+    const audit = auditNarrationConsistencyFast({
+      world,
+      participants: [alive],
+      recentDeltas: [],
+      gmProse: "Dddadad's body lies crumpled near the hallway linen closet.",
+    });
+    expect(audit.hasDrift).toBe(true);
+    expect(audit.correctionNote).toContain('ALIVE at 100/100 HP');
+  });
+});

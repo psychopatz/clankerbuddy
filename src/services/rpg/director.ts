@@ -19,11 +19,12 @@ import type {
 } from '../../types/rpg';
 import { sanitizeGoalDef } from '../sim/goals';
 import { slugifyMeterId } from '../sim/worldSchema';
-import { BODY_PART_ORDER } from '../sim/body';
+import { BODY_PART_ORDER, ensureBodyState, treatBodyWound } from '../sim/body';
+import { recoverActorStamina } from '../sim/primitives';
 import { inferDefaultMissConsequence } from '../decision/client';
 import { getActiveMapNode, markActiveNodeCleared } from './campaignMap';
 import { inspectActionCapabilities, type CapabilityInspection } from './loadout';
-import { buildSuggestedChoices } from './mechanics';
+import { buildSuggestedChoices, detectDeliberateHarmIntent } from './mechanics';
 import { getFogSafeNodeDisplay } from '../sim/worldGraph';
 import { drawSceneRewardItem, resolveWorldRuleset } from './ruleset';
 import { trimAtWordBoundary } from './validator';
@@ -166,6 +167,7 @@ export function resolveTurnConsequences(params: {
   missConsequence?: MissConsequenceKind;
   inspection: CapabilityInspection;
   isPass?: boolean;
+  blockObjectiveProgress?: boolean;
 }): ResolveConsequenceResult {
   const { world, roll, inspection, isPass, actionContent = '' } = params;
   const ruleset = resolveWorldRuleset(world);
@@ -195,31 +197,30 @@ export function resolveTurnConsequences(params: {
 
   if (isPass) {
     const isBreather = activePhase === 'breather';
-    const energyGain = isBreather ? 2 : 1;
-    const prevEnergy = actor.energy;
-    actor.energy = Math.min(actor.maxEnergy, actor.energy + energyGain);
-    const actualEnergy = actor.energy - prevEnergy;
+    const staminaGainTarget = isBreather ? 25 : 15;
+    const rested = recoverActorStamina(actor, staminaGainTarget);
+    const restedActor: CharacterProfile = { ...rested.actor };
     let actualHp = 0;
-    if (isBreather && actor.hp > 0 && actor.hp < actor.maxHp) {
-      actor.hp = Math.min(actor.maxHp, actor.hp + 1);
-      actualHp = 1;
+    if (isBreather && restedActor.hp > 0 && restedActor.hp < restedActor.maxHp) {
+      restedActor.hp = Math.min(restedActor.maxHp, restedActor.hp + 5);
+      actualHp = restedActor.hp - actor.hp;
     }
-    if (actualEnergy > 0 || actualHp > 0) {
+    if (rested.gained > 0 || actualHp > 0) {
       deltas.push({
-        actorAccountId: actor.accountId,
-        actorName: actor.name,
+        actorAccountId: restedActor.accountId,
+        actorName: restedActor.name,
         summary: `Rested${isBreather ? ' (Breather)' : ''}: ${[
           actualHp > 0 ? `+${actualHp} HP` : '',
-          actualEnergy > 0 ? `+${actualEnergy} ${ruleset.resourceLabel}` : '',
+          rested.gained > 0 ? `+${rested.gained} Stamina (${rested.stamina.current}/${rested.stamina.max})` : '',
         ]
           .filter(Boolean)
           .join(', ')}.`,
         ...(actualHp > 0 ? { hpDelta: actualHp } : {}),
-        ...(actualEnergy > 0 ? { energyDelta: actualEnergy } : {}),
+        ...(rested.gained > 0 ? { energyDelta: rested.gained } : {}),
       });
     }
     return {
-      updatedActor: actor,
+      updatedActor: restedActor,
       updatedTargetActor: targetActor,
       updatedScene: scene,
       deltas,
@@ -249,9 +250,76 @@ export function resolveTurnConsequences(params: {
     summaryParts.push(`used ${ability.name}`);
   }
 
-  // 2. Consume linked item charge (if consumable)
+  // 2 & 3. Direct Heal / Consumable Item Usage (never waste a bandage on a 100/100 unwounded target!)
   const item: GearItem | null = inspection.linkedItem;
-  if (item) {
+  const healTriggered = item?.effect === 'heal' || ability?.effect === 'heal';
+  let skipItemConsumption = false;
+
+  if (healTriggered) {
+    const recipient = targetActor ?? actor;
+    const recBody = recipient.body ? ensureBodyState(recipient.body) : null;
+    const woundedPartId = recBody
+      ? BODY_PART_ORDER.find((pid) =>
+          recBody.parts[pid].wounds.some((w) => !w.bandaged || w.bleedingRate > 0)
+        ) ?? BODY_PART_ORDER.find((pid) => recBody.parts[pid].wounds.length > 0)
+      : undefined;
+    const needsHealing =
+      Boolean(woundedPartId) || recipient.hp < recipient.maxHp || recipient.condition !== 'Healthy';
+
+    if (!needsHealing && item?.effect === 'heal' && ability?.effect !== 'heal') {
+      skipItemConsumption = true;
+      summaryParts.push(
+        `checked ${recipient === actor ? 'self' : recipient.name} — already at full health (${recipient.hp}/${recipient.maxHp}, no ${item.name} wasted)`
+      );
+    } else {
+      const prevHp = recipient.hp;
+      let woundNote = '';
+      if (recBody && woundedPartId) {
+        const treated = treatBodyWound({
+          body: recBody,
+          partId: woundedPartId,
+          action: 'bandage',
+          item,
+          firstAidLevel: actor.skills?.firstAid?.level ?? 0,
+        });
+        if (treated.ok) {
+          recipient.body = treated.body;
+          woundNote = treated.summary;
+        }
+      }
+      const healAmt = recipient.maxHp >= 50 ? Math.max(8, Math.round(recipient.maxHp * 0.15)) : 2;
+      recipient.hp = Math.min(recipient.maxHp, recipient.hp + healAmt);
+      const healed = recipient.hp - prevHp;
+      const clearedCond = recipient.condition !== 'Healthy' ? recipient.condition : undefined;
+      if (clearedCond) {
+        recipient.condition = 'Healthy';
+      }
+      if (recipient.hp > 0) {
+        recipient.bleedOutTicks = 0;
+      }
+      const healDetail = woundNote
+        ? `${woundNote}${healed > 0 ? ` (+${healed} HP -> ${recipient.hp}/${recipient.maxHp})` : ''}`
+        : `healed ${recipient === actor ? '' : `${recipient.name} `}+${healed} HP (${recipient.hp}/${recipient.maxHp})${clearedCond ? `, cleared ${clearedCond}` : ''}`;
+      if (recipient === actor) {
+        hpDelta += healed;
+        if (clearedCond) conditionSet = 'Healthy';
+        summaryParts.push(healDetail);
+      } else {
+        summaryParts.push(healDetail);
+        deltas.push({
+          actorAccountId: recipient.accountId,
+          actorName: recipient.name,
+          summary: woundNote
+            ? `Treated by ${actor.name}: ${woundNote}${healed > 0 ? ` (+${healed} HP -> ${recipient.hp}/${recipient.maxHp})` : ''}.`
+            : `Healed by ${actor.name} (+${healed} HP -> ${recipient.hp}/${recipient.maxHp}${clearedCond ? `, now Healthy` : ''}).`,
+          hpDelta: healed,
+          ...(clearedCond ? { conditionSet: 'Healthy' } : {}),
+        });
+      }
+    }
+  }
+
+  if (item && !skipItemConsumption) {
     itemUsed = item.name;
     if (item.uses !== undefined) {
       const idx = actor.gear.findIndex((g) => g.id === item.id);
@@ -259,51 +327,16 @@ export function resolveTurnConsequences(params: {
         const nextUses = Math.max(0, (actor.gear[idx].uses ?? 1) - 1);
         if (nextUses <= 0) {
           actor.gear.splice(idx, 1);
-          summaryParts.push(`used last ${item.name}`);
+          summaryParts.unshift(`used last ${item.name}`);
         } else {
           actor.gear[idx] = { ...actor.gear[idx], uses: nextUses };
-          summaryParts.push(`used ${item.name} (${nextUses} left)`);
+          summaryParts.unshift(`used ${item.name} (${nextUses} left)`);
         }
       }
     } else {
-      summaryParts.push(`used ${item.name}`);
+      summaryParts.unshift(`used ${item.name}`);
     }
     actor.inventory = actor.gear.map((g) => g.name);
-  }
-
-  // 3. Apply deterministic direct effects (Heal / Calm Threat) from item or ability
-  const healTriggered = item?.effect === 'heal' || ability?.effect === 'heal';
-  if (healTriggered) {
-    const recipient = targetActor ?? actor;
-    const prevHp = recipient.hp;
-    const healAmt = recipient.maxHp >= 50 ? Math.max(8, Math.round(recipient.maxHp * 0.15)) : 2;
-    recipient.hp = Math.min(recipient.maxHp, recipient.hp + healAmt);
-    const healed = recipient.hp - prevHp;
-    const clearedCond = recipient.condition !== 'Healthy' ? recipient.condition : undefined;
-    if (clearedCond) {
-      recipient.condition = 'Healthy';
-    }
-    if (recipient.hp > 0) {
-      recipient.bleedOutTicks = 0;
-    }
-    if (recipient === actor) {
-      hpDelta += healed;
-      if (clearedCond) conditionSet = 'Healthy';
-      summaryParts.push(
-        `healed +${healed} HP (${actor.hp}/${actor.maxHp})${clearedCond ? `, cleared ${clearedCond}` : ''}`
-      );
-    } else {
-      summaryParts.push(
-        `healed ${recipient.name} +${healed} HP (${recipient.hp}/${recipient.maxHp})${clearedCond ? `, revived/cleared ${clearedCond}` : ''}`
-      );
-      deltas.push({
-        actorAccountId: recipient.accountId,
-        actorName: recipient.name,
-        summary: `Healed by ${actor.name} (+${healed} HP -> ${recipient.hp}/${recipient.maxHp}${clearedCond ? `, now Healthy` : ''}).`,
-        hpDelta: healed,
-        ...(clearedCond ? { conditionSet: 'Healthy' } : {}),
-      });
-    }
   }
 
   if (item?.effect === 'calm_threat' || ability?.effect === 'calm_threat') {
@@ -508,6 +541,8 @@ export function resolveTurnConsequences(params: {
     }
   } else if (
     !isPass &&
+    !params.blockObjectiveProgress &&
+    detectDeliberateHarmIntent({ text: actionContent, targetIsAlly: Boolean(targetActor) }).kind === 'none' &&
     inspection.status !== 'no_magic' &&
     inspection.status !== 'unowned_improvised' &&
     actionContent.trim().length >= 8

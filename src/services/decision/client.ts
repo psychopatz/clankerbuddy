@@ -16,7 +16,7 @@ import type {
 } from '../../types/rpg';
 import { recordDecisionExchange } from '../debug/debugMode';
 import { inspectActionCapabilities } from '../rpg/loadout';
-import { assessActionRisk, diceIdForCount, getDiceSpec } from '../rpg/mechanics';
+import { assessActionRisk, detectDeliberateHarmIntent, diceIdForCount, getDiceSpec } from '../rpg/mechanics';
 import { resolveWorldRuleset } from '../rpg/ruleset';
 import { getPlayerNode, inferNodeShelter } from '../sim/worldGraph';
 
@@ -543,6 +543,8 @@ export async function judgePreRollAction(params: {
 
   const ruleset = resolveWorldRuleset(world);
   const localRisk = assessActionRisk(kind, clean, { forceRoll });
+  const localHarm = kind === 'action' ? detectDeliberateHarmIntent({ text: clean }) : null;
+  const isDeliberateHarm = Boolean(localHarm && localHarm.kind !== 'none');
   const capability = player
     ? inspectActionCapabilities({
         content: clean,
@@ -568,10 +570,12 @@ export async function judgePreRollAction(params: {
   let requiresRoll =
     hasCapabilityIssue ||
     isScoutIntent ||
+    isDeliberateHarm ||
     Boolean(forceRoll) ||
     (choiceDirected ? Boolean(selectedChoice?.autoRoll) : localRisk.requiresRoll);
   let category =
     selectedChoice?.rollCategory ||
+    (isDeliberateHarm ? 'Combat' : null) ||
     (isScoutIntent ? 'Scouting' : null) ||
     localRisk.category ||
     params.linkedAbility?.category ||
@@ -582,7 +586,9 @@ export async function judgePreRollAction(params: {
     (isScoutIntent
       ? Math.max(3, 4 - (scoutSkillLvl >= 3 ? 1 : 0))
       : computeHeuristicDifficulty({ world, category, content: clean, hasCapabilityIssue }));
-  let missConsequence = inferDefaultMissConsequence(category, clean, world.scene?.phase);
+  let missConsequence: MissConsequenceKind = isDeliberateHarm
+    ? 'hp_damage'
+    : inferDefaultMissConsequence(category, clean, world.scene?.phase);
   let source: DecisionProviderKind = 'heuristic';
   let modelLabel = 'local-heuristic';
   let answers: Record<string, DecisionAnswer> = {};
@@ -1001,6 +1007,24 @@ export function auditNarrationConsistencyFast(params: {
   if (hadCritSuccess && CRIT_CONTRADICTION_RX.test(gmProse)) {
     reasons.push('Narrated blockage/failure despite a Critical Success roll.');
     fixes.push('A CRITICAL SUCCESS was rolled — the attempted action MUST succeed decisively!');
+  }
+
+  // 5. Phantom Death / Lifeless Body Guard: never narrate a living healthy player as dead/corpse!
+  for (const p of participants) {
+    if (p.body?.deceased || p.body?.incapacitated || p.hp <= 25) continue;
+    const first = p.name.trim().split(/\s+/)[0];
+    if (!first || first.length < 2) continue;
+    const esc = first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const phantomDeathRx = new RegExp(
+      `\\b${esc}(?:'s)?\\s+(?:body\\s+lies\\s+(?:crumpled|dead|lifeless|still)|lies\\s+(?:dead|lifeless)|is\\s+dead|slumps\\s+(?:dead|lifeless)|bleeds\\s+out\\s+dead)\\b`,
+      'i'
+    );
+    if (phantomDeathRx.test(gmProse)) {
+      reasons.push(`Narrated living character "${p.name}" (${p.hp}/100 HP) as dead/lifeless.`);
+      fixes.push(
+        `${p.name} is ALIVE at ${p.hp}/100 HP (${p.condition}) — NEVER narrate them as dead or a crumpled corpse!`
+      );
+    }
   }
 
   return {

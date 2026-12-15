@@ -83,11 +83,11 @@ describe('3D dice physics, player throw influence & modifiers', () => {
     expect(hardThrow.totalBounces).toBeGreaterThan(softThrow.totalBounces);
   });
 
-  it('applies character Stats, Traits, Gear, Condition, and Precision Toss into roll totals', () => {
+  it('applies character Primitives, Traits, Gear, Condition, and Precision Toss into roll totals', () => {
     const fantasy = buildWorldRuleset('fantasy');
     const mods = computeCharacterRollModifiers({
       player: {
-        stats: { body: 2, mind: 1, craft: 0 },
+        primitives: { vitality: 5, speed: 1, charisma: 1, perception: 1 },
         traits: [
           {
             id: 't1',
@@ -112,7 +112,7 @@ describe('3D dice physics, player throw influence & modifiers', () => {
       precisionBonus: true,
     });
 
-    // +2 Might + 1 Iron Grip + 1 Circle Spot = +4 correctiveness pulls raw 6 cleanly to Called 9 (clamped, no overshoot!)
+    // +2 VIT + 1 Iron Grip + 1 Circle Spot = +4 correctiveness pulls raw 6 cleanly to Called 9 (clamped, no overshoot!)
     const evaluated = evaluateDiceOutcome({
       dice: [3, 3],
       diceId: '2d6',
