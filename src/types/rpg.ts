@@ -1403,6 +1403,8 @@ export interface WorldSchema {
   };
   /** Scenario-agnostic weather/foresight access rule (e.g. Radio, Clairvoyance spell with Mana cost, Met-Sat). */
   forecastAccess?: WorldForecastAccessConfig;
+  /** Schema-driven escalating world events / calendar arcs (e.g. Day 3 Power Grid Failure, Blood Moon, Market Caravan). */
+  worldEvents?: WorldEventArcDef[];
   /** Scenario-authored custom skills tailored to the setting, linked to universal primitives. */
   skills?: CustomSkillDef[];
   /** Scenario-packaged character creation rules (free primitive points, cap, and dice gambling). */
@@ -2258,6 +2260,12 @@ export interface WorldConfig {
   pendingWorldCues?: string[];
   /** Co-op Party Rest/Wait ready check for long time skips (>=30m) when multiple players are online. */
   pendingTimeSkip?: PendingTimeSkip | null;
+  /** Player-deployed world stations (campfires, barricades, workbenches, beacons) synced over P2P. */
+  stations?: WorldStation[];
+  /** IDs of WorldEventArcDef entries that have already fired in this campaign. */
+  firedEventIds?: string[];
+  /** Faction standing (-100..+100) keyed by canonical faction name; ripples from per-NPC trust changes. */
+  factionStanding?: Record<string, number>;
   /** Active same-day actor-agnostic spatial conversation threads (Player↔NPC & Player↔Player). */
   activeThreads?: ConversationThread[];
   activeModelLabel?: string;
@@ -2660,4 +2668,57 @@ export interface TypingPeerInfo {
 export interface RelayHealth {
   connected: number;
   total: number;
+}
+
+export type WorldStationKind = 'campfire' | 'barricade' | 'workbench' | 'beacon';
+
+export interface WorldStation {
+  id: string;
+  kind: WorldStationKind;
+  label: string;
+  scope: 'overworld' | 'interior';
+  nodeId?: string;
+  x: number;
+  y: number;
+  placedByAccountId: string;
+  placedByName: string;
+  placedAtMin: number;
+  /** Remaining fuel in simulated minutes (campfires burn down cleanly over time). */
+  fuelMinutes?: number;
+  providesLight?: boolean;
+  warmthBonusC?: number;
+  blocksHostiles?: boolean;
+  enablesCrafting?: boolean;
+}
+
+export interface WorldEventArcDef {
+  id: string;
+  title: string;
+  summary: string;
+  /** Fires once world.clock.day >= triggerDay. */
+  triggerDay?: number;
+  /** Fires once this flag appears in world.worldFlags. */
+  triggerFlag?: string;
+  /** Optional weather kind/customId override when the event hits. */
+  weatherOverride?: string;
+  /** Flags to stamp onto world.worldFlags when triggered. */
+  setFlags?: string[];
+  /** Threat delta applied to active scene. */
+  threatDelta?: number;
+  /** If true, cuts grid power across buildings (requires portable lights / generators). */
+  blackoutPower?: boolean;
+}
+
+export type StagePingKind = 'loot' | 'danger' | 'regroup';
+
+export interface StagePing {
+  id: string;
+  accountId: string;
+  senderName: string;
+  kind: StagePingKind;
+  scope: 'overworld' | 'interior';
+  nodeId?: string;
+  x: number;
+  y: number;
+  createdAt: number;
 }

@@ -28,6 +28,8 @@ import {
   tickPhysiologyOverMinutes,
 } from './physiology';
 import { coolNpcMoodsOverMinutes } from './socialFeelings';
+import { evaluateWorldEventArcs } from './worldEvents';
+import { getStationsNearPlayer, tickWorldStations } from './worldStations';
 import {
   getActiveFacilityCatalog,
   resolveBarricadeSiege,
@@ -367,11 +369,14 @@ export function advanceSimulationTime(
       });
       curBody = bTick.body;
 
-      // 2. Thermal, Wetness, Clothing Insulation/Waterproofing & Needs tick (strictly Overworld-aware!)
+      // 2. Thermal, Wetness, Clothing Insulation/Waterproofing & Needs tick (strictly Overworld-aware + Station-aware!)
       const effShelter = resolvePlayerEffectiveShelter(
         { campaignMap: nextMap },
         p
       );
+      const stationBenefits = getStationsNearPlayer(prevWorld, p);
+      const effectiveAmbientTempC = nextWeather.ambientTempC + stationBenefits.warmthBonusC;
+      const effectiveHeatSource = effShelter.heatSource || stationBenefits.warmthBonusC > 0;
       const pNode = nextMap?.nodes.find(
         (n) => n.id === (p.currentNodeId || nextMap?.activeNodeId)
       );
@@ -379,9 +384,9 @@ export function advanceSimulationTime(
       let sleepQualityMult = 0;
       if (stillSleeping) {
         const sleepChk = evaluateSleepEligibility({
-          ambientTempC: nextWeather.ambientTempC,
+          ambientTempC: effectiveAmbientTempC,
           shelter: effShelter.shelter,
-          heatSource: effShelter.heatSource,
+          heatSource: effectiveHeatSource,
           hasSafehouse: Boolean(pNode?.base),
           gear: p.gear ?? [],
           wetness: curNeeds.wetness ?? 0,
@@ -407,7 +412,7 @@ export function advanceSimulationTime(
         gear: p.gear ?? [],
         minutes: safeMinutes,
         thermal: {
-          ambientTempC: nextWeather.ambientTempC,
+          ambientTempC: effectiveAmbientTempC,
           weather: nextWeather.kind,
           wind: nextWeather.wind ?? 25,
           indoor: effShelter.shelter !== 'outdoor',
@@ -627,17 +632,42 @@ export function advanceSimulationTime(
     }
   }
 
-  // 6. Assemble next WorldConfig & collect standard transition toasts
-  const nextWorldDraft: WorldConfig = {
+  // 6. Tick placed stations (campfire fuel burn) & assemble next WorldConfig
+  const stationTick = tickWorldStations(prevWorld.stations, safeMinutes);
+  for (const extinguished of stationTick.extinguishedLabels) {
+    worldCues.push(`${extinguished} burned out`);
+    toasts.push({
+      variant: 'warning',
+      title: `${extinguished} Burned Out`,
+      description: 'Fuel depleted — light and warmth faded.',
+      durationMs: 3600,
+    });
+  }
+
+  let nextWorldDraft: WorldConfig = {
     ...prevWorld,
     clock: nextClock,
     weather: nextWeather,
     weatherSeed: seed,
+    stations: stationTick.nextStations,
     ...(nextMap ? { campaignMap: nextMap } : {}),
     ...(nextNpcs ? { npcs: nextNpcs } : {}),
     ...(nextBills ? { recurringBills: nextBills } : {}),
     ...(nextFlags.length > 0 ? { worldFlags: nextFlags } : {}),
   };
+
+  // 7. Evaluate schema-driven escalating World Event Arcs (Day / Flag triggers)
+  const firedArc = evaluateWorldEventArcs(nextWorldDraft);
+  if (firedArc) {
+    nextWorldDraft = firedArc.nextWorld;
+    worldCues.push(`${firedArc.event.title}: ${firedArc.event.summary}`);
+    toasts.push({
+      variant: 'warning',
+      title: firedArc.headline,
+      description: firedArc.event.summary,
+      durationMs: 5500,
+    });
+  }
 
   const transitionToasts = collectWorldTransitionToasts({
     prevWorld,

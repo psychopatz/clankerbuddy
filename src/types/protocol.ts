@@ -20,11 +20,14 @@ import type {
   RoundState,
   SceneBeatPhase,
   SpatialPosition,
+  StagePing,
   StoryEntry,
   SubmitEntryKind,
   SuggestedChoice,
   TypingChannel,
   WorldConfig,
+  WorldStation,
+  WorldStationKind,
 } from './rpg';
 
 export type WireMessage =
@@ -394,6 +397,16 @@ export type WireMessage =
       type: 'SLEEP_TOGGLE';
       accountId: string;
       isSleeping: boolean;
+    }
+  | {
+      type: 'DEPLOY_STATION';
+      accountId: string;
+      kind: WorldStationKind;
+      station?: WorldStation;
+    }
+  | {
+      type: 'STAGE_PING';
+      ping: StagePing;
     };
 
 export interface ChunkFrame {

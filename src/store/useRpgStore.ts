@@ -195,6 +195,8 @@ import type {
   SceneState,
   SemanticActionIntent,
   SpatialPosition,
+  StagePing,
+  StagePingKind,
   StoryEntry,
   SubmitEntryKind,
   ToastItem,
@@ -203,7 +205,9 @@ import type {
   TypingPeerInfo,
   UiSettings,
   WorldConfig,
+  WorldStationKind,
 } from '../types/rpg';
+import { deployWorldStation } from '../services/sim/worldStations';
 import { clearUrlHash, roomRuntime } from '../services/room/runtime';
 import {
   computeFreeformTurnTracker,
@@ -577,6 +581,14 @@ interface RpgState {
     targetId: string,
     targetLabel: string
   ) => string | null;
+  activeStagePings: StagePing[];
+  showResumeRecap: boolean;
+  dismissResumeRecap: () => void;
+  deployStation: (kind: WorldStationKind) => void;
+  sendStagePing: (
+    kind: StagePingKind,
+    coords?: { x: number; y: number; scope: 'overworld' | 'interior'; nodeId?: string }
+  ) => void;
   giveItemToPlayer: (targetAccountId: string, itemId: string) => void;
   proposeTimeSkip: (minutes: number, reason?: string) => void;
   voteTimeSkip: (action: 'ready' | 'cancel' | 'force') => void;
@@ -7132,6 +7144,51 @@ export const useRpgStore = create<RpgState>((set, get) => {
         }
         break;
       }
+
+      case 'DEPLOY_STATION': {
+        const curState = get();
+        if (!curState.world) break;
+        if (curState.role === 'host') {
+          const actor = curState.participants[message.accountId || fromPeerId];
+          if (!actor || actor.body?.deceased) break;
+          const res = deployWorldStation({
+            world: curState.world,
+            player: actor,
+            accountId: actor.accountId,
+            kind: message.kind,
+          });
+          const nextWorld = { ...curState.world, stations: res.nextStations };
+          set({ world: nextWorld });
+          broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+          persistCurrentRoom();
+        } else if (message.station) {
+          set((s) => {
+            if (!s.world) return s;
+            const prev = s.world.stations ?? [];
+            if (prev.some((st) => st.id === message.station!.id)) return s;
+            return {
+              world: { ...s.world, stations: [...prev, message.station!].slice(-24) },
+            };
+          });
+        }
+        break;
+      }
+
+      case 'STAGE_PING': {
+        const ping = message.ping;
+        if (!ping?.id) break;
+        const now = Date.now();
+        set((s) => ({
+          activeStagePings: [
+            ...s.activeStagePings.filter((p) => now - p.createdAt < 12_000 && p.id !== ping.id),
+            ping,
+          ].slice(-8),
+        }));
+        if (get().role === 'host') {
+          broadcast({ type: 'STAGE_PING', ping });
+        }
+        break;
+      }
     }
   };
 
@@ -8106,6 +8163,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         lastSeq: initialEntries.length,
         aiStatus: IDLE_AI,
         imageStatus: IDLE_IMAGE,
+        activeStagePings: [],
+        showResumeRecap: false,
         lastRagMeta: null,
         transportError: null,
       });
@@ -8247,6 +8306,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         imageStatus: IDLE_IMAGE,
         interruptedLlm: recoveredLlm,
         interruptedImage: recoveredImage,
+        activeStagePings: [],
+        showResumeRecap: (record.entries?.length ?? 0) >= 6,
         lastRagMeta: null,
         transportError: null,
       });
@@ -8398,6 +8459,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         lastSeq: existing?.lastSeq ?? 0,
         aiStatus: IDLE_AI,
         imageStatus: IDLE_IMAGE,
+        activeStagePings: [],
+        showResumeRecap: false,
         lastRagMeta: null,
         transportError: null,
       });
@@ -8547,6 +8610,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
         interruptedImage: null,
         pendingLocalRoll: null,
         activeDiceEvent: null,
+        activeStagePings: [],
+        showResumeRecap: false,
         transportError: null,
       });
     },
@@ -9585,6 +9650,116 @@ export const useRpgStore = create<RpgState>((set, get) => {
       }
     },
 
+    dismissResumeRecap: () => set({ showResumeRecap: false }),
+
+    deployStation: (kind) => {
+      const state = get();
+      if (!state.world) return;
+      const acct = getActiveAccount(state);
+      const myAccId = acct?.id || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      if (!actor || actor.body?.deceased) {
+        get().pushToast({
+          variant: 'error',
+          title: 'Cannot Deploy',
+          description: 'You must be alive to deploy field stations.',
+          durationMs: 2800,
+        });
+        return;
+      }
+
+      const res = deployWorldStation({
+        world: state.world,
+        player: actor,
+        accountId: myAccId,
+        kind,
+      });
+
+      const curStam = actor.energy ?? 100;
+      if (curStam < res.staminaCost) {
+        get().pushToast({
+          variant: 'warning',
+          title: 'Not Enough Stamina',
+          description: `Deploying ${res.station.label} requires ${res.staminaCost} Stamina.`,
+          durationMs: 3000,
+        });
+        return;
+      }
+
+      const updatedActor: CharacterProfile = {
+        ...actor,
+        energy: Math.max(0, curStam - res.staminaCost),
+      };
+      const nextWorld: WorldConfig = {
+        ...state.world,
+        stations: res.nextStations,
+      };
+
+      set((s) => ({
+        world: nextWorld,
+        participants: {
+          ...s.participants,
+          [myAccId]: updatedActor,
+        },
+      }));
+
+      broadcast({ type: 'DEPLOY_STATION', accountId: myAccId, kind, station: res.station });
+      if (state.role === 'host') {
+        broadcast({ type: 'WORLD_UPDATE', world: nextWorld });
+        broadcast({ type: 'PROFILE_UPDATE', profile: updatedActor });
+        persistCurrentRoom();
+      }
+
+      get().pushToast({
+        variant: 'success',
+        title: `${res.station.label} Deployed`,
+        description:
+          kind === 'campfire'
+            ? 'Casts warm light (+14°C) and dries wetness nearby.'
+            : kind === 'barricade'
+              ? 'Fortifies this tile against approaching hostiles.'
+              : `${res.station.label} placed at your current position.`,
+        durationMs: 3400,
+      });
+    },
+
+    sendStagePing: (kind, coords) => {
+      const state = get();
+      if (!state.world) return;
+      const acct = getActiveAccount(state);
+      const myAccId = acct?.id || state.selfPeerId;
+      const actor = myAccId ? state.participants[myAccId] : undefined;
+      const scope =
+        coords?.scope ?? (actor?.spatialPos?.mode === 'overworld' ? 'overworld' : 'interior');
+      const x = coords?.x ?? actor?.spatialPos?.x ?? 0;
+      const y = coords?.y ?? actor?.spatialPos?.y ?? 0;
+      const nodeId =
+        coords?.nodeId ??
+        (scope === 'interior'
+          ? actor?.currentNodeId || state.world.campaignMap?.activeNodeId
+          : undefined);
+
+      const ping: StagePing = {
+        id: `ping-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        accountId: myAccId,
+        senderName: actor?.name || acct?.handle || 'Ally',
+        kind,
+        scope,
+        ...(nodeId ? { nodeId } : {}),
+        x,
+        y,
+        createdAt: Date.now(),
+      };
+      const now = Date.now();
+      set((s) => ({
+        activeStagePings: [
+          ...s.activeStagePings.filter((p) => now - p.createdAt < 12_000),
+          ping,
+        ].slice(-8),
+      }));
+      broadcast({ type: 'STAGE_PING', ping });
+    },
+
     advanceSleepingTick: (minutes = 30) => {
       const state = get();
       if (state.role !== 'host' || !state.world || state.world.combat?.active) return;
@@ -10580,6 +10755,8 @@ export const useRpgStore = create<RpgState>((set, get) => {
     },
 
     activeThreadId: null,
+    activeStagePings: [],
+    showResumeRecap: false,
 
     setActiveThreadId: (threadId) => set({ activeThreadId: threadId }),
 

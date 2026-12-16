@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Download,
+  GitFork,
   Globe,
   Loader2,
   Lock,
@@ -9,6 +10,7 @@ import {
   Search,
   Shield,
   Sparkles,
+  Star,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -26,9 +28,24 @@ import {
 } from '../../services/storage/scenarioHubCache';
 import {
   fetchCommunityScenarioPreset,
+  preparePresetAsRemix,
   startScenarioHub,
   tombstonePublishedScenario,
 } from '../../services/transport/scenarioHub';
+
+const FAVORITES_KEY = 'clankersrealm:community-favorites:v1';
+
+function loadFavoriteScenarioIds(): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
 
 interface CommunityScenariosPanelProps {
   authorHandle: string;
@@ -57,6 +74,21 @@ export function CommunityScenariosPanel({
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [myMolds, setMyMolds] = useState<WorldPreset[]>(() => loadCustomPresets());
+  const [favorites, setFavorites] = useState<Set<string>>(() => loadFavoriteScenarioIds());
+
+  const toggleFavorite = (scenarioId: string) => {
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (next.has(scenarioId)) next.delete(scenarioId);
+      else next.add(scenarioId);
+      try {
+        localStorage.setItem(FAVORITES_KEY, JSON.stringify(Array.from(next)));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!privacy.enabled) {
@@ -89,7 +121,7 @@ export function CommunityScenariosPanel({
 
   const handleLoadScenario = async (
     manifest: CommunityScenarioManifest,
-    action: 'play' | 'save'
+    action: 'play' | 'save' | 'remix'
   ) => {
     setLoadingId(manifest.scenarioId);
     setStatusNote(null);
@@ -103,6 +135,18 @@ export function CommunityScenariosPanel({
       }
       if (action === 'play') {
         onPlayPreset(preset);
+      } else if (action === 'remix') {
+        const remix = preparePresetAsRemix(
+          preset,
+          {
+            scenarioId: manifest.scenarioId,
+            title: manifest.title,
+            authorHandle: manifest.authorHandle,
+          },
+          privacy.defaultSharing
+        );
+        onPlayPreset(remix);
+        setStatusNote(`Opened a Remix of "${manifest.title}" — edit and save it as your own!`);
       } else {
         onSavePresetToMolds(preset);
         setMyMolds(loadCustomPresets());
@@ -309,12 +353,33 @@ export function CommunityScenariosPanel({
                       <button
                         type="button"
                         disabled={isBusy}
+                        onClick={() => void handleLoadScenario(m, 'remix')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 hover:border-violet-500/50 hover:text-violet-200 px-2 py-1.5 text-[11px] font-semibold text-zinc-300 transition"
+                        title="Create your own Remix of this world"
+                      >
+                        <GitFork className="h-3.5 w-3.5" />
+                        Remix
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
                         onClick={() => void handleLoadScenario(m, 'save')}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 hover:border-amber-500/50 hover:text-amber-200 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 transition"
-                        title="Save a verified copy to My Saved Molds"
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 hover:border-amber-500/50 hover:text-amber-200 px-2 py-1.5 text-[11px] font-semibold text-zinc-200 transition"
+                        title="Save a copy to your worlds"
                       >
                         <Download className="h-3.5 w-3.5" />
-                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleFavorite(m.scenarioId)}
+                        className={`inline-flex items-center rounded-lg border px-2 py-1.5 transition ${
+                          favorites.has(m.scenarioId)
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                            : 'border-zinc-700 bg-zinc-950 text-zinc-400 hover:text-amber-200'
+                        }`}
+                        title={favorites.has(m.scenarioId) ? 'Remove bookmark' : 'Bookmark world'}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${favorites.has(m.scenarioId) ? 'fill-amber-300' : ''}`} />
                       </button>
                     </div>
                   </div>

@@ -962,6 +962,48 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
           },
         }
       : {}),
+    ...(Array.isArray(raw.worldEvents)
+      ? {
+          worldEvents: raw.worldEvents
+            .filter(
+              (ev): ev is NonNullable<WorldSchema['worldEvents']>[number] =>
+                Boolean(ev && typeof ev === 'object' && typeof ev.title === 'string' && ev.title.trim())
+            )
+            .slice(0, 12)
+            .map((ev, idx) => ({
+              id:
+                typeof ev.id === 'string' && ev.id.trim()
+                  ? ev.id.trim().slice(0, 40)
+                  : `evt-${idx + 1}`,
+              title: ev.title.trim().slice(0, 64),
+              summary:
+                typeof ev.summary === 'string' && ev.summary.trim()
+                  ? ev.summary.trim().slice(0, 180)
+                  : ev.title.trim().slice(0, 180),
+              ...(Number.isFinite(Number(ev.triggerDay)) && Number(ev.triggerDay) >= 1
+                ? { triggerDay: clamp(Math.round(Number(ev.triggerDay)), 1, 365) }
+                : {}),
+              ...(typeof ev.triggerFlag === 'string' && ev.triggerFlag.trim()
+                ? { triggerFlag: ev.triggerFlag.trim().slice(0, 40) }
+                : {}),
+              ...(typeof ev.weatherOverride === 'string' && ev.weatherOverride.trim()
+                ? { weatherOverride: ev.weatherOverride.trim().slice(0, 32) }
+                : {}),
+              ...(Array.isArray(ev.setFlags)
+                ? {
+                    setFlags: ev.setFlags
+                      .filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+                      .slice(0, 6)
+                      .map((f) => f.trim().slice(0, 40)),
+                  }
+                : {}),
+              ...(Number.isFinite(Number(ev.threatDelta))
+                ? { threatDelta: clamp(Math.round(Number(ev.threatDelta)), -4, 4) }
+                : {}),
+              ...(ev.blackoutPower ? { blackoutPower: true } : {}),
+            })),
+        }
+      : {}),
   };
 }
 

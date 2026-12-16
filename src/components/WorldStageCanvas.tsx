@@ -27,6 +27,9 @@ import {
 } from '../store/slices/prebakeHelpers';
 import { GameOverModal } from './stage/GameOverModal';
 import { SceneVignetteModal, type SceneVignetteState } from './stage/SceneVignetteModal';
+import { StageQuickHotbar } from './stage/StageQuickHotbar';
+import { StoryRecapModal } from './modals/StoryRecapModal';
+import { getStationsNearPlayer } from '../services/sim/worldStations';
 import { computeEnemyDangerTiles, type GridCoord } from '../services/sim/entityAi';
 import { getFollowersOfAccount } from '../services/sim/npcs';
 import {
@@ -120,6 +123,11 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const voteTimeSkip = useRpgStore((s) => s.voteTimeSkip);
   const toggleSleepAction = useRpgStore((s) => s.toggleSleepAction);
   const advanceSleepingTick = useRpgStore((s) => s.advanceSleepingTick);
+  const deployStation = useRpgStore((s) => s.deployStation);
+  const sendStagePing = useRpgStore((s) => s.sendStagePing);
+  const activeStagePings = useRpgStore((s) => s.activeStagePings);
+  const showResumeRecap = useRpgStore((s) => s.showResumeRecap);
+  const dismissResumeRecap = useRpgStore((s) => s.dismissResumeRecap);
   const imageStatus = useRpgStore((s) => s.imageStatus);
   const llmSettings = useRpgStore((s) => s.llmSettings);
   const llmProvider = llmSettings.provider;
@@ -1034,7 +1042,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     (shelter === 'indoor_sealed' && currentNode.roofIntact === false);
   const atmoSpec = resolveAtmosphereVisuals(world.weather, daylight);
 
-  const lightInfo =
+  const stationBenefits = getStationsNearPlayer(world, myProfile);
+
+  const rawLightInfo =
     viewMode === 'interior'
       ? hasActiveLightInRoom(participants, currentNode, daylight, {
           moonlightFactor: world.weather?.moonlightFactor,
@@ -1046,6 +1056,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           moonlightLit: daylight === 'night' && (world.weather?.moonlightFactor ?? 0.35) >= 0.65,
           visionRadiusTiles: daylight === 'night' ? 5.2 : 8,
         };
+
+  const lightInfo = stationBenefits.hasLightSource
+    ? {
+        ...rawLightInfo,
+        hasLight: true,
+        visionRadiusTiles: Math.max(rawLightInfo.visionRadiusTiles, 4.8),
+      }
+    : rawLightInfo;
 
   const isHardcorePitchDark =
     lightInfo.isDark &&
@@ -1461,6 +1479,107 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
               pointerEvents="none"
             />
           ))}
+
+          {/* 6b. Deployed World Stations (Campfires, Barricades, Workbenches, Beacons) */}
+          {(world.stations ?? [])
+            .filter((st) =>
+              viewMode === 'overworld'
+                ? st.scope === 'overworld'
+                : st.scope === 'interior' && (!st.nodeId || st.nodeId === currentNode.id)
+            )
+            .map((st) => {
+              const cx = (st.x + 0.5) * TILE_PX;
+              const cy = (st.y + 0.5) * TILE_PX;
+              const isFire = st.kind === 'campfire';
+              const icon =
+                st.kind === 'campfire'
+                  ? '🔥'
+                  : st.kind === 'barricade'
+                    ? '🧱'
+                    : st.kind === 'workbench'
+                      ? '🔧'
+                      : '📡';
+              return (
+                <g key={st.id} transform={`translate(${cx}, ${cy})`} pointerEvents="none">
+                  {st.providesLight && (
+                    <circle
+                      r={TILE_PX * (isFire ? 2.1 : 1.7)}
+                      fill={isFire ? 'rgba(251, 146, 60, 0.16)' : 'rgba(56, 189, 248, 0.14)'}
+                    />
+                  )}
+                  <circle
+                    r={TILE_PX * 0.34}
+                    fill="rgba(9, 9, 11, 0.85)"
+                    stroke={isFire ? '#fb923c' : st.kind === 'barricade' ? '#38bdf8' : '#a78bfa'}
+                    strokeWidth={1.6}
+                  />
+                  <text
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={16}
+                  >
+                    {icon}
+                  </text>
+                  <text
+                    y={TILE_PX * 0.52}
+                    textAnchor="middle"
+                    fill="#e4e4e7"
+                    fontSize={9}
+                    fontWeight={700}
+                  >
+                    {st.label}
+                  </text>
+                </g>
+              );
+            })}
+
+          {/* 6c. Shared Party Stage Pings (synced across multiplayer peers!) */}
+          {activeStagePings
+            .filter(
+              (p) =>
+                Date.now() - p.createdAt < 12_000 &&
+                (viewMode === 'overworld'
+                  ? p.scope === 'overworld'
+                  : p.scope === 'interior' && (!p.nodeId || p.nodeId === currentNode.id))
+            )
+            .map((p) => {
+              const cx = (p.x + 0.5) * TILE_PX;
+              const cy = (p.y + 0.5) * TILE_PX;
+              const color =
+                p.kind === 'danger' ? '#f43f5e' : p.kind === 'loot' ? '#fbbf24' : '#34d399';
+              const label =
+                p.kind === 'danger' ? '⚠ Danger' : p.kind === 'loot' ? '★ Loot' : '⚑ Regroup';
+              return (
+                <g key={p.id} transform={`translate(${cx}, ${cy})`} pointerEvents="none">
+                  <circle
+                    r={TILE_PX * 0.65}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={2.5}
+                    className="cr-noise-ring"
+                  />
+                  <rect
+                    x={-36}
+                    y={-TILE_PX * 0.85}
+                    width={72}
+                    height={16}
+                    rx={6}
+                    fill="rgba(9,9,11,0.9)"
+                    stroke={color}
+                    strokeWidth={1}
+                  />
+                  <text
+                    y={-TILE_PX * 0.85 + 11}
+                    textAnchor="middle"
+                    fill={color}
+                    fontSize={9}
+                    fontWeight={700}
+                  >
+                    {label} · {p.senderName.slice(0, 8)}
+                  </text>
+                </g>
+              );
+            })}
 
           {/* 7. Dynamic Reactive Weather + Time-of-Day + Custom Hue Tinting Atmosphere */}
           <g transform={`translate(${viewX}, ${viewY})`}>
@@ -1896,7 +2015,24 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
         )}
 
         {!isDrawerOpen && !isMySleeping && !isMyDeceased && (
-          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
+          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
+            <StageQuickHotbar
+              profile={myProfile}
+              disabled={isDrawerOpen || Boolean(sceneModal) || isMyDeceased}
+              onUseOrEquipItem={(item) => {
+                const isConsumable =
+                  item.kind === 'consumable' ||
+                  typeof item.uses === 'number' ||
+                  /water|canteen|bottle|food|ration|bandage|med|kit|potion|salve/i.test(item.name);
+                if (isConsumable) {
+                  consumeItemAction(item.id);
+                } else {
+                  toggleEquipItemAction(item.id);
+                }
+              }}
+              onDeployStation={(kind) => deployStation(kind)}
+            />
+            <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
             <div
               className="flex items-center gap-1.5"
               title={
@@ -1961,6 +2097,16 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
             <button
               type="button"
+              onClick={() => sendStagePing('regroup')}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
+              title="Ping your current tile for party members"
+            >
+              <MapPin className="h-3 w-3" />
+              Ping
+            </button>
+
+            <button
+              type="button"
               onClick={() => proposeTimeSkip(15, 'End Turn')}
               className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 transition hover:bg-amber-500/25"
               title="End Turn (+15m world tick, enemies move, recover Stamina)"
@@ -1971,6 +2117,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                 Space
               </kbd>
             </button>
+          </div>
           </div>
         )}
 
@@ -2294,6 +2441,14 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           )}
         </div>
       )}
+      {/* "Previously On..." Story Recap Modal when resuming a saved campaign */}
+      <StoryRecapModal
+        open={showResumeRecap && !isMyDeceased}
+        world={world}
+        entries={entries}
+        onClose={dismissResumeRecap}
+      />
+
       {/* Dramatic Context-Aware Game Over Modal (locks out all actions until respawn) */}
       {isMyDeceased && myProfile && (
         <GameOverModal
