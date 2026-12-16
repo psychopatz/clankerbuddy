@@ -33,9 +33,6 @@ export function synthesizeEngineOnlyNarration(messages: ChatMessage[]): EngineOn
   const sensoryLine =
     lines.find((l) => /^SENSORY:/i.test(l.trim()))?.trim() || '';
 
-  const spotsLine =
-    lines.find((l) => /^\s*Searchable spots/i.test(l))?.trim() || '';
-
   const radarIdx = lines.findIndex((l) => /^NEARBY RADAR/i.test(l.trim()));
   const radarLines: string[] = [];
   if (radarIdx >= 0) {
@@ -65,7 +62,11 @@ export function synthesizeEngineOnlyNarration(messages: ChatMessage[]): EngineOn
   const directNpcName = directTargetMatch?.[1]?.trim();
   const isRealNpcName =
     Boolean(directNpcName) && !/[<>]|^name$|^npc|^room$/i.test(directNpcName!);
-  const mandatoryBeat = /\[MANDATORY BEAT TO NARRATE\][^\n]*\n([^\n]+)/i.exec(lastUserMsg)?.[1]?.trim();
+  const actorActionMatch =
+    /-\s*Acting Character:\s*([^(]+?)\s*\((acted|said[^)]*)\)\s*->\s*"([^"]+)"/i.exec(fullText);
+  const actingName = actorActionMatch?.[1]?.trim();
+  const actingMode = actorActionMatch?.[2]?.trim().toLowerCase() || '';
+  const actingContent = actorActionMatch?.[3]?.trim();
 
   const out: string[] = [];
 
@@ -85,22 +86,24 @@ export function synthesizeEngineOnlyNarration(messages: ChatMessage[]): EngineOn
   }
 
   const cleanRoom = roomLine.replace(/^\[ROOM:\s*/i, '').split(']')[0]?.trim() || roomLine;
-  if (mandatoryBeat) {
-    out.push(mandatoryBeat);
+  const cleanSensory = sensoryLine.replace(/^SENSORY:\s*/i, '').trim();
+  const sensoryTail = cleanSensory ? ` Around them, ${cleanSensory.replace(/\.$/, '')}.` : '';
+
+  if (actingName && actingContent && !actingMode.startsWith('said')) {
+    const cleanAct = actingContent.replace(/^@\w+\s*/i, '').trim();
+    const outcomeNote =
+      settledLines.length > 0 ? ` ${settledLines.slice(0, 3).join('; ')}.` : '';
+    out.push(
+      `Inside ${cleanRoom}, ${actingName} follows through — ${cleanAct}.${outcomeNote}${sensoryTail}`
+    );
   } else if (settledLines.length > 0) {
-    out.push(`${cleanRoom}${clockLine ? ` (${clockLine})` : ''} — ${settledLines.slice(0, 4).join('; ')}.`);
+    out.push(`${cleanRoom}${clockLine ? ` (${clockLine})` : ''} — ${settledLines.slice(0, 4).join('; ')}.${sensoryTail}`);
   } else {
-    out.push(`Quiet settles over ${cleanRoom}${clockLine ? ` (${clockLine})` : ''}.`);
+    out.push(`Quiet settles over ${cleanRoom}${clockLine ? ` (${clockLine})` : ''}.${sensoryTail}`);
   }
 
-  if (sensoryLine) {
-    out.push(`**Active Sensory State:** ${sensoryLine.replace(/^SENSORY:\s*/i, '')}`);
-  }
-  if (spotsLine) {
-    out.push(`**Room Containers:** ${spotsLine.replace(/^Searchable spots[^:]*:\s*/i, '')}`);
-  }
   if (radarLines.length > 0) {
-    out.push(`**Nearby Radar:** ${radarLines.join(' · ')}`);
+    out.push(`Nearby: ${radarLines.join(' · ')}.`);
   }
 
   return {

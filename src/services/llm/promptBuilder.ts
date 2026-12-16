@@ -1070,6 +1070,9 @@ export function buildRpgPrompt({
     mandatoryBeatLines.push(
       `- Acting Character: ${actorLabel} (${latestBeat.kind === 'dialogue' ? `said to ${latestBeat.targetLabel || 'room'}` : 'acted'}) -> "${latestBeat.content.trim().slice(0, 180)}"`
     );
+    mandatoryBeatLines.push(
+      '- Storytelling Rule: Narrate vividly in 3rd-person HOW the acting character carries out this exact action inside the room, grounded in physical props, remains, lighting, weather, witnesses, and the settled outcome. Never ignore the action or replace it with generic ambient filler.'
+    );
     if (recentDeltas.length > 0) {
       mandatoryBeatLines.push(
         `- Settled Mechanical Outcome (HONOR EXACTLY): ${recentDeltas
@@ -1079,7 +1082,7 @@ export function buildRpgPrompt({
       );
     } else if (latestBeat.roll) {
       mandatoryBeatLines.push(
-        `- Settled Roll Outcome: ${latestBeat.roll.label.toUpperCase()} (${latestBeat.roll.total} vs Call #${latestBeat.roll.calledNumber ?? '?'})`
+        `- Settled Roll Outcome: ${latestBeat.roll.label.toUpperCase()} (${latestBeat.roll.explanation || `${latestBeat.roll.total}% odds`})`
       );
     }
     if (otherRoomPlayers.length > 0) {

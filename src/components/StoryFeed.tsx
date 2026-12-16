@@ -345,7 +345,7 @@ const StoryEntryCard = memo(function StoryEntryCard({
             {isGm ? (
               <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-300/90">
                 <Sparkles className="h-3 w-3" />
-                Chronicle
+                Story Log
               </span>
             ) : isSystemImage ? (
               <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
@@ -665,7 +665,7 @@ export function StoryFeed({
     (entry: StoryEntry) => {
       const count = entries.filter((e) => e.seq >= entry.seq).length;
       void confirmAction({
-        title: 'Rewind Story Chronicle?',
+        title: 'Rewind Story Log?',
         message: `Remove this entry${
           count > 1 ? ` and ${count - 1} newer entries` : ''
         } for all players in the room? This cannot be undone.`,
