@@ -1,4 +1,12 @@
 import type { RoomRecord } from '../../types/rpg';
+import {
+  getOverworldTileAt,
+  getWorldLandmarkAnchors,
+  isTileFogRevealed,
+  resolveWorldBorder,
+  revealFogRadius,
+} from '../sim/overworldChunks';
+import { resolveBiomePalette } from '../sim/spatialWorld';
 import { getMediaDataUrl, isMediaRef, putMediaDataUrl } from './mediaDb';
 
 const GENERIC_TITLES = new Set([
@@ -24,6 +32,40 @@ function isGenericTitle(raw: string | undefined | null): boolean {
 
 function isGenericLocation(raw: string | undefined | null): boolean {
   return GENERIC_LOCATIONS.has((raw || '').trim().toLowerCase());
+}
+
+/**
+ * Returns the true latest activity timestamp for sorting saved campaigns newest-first.
+ */
+export function getRoomLatestActivityTs(room: RoomRecord): number {
+  let latest = Math.max(room.updatedAt || 0, room.createdAt || 0);
+  if (room.entries && room.entries.length > 0) {
+    const lastEntry = room.entries[room.entries.length - 1];
+    if (lastEntry?.timestamp && lastEntry.timestamp > latest) {
+      latest = lastEntry.timestamp;
+    }
+  }
+  return latest;
+}
+
+/**
+ * Formats a compact human-friendly relative timestamp (e.g. "Just now", "12m ago", "3h ago", "Dec 16").
+ */
+export function formatRelativeSaveTime(ts: number, now = Date.now()): string {
+  if (!ts || ts <= 0) return '';
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  try {
+    return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -70,12 +112,9 @@ export function deriveSavedCampaignTitle(room: RoomRecord): string {
 }
 
 /**
- * Resolves the best compact image ref for a saved campaign:
- * 1. Explicit `room.previewThumb` (compact 240x120 WebP stored in IndexedDB)
- * 2. Latest generated scene image from `entries` or `campaignMap.nodes`
+ * Finds the latest AI-generated scene illustration in a saved campaign (if any).
  */
 export function findSavedCampaignImageRef(room: RoomRecord): string | undefined {
-  if (room.previewThumb) return room.previewThumb;
   for (let i = room.entries.length - 1; i >= 0; i -= 1) {
     const img = room.entries[i]?.imageDataUrl;
     if (img) return img;
@@ -127,12 +166,12 @@ export async function compressImageToCompactThumb(sourceDataUrl: string): Promis
 }
 
 /**
- * Generates a compact 240x120 WebP visual snapshot of the current room's world state
- * (sky/lighting, weather, explored map nodes, hero/NPC markers) and stores it in IndexedDB.
- * Typical footprint: ~3-5 KB in IndexedDB, ~24 bytes (`idb://...`) in localStorage.
+ * Renders a compact 240x120 WebP Overworld Map snapshot directly from the save's
+ * seeded chunked overworld terrain, shared fog-of-war, landmarks, and hero positions.
+ * Typical footprint: ~3-6 KB in IndexedDB, ~24 bytes (`idb://...`) in localStorage.
  */
 export function renderRoomSnapshotThumb(room: RoomRecord): string | undefined {
-  if (typeof document === 'undefined') return undefined;
+  if (typeof document === 'undefined' || !room.world) return undefined;
   try {
     const w = 240;
     const h = 120;
@@ -142,121 +181,126 @@ export function renderRoomSnapshotThumb(room: RoomRecord): string | undefined {
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
-    const hour = room.world?.clock?.hour ?? 12;
-    const rawWeather = room.world?.weather;
-    const weather = (
-      typeof rawWeather === 'string'
-        ? rawWeather
-        : rawWeather?.customLabel || rawWeather?.kind || 'clear'
-    ).toLowerCase();
-    const isNight = hour < 6 || hour >= 20;
-    const isDusk = (hour >= 17 && hour < 20) || (hour >= 6 && hour < 8);
+    const world = room.world;
+    const anchors = getWorldLandmarkAnchors(world);
+    const border = resolveWorldBorder(world);
+    const palette = resolveBiomePalette(world);
+    const participants = Object.values(room.participants || {});
 
-    // Atmospheric backdrop gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    if (isNight) {
-      grad.addColorStop(0, '#090d1a');
-      grad.addColorStop(1, '#161b2e');
-    } else if (isDusk) {
-      grad.addColorStop(0, '#1e162b');
-      grad.addColorStop(1, '#3b242c');
-    } else if (weather.includes('rain') || weather.includes('storm')) {
-      grad.addColorStop(0, '#121a24');
-      grad.addColorStop(1, '#1e293b');
-    } else {
-      grad.addColorStop(0, '#13222b');
-      grad.addColorStop(1, '#1c2b24');
+    // Compute effective fog (same pipeline as MapModal)
+    let effectiveFog = { ...(world.overworldFog ?? {}) };
+    effectiveFog = revealFogRadius(effectiveFog, 0, 0, 5).nextFog;
+    for (const p of participants) {
+      if (p.body?.deceased) continue;
+      if (p.spatialPos?.mode === 'overworld') {
+        effectiveFog = revealFogRadius(effectiveFog, p.spatialPos.x, p.spatialPos.y, 5).nextFog;
+      } else {
+        const nid = p.currentNodeId || world.campaignMap?.activeNodeId;
+        const a = anchors.find((an) => an.nodeId === nid);
+        if (a) effectiveFog = revealFogRadius(effectiveFog, a.x, a.y, 4).nextFog;
+      }
     }
-    ctx.fillStyle = grad;
+    for (const a of anchors) {
+      if (a.visited) effectiveFog = revealFogRadius(effectiveFog, a.x, a.y, 4).nextFog;
+    }
+
+    // Center camera on lead hero (or active landmark / origin)
+    const leadHero =
+      participants.find((p) => !p.body?.deceased && (p.hp ?? 1) > 0) || participants[0];
+    let centerTx = 0;
+    let centerTy = 0;
+    if (leadHero?.spatialPos?.mode === 'overworld') {
+      centerTx = leadHero.spatialPos.x;
+      centerTy = leadHero.spatialPos.y;
+    } else {
+      const nid = leadHero?.currentNodeId || world.campaignMap?.activeNodeId;
+      const a = anchors.find((an) => an.nodeId === nid);
+      if (a) {
+        centerTx = a.x;
+        centerTy = a.y;
+      }
+    }
+
+    const tilePx = 4;
+    const originX = w / 2 - (centerTx + 0.5) * tilePx;
+    const originY = h / 2 - (centerTy + 0.5) * tilePx;
+
+    // 1. Unexplored fog-of-war backdrop + subtle cartography grid
+    ctx.fillStyle = '#07070b';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle isometric/tile grid
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    const gridStep = tilePx * 4;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
     ctx.lineWidth = 1;
-    for (let x = 0; x < w; x += 20) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
+    const startGx = ((originX % gridStep) + gridStep) % gridStep;
+    const startGy = ((originY % gridStep) + gridStep) % gridStep;
+    ctx.beginPath();
+    for (let gx = startGx; gx < w; gx += gridStep) {
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, h);
     }
-    for (let y = 0; y < h; y += 20) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
+    for (let gy = startGy; gy < h; gy += gridStep) {
+      ctx.moveTo(0, gy);
+      ctx.lineTo(w, gy);
     }
+    ctx.stroke();
 
-    // Plot explored campaign map nodes & connections
-    const nodes = room.world?.campaignMap?.nodes || [];
-    const currentId = room.world?.campaignMap?.activeNodeId;
-    if (nodes.length > 0) {
-      const xs = nodes.map((n) => n.layer ?? 0);
-      const ys = nodes.map((n) => n.lane ?? 0);
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs, minX + 1);
-      const minY = Math.min(...ys);
-      const maxY = Math.max(...ys, minY + 1);
-      const project = (x: number, y: number): [number, number] => [
-        28 + ((x - minX) / (maxX - minX)) * (w - 56),
-        24 + ((y - minY) / (maxY - minY)) * (h - 48),
-      ];
+    // 2. Revealed Overworld Terrain Tiles
+    const minTx = Math.floor(-originX / tilePx) - 1;
+    const maxTx = Math.ceil((w - originX) / tilePx) + 1;
+    const minTy = Math.floor(-originY / tilePx) - 1;
+    const maxTy = Math.ceil((h - originY) / tilePx) + 1;
 
-      // Edges
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
-      ctx.lineWidth = 1.5;
-      for (const n of nodes) {
-        const [x1, y1] = project(n.layer ?? 0, n.lane ?? 0);
-        for (const targetId of n.nextNodeIds || []) {
-          const target = nodes.find((t) => t.id === targetId);
-          if (!target) continue;
-          const [x2, y2] = project(target.layer ?? 0, target.lane ?? 0);
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.stroke();
+    for (let ty = minTy; ty <= maxTy; ty += 1) {
+      for (let tx = minTx; tx <= maxTx; tx += 1) {
+        if (!isTileFogRevealed(effectiveFog, tx, ty)) continue;
+        const cell = getOverworldTileAt(world, tx, ty, anchors);
+        const sx = originX + tx * tilePx;
+        const sy = originY + ty * tilePx;
+
+        let fill =
+          Math.abs(tx + ty) % 2 === 0 ? palette.overworldGround : palette.overworldGroundAlt;
+        if (cell.kind === 'border') fill = border.tileColor;
+        else if (cell.kind === 'water') fill = palette.overworldWater;
+        else if (cell.kind === 'road' || cell.kind === 'landmark') fill = palette.overworldRoad;
+
+        ctx.fillStyle = fill;
+        ctx.fillRect(sx, sy, tilePx + 0.4, tilePx + 0.4);
+
+        if (cell.kind === 'prop') {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.fillRect(sx + 1, sy + 1, 2, 2);
         }
       }
+    }
 
-      // Nodes
-      for (const n of nodes) {
-        const [px, py] = project(n.layer ?? 0, n.lane ?? 0);
-        const isCurrent = n.id === currentId;
-        if (isCurrent) {
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
-          ctx.beginPath();
-          ctx.arc(px, py, 12, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = isCurrent ? '#fbbf24' : n.visited ? '#38bdf8' : '#64748b';
-        ctx.beginPath();
-        ctx.arc(px, py, isCurrent ? 5 : 3.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      // Fallback central beacon
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.18)';
+    // 3. Revealed Landmarks
+    const activeNodeId = world.campaignMap?.activeNodeId;
+    for (const a of anchors) {
+      if (!a.visited && !isTileFogRevealed(effectiveFog, a.x, a.y)) continue;
+      const sx = originX + (a.x + 0.5) * tilePx;
+      const sy = originY + (a.y + 0.5) * tilePx;
+      const isCurrent = a.nodeId === activeNodeId;
+      ctx.fillStyle = isCurrent ? '#fbbf24' : a.visited ? '#38bdf8' : '#94a3b8';
       ctx.beginPath();
-      ctx.arc(w / 2, h / 2, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, 6, 0, Math.PI * 2);
+      ctx.arc(sx, sy, isCurrent ? 3.5 : 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Rain streaks if raining/storming
-    if (weather.includes('rain') || weather.includes('storm')) {
-      ctx.strokeStyle = 'rgba(147, 197, 253, 0.28)';
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 18; i += 1) {
-        const rx = (i * 19 + 7) % w;
-        const ry = (i * 29 + 11) % h;
-        ctx.beginPath();
-        ctx.moveTo(rx, ry);
-        ctx.lineTo(rx - 4, ry + 11);
-        ctx.stroke();
-      }
-    }
+    // 4. Living Player Position Marker
+    const px = originX + (centerTx + 0.5) * tilePx;
+    const py = originY + (centerTy + 0.5) * tilePx;
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.28)';
+    ctx.beginPath();
+    ctx.arc(px, py, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath();
+    ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
     const webp = canvas.toDataURL('image/webp', 0.55);
     const finalUrl = webp.startsWith('data:image/webp')

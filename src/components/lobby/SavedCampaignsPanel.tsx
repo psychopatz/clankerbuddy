@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { MapPin, Trash2, Upload, User } from 'lucide-react';
+import { Clock, MapPin, Trash2, Upload, User } from 'lucide-react';
 import { getStorageUsageBytes } from '../../services/storage/localStore';
 import { getMediaDataUrl, isMediaRef } from '../../services/storage/mediaDb';
 import {
   deriveSavedCampaignTitle,
   findSavedCampaignImageRef,
+  formatRelativeSaveTime,
+  getRoomLatestActivityTs,
   renderRoomSnapshotThumb,
 } from '../../services/storage/savePreview';
 import { confirmAction } from '../../store/useConfirmStore';
@@ -90,7 +92,9 @@ export function SavedCampaignsPanel() {
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const sortedRooms = Object.values(savedRooms).sort((a, b) => b.updatedAt - a.updatedAt);
+  const sortedRooms = Object.values(savedRooms).sort(
+    (a, b) => getRoomLatestActivityTs(b) - getRoomLatestActivityTs(a)
+  );
   const storageMb = (getStorageUsageBytes() / (1024 * 1024)).toFixed(1);
 
   const handleImportFile = async (file: File | undefined) => {
@@ -144,6 +148,7 @@ export function SavedCampaignsPanel() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sortedRooms.map((room) => {
             const displayTitle = deriveSavedCampaignTitle(room);
+            const savedAgo = formatRelativeSaveTime(getRoomLatestActivityTs(room));
             return (
               <div
                 key={room.roomId}
@@ -160,12 +165,20 @@ export function SavedCampaignsPanel() {
                       >
                         {displayTitle}
                       </div>
-                      {room.world.location && (
-                        <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-zinc-400">
-                          <MapPin className="h-3 w-3 shrink-0 text-zinc-500" />
-                          <span className="truncate">{room.world.location}</span>
-                        </div>
-                      )}
+                      <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-400">
+                        {room.world.location && (
+                          <span className="flex min-w-0 items-center gap-1 truncate">
+                            <MapPin className="h-3 w-3 shrink-0 text-zinc-500" />
+                            <span className="truncate">{room.world.location}</span>
+                          </span>
+                        )}
+                        {savedAgo && (
+                          <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[10.5px] text-zinc-500">
+                            <Clock className="h-2.5 w-2.5" />
+                            {savedAgo}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <button
                       type="button"
