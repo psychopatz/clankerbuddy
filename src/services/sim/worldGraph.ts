@@ -4,7 +4,6 @@ import type {
   CampaignNpc,
   CharacterProfile,
   DaylightPhase,
-  DicePresetId,
   DiceRoll,
   GearItem,
   RoomCorpse,
@@ -17,7 +16,7 @@ import type {
   WorldConfig,
   WorldSchema,
 } from '../../types/rpg';
-import { computeCharacterRollModifiers, diceIdForCount, rollDiceWithCall } from '../rpg/mechanics';
+import { diceIdForCount, rollDiceWithCall } from '../rpg/mechanics';
 import { resolveWorldRuleset, toCoreGenreKey } from '../rpg/ruleset';
 import {
   computeBodyImpairment,
@@ -26,6 +25,7 @@ import {
   selectContextualBodyPart,
 } from './body';
 import { damageClothingOnPart, getPartClothingProtection } from './equipment';
+import { resolveSkillCheck, skillCheckToRollResult } from './skillCheck';
 import { awardSkillXp, ensureCharacterSkills } from './skills';
 import { DEFAULT_WORLD_ODDS, resolveAfflictionDisplayName } from './worldSchema';
 
@@ -1230,6 +1230,8 @@ export function scavengeCurrentRoom(params: {
   currentMinute: number;
   schema?: WorldSchema;
   spotNameOrId?: string;
+  /** True when the player spent 1 🍀 Fate Token to Push Luck (+22% surge & reroll an empty/missed search). */
+  luckSurge?: boolean;
   rng?: () => number;
 }): ScavengeRoomResult {
   const rng = params.rng ?? Math.random;
@@ -1258,34 +1260,23 @@ export function scavengeCurrentRoom(params: {
     : current.title;
 
   const { isDark, hasLight } = hasActiveLightInRoom(params.participants, current, params.daylight);
-  const darkPenaltyDice = isDark && !hasLight ? 1 : 0;
-  const scarcityDice = pool < 20 ? 2 : pool < 45 ? 1 : 0;
-  const diceCount = Math.max(1, Math.min(5, 2 + darkPenaltyDice + scarcityDice));
-  const diceId = `${diceCount}d6` as DicePresetId;
-
-  const skills = ensureCharacterSkills(params.actor.skills, params.actor.occupation);
-  const baseMods = computeCharacterRollModifiers({
-    player: params.actor,
-    category: 'Scavenging',
-    actionText: 'scavenge search rummage',
-  });
-  if (skills.scavenging.level > 0) {
-    baseMods.push({ label: `Scavenging Lv${skills.scavenging.level}`, value: skills.scavenging.level });
-  }
-  const imp = computeBodyImpairment(params.actor.body, 'Scavenging');
-  if (imp.rollPenalty < 0) {
-    baseMods.push({ label: imp.notes[0] || 'Injury', value: imp.rollPenalty });
-  }
-
-  const roll = rollDiceWithCall({
-    diceId,
-    category: 'Scavenging',
-    modifiers: baseMods,
+  const scavengeDifficulty = pool < 20 ? 'hard' : 'normal';
+  const scavengeCheck = resolveSkillCheck({
+    actor: params.actor,
+    skillId: 'scavenging',
+    difficulty: scavengeDifficulty,
+    schema: params.schema,
+    isDarkNoLight: isDark && !hasLight,
+    extraMods: [
+      ...(pool < 45 && pool >= 20 ? [{ label: 'Low Room Supply', delta: -8 }] : []),
+      ...(params.luckSurge ? [{ label: '🍀 Fate Surge', delta: 22 }] : []),
+    ],
     rng,
   });
+  const roll = skillCheckToRollResult(scavengeCheck, 'Scavenging');
 
-  const drawRoomLootItem = (preferCustom = true): GearItem => {
-    if (targetSpot?.plannedLoot && targetSpot.plannedLoot.length > 0) {
+  const drawRoomLootItem = (preferCustom = true, ignorePlanned = false): GearItem => {
+    if (!ignorePlanned && targetSpot?.plannedLoot && targetSpot.plannedLoot.length > 0) {
       const planned = targetSpot.plannedLoot[0];
       return {
         ...planned,
@@ -1324,7 +1315,7 @@ export function scavengeCurrentRoom(params: {
   let noiseAdd = 12;
   let summary = '';
 
-  if (targetSpot && targetSpot.searched) {
+  if (targetSpot && targetSpot.searched && !params.luckSurge) {
     drain = 0;
     noiseAdd = 2;
     summary = `${targetSpot.name} in ${current.title} has already been searched (${
@@ -1332,7 +1323,7 @@ export function scavengeCurrentRoom(params: {
         ? `previously yielded ${targetSpot.foundItemNames.join(', ')}`
         : 'picked clean'
     }).`;
-  } else if (pool <= 4) {
+  } else if (pool <= 4 && !params.luckSurge) {
     drain = 0;
     if (targetSpot) {
       targetSpot.searched = true;
@@ -1340,25 +1331,36 @@ export function scavengeCurrentRoom(params: {
     }
     summary = `${spotLocationLabel} is completely picked clean — nothing salvageable remains right now.`;
   } else if (roll.band === 'hit' || roll.band === 'crit') {
-    foundItem = drawRoomLootItem(true);
+    foundItem = drawRoomLootItem(true, false);
     nextActor.gear.push(foundItem);
+    const bonusFind = roll.band === 'crit' ? drawRoomLootItem(true, true) : undefined;
+    if (bonusFind) {
+      nextActor.gear.push(bonusFind);
+    }
     nextActor.inventory = nextActor.gear.map((g) => g.name);
     if (targetSpot) {
       targetSpot.searched = true;
-      targetSpot.foundItemNames = [...(targetSpot.foundItemNames ?? []), foundItem.name];
+      targetSpot.pickedClean = false;
+      targetSpot.foundItemNames = [
+        ...(targetSpot.foundItemNames ?? []),
+        foundItem.name,
+        ...(bonusFind ? [bonusFind.name] : []),
+      ];
     }
-    drain = roll.band === 'crit' ? 18 : 24;
-    noiseAdd = 8;
+    drain = roll.band === 'crit' ? 16 : 22;
+    noiseAdd = roll.band === 'crit' ? 4 : 8;
     const gmStyle = params.schema?.gmPersona?.style ?? 'balanced';
     const fateChance = gmStyle === 'chaotic' || gmStyle === 'merciful' ? 0.09 : 0.06;
     const maxFate = params.schema?.fateToken?.maxCount ?? 5;
     const curFate = nextActor.fateTokens ?? params.schema?.fateToken?.startingCount ?? 3;
     const fateName = params.schema?.fateToken?.name || 'Fate Token';
-    if (curFate < maxFate && rng() < fateChance) {
+    const foundDesc = bonusFind ? `${foundItem.name} + BONUS ${bonusFind.name}` : foundItem.name;
+    const luckPrefix = params.luckSurge ? '🍀 Stroke of Luck! ' : '';
+    if (curFate < maxFate && !params.luckSurge && rng() < fateChance) {
       nextActor = { ...nextActor, fateTokens: curFate + 1 };
-      summary = `Searched ${spotLocationLabel} (${roll.label}) -> found ${foundItem.name} + 1 rare ${fateName}!`;
+      summary = `${luckPrefix}Searched ${spotLocationLabel} (${roll.label}) -> found ${foundDesc} + 1 rare ${fateName}!`;
     } else {
-      summary = `Searched ${spotLocationLabel} (${roll.label}) -> found ${foundItem.name}!`;
+      summary = `${luckPrefix}Searched ${spotLocationLabel} (${roll.label}) -> found ${foundDesc}!`;
     }
   } else if (roll.band === 'mixed') {
     if (rng() * 100 < odds.scavengeFindChance) {

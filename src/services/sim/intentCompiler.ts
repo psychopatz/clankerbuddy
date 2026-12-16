@@ -741,6 +741,10 @@ export function compileAndExecuteTextIntents(params: {
       semanticActionIntent === 'search_loot' ||
       /\b(scaveng\w*|loot\w*|forag\w*|rummag\w*|@search\b|search.*suppl\w*)\b/i.test(lower);
     if (matchedSpot || isExplicitScavenge) {
+      const wantsLuckSurge = /\B--luck\b/i.test(lower) && (actor.fateTokens ?? 0) > 0;
+      if (wantsLuckSurge) {
+        actor = { ...actor, fateTokens: Math.max(0, (actor.fateTokens ?? 1) - 1) };
+      }
       const daylight = getDaylightPhase(world.clock);
       const res = scavengeCurrentRoom({
         map,
@@ -750,8 +754,15 @@ export function compileAndExecuteTextIntents(params: {
         currentMinute: world.clock?.totalMinutes ?? 510,
         schema: world.schema,
         spotNameOrId: matchedSpot?.id,
+        luckSurge: wantsLuckSurge,
       });
-      world = { ...world, campaignMap: res.map };
+      const nextFacts = wantsLuckSurge
+        ? [
+            ...(world.worldFacts ?? []),
+            `Day ${world.clock?.day ?? 1}: 🍀 ${actor.name} spent a Fate Token for a stroke of luck while searching ${matchedSpot?.name || 'the area'}.`,
+          ].slice(-12)
+        : world.worldFacts;
+      world = { ...world, campaignMap: res.map, ...(nextFacts ? { worldFacts: nextFacts } : {}) };
       actor = res.actor;
       const xpRes = awardSkillXp(
         ensureCharacterSkills(actor.skills, actor.occupation),

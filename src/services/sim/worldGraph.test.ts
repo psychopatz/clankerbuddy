@@ -137,7 +137,7 @@ describe('Split-Party World Graph, Inspection, Puzzles, Scavenging & Corpses (Ph
       participants: { a1: alice },
       daylight: 'day',
       currentMinute: 500,
-      rng: () => 0.85, // Strong hit -> finds item
+      rng: () => 0.25, // Clean RPG Skill Check success -> finds item
     });
     expect(scav.foundItem).toBeTruthy();
     expect(scav.map.nodes[0].scavengeResource!).toBeLessThan(beforePool);

@@ -153,6 +153,14 @@ export function computeSkillCheckOdds(params: {
     breakdown.push(sm);
   }
 
+  // 4c. Passive Luck / Fate Token Aura (+2% per unspent Fate Token)
+  const fateTokens = Math.max(0, Math.min(5, params.actor.fateTokens ?? 0));
+  if (fateTokens > 0) {
+    const luckDelta = fateTokens * 2;
+    total += luckDelta;
+    breakdown.push({ label: `🍀 Luck (${fateTokens})`, delta: luckDelta });
+  }
+
   // 5. Caller-supplied tactical modifiers (e.g. Weapon, Follow-Up Combo, Ambush, Target Zone, Cover)
   for (const mod of params.extraMods ?? []) {
     if (mod.delta === 0) continue;
@@ -165,8 +173,14 @@ export function computeSkillCheckOdds(params: {
   const critChance = Math.max(
     4,
     Math.min(
-      35,
-      Math.round(6 + skillLevel * 3 + (skillId === 'combat' ? perks.combatCritBonusPct : 0) + Math.max(0, (chance - 65) * 0.25))
+      38,
+      Math.round(
+        6 +
+          skillLevel * 3 +
+          fateTokens * 2 +
+          (skillId === 'combat' ? perks.combatCritBonusPct : 0) +
+          Math.max(0, (chance - 65) * 0.25)
+      )
     )
   );
 

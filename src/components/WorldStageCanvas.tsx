@@ -19,6 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getDaylightPhase, getLunarPhaseInfo } from '../services/sim/clock';
+import { computeSkillCheckOdds } from '../services/sim/skillCheck';
 import {
   buildGroundedObjectLookFallback,
   buildGroundedObjectRevealFallback,
@@ -486,6 +487,16 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             feature: feat,
             subRoom,
           });
+        const oddsPct =
+          target.kind === 'spot' && myProfile
+            ? computeSkillCheckOdds({
+                actor: myProfile,
+                skillId: 'scavenging',
+                difficulty: (currentNode?.scavengeResource ?? 50) < 20 ? 'hard' : 'normal',
+                schema: world?.schema,
+                isDarkNoLight: currentNode?.lightLevel === 'dark',
+              }).chance
+            : undefined;
         setPromptTarget(null);
         setPromptPeerId(null);
         setSceneModal({
@@ -498,6 +509,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           revealVignette: spot?.searchVignette || feat?.inspectVignette,
           subRoomLabel: subRoom,
           alreadyDone: Boolean(spot?.searched || feat?.inspected || target.searched),
+          oddsPct,
         });
         return;
       }
@@ -908,6 +920,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                 foundItemNames: foundNames,
                 feature: freshFeat,
               });
+            const latestEntry = freshState.entries[freshState.entries.length - 1];
+            const rollBadge = latestEntry?.roll?.label;
             setSceneModal((prev) =>
               prev && prev.kind === 'object'
                 ? {
@@ -918,6 +932,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     foundItemNames: foundNames,
                     usableItem: usable,
                     equippableItem: equippable,
+                    rollBadge,
                   }
                 : null
             );
@@ -2039,6 +2054,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                 foundItemNames: foundNames,
                 feature: freshFeat,
               });
+            const latestEntry = freshState.entries[freshState.entries.length - 1];
+            const rollBadge = latestEntry?.roll?.label;
             setSceneModal((prev) =>
               prev && prev.kind === 'object'
                 ? {
@@ -2049,6 +2066,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     foundItemNames: foundNames,
                     usableItem: usable,
                     equippableItem: equippable,
+                    rollBadge,
                   }
                 : null
             );
@@ -2073,6 +2091,46 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           }}
           onCorpseAct={(_corpse, actionText) => {
             submitEntry('action', actionText, { forceRoll: false });
+          }}
+          fateTokens={myProfile?.fateTokens ?? 0}
+          onPushLuckSearch={(target) => {
+            submitEntry('action', `@search --luck ${target.label}`, { forceRoll: false });
+            const freshState = useRpgStore.getState();
+            const freshNode = freshState.world?.campaignMap?.nodes.find(
+              (n) => n.id === currentNode?.id
+            );
+            const freshSpot = freshNode?.spots?.find((s) => s.id === target.refId);
+            const freshGear = freshState.participants[myAccountId]?.gear ?? [];
+            const foundNames = freshSpot?.foundItemNames ?? [];
+            const usable =
+              freshGear.find(
+                (item) =>
+                  foundNames.includes(item.name) &&
+                  (item.kind === 'food' ||
+                    item.kind === 'water' ||
+                    item.kind === 'medical' ||
+                    item.kind === 'consumable')
+              ) ?? null;
+            const equippable =
+              freshGear.find(
+                (item) =>
+                  foundNames.includes(item.name) &&
+                  !item.equipped &&
+                  (item.kind === 'clothing' || item.kind === 'weapon' || item.kind === 'light')
+              ) ?? null;
+            const latestEntry = freshState.entries[freshState.entries.length - 1];
+            setSceneModal((prev) =>
+              prev && prev.kind === 'object'
+                ? {
+                    ...prev,
+                    foundItemNames: foundNames,
+                    usableItem: usable,
+                    equippableItem: equippable,
+                    rollBadge: latestEntry?.roll?.label || '🍀 Fate Surge',
+                    luckUsed: true,
+                  }
+                : null
+            );
           }}
         />
       )}

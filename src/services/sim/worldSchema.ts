@@ -612,13 +612,40 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
       : undefined;
 
   const validWallStyles = new Set(['brick', 'stone', 'wood', 'metal', 'cave', 'bamboo']);
+  const validFloorStyles = new Set([
+    'wood_planks',
+    'stone_slab',
+    'concrete',
+    'ceramic_tile',
+    'metal_grate',
+    'cave_earth',
+  ]);
+  const validAmbientProps = new Set([
+    'moss',
+    'cracks',
+    'clutter',
+    'puddles',
+    'ash',
+    'cobwebs',
+    'rugs',
+  ]);
   const hexColorRe = /^#[0-9a-fA-F]{3,8}$/;
   const rawTheme = raw.geography?.interiorTheme;
+  const cleanAmbientProps = Array.isArray(rawTheme?.ambientProps)
+    ? rawTheme.ambientProps
+        .filter((p): p is NonNullable<WorldGeography['interiorTheme']>['ambientProps'] extends (infer U)[] | undefined ? U : never =>
+          typeof p === 'string' && validAmbientProps.has(p)
+        )
+        .slice(0, 5)
+    : undefined;
   const interiorTheme =
     rawTheme && typeof rawTheme === 'object'
       ? {
           ...(validWallStyles.has(String(rawTheme.wallStyle))
             ? { wallStyle: rawTheme.wallStyle as NonNullable<WorldGeography['interiorTheme']>['wallStyle'] }
+            : {}),
+          ...(validFloorStyles.has(String(rawTheme.floorStyle))
+            ? { floorStyle: rawTheme.floorStyle as NonNullable<WorldGeography['interiorTheme']>['floorStyle'] }
             : {}),
           ...(typeof rawTheme.wallColor === 'string' && hexColorRe.test(rawTheme.wallColor.trim())
             ? { wallColor: rawTheme.wallColor.trim() }
@@ -631,6 +658,12 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
             : {}),
           ...(typeof rawTheme.floorAltColor === 'string' && hexColorRe.test(rawTheme.floorAltColor.trim())
             ? { floorAltColor: rawTheme.floorAltColor.trim() }
+            : {}),
+          ...(cleanAmbientProps && cleanAmbientProps.length > 0
+            ? { ambientProps: cleanAmbientProps }
+            : {}),
+          ...(typeof rawTheme.ambientColor === 'string' && hexColorRe.test(rawTheme.ambientColor.trim())
+            ? { ambientColor: rawTheme.ambientColor.trim() }
             : {}),
         }
       : undefined;

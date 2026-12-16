@@ -33,6 +33,12 @@ export type SceneVignetteState =
       foundItemNames?: string[];
       usableItem?: GearItem | null;
       equippableItem?: GearItem | null;
+      /** Live transparent RPG % odds for scavenging this container. */
+      oddsPct?: number;
+      /** Summary pill of the last search check (e.g. "Clean Success (74%)"). */
+      rollBadge?: string;
+      /** Whether a 🍀 Fate Token Push-Luck reroll was already used on this card. */
+      luckUsed?: boolean;
     }
   | {
       kind: 'wake_up';
@@ -59,6 +65,8 @@ interface SceneVignetteModalProps {
   onEquipFoundItem?: (itemId: string) => void;
   onLootCorpseItem?: (corpseId: string, itemId: string) => void;
   onCorpseAct?: (corpse: RoomCorpse, actionText: string) => void;
+  fateTokens?: number;
+  onPushLuckSearch?: (entity: SpatialEntityMarker) => void;
 }
 
 const SHELTER_BADGE: Record<string, string> = {
@@ -80,6 +88,8 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
   onEquipFoundItem,
   onLootCorpseItem,
   onCorpseAct,
+  fateTokens = 0,
+  onPushLuckSearch,
 }) => {
   const [corpseActDraft, setCorpseActDraft] = useState('');
   const isPainting = imageStatus.state === 'queued' || imageStatus.state === 'generating';
@@ -366,6 +376,9 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
     foundItemNames,
     usableItem,
     equippableItem,
+    oddsPct,
+    rollBadge,
+    luckUsed,
   } = scene;
   const isContainer = entity.kind === 'spot';
   const displayedText = searchedNow && revealVignette ? revealVignette : vignette;
@@ -417,9 +430,16 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
 
         {searchedNow && (
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/35 p-2.5 space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-              <Sparkles className="w-3.5 h-3.5" />
-              {foundItemNames && foundItemNames.length > 0 ? 'Found Supplies' : 'Search Complete'}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                <Sparkles className="w-3.5 h-3.5" />
+                {foundItemNames && foundItemNames.length > 0 ? 'Found Supplies' : 'Search Complete'}
+              </div>
+              {rollBadge && (
+                <span className="rounded bg-slate-900/90 border border-slate-700/80 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-200">
+                  {rollBadge}
+                </span>
+              )}
             </div>
             {foundItemNames && foundItemNames.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
@@ -471,6 +491,20 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
                     Equip {equippableItem.name}
                   </button>
                 )}
+                {isContainer &&
+                  (!foundItemNames || foundItemNames.length === 0) &&
+                  !luckUsed &&
+                  fateTokens > 0 &&
+                  onPushLuckSearch && (
+                    <button
+                      type="button"
+                      onClick={() => onPushLuckSearch(entity)}
+                      className="whitespace-nowrap rounded-lg bg-emerald-500/90 hover:bg-emerald-400 text-slate-950 font-semibold text-xs px-3 py-1.5 transition"
+                      title="Spend 1 Fate Token for +22% Luck Surge & reroll this container"
+                    >
+                      🍀 Push Luck ({fateTokens})
+                    </button>
+                  )}
                 <button
                   type="button"
                   onClick={onClose}
@@ -498,7 +532,9 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
                     {isContainer ? (
                       <>
                         <PackageOpen className="w-3.5 h-3.5" />
-                        {alreadyDone ? 'Already Searched' : 'Scavenge / Search'}
+                        {alreadyDone
+                          ? 'Already Searched'
+                          : `Scavenge${oddsPct !== undefined ? ` (${oddsPct}%)` : ''}`}
                       </>
                     ) : (
                       <>

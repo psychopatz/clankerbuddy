@@ -58,8 +58,10 @@ export const StaticInteriorLayer = memo(function StaticInteriorLayer({
           const hasE = isStructuralWall(tiles[y]?.[x + 1]);
           const subRoom = tile === 'floor' || tile === 'counter' ? getSubRoomAt(interior, x, y) : undefined;
           const floorStyle = resolveSubRoomFloorStyle({
+            explicitStyle: interior.floorStyle,
             wallStyle: interior.wallStyle,
             subRoomName: subRoom?.name,
+            roomTitle: interior.title,
           });
 
           return (
@@ -98,6 +100,8 @@ export const StaticInteriorLayer = memo(function StaticInteriorLayer({
                   baseColor={pal.interiorFloor}
                   altColor={pal.interiorFloorAlt}
                   seed={roomHash + x * 11 + y * 23}
+                  ambientProps={interior.ambientProps}
+                  ambientColor={interior.ambientColor}
                   wallN={hasN}
                   wallS={hasS}
                   wallW={hasW}

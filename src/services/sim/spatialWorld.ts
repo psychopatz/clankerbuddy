@@ -2,6 +2,8 @@ import type {
   CampaignMapNode,
   CampaignNpc,
   CharacterProfile,
+  FloorAmbientProp,
+  InteriorFloorStyle,
   InteriorWallStyle,
   RoomEnemy,
   RoomLootSpot,
@@ -84,6 +86,9 @@ export interface InteriorLayout {
   entities: SpatialEntityMarker[];
   subRooms: InteriorSubRoom[];
   wallStyle: InteriorWallStyle;
+  floorStyle?: InteriorFloorStyle;
+  ambientProps?: FloorAmbientProp[];
+  ambientColor?: string;
   wallColor: string;
   wallAccentColor: string;
   spawnX: number;
@@ -327,6 +332,9 @@ export function resolveInteriorTheme(
   palette: BiomePalette
 ): {
   wallStyle: InteriorWallStyle;
+  floorStyle?: InteriorFloorStyle;
+  ambientProps?: FloorAmbientProp[];
+  ambientColor?: string;
   wallColor: string;
   wallAccentColor: string;
   floorColor: string;
@@ -746,6 +754,15 @@ export function generateInteriorLayout(
     entities: syncedEntities,
     subRooms,
     wallStyle: theme.wallStyle,
+    ...(world.schema?.geography?.interiorTheme?.floorStyle
+      ? { floorStyle: world.schema.geography.interiorTheme.floorStyle }
+      : {}),
+    ...(world.schema?.geography?.interiorTheme?.ambientProps
+      ? { ambientProps: world.schema.geography.interiorTheme.ambientProps }
+      : {}),
+    ...(world.schema?.geography?.interiorTheme?.ambientColor
+      ? { ambientColor: world.schema.geography.interiorTheme.ambientColor }
+      : {}),
     wallColor: theme.wallColor,
     wallAccentColor: theme.wallAccentColor,
     spawnX: doorLeftX,

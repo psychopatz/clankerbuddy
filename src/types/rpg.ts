@@ -812,6 +812,15 @@ export type InteriorFloorStyle =
   | 'metal_grate'
   | 'cave_earth';
 
+export type FloorAmbientProp =
+  | 'moss'
+  | 'cracks'
+  | 'clutter'
+  | 'puddles'
+  | 'ash'
+  | 'cobwebs'
+  | 'rugs';
+
 export interface InteriorThemeConfig {
   /** Modular SVG material style for interior walls. */
   wallStyle?: InteriorWallStyle;
@@ -825,6 +834,10 @@ export interface InteriorThemeConfig {
   floorColor?: string;
   /** Secondary indoor floor tint hex color. */
   floorAltColor?: string;
+  /** Optional sparse ambient floor storytelling details (moss, cracks, clutter, puddles, ash, cobwebs, rugs). */
+  ambientProps?: FloorAmbientProp[];
+  /** Optional custom accent tint hex for ambient details (e.g. glowing moss "#34d399", volcanic ash "#fb923c"). */
+  ambientColor?: string;
 }
 
 export interface WorldGeography {
