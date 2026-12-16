@@ -6,7 +6,9 @@ import {
   Copy,
   ExternalLink,
   FolderOpen,
+  Gamepad2,
   Globe,
+  Info,
   Settings,
   Sparkles,
   Trash2,
@@ -40,6 +42,7 @@ import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { DicePresetId, WorldSchema } from '../types/rpg';
 import { generateRoomId } from '../utils/invite';
+import { AboutPanel } from './AboutPanel';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
 import { ClankersRealmLogo, ClankersRealmWordmark } from './ClankersRealmLogo';
@@ -58,7 +61,8 @@ interface LobbyViewProps {
   onWorkStateChange?: (hasActiveWork: boolean) => void;
 }
 
-type LobbyTab = 'host' | 'join' | 'community' | 'saved';
+type LobbyTab = 'game' | 'saved' | 'community' | 'about';
+type GameSubTab = 'host' | 'join';
 
 export function LobbyView({
   initialJoinRoomId = '',
@@ -76,7 +80,8 @@ export function LobbyView({
   const pushToast = useRpgStore((s) => s.pushToast);
   const soundEnabled = useRpgStore((s) => s.soundEnabled);
 
-  const [tab, setTab] = useState<LobbyTab>(initialJoinRoomId ? 'join' : 'host');
+  const [tab, setTab] = useState<LobbyTab>('game');
+  const [gameSubTab, setGameSubTab] = useState<GameSubTab>(initialJoinRoomId ? 'join' : 'host');
 
   // Host session config
   const [dicePreset, setDicePreset] = useState<DicePresetId>('2d6');
@@ -591,27 +596,34 @@ export function LobbyView({
         <nav className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-1">
           <button
             type="button"
-            onClick={() => void handleSwitchLobbyTab('host')}
+            onClick={() => void handleSwitchLobbyTab('game')}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
-              tab === 'host'
+              tab === 'game'
                 ? 'bg-amber-500 text-zinc-950 shadow-xs'
                 : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            <Sparkles className="h-4 w-4" />
-            Host New Adventure
+            <Gamepad2 className="h-4 w-4" />
+            Game
           </button>
           <button
             type="button"
-            onClick={() => void handleSwitchLobbyTab('join')}
+            onClick={() => void handleSwitchLobbyTab('saved')}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
-              tab === 'join'
-                ? 'bg-sky-500 text-zinc-950 shadow-xs'
+              tab === 'saved'
+                ? 'bg-zinc-100 text-zinc-950 shadow-xs'
                 : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            <Users className="h-4 w-4" />
-            Join Room
+            <FolderOpen className="h-4 w-4" />
+            Resume Campaigns
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                tab === 'saved' ? 'bg-zinc-900/15 text-zinc-900' : 'bg-zinc-800 text-zinc-300'
+              }`}
+            >
+              {savedRoomsCount}
+            </span>
           </button>
           <button
             type="button"
@@ -627,27 +639,59 @@ export function LobbyView({
           </button>
           <button
             type="button"
-            onClick={() => void handleSwitchLobbyTab('saved')}
+            onClick={() => void handleSwitchLobbyTab('about')}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
-              tab === 'saved'
-                ? 'bg-zinc-100 text-zinc-950 shadow-xs'
+              tab === 'about'
+                ? 'bg-sky-500 text-zinc-950 shadow-xs'
                 : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            <FolderOpen className="h-4 w-4" />
-            Saved Campaigns
-            <span
-              className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
-                tab === 'saved' ? 'bg-zinc-900/15 text-zinc-900' : 'bg-zinc-800 text-zinc-300'
-              }`}
-            >
-              {savedRoomsCount}
-            </span>
+            <Info className="h-4 w-4" />
+            About
           </button>
         </nav>
 
-        {tab === 'host' && (
-          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        {tab === 'game' && (
+          <div className="space-y-4">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-zinc-800/80 bg-zinc-950/75 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (gameSubTab !== 'host') {
+                    playSoundEffect('ui_tab', soundEnabled);
+                    setGameSubTab('host');
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  gameSubTab === 'host'
+                    ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                    : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Host Adventure
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (gameSubTab !== 'join') {
+                    playSoundEffect('ui_tab', soundEnabled);
+                    setGameSubTab('join');
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  gameSubTab === 'join'
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
+                    : 'text-zinc-400 hover:text-zinc-100 border border-transparent'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                Join Room
+              </button>
+            </div>
+
+            {gameSubTab === 'host' && (
+              <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
             {/* Left Column: AI Scenario Builder + Campaign Blueprint */}
             <div className="space-y-4 lg:col-span-7">
               <section className="space-y-3 rounded-2xl border border-amber-500/35 bg-gradient-to-br from-amber-950/30 via-zinc-900/80 to-zinc-950 p-4 shadow-sm">
@@ -1155,26 +1199,31 @@ export function LobbyView({
               onLaunch={handleHostStart}
             />
           </div>
+            )}
+
+            {gameSubTab === 'join' && (
+              <JoinRoomPanel
+                initialJoinRoomId={initialJoinRoomId}
+                initialJoinPassphrase={initialJoinPassphrase}
+                initialRequiresPassphrase={initialRequiresPassphrase}
+              />
+            )}
+          </div>
         )}
 
-        {tab === 'join' && (
-          <JoinRoomPanel
-            initialJoinRoomId={initialJoinRoomId}
-            initialJoinPassphrase={initialJoinPassphrase}
-            initialRequiresPassphrase={initialRequiresPassphrase}
-          />
-        )}
+        {tab === 'saved' && <SavedCampaignsPanel />}
 
         {tab === 'community' && (
           <CommunityScenariosPanel
             authorHandle={activeAccount?.handle || 'Creator'}
             onPlayPreset={(preset) => {
               void applyPresetObject(preset, true);
-              setTab('host');
+              setTab('game');
+              setGameSubTab('host');
               pushToast({
                 variant: 'success',
                 title: 'Scenario Loaded',
-                description: `Loaded "${preset.world.title}" into Host Setup (not added to My Molds unless saved).`,
+                description: `Loaded "${preset.world.title}" into Host Adventure.`,
               });
             }}
             onSavePresetToMolds={(preset) => {
@@ -1182,14 +1231,14 @@ export function LobbyView({
               setCustomPresets(updated);
               pushToast({
                 variant: 'success',
-                title: 'Saved to My Molds',
+                title: 'Saved to My Worlds',
                 description: `"${preset.world.title}" saved to your Quick Presets.`,
               });
             }}
           />
         )}
 
-        {tab === 'saved' && <SavedCampaignsPanel />}
+        {tab === 'about' && <AboutPanel />}
       </div>
     </div>
   );
