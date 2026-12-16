@@ -34,7 +34,11 @@ function CampaignPreviewBanner({ room }: { room: RoomRecord }) {
   const participants = Object.values(room.participants || {});
   const leadHero =
     participants.find((p) => (p.hp ?? 1) > 0)?.name?.trim() || participants[0]?.name?.trim();
-  const weather = room.world?.weather ? String(room.world.weather) : '';
+  const rawWeather = room.world?.weather;
+  const weather =
+    typeof rawWeather === 'string'
+      ? rawWeather
+      : rawWeather?.customLabel || rawWeather?.kind || '';
 
   return (
     <div className="relative h-24 w-full overflow-hidden rounded-lg border border-zinc-800/90 bg-zinc-900">

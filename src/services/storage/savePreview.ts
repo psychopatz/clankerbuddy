@@ -143,7 +143,12 @@ export function renderRoomSnapshotThumb(room: RoomRecord): string | undefined {
     if (!ctx) return undefined;
 
     const hour = room.world?.clock?.hour ?? 12;
-    const weather = String(room.world?.weather || 'clear').toLowerCase();
+    const rawWeather = room.world?.weather;
+    const weather = (
+      typeof rawWeather === 'string'
+        ? rawWeather
+        : rawWeather?.customLabel || rawWeather?.kind || 'clear'
+    ).toLowerCase();
     const isNight = hour < 6 || hour >= 20;
     const isDusk = (hour >= 17 && hour < 20) || (hour >= 6 && hour < 8);
 
