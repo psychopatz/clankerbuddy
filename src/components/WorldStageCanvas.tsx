@@ -122,6 +122,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const requestSceneImage = useRpgStore((s) => s.requestSceneImage);
   const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
   const toggleEquipItemAction = useRpgStore((s) => s.toggleEquipItemAction);
+  const lootCorpseAction = useRpgStore((s) => s.lootCorpseAction);
   const prebakeRoomVignettes = useRpgStore((s) => s.prebakeRoomVignettes);
   const markRoomEntrySeen = useRpgStore((s) => s.markRoomEntrySeen);
 
@@ -450,6 +451,24 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
 
   const openInteractionTarget = useCallback(
     (target: SpatialEntityMarker) => {
+      if (target.kind === 'corpse') {
+        const corpse = currentNode?.corpses?.find((c) => c.id === target.refId);
+        if (corpse) {
+          const subRoom =
+            viewMode === 'interior' && interior
+              ? getSubRoomAt(interior, target.x, target.y)?.name
+              : undefined;
+          setPromptTarget(null);
+          setPromptPeerId(null);
+          setSceneModal({
+            kind: 'corpse',
+            entity: target,
+            corpse,
+            subRoomLabel: subRoom,
+          });
+          return;
+        }
+      }
       if (target.kind === 'spot' || target.kind === 'feature') {
         const spot = currentNode?.spots?.find((s) => s.id === target.refId);
         const feat = currentNode?.features?.find((f) => f.id === target.refId);
@@ -2039,6 +2058,21 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           }}
           onEquipFoundItem={(itemId) => {
             toggleEquipItemAction(itemId);
+          }}
+          onLootCorpseItem={(corpseId, itemId) => {
+            lootCorpseAction(corpseId, itemId);
+            const freshNode = useRpgStore
+              .getState()
+              .world?.campaignMap?.nodes.find((n) => n.id === currentNode?.id);
+            const freshCorpse = freshNode?.corpses?.find((c) => c.id === corpseId);
+            if (freshCorpse) {
+              setSceneModal((prev) =>
+                prev && prev.kind === 'corpse' ? { ...prev, corpse: freshCorpse } : prev
+              );
+            }
+          }}
+          onCorpseAct={(_corpse, actionText) => {
+            submitEntry('action', actionText, { forceRoll: false });
           }}
         />
       )}

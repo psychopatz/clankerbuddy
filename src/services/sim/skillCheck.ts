@@ -7,6 +7,7 @@ import type {
   WorldSchema,
 } from '../../types/rpg';
 import { computeBodyImpairment } from './body';
+import { getCustomStatusSkillModifiers } from './customStatuses';
 import { CORE_SKILL_PRIMITIVE, computeEffectivePrimitives } from './primitives';
 import { ensureCharacterSkills, mapCategoryToSkill } from './skills';
 
@@ -144,6 +145,12 @@ export function computeSkillCheckOdds(params: {
   if (params.isDarkNoLight) {
     total -= 14;
     breakdown.push({ label: 'Pitch Darkness', delta: -14 });
+  }
+
+  // 4b. Active scenario-defined Custom Status Effects (buffs, debuffs, ailments, curses)
+  for (const sm of getCustomStatusSkillModifiers(params.actor, params.schema)) {
+    total += sm.delta;
+    breakdown.push(sm);
   }
 
   // 5. Caller-supplied tactical modifiers (e.g. Weapon, Follow-Up Combo, Ambush, Target Zone, Cover)

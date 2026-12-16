@@ -380,6 +380,19 @@ export function parseAndLintSchemaPaste(
         const goalId = String(a.goalId ?? a.goal ?? a.target ?? '').trim().slice(0, 64);
         return goalId ? { kind, goalId } : null;
       }
+      if (kind === 'apply_status' || kind === 'clear_status') {
+        const statusId = String(a.statusId ?? a.status ?? a.target ?? '').trim().slice(0, 64);
+        if (!statusId) return null;
+        if (kind === 'apply_status') {
+          const dur = Number(a.durationMinutes ?? a.duration);
+          return {
+            kind,
+            statusId,
+            ...(Number.isFinite(dur) && dur > 0 ? { durationMinutes: Math.round(dur) } : {}),
+          };
+        }
+        return { kind, statusId };
+      }
       if (
         kind === 'trigger_terminal' ||
         kind === 'incapacitate' ||

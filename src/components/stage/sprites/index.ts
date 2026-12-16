@@ -11,3 +11,4 @@ export {
   InteriorWallTileSvg,
   InteriorWindowTileSvg,
 } from './environment';
+export { InteriorFloorTileSvg, resolveSubRoomFloorStyle } from './InteriorFloorTiles';

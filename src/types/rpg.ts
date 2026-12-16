@@ -804,16 +804,26 @@ export interface OverworldEntity {
 
 export type InteriorWallStyle = 'brick' | 'stone' | 'wood' | 'metal' | 'cave' | 'bamboo';
 
+export type InteriorFloorStyle =
+  | 'wood_planks'
+  | 'stone_slab'
+  | 'concrete'
+  | 'ceramic_tile'
+  | 'metal_grate'
+  | 'cave_earth';
+
 export interface InteriorThemeConfig {
   /** Modular SVG material style for interior walls. */
   wallStyle?: InteriorWallStyle;
+  /** Modular SVG material style for interior floors (overrides default sub-room material). */
+  floorStyle?: InteriorFloorStyle;
   /** Primary wall fill hex color (e.g. "#475569", "#5c3d2e"). */
   wallColor?: string;
   /** Wall trim / coping / mortar highlight hex color. */
   wallAccentColor?: string;
   /** Primary indoor floor hex color. */
   floorColor?: string;
-  /** Secondary checkerboard indoor floor hex color. */
+  /** Secondary indoor floor tint hex color. */
   floorAltColor?: string;
 }
 
@@ -951,7 +961,9 @@ export type RuleAction =
   | { kind: 'adjust_room_noise'; delta: number }
   | { kind: 'unlock_goal'; goalId: string }
   | { kind: 'complete_goal'; goalId: string }
-  | { kind: 'fail_goal'; goalId: string };
+  | { kind: 'fail_goal'; goalId: string }
+  | { kind: 'apply_status'; statusId: string; durationMinutes?: number }
+  | { kind: 'clear_status'; statusId: string };
 
 export interface WorldRuleBlock {
   id: string;
@@ -982,6 +994,8 @@ export interface EnemyAttackEffect {
   woundType?: WoundArchetype;
   meterDeltas?: Record<string, number>;
   setFlag?: string;
+  /** Optional custom scenario status ID from `schema.customStatuses[]` applied on hit. */
+  applyStatusId?: string;
   /** 1..100 probability on hit (default 100). */
   chancePercent?: number;
 }
@@ -1245,6 +1259,42 @@ export interface WorldGoalDef {
   source?: 'schema' | 'gm' | 'player';
 }
 
+export type CustomStatusCategory = 'buff' | 'debuff' | 'ailment' | 'mental' | 'social';
+
+export interface CustomStatusDef {
+  id: string;
+  name: string;
+  category: CustomStatusCategory;
+  icon?: UiIconSpec;
+  color?: string;
+  /** Default duration in simulated minutes (omit or 0 = persists until cured). */
+  durationMinutes?: number;
+  /** Flat % bonus/penalty on unified RPG skill checks (-25..+25). */
+  skillCheckDelta?: number;
+  /** Multiplier on Stamina cap (0.35..1.25). */
+  staminaCapMult?: number;
+  /** Passive HP delta per simulated hour (-12..+12). */
+  hpDeltaPerHour?: number;
+  /** Passive custom meter deltas per simulated hour. */
+  meterDeltasPerHour?: Record<string, number>;
+  /** Item/action tags that cure this status when consumed/used (e.g. ["antidote", "medical", "rest"]). */
+  curesWithTags?: string[];
+  /** 1-line sensory cue injected into LLM narration & NPC prompts while active. */
+  narrativeCue?: string;
+}
+
+export interface ActiveStatusEffect {
+  statusId: string;
+  name: string;
+  category: CustomStatusCategory;
+  color?: string;
+  icon?: UiIconSpec;
+  /** Remaining simulated minutes (undefined = persists until cured). */
+  remainingMinutes?: number;
+  appliedAtMinute: number;
+  source?: string;
+}
+
 export interface WorldSchema {
   schemaVersion: 1;
   coreNeeds: WorldCoreNeedsConfig;
@@ -1282,6 +1332,8 @@ export interface WorldSchema {
   statProfiles?: WorldStatProfileDef[];
   /** Declarative sandbox/expedition goals & contracts (main, side, personal, hidden chains). */
   goals?: WorldGoalDef[];
+  /** Schema-driven custom status effects, ailments, buffs, curses & social moods. */
+  customStatuses?: CustomStatusDef[];
   /** Repeatable shift jobs for day-to-day life-sim / sandbox economies. */
   jobs?: WorldJobDef[];
   /** Recurring bills/rent/upkeep obligations checked automatically on day rollover. */
@@ -1532,6 +1584,8 @@ export interface RoomCorpse {
   diedAtMinute: number;
   cause: string;
   loot: GearItem[];
+  money?: number;
+  disposed?: boolean;
 }
 
 export type EnemyIntentKind = 'heavy' | 'quick' | 'prowl' | 'debuff';
@@ -1964,6 +2018,8 @@ export interface CharacterProfile {
   bodyTempC?: number;
   /** Dynamic scenario-defined meter values keyed by `ScenarioMeterDef.id`. */
   customMeters?: Record<string, number>;
+  /** Active scenario-defined custom status effects, buffs, ailments & moods. */
+  activeStatuses?: ActiveStatusEffect[];
   /** Per-rule last-fired world minute (prevents cooldown spam in WorldRuleBlock engine). */
   ruleCooldowns?: Record<string, number>;
   /** Character's grounded currency balance (used by Phase S3 NPC trading). */

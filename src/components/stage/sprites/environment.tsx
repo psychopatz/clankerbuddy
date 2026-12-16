@@ -352,6 +352,28 @@ export function EntityMarkerSvg({
 }): ReactNode {
   const c = entity.color || biomeAccent;
 
+  if (entity.kind === 'corpse') {
+    return (
+      <g>
+        <ellipse cx="18" cy="27" rx="12" ry="4" fill="#000" opacity="0.45" />
+        {/* Fallen shrouded form */}
+        <path
+          d="M7 23 Q12 16 19 18 Q26 17 29 24 Q22 27 12 26 Z"
+          fill="#334155"
+          stroke="#94a3b8"
+          strokeWidth="1.1"
+        />
+        <circle cx="11" cy="20" r="3.4" fill="#475569" stroke="#cbd5e1" strokeWidth="1" />
+        {/* Subtle loot glint when unlooted items remain */}
+        {!entity.searched && (
+          <circle cx="23" cy="21" r="2.2" fill="#fbbf24" opacity="0.9">
+            <animate attributeName="opacity" values="0.35;1;0.35" dur="1.8s" repeatCount="indefinite" />
+          </circle>
+        )}
+      </g>
+    );
+  }
+
   // Render scenario-authored sanitized inline SVG directly on the 2D Adventure Stage when provided!
   if (entity.customSvg) {
     const safeSvg = sanitizeInlineSvg(entity.customSvg);

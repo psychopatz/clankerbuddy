@@ -32,7 +32,7 @@ export interface BiomePalette {
 
 export interface SpatialEntityMarker {
   id: string;
-  kind: 'landmark' | 'npc' | 'enemy' | 'spot' | 'facility' | 'exit_door' | 'feature';
+  kind: 'landmark' | 'npc' | 'enemy' | 'spot' | 'facility' | 'exit_door' | 'feature' | 'corpse';
   x: number;
   y: number;
   label: string;
@@ -41,10 +41,18 @@ export interface SpatialEntityMarker {
   /** Optional sanitized custom inline SVG authored by a scenario JSON. */
   customSvg?: string;
   color: string;
-  /** Target ID (nodeId, npcId, spotId, featureId, enemyId) */
+  /** Target ID (nodeId, npcId, spotId, featureId, enemyId, corpseId) */
   refId: string;
   /** Whether the player can interact directly when adjacent or standing on it. */
-  interactAction: 'enter_landmark' | 'exit_overworld' | 'talk_npc' | 'search_spot' | 'inspect_feature' | 'engage_enemy' | 'use_facility';
+  interactAction:
+    | 'enter_landmark'
+    | 'exit_overworld'
+    | 'talk_npc'
+    | 'search_spot'
+    | 'inspect_feature'
+    | 'engage_enemy'
+    | 'use_facility'
+    | 'inspect_corpse';
   searched?: boolean;
   locked?: boolean;
   revealed?: boolean;
@@ -617,6 +625,31 @@ export function generateInteriorLayout(
       color: '#fbbf24',
       refId: feat.id,
       interactAction: 'inspect_feature',
+    });
+  });
+
+  // Fallen Corpses / Remains (spawned on lethal combat victory or survivor death!)
+  const roomCorpses = (node.corpses ?? []).filter((c) => !c.disposed);
+  roomCorpses.forEach((corpse, i) => {
+    const targetRoom = subRooms[i % subRooms.length];
+    const anchorX = targetRoom ? targetRoom.x + Math.floor(targetRoom.w / 2) : Math.floor(width / 2);
+    const anchorY = targetRoom ? targetRoom.y + Math.floor(targetRoom.h / 2) : Math.floor(height / 2);
+    const pos = reserve(anchorX, anchorY, targetRoom);
+    entities.push({
+      id: `corpse-${corpse.id}`,
+      kind: 'corpse',
+      x: pos.x,
+      y: pos.y,
+      label: corpse.characterName,
+      sublabel:
+        corpse.loot.length > 0
+          ? `${corpse.loot.length} item${corpse.loot.length > 1 ? 's' : ''} · ${corpse.cause}`
+          : corpse.cause,
+      glyph: '💀',
+      color: '#94a3b8',
+      refId: corpse.id,
+      interactAction: 'inspect_corpse',
+      searched: corpse.loot.length === 0,
     });
   });
 

@@ -958,13 +958,21 @@ export function resolveCombatTurn(params: {
           });
 
           const nextCorpses: RoomCorpse[] = [...(n.corpses ?? [])];
-          if (droppedLootItems.length > 0) {
+          const newlyKilled = nextEnemies.filter(
+            (ne, idx) =>
+              ne.defeated &&
+              !ne.surrendered &&
+              !(n.enemies?.[idx]?.defeated)
+          );
+          for (const killed of newlyKilled) {
+            const lootForCorpse = killed.id === primaryEnemy.id ? droppedLootItems : [];
             nextCorpses.push({
-              id: `corpse-enemy-${primaryEnemy.id}-${Date.now()}`,
-              characterName: `${primaryEnemy.name} (Remains)`,
+              id: `corpse-enemy-${killed.id}-${Date.now()}`,
+              characterName: `${killed.name} (Remains)`,
               diedAtMinute: params.world.clock?.totalMinutes ?? 0,
               cause: `Defeated by ${actor.name}`,
-              loot: droppedLootItems,
+              loot: lootForCorpse,
+              ...(killed.id === primaryEnemy.id && droppedMoney > 0 ? { money: droppedMoney } : {}),
             });
           }
 

@@ -1,10 +1,12 @@
 import { memo } from 'react';
-import type { InteriorLayout } from '../../services/sim/spatialWorld';
+import { getSubRoomAt, type InteriorLayout } from '../../services/sim/spatialWorld';
 import {
   FloorDecorSvg,
   InteriorCounterTileSvg,
+  InteriorFloorTileSvg,
   InteriorWallTileSvg,
   InteriorWindowTileSvg,
+  resolveSubRoomFloorStyle,
 } from './sprites';
 
 interface StaticInteriorLayerProps {
@@ -50,10 +52,15 @@ export const StaticInteriorLayer = memo(function StaticInteriorLayer({
                       ? pal.interiorFloor
                       : pal.interiorFloorAlt;
 
-          const hasN = tile === 'wall' ? isStructuralWall(tiles[y - 1]?.[x]) : false;
-          const hasS = tile === 'wall' ? isStructuralWall(tiles[y + 1]?.[x]) : false;
-          const hasW = tile === 'wall' ? isStructuralWall(tiles[y]?.[x - 1]) : false;
-          const hasE = tile === 'wall' ? isStructuralWall(tiles[y]?.[x + 1]) : false;
+          const hasN = isStructuralWall(tiles[y - 1]?.[x]);
+          const hasS = isStructuralWall(tiles[y + 1]?.[x]);
+          const hasW = isStructuralWall(tiles[y]?.[x - 1]);
+          const hasE = isStructuralWall(tiles[y]?.[x + 1]);
+          const subRoom = tile === 'floor' || tile === 'counter' ? getSubRoomAt(interior, x, y) : undefined;
+          const floorStyle = resolveSubRoomFloorStyle({
+            wallStyle: interior.wallStyle,
+            subRoomName: subRoom?.name,
+          });
 
           return (
             <g key={`in-${x}-${y}`} transform={`translate(${x * tilePx}, ${y * tilePx})`}>
@@ -77,9 +84,25 @@ export const StaticInteriorLayer = memo(function StaticInteriorLayer({
                 />
               ) : tile === 'counter' ? (
                 <>
-                  <rect width={tilePx} height={tilePx} fill={pal.interiorFloor} />
+                  <InteriorFloorTileSvg
+                    floorStyle={floorStyle}
+                    baseColor={pal.interiorFloor}
+                    altColor={pal.interiorFloorAlt}
+                    seed={roomHash + x * 11 + y * 23}
+                  />
                   <InteriorCounterTileSvg accent={interior.wallAccentColor} />
                 </>
+              ) : tile === 'floor' ? (
+                <InteriorFloorTileSvg
+                  floorStyle={floorStyle}
+                  baseColor={pal.interiorFloor}
+                  altColor={pal.interiorFloorAlt}
+                  seed={roomHash + x * 11 + y * 23}
+                  wallN={hasN}
+                  wallS={hasS}
+                  wallW={hasW}
+                  wallE={hasE}
+                />
               ) : (
                 <rect
                   width={tilePx}

@@ -19,6 +19,7 @@ import {
 import { ensureBodyState, tickBodyOverMinutes } from './body';
 import { evaluateWorldRules } from './rules';
 import { tickMetabolismOverMinutes } from './metabolism';
+import { tickCustomStatusesOverMinutes } from './customStatuses';
 import { computeNutrientAndMoraleModifiers, getActorStaminaState } from './primitives';
 import {
   deriveCharacterCondition,
@@ -454,6 +455,26 @@ export function advanceSimulationTime(
         }
       }
 
+      // 3b. Scenario-defined Custom Status Effects tick (duration decay, HP/meter deltas)
+      let curActiveStatuses = p.activeStatuses;
+      if (curActiveStatuses && curActiveStatuses.length > 0) {
+        const stTick = tickCustomStatusesOverMinutes({
+          actor: { ...p, body: curBody, needs: curNeeds, activeStatuses: curActiveStatuses },
+          schema: prevWorld.schema,
+          minutes: safeMinutes,
+        });
+        curBody = stTick.actor.body ?? curBody;
+        curActiveStatuses = stTick.actor.activeStatuses;
+        for (const expName of stTick.expiredNames) {
+          toasts.push({
+            variant: 'info',
+            title: `${p.name} · Status Cleared`,
+            description: `${expName} has worn off.`,
+            durationMs: 3600,
+          });
+        }
+      }
+
       // Emit one-shot Vitals threshold notifications whenever a player crosses into a worse severity tier
       const thresholdToasts = detectVitalThresholdCrossings({
         actorName: p.name,
@@ -479,6 +500,7 @@ export function advanceSimulationTime(
         bodyTempC: curTemp,
         needs: curNeeds,
         isSleeping: stillSleeping,
+        ...(curActiveStatuses ? { activeStatuses: curActiveStatuses } : {}),
       };
       // Clamp live Stamina immediately to the unified bottleneck cap (Incapacitated, Dehydrated, Cold, Tired, etc.)!
       const clampedStamina = getActorStaminaState(draftProfile);

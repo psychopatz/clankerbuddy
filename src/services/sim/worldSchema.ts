@@ -38,6 +38,7 @@ import type {
   WoundArchetype,
 } from '../../types/rpg';
 import { SKILL_ORDER } from './skills';
+import { sanitizeCustomStatusDef } from './customStatuses';
 import { sanitizeGoalDef } from './goals';
 import { sanitizeJobDef, sanitizeRecurringBillDef, sanitizeScheduleSlot } from './ecosystem';
 import { sanitizeFacilityDef } from './safehouse';
@@ -281,6 +282,9 @@ export function createDefaultWorldSchema(
       : {}),
     ...(Array.isArray(partial?.goals)
       ? { goals: partial.goals.map((g) => ({ ...g, conditions: g.conditions.map((c) => ({ ...c })) })) }
+      : {}),
+    ...(Array.isArray(partial?.customStatuses)
+      ? { customStatuses: partial.customStatuses.map((st) => ({ ...st })) }
       : {}),
     ...(Array.isArray(partial?.jobs) ? { jobs: partial.jobs.map((j) => ({ ...j })) } : {}),
     ...(Array.isArray(partial?.recurringBills)
@@ -761,6 +765,12 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
         .filter((g): g is NonNullable<typeof g> => Boolean(g))
         .slice(0, SCHEMA_CAPS.goals)
     : undefined;
+  const cleanCustomStatuses = Array.isArray(raw.customStatuses)
+    ? raw.customStatuses
+        .map((st) => sanitizeCustomStatusDef(st))
+        .filter((st): st is NonNullable<typeof st> => Boolean(st))
+        .slice(0, 16)
+    : undefined;
   const cleanJobs = Array.isArray(raw.jobs)
     ? raw.jobs
         .map((j) => sanitizeJobDef(j))
@@ -841,6 +851,9 @@ export function ensureWorldSchema(raw: Partial<WorldSchema> | undefined | null):
     ...(cleanOccupations && cleanOccupations.length > 0 ? { occupations: cleanOccupations } : {}),
     ...(cleanStatProfiles && cleanStatProfiles.length > 0 ? { statProfiles: cleanStatProfiles } : {}),
     ...(cleanGoals && cleanGoals.length > 0 ? { goals: cleanGoals } : {}),
+    ...(cleanCustomStatuses && cleanCustomStatuses.length > 0
+      ? { customStatuses: cleanCustomStatuses }
+      : {}),
     ...(cleanJobs && cleanJobs.length > 0 ? { jobs: cleanJobs } : {}),
     ...(cleanBills && cleanBills.length > 0 ? { recurringBills: cleanBills } : {}),
     ...(cleanFacilities && cleanFacilities.length > 0 ? { facilities: cleanFacilities } : {}),

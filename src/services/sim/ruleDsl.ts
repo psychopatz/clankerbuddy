@@ -504,6 +504,10 @@ export function formatRuleActionDsl(a: RuleAction): string {
       return `complete_goal ${a.goalId}`;
     case 'fail_goal':
       return `fail_goal ${a.goalId}`;
+    case 'apply_status':
+      return `apply_status ${a.statusId}${a.durationMinutes ? ` (${a.durationMinutes}m)` : ''}`;
+    case 'clear_status':
+      return `clear_status ${a.statusId}`;
   }
 }
 

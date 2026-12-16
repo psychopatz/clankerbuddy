@@ -1,15 +1,17 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Compass,
   Image as ImageIcon,
   Loader2,
   PackageOpen,
   Search,
+  Send,
+  Skull,
   Sparkles,
   Sun,
   X,
 } from 'lucide-react';
-import type { AiJobStatus, CampaignMapNode, GearItem } from '../../types/rpg';
+import type { AiJobStatus, CampaignMapNode, GearItem, RoomCorpse } from '../../types/rpg';
 import type { SpatialEntityMarker } from '../../services/sim/spatialWorld';
 import { EntityMarkerSvg } from './sprites';
 
@@ -38,6 +40,12 @@ export type SceneVignetteState =
       weatherLabel: string;
       tempC: number;
       summary: string;
+    }
+  | {
+      kind: 'corpse';
+      entity: SpatialEntityMarker;
+      corpse: RoomCorpse;
+      subRoomLabel?: string;
     };
 
 interface SceneVignetteModalProps {
@@ -49,6 +57,8 @@ interface SceneVignetteModalProps {
   onExecuteObject?: (entity: SpatialEntityMarker) => void;
   onUseFoundItem?: (itemId: string) => void;
   onEquipFoundItem?: (itemId: string) => void;
+  onLootCorpseItem?: (corpseId: string, itemId: string) => void;
+  onCorpseAct?: (corpse: RoomCorpse, actionText: string) => void;
 }
 
 const SHELTER_BADGE: Record<string, string> = {
@@ -68,7 +78,10 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
   onExecuteObject,
   onUseFoundItem,
   onEquipFoundItem,
+  onLootCorpseItem,
+  onCorpseAct,
 }) => {
+  const [corpseActDraft, setCorpseActDraft] = useState('');
   const isPainting = imageStatus.state === 'queued' || imageStatus.state === 'generating';
 
   if (scene.kind === 'area_entry') {
@@ -200,6 +213,141 @@ export const SceneVignetteModal: React.FC<SceneVignetteModalProps> = ({
               className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold text-xs px-3.5 py-1.5 transition"
             >
               Continue
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (scene.kind === 'corpse') {
+    const { entity, corpse, subRoomLabel } = scene;
+    return (
+      <div
+        className="absolute inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
+        onClick={onClose}
+      >
+        <div
+          className="w-full max-w-md rounded-2xl border border-slate-600/60 bg-[#0d111a]/96 shadow-2xl p-4 space-y-3 text-slate-100"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-slate-900/90 border border-slate-600/50 flex items-center justify-center shrink-0">
+                <Skull className="w-5 h-5 text-slate-300" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-rose-300/90">
+                    Fallen Remains
+                  </span>
+                  {subRoomLabel && (
+                    <span className="text-[10px] text-slate-400 truncate">· {subRoomLabel}</span>
+                  )}
+                </div>
+                <h3 className="text-sm font-bold text-slate-100 truncate">{corpse.characterName}</h3>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 shrink-0"
+              aria-label="Close corpse card"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <p className="text-xs leading-relaxed text-slate-300 bg-slate-900/65 border border-slate-800/80 rounded-xl p-3">
+            {corpse.cause}. The fallen form lies still across the floor{subRoomLabel ? ` of the ${subRoomLabel}` : ''}.
+          </p>
+
+          {/* Unlooted Items */}
+          <div className="rounded-xl border border-amber-500/25 bg-slate-900/50 p-2.5 space-y-1.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
+              Carry / Loot ({corpse.loot.length})
+            </div>
+            {corpse.loot.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {corpse.loot.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onLootCorpseItem?.(corpse.id, item.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-100 transition"
+                  >
+                    <PackageOpen className="w-3 h-3 text-amber-300" />
+                    Take {item.name}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400">No usable gear remains on the body.</p>
+            )}
+          </div>
+
+          {/* Grounded Quick Actions + Freeform @act LLM Pipeline */}
+          {onCorpseAct && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: 'Inspect for Clues', text: `Inspect ${corpse.characterName} carefully for faction marks, notes, or clues` },
+                  { label: 'Harvest / Salvage', text: `Salvage usable cloth or materials from ${corpse.characterName}` },
+                  { label: 'Bury / Dispose', text: `Move and dispose of ${corpse.characterName} out of the room` },
+                ].map((qa) => (
+                  <button
+                    key={qa.label}
+                    type="button"
+                    onClick={() => {
+                      onCorpseAct(corpse, qa.text);
+                      onClose();
+                    }}
+                    className="rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition"
+                  >
+                    {qa.label}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = corpseActDraft.trim();
+                  if (!clean) return;
+                  onCorpseAct(corpse, `${clean} (${entity.label})`);
+                  setCorpseActDraft('');
+                  onClose();
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={corpseActDraft}
+                  onChange={(e) => setCorpseActDraft(e.target.value)}
+                  placeholder="Describe any custom @act interaction..."
+                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!corpseActDraft.trim()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition"
+                >
+                  <Send className="w-3 h-3" />
+                  Act
+                </button>
+              </form>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[10px] text-slate-400">
+              Walk away (<kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">WASD</kbd>) to leave
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs px-3 py-1.5 border border-slate-700 transition"
+            >
+              Close
             </button>
           </div>
         </div>

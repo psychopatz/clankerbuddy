@@ -8,6 +8,12 @@ import {
   resolveCombatTurn,
 } from './combat';
 import { buildDeterministicStuntPlan } from './combatAgent';
+import {
+  applyCustomStatusToActor,
+  clearCustomStatusFromActor,
+  sanitizeCustomStatusDef,
+  tickCustomStatusesOverMinutes,
+} from './customStatuses';
 import { createInitialNeeds } from './physiology';
 import { computeSkillCheckOdds, resolveSkillCheck, skillCheckToRollResult } from './skillCheck';
 import { createDefaultWorldSchema } from './worldSchema';
@@ -191,5 +197,67 @@ describe('Unified RPG Skill Checks & Agentic Tactical Combat', () => {
     });
     expect(afterParley.victory).toBe(true);
     expect(afterParley.world.combat).toBeNull();
+  });
+
+  it('spawns a persistent RoomCorpse on lethal victory and ticks/cures schema-driven CustomStatusEffects', () => {
+    const hero = makeHero();
+    const entered = enterCombat(makeBattleWorld(), 'n1', 'player');
+    const oneHpWorld: WorldConfig = {
+      ...entered.world,
+      campaignMap: {
+        ...entered.world.campaignMap!,
+        nodes: entered.world.campaignMap!.nodes.map((n) => ({
+          ...n,
+          enemies: (n.enemies ?? []).map((e) => ({ ...e, vitality: 1 })),
+        })),
+      },
+    };
+    const critRoll = skillCheckToRollResult(
+      resolveSkillCheck({ actor: hero, skillId: 'combat', rng: () => 0.01 }),
+      'combat'
+    );
+    const killed = resolveCombatTurn({
+      world: oneHpWorld,
+      actor: hero,
+      actionKind: 'strike',
+      roll: critRoll,
+    });
+    expect(killed.victory).toBe(true);
+    expect(killed.world.campaignMap!.nodes[0].corpses?.length).toBe(1);
+    expect(killed.world.campaignMap!.nodes[0].corpses?.[0].characterName).toContain('Scrap Raider');
+
+    // Custom Status Effect lifecycle: sanitize -> apply -> skill penalty -> tick HP/duration -> cure by tag
+    const statusDef = sanitizeCustomStatusDef({
+      id: 'blighted',
+      name: 'Blighted',
+      category: 'ailment',
+      durationMinutes: 120,
+      skillCheckDelta: -15,
+      hpDeltaPerHour: -6,
+      curesWithTags: ['antidote', 'medical'],
+    })!;
+    const schema = createDefaultWorldSchema({ customStatuses: [statusDef] });
+    const baseOdds = computeSkillCheckOdds({ actor: hero, skillId: 'combat', schema }).chance;
+    const applied = applyCustomStatusToActor({
+      actor: hero,
+      schema,
+      statusId: 'blighted',
+      currentMinute: 600,
+    });
+    expect(applied.applied?.name).toBe('Blighted');
+    const debuffedOdds = computeSkillCheckOdds({ actor: applied.actor, skillId: 'combat', schema }).chance;
+    expect(debuffedOdds).toBeLessThan(baseOdds);
+
+    const ticked = tickCustomStatusesOverMinutes({ actor: applied.actor, schema, minutes: 60 });
+    expect(ticked.actor.hp).toBeLessThan(100);
+    expect(ticked.actor.activeStatuses?.[0].remainingMinutes).toBe(60);
+
+    const cured = clearCustomStatusFromActor({
+      actor: ticked.actor,
+      cureTags: ['medical'],
+      schema,
+    });
+    expect(cured.clearedNames).toEqual(['Blighted']);
+    expect(cured.actor.activeStatuses?.length).toBe(0);
   });
 });

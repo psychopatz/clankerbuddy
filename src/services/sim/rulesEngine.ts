@@ -18,6 +18,7 @@ import type {
   WoundArchetype,
 } from '../../types/rpg';
 import { ensureBodyState, inflictWound, selectContextualBodyPart } from './body';
+import { applyCustomStatusToActor, clearCustomStatusFromActor } from './customStatuses';
 import { getDaylightPhase } from './clock';
 import { ensurePhysiologyNeeds } from './physiology';
 import {
@@ -561,6 +562,39 @@ export function evaluateWorldRules(ctx: RuleEvalContext): RuleEvaluationResult {
             goalActions.push({ kind: act.kind, goalId });
             ruleMutatedSomething = true;
             actionNotes.push(`${act.kind}(${goalId})`);
+          }
+          break;
+        }
+        case 'apply_status': {
+          const applied = applyCustomStatusToActor({
+            actor,
+            schema: ctx.schema,
+            statusId: act.statusId,
+            currentMinute: nowMin,
+            durationMinutes: act.durationMinutes,
+            source: rule.name,
+          });
+          if (applied.applied) {
+            actor = applied.actor;
+            ruleMutatedSomething = true;
+            actionNotes.push(`+${applied.applied.name}`);
+            toasts.push({
+              tone: applied.applied.category === 'buff' ? 'info' : 'warning',
+              text: `${actor.name} gained status: ${applied.applied.name}`,
+            });
+          }
+          break;
+        }
+        case 'clear_status': {
+          const cleared = clearCustomStatusFromActor({
+            actor,
+            statusId: act.statusId,
+            schema: ctx.schema,
+          });
+          if (cleared.clearedNames.length > 0) {
+            actor = cleared.actor;
+            ruleMutatedSomething = true;
+            actionNotes.push(`-${cleared.clearedNames.join(',')}`);
           }
           break;
         }
