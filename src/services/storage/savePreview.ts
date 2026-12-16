@@ -81,6 +81,13 @@ export interface SavedCampaignSummary {
   partyLabel: string;
 }
 
+function toTitleCase(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 function cleanSnippet(raw: string | undefined | null, maxLen = 72): string {
   const s = (raw || '').replace(/\s+/g, ' ').trim();
   if (!s) return '';
@@ -96,7 +103,8 @@ export function deriveSavedCampaignTitle(room: RoomRecord): string {
   const rawTitle = (room.world?.title || '').trim();
   if (!isGenericTitle(rawTitle)) return rawTitle;
 
-  const genre = (room.world?.ruleset?.genre || '').trim();
+  const rawGenre = (room.world?.ruleset?.genre || '').trim();
+  const genre = rawGenre ? toTitleCase(rawGenre) : '';
   const mapMode = room.world?.schema?.geography?.mapMode || room.world?.campaignMap?.mapMode;
   const modeLabel = mapMode === 'sandbox' ? 'Sandbox' : mapMode === 'expedition' ? 'Expedition' : '';
 
@@ -129,7 +137,8 @@ export function deriveSavedCampaignTitle(room: RoomRecord): string {
  */
 export function deriveSavedCampaignSummary(room: RoomRecord): SavedCampaignSummary {
   const title = deriveSavedCampaignTitle(room);
-  const genre = (room.world?.ruleset?.genre || '').trim();
+  const rawGenre = (room.world?.ruleset?.genre || '').trim();
+  const genre = rawGenre ? toTitleCase(rawGenre) : '';
   const mapMode = room.world?.schema?.geography?.mapMode || room.world?.campaignMap?.mapMode;
   const modeLabel = mapMode === 'sandbox' ? 'Sandbox' : mapMode === 'expedition' ? 'Expedition' : '';
 
@@ -170,13 +179,16 @@ export function deriveSavedCampaignSummary(room: RoomRecord): SavedCampaignSumma
     /^unknown threats?$/i.test(rawThreat) ||
     /^none$/i.test(rawThreat);
 
+  const rawSetting = (room.world?.setting || '').trim();
+  const isPlaceholderSetting = /^describe your world/i.test(rawSetting);
+
   let contextLine = '';
   if (liveGoal && liveGoal.title.trim().toLowerCase() !== title.toLowerCase()) {
     contextLine = `Goal: ${cleanSnippet(liveGoal.title, 58)}`;
   } else if (!isGenericThreat && rawThreat.toLowerCase() !== title.toLowerCase()) {
     contextLine = cleanSnippet(rawThreat, 64);
-  } else if (room.world?.setting?.trim()) {
-    contextLine = cleanSnippet(room.world.setting, 64);
+  } else if (rawSetting && !isPlaceholderSetting) {
+    contextLine = cleanSnippet(rawSetting, 64);
   }
 
   return { title, scenarioBadge, location, contextLine, partyLabel };
