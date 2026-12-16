@@ -6,6 +6,7 @@ import {
   Copy,
   ExternalLink,
   FolderOpen,
+  Globe,
   Settings,
   Sparkles,
   Trash2,
@@ -30,6 +31,11 @@ import {
   loadCustomPresets,
   upsertCustomPreset,
 } from '../services/storage/localStore';
+import { loadCommunityHubPrivacy } from '../services/storage/scenarioHubCache';
+import {
+  preparePresetAsRemix,
+  tombstonePublishedScenario,
+} from '../services/transport/scenarioHub';
 import { confirmAction } from '../store/useConfirmStore';
 import { getActiveAccount, useRpgStore } from '../store/useRpgStore';
 import type { DicePresetId, WorldSchema } from '../types/rpg';
@@ -37,6 +43,7 @@ import { generateRoomId } from '../utils/invite';
 import { AutoTextarea } from './AutoTextarea';
 import { AvatarBadge } from './AvatarBadge';
 import { ClankersRealmLogo, ClankersRealmWordmark } from './ClankersRealmLogo';
+import { CommunityScenariosPanel } from './lobby/CommunityScenariosPanel';
 import { HostSetupPanel } from './lobby/HostSetupPanel';
 import { JoinRoomPanel } from './lobby/JoinRoomPanel';
 import { SavedCampaignsPanel } from './lobby/SavedCampaignsPanel';
@@ -51,7 +58,7 @@ interface LobbyViewProps {
   onWorkStateChange?: (hasActiveWork: boolean) => void;
 }
 
-type LobbyTab = 'host' | 'join' | 'saved';
+type LobbyTab = 'host' | 'join' | 'community' | 'saved';
 
 export function LobbyView({
   initialJoinRoomId = '',
@@ -125,9 +132,7 @@ export function LobbyView({
     return () => onWorkStateChange?.(false);
   }, [isCampaignDirty, onWorkStateChange]);
 
-  const applyPreset = async (presetId: string, skipConfirm = false) => {
-    const preset = allPresets.find((p) => p.id === presetId);
-    if (!preset) return;
+  const applyPresetObject = async (preset: WorldPreset, skipConfirm = false) => {
     if (!skipConfirm && preset.id !== selectedPresetId && isCampaignDirty) {
       const ok = await confirmAction({
         title: 'Overwrite Edited Campaign Details?',
@@ -158,6 +163,12 @@ export function LobbyView({
     if (!skipConfirm) {
       playSoundEffect('ui_tab', soundEnabled);
     }
+  };
+
+  const applyPreset = async (presetId: string, skipConfirm = false) => {
+    const preset = allPresets.find((p) => p.id === presetId);
+    if (!preset) return;
+    await applyPresetObject(preset, skipConfirm);
   };
 
   const hasActiveWorld = Boolean(
@@ -402,6 +413,9 @@ export function LobbyView({
     if (!ok) return;
     const updated = deleteCustomPreset(presetId);
     setCustomPresets(updated);
+    if (target && (target.sharing ?? 'public') === 'public') {
+      void tombstonePublishedScenario(target.scenarioId || target.id);
+    }
     if (selectedPresetId === presetId) {
       void applyPreset(WORLD_PRESETS[0].id, true);
     }
@@ -421,7 +435,9 @@ export function LobbyView({
       !forceNew &&
       Boolean(selectedCustomPreset) &&
       selectedCustomPreset!.label.trim().toLowerCase() === cleanTitle.toLowerCase();
-    const preset: WorldPreset = {
+    const hubPrivacy = loadCommunityHubPrivacy();
+    const defaultSharing = hubPrivacy.defaultSharing;
+    const basePreset: WorldPreset = {
       id: shouldUpdateExisting
         ? selectedCustomPreset!.id
         : `custom-${slug}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -430,6 +446,13 @@ export function LobbyView({
       isCustom: true,
       idea: scenarioIdea.trim() || undefined,
       createdAt: shouldUpdateExisting ? selectedCustomPreset!.createdAt : Date.now(),
+      sharing: shouldUpdateExisting
+        ? (selectedCustomPreset!.sharing ?? defaultSharing)
+        : defaultSharing,
+      scenarioId: shouldUpdateExisting
+        ? (selectedCustomPreset!.scenarioId ?? selectedCustomPreset!.id)
+        : undefined,
+      version: shouldUpdateExisting ? (selectedCustomPreset!.version ?? 1) + 1 : 1,
       world: {
         title: cleanTitle,
         location: location.trim() || 'Starting Area',
@@ -448,6 +471,18 @@ export function LobbyView({
         openEndedHint: 'Or describe any custom action, dialogue, or crafting attempt',
       },
     };
+    const preset: WorldPreset =
+      !shouldUpdateExisting && selectedCustomPreset?.authorPubkey
+        ? preparePresetAsRemix(
+            basePreset,
+            {
+              scenarioId: selectedCustomPreset.scenarioId || selectedCustomPreset.id,
+              title: selectedCustomPreset.world.title,
+              authorHandle: selectedCustomPreset.authorHandle || 'Creator',
+            },
+            defaultSharing
+          )
+        : basePreset;
     const updated = upsertCustomPreset(preset);
     setCustomPresets(updated);
     setSelectedPresetId(preset.id);
@@ -577,6 +612,18 @@ export function LobbyView({
           >
             <Users className="h-4 w-4" />
             Join Room
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSwitchLobbyTab('community')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
+              tab === 'community'
+                ? 'bg-emerald-500 text-zinc-950 shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <Globe className="h-4 w-4" />
+            Community Scenarios
           </button>
           <button
             type="button"
@@ -1115,6 +1162,30 @@ export function LobbyView({
             initialJoinRoomId={initialJoinRoomId}
             initialJoinPassphrase={initialJoinPassphrase}
             initialRequiresPassphrase={initialRequiresPassphrase}
+          />
+        )}
+
+        {tab === 'community' && (
+          <CommunityScenariosPanel
+            authorHandle={activeAccount?.handle || 'Creator'}
+            onPlayPreset={(preset) => {
+              void applyPresetObject(preset, true);
+              setTab('host');
+              pushToast({
+                variant: 'success',
+                title: 'Scenario Loaded',
+                description: `Loaded "${preset.world.title}" into Host Setup (not added to My Molds unless saved).`,
+              });
+            }}
+            onSavePresetToMolds={(preset) => {
+              const updated = upsertCustomPreset(preset);
+              setCustomPresets(updated);
+              pushToast({
+                variant: 'success',
+                title: 'Saved to My Molds',
+                description: `"${preset.world.title}" saved to your Quick Presets.`,
+              });
+            }}
           />
         )}
 

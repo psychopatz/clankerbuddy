@@ -1053,6 +1053,49 @@ export interface WorldRecurringBillDef {
   onUnpaidFlag?: string;
 }
 
+export type ScenarioSharingMode = 'public' | 'p2p_only' | 'private';
+
+export interface ScenarioForkMeta {
+  scenarioId: string;
+  title: string;
+  authorHandle: string;
+}
+
+export interface CommunityScenarioManifest {
+  scenarioId: string;
+  version: number;
+  contentHash: string;
+  authorPubkey: string;
+  signature: string;
+  title: string;
+  summary: string;
+  authorHandle: string;
+  genre?: string;
+  contentTone?: WorldContentTone;
+  mapMode?: 'expedition' | 'sandbox';
+  tags: string[];
+  gradeLetter?: 'S' | 'A' | 'B' | 'C' | 'D';
+  gradeScore?: number;
+  sizeKb: number;
+  updatedAt: number;
+  forkedFrom?: ScenarioForkMeta;
+  seederCount?: number;
+  source?: 'p2p' | 'nostr' | 'both';
+}
+
+export interface CommunityHubPrivacySettings {
+  /** Master toggle for browsing/connecting to the serverless Community Scenario Hub. */
+  enabled: boolean;
+  /** Co-seed imported public community scenarios while online (BitTorrent swarm). */
+  autoSeedImported: boolean;
+  /** Default visibility when creating a new custom mold ('public' by default; opt-out to 'private'). */
+  defaultSharing: ScenarioSharingMode;
+  /** Publish under "Anonymous" instead of account handle. */
+  anonymousPublish: boolean;
+  /** Hide scenarios marked contentTone === 'mature_18'. */
+  hideMature: boolean;
+}
+
 export interface PublicRoomBeacon {
   roomId: string;
   title: string;

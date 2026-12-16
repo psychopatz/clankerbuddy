@@ -3,6 +3,8 @@ import type {
   ImageSettings,
   LlmSettings,
   RagSettings,
+  ScenarioForkMeta,
+  ScenarioSharingMode,
   UiSettings,
   WorldConfig,
 } from '../types/rpg';
@@ -29,6 +31,16 @@ export interface WorldPreset {
   isCustom?: boolean;
   idea?: string;
   createdAt?: number;
+  /** Visibility for serverless Community Scenario Hub ('public' | 'p2p_only' | 'private'). */
+  sharing?: ScenarioSharingMode;
+  /** Stable content-addressed scenario identifier for updates & remixes. */
+  scenarioId?: string;
+  version?: number;
+  contentHash?: string;
+  authorPubkey?: string;
+  signature?: string;
+  authorHandle?: string;
+  forkedFrom?: ScenarioForkMeta;
   world: Pick<
     WorldConfig,
     | 'title'
