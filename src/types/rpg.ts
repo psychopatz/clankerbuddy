@@ -1589,6 +1589,8 @@ export interface RoomFeature {
   inspectVignette?: string;
 }
 
+export type CorpseDecayStage = 'fresh' | 'stale' | 'rotten' | 'bones';
+
 export interface RoomCorpse {
   id: string;
   characterName: string;
@@ -1599,6 +1601,8 @@ export interface RoomCorpse {
   loot: GearItem[];
   money?: number;
   disposed?: boolean;
+  /** Time-driven decay lifecycle: fresh -> stale -> rotten -> bones -> auto-GC. */
+  decayStage?: CorpseDecayStage;
 }
 
 export type EnemyIntentKind = 'heavy' | 'quick' | 'prowl' | 'debuff';

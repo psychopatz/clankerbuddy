@@ -1672,6 +1672,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
         },
       ],
     });
+    get().pushToast({
+      variant: 'success',
+      title: `✨ Used ${item.name}`,
+      description: summary,
+      durationMs: 3200,
+    });
   };
 
   /** Host-authoritative tear fabric clothing into Ripped Sheets (bandages). */
@@ -2286,6 +2292,12 @@ export const useRpgStore = create<RpgState>((set, get) => {
         },
       ],
     });
+    get().pushToast({
+      variant: 'success',
+      title: `🎒 Looted ${names}`,
+      description: `${actor.name} recovered items from the remains.`,
+      durationMs: 3400,
+    });
   };
 
   /** Host-authoritative permadeath respawn: drops corpse if needed, resets player to create a new survivor at node-start. */
@@ -2296,7 +2308,10 @@ export const useRpgStore = create<RpgState>((set, get) => {
     if (!dead || !dead.body?.deceased) return;
 
     let nextMap = ensureWorldGraph(state.world.campaignMap, state.world);
-    if (dead.gear.length > 0) {
+    const alreadyHasCorpse = nextMap.nodes.some((n) =>
+      (n.corpses ?? []).some((c) => c.characterName === dead.name && !c.disposed)
+    );
+    if (!alreadyHasCorpse) {
       nextMap = dropCorpseInRoom(nextMap, dead, state.world.clock?.totalMinutes ?? 510);
     }
 
@@ -10868,7 +10883,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
       const state = get();
       if (!state.world) return;
       const acctId = getActiveAccount(state)?.id || state.selfPeerId;
-      if (!acctId) return;
+      if (!acctId || state.participants[acctId]?.body?.deceased) return;
       const actorName = state.participants[acctId]?.name || 'Player';
       const onlineIds = state.onlineAccountIds.filter(
       (id) => Boolean(state.participants[id]) && !state.participants[id]?.isSleeping

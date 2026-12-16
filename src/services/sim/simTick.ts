@@ -36,6 +36,7 @@ import {
 import {
   regenWorldGraphOverMinutes,
   resolvePlayerEffectiveShelter,
+  tickCorpsesOverMinutes,
   tickEnemyPursuitOverMinutes,
   type EnemyPursuitEvent,
 } from './worldGraph';
@@ -244,9 +245,12 @@ export function advanceSimulationTime(
     seed
   );
 
-  // 2. World graph regen & noise decay
+  // 2. World graph regen, noise decay & corpse decay/GC
   let nextMap = prevWorld.campaignMap
-    ? regenWorldGraphOverMinutes(prevWorld.campaignMap, safeMinutes, prevWorld.schema)
+    ? tickCorpsesOverMinutes(
+        regenWorldGraphOverMinutes(prevWorld.campaignMap, safeMinutes, prevWorld.schema),
+        nextClock.totalMinutes
+      )
     : prevWorld.campaignMap;
 
   const worldCues: string[] = [];

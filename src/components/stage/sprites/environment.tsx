@@ -353,17 +353,26 @@ export function EntityMarkerSvg({
   const c = entity.color || biomeAccent;
 
   if (entity.kind === 'corpse') {
+    const isBones = entity.color === '#e2e8f0';
+    const isRotten = entity.color === '#84cc16';
     return (
       <g>
         <ellipse cx="18" cy="27" rx="12" ry="4" fill="#000" opacity="0.45" />
-        {/* Fallen shrouded form */}
+        {/* Fallen shrouded form tinted by decay stage (fresh -> stale -> rotten -> bones) */}
         <path
           d="M7 23 Q12 16 19 18 Q26 17 29 24 Q22 27 12 26 Z"
-          fill="#334155"
-          stroke="#94a3b8"
+          fill={isBones ? '#cbd5e1' : isRotten ? '#365314' : '#334155'}
+          stroke={entity.color || '#94a3b8'}
           strokeWidth="1.1"
         />
-        <circle cx="11" cy="20" r="3.4" fill="#475569" stroke="#cbd5e1" strokeWidth="1" />
+        <circle
+          cx="11"
+          cy="20"
+          r="3.4"
+          fill={isBones ? '#f1f5f9' : isRotten ? '#4d7c0f' : '#475569'}
+          stroke={entity.color || '#cbd5e1'}
+          strokeWidth="1"
+        />
         {/* Subtle loot glint when unlooted items remain */}
         {!entity.searched && (
           <circle cx="23" cy="21" r="2.2" fill="#fbbf24" opacity="0.9">

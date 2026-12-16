@@ -643,6 +643,9 @@ export function generateInteriorLayout(
     const anchorX = targetRoom ? targetRoom.x + Math.floor(targetRoom.w / 2) : Math.floor(width / 2);
     const anchorY = targetRoom ? targetRoom.y + Math.floor(targetRoom.h / 2) : Math.floor(height / 2);
     const pos = reserve(anchorX, anchorY, targetRoom);
+    const stage = corpse.decayStage ?? 'fresh';
+    const stageColor =
+      stage === 'rotten' ? '#84cc16' : stage === 'bones' ? '#e2e8f0' : stage === 'stale' ? '#94a3b8' : '#cbd5e1';
     entities.push({
       id: `corpse-${corpse.id}`,
       kind: 'corpse',
@@ -651,10 +654,10 @@ export function generateInteriorLayout(
       label: corpse.characterName,
       sublabel:
         corpse.loot.length > 0
-          ? `${corpse.loot.length} item${corpse.loot.length > 1 ? 's' : ''} · ${corpse.cause}`
-          : corpse.cause,
+          ? `${stage} · ${corpse.loot.length} item${corpse.loot.length > 1 ? 's' : ''} · ${corpse.cause}`
+          : `${stage} · ${corpse.cause}`,
       glyph: '💀',
-      color: '#94a3b8',
+      color: stageColor,
       refId: corpse.id,
       interactAction: 'inspect_corpse',
       searched: corpse.loot.length === 0,

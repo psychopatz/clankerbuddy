@@ -19,11 +19,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { getDaylightPhase, getLunarPhaseInfo } from '../services/sim/clock';
+import { getActorStaminaState } from '../services/sim/primitives';
 import { computeSkillCheckOdds } from '../services/sim/skillCheck';
 import {
   buildGroundedObjectLookFallback,
   buildGroundedObjectRevealFallback,
 } from '../store/slices/prebakeHelpers';
+import { GameOverModal } from './stage/GameOverModal';
 import { SceneVignetteModal, type SceneVignetteState } from './stage/SceneVignetteModal';
 import { computeEnemyDangerTiles, type GridCoord } from '../services/sim/entityAi';
 import { getFollowersOfAccount } from '../services/sim/npcs';
@@ -119,7 +121,9 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const toggleSleepAction = useRpgStore((s) => s.toggleSleepAction);
   const advanceSleepingTick = useRpgStore((s) => s.advanceSleepingTick);
   const imageStatus = useRpgStore((s) => s.imageStatus);
-  const llmProvider = useRpgStore((s) => s.llmSettings.provider);
+  const llmSettings = useRpgStore((s) => s.llmSettings);
+  const llmProvider = llmSettings.provider;
+  const respawnNewSurvivorAction = useRpgStore((s) => s.respawnNewSurvivorAction);
   const requestSceneImage = useRpgStore((s) => s.requestSceneImage);
   const consumeItemAction = useRpgStore((s) => s.consumeItemAction);
   const toggleEquipItemAction = useRpgStore((s) => s.toggleEquipItemAction);
@@ -157,7 +161,8 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const [ripples, setRipples] = useState<NoiseRipple[]>([]);
   const [hoverInfo, setHoverInfo] = useState<{ label: string; detail: string } | null>(null);
   const [bubbleNow, setBubbleNow] = useState(() => Date.now());
-  const [dismissedTickerId, setDismissedTickerId] = useState<string | null>(null);
+  const [logCollapsed, setLogCollapsed] = useState(false);
+  const [dismissedRollId, setDismissedRollId] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const prevTransitionKeyRef = useRef<string | null>(
     savedSpatial ? `${savedSpatial.nodeId}:${savedSpatial.mode}` : null
@@ -261,30 +266,47 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
     return set;
   }, [panel, activeThreadId, myAccountId, participants]);
 
-  // Auto-fading 3rd-person Party Chronicle Ticker (visible for 9s after any party/world beat)
-  const latestChronicleTicker = useMemo(() => {
-    const cutoff = bubbleNow - 9000;
-    for (let i = entries.length - 1; i >= Math.max(0, entries.length - 8); i -= 1) {
+  // Persistent Compact Activity Log (bottom-left, last 3 entries — zero extra network calls!)
+  const recentCompactLog = useMemo(() => {
+    const rows: Array<{ id: string; actor: string; text: string; isWorld: boolean }> = [];
+    for (let i = entries.length - 1; i >= 0 && rows.length < 3; i -= 1) {
+      const e = entries[i];
+      if (e.kind !== 'gm' && e.kind !== 'action' && e.kind !== 'risky_action' && e.kind !== 'system') {
+        continue;
+      }
+      const clean = e.content
+        .replace(/^\[Engine-Only[^\]]*\]\s*/i, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!clean) continue;
+      rows.push({
+        id: e.id,
+        actor: e.kind === 'gm' ? 'World' : e.kind === 'system' ? 'Log' : e.authorName,
+        text: clean.length > 105 ? `${clean.slice(0, 102)}…` : clean,
+        isWorld: e.kind === 'gm',
+      });
+    }
+    return rows.reverse();
+  }, [entries]);
+
+  // Tactile non-blocking Roll Feedback Banner for EVERY chance-based interaction (reads synced entry.roll!)
+  const latestRollFeedback = useMemo(() => {
+    const cutoff = bubbleNow - 4500;
+    for (let i = entries.length - 1; i >= Math.max(0, entries.length - 5); i -= 1) {
       const e = entries[i];
       if (e.timestamp < cutoff) break;
-      if (e.id === dismissedTickerId) continue;
-      if (e.kind === 'gm' || e.kind === 'action' || e.kind === 'risky_action') {
-        const clean = e.content
-          .replace(/^\[Engine-Only[^\]]*\]\s*/i, '')
-          .replace(/\*\*([^*]+)\*\*/g, '$1')
-          .replace(/\s+/g, ' ')
-          .trim();
-        if (!clean) continue;
+      if (e.id === dismissedRollId) continue;
+      if (e.roll) {
         return {
           id: e.id,
-          actor: e.kind === 'gm' ? 'Chronicle' : e.authorName,
-          text: clean.length > 155 ? `${clean.slice(0, 152)}…` : clean,
-          isWorld: e.kind === 'gm',
+          actor: e.authorName,
+          roll: e.roll,
         };
       }
     }
     return null;
-  }, [entries, bubbleNow, dismissedTickerId]);
+  }, [entries, bubbleNow, dismissedRollId]);
 
   const emitNoiseRipple = useCallback((x: number, y: number, color = '#f59e0b') => {
     const id = Date.now() + Math.random();
@@ -848,7 +870,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
       }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (isDrawerOpen || isMySleeping) return;
+      if (isDrawerOpen || isMySleeping || Boolean(myProfile?.body?.deceased)) return;
 
       const dismissActiveOverlay = () => {
         if (sceneModal) {
@@ -1129,9 +1151,12 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
   const pendingSkip = world.pendingTimeSkip;
   const onlineCount = Math.max(1, onlineAccountIds.filter((id) => Boolean(participants[id])).length);
   const iAmReady = Boolean(pendingSkip && myAccountId && pendingSkip.readyAccountIds.includes(myAccountId));
-  const curStamina = myProfile?.energy ?? 0;
-  const maxStamina = Math.max(1, myProfile?.maxEnergy ?? 100);
+  const curStamina = Math.round(myProfile?.energy ?? 0);
+  const staminaInfo = getActorStaminaState(myProfile);
+  const maxStamina = Math.max(1, staminaInfo.max);
   const staminaPct = Math.round((curStamina / maxStamina) * 100);
+  const cappedStaminaPct = Math.max(0, 100 - staminaInfo.tiredCapPct);
+  const isMyDeceased = Boolean(myProfile?.body?.deceased);
   const roomHash = currentNode.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
   // Exact viewport culling bounds (unbounded seamless chunks on Overworld, clamped in Interiors!)
@@ -1555,20 +1580,6 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             >
               {isMySleeping ? '☀️ Wake Up' : '🌙 Sleep'}
             </button>
-            <button
-              type="button"
-              onClick={() =>
-                setPanel((cur) => (cur.kind === 'log' ? { kind: 'closed' } : { kind: 'log' }))
-              }
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
-                panel.kind === 'log'
-                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
-                  : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-600'
-              }`}
-            >
-              <BookOpen className="h-3 w-3" />
-              Chronicle
-            </button>
           </div>
         </div>
 
@@ -1842,17 +1853,76 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             </button>
           </div>
         )}
-        {!isDrawerOpen && !isMySleeping && (
+        {/* Tactile Animated Roll Feedback Banner for every chance-based check */}
+        {!isMyDeceased && latestRollFeedback && (
+          <div className="pointer-events-none absolute bottom-16 left-1/2 z-40 -translate-x-1/2 sm:bottom-14">
+            <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-amber-400/50 bg-zinc-950/94 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
+              <span className="text-sm">🎲</span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] font-bold uppercase text-amber-300">
+                    {latestRollFeedback.roll.category || 'Check'}
+                  </span>
+                  <span
+                    className={`font-bold ${
+                      latestRollFeedback.roll.band === 'crit'
+                        ? 'text-emerald-300'
+                        : latestRollFeedback.roll.band === 'hit'
+                          ? 'text-sky-200'
+                          : latestRollFeedback.roll.band === 'mixed'
+                            ? 'text-amber-200'
+                            : 'text-rose-300'
+                    }`}
+                  >
+                    {latestRollFeedback.roll.label}
+                  </span>
+                  {latestRollFeedback.roll.rawTotal !== undefined && (
+                    <span className="font-mono text-[10px] text-zinc-400">
+                      (Rolled {latestRollFeedback.roll.rawTotal})
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDismissedRollId(latestRollFeedback.id)}
+                className="rounded p-0.5 text-zinc-500 hover:text-zinc-200"
+                aria-label="Dismiss roll"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isDrawerOpen && !isMySleeping && !isMyDeceased && (
           <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
-            <div className="flex items-center gap-1.5" title="Stamina / Action Points">
+            <div
+              className="flex items-center gap-1.5"
+              title={
+                cappedStaminaPct > 0
+                  ? `Stamina ${curStamina}/${maxStamina} · Temporarily capped at ${staminaInfo.tiredCapPct}% (${staminaInfo.capReason || 'Limited'})`
+                  : `Stamina ${curStamina}/${maxStamina}`
+              }
+            >
               <Zap className="h-3.5 w-3.5 text-sky-400" />
-              <div className="w-16 overflow-hidden rounded-full bg-zinc-800">
+              <div className="relative h-2 w-20 overflow-hidden rounded-full bg-zinc-800">
                 <div
-                  className={`h-2 rounded-full transition-all ${
+                  className={`h-full rounded-full transition-all ${
                     staminaPct <= 20 ? 'bg-rose-500' : staminaPct <= 50 ? 'bg-amber-400' : 'bg-sky-400'
                   }`}
                   style={{ width: `${staminaPct}%` }}
                 />
+                {cappedStaminaPct > 0 && (
+                  <div
+                    className="absolute inset-y-0 right-0 border-l-2 border-rose-300/90 bg-rose-600/80"
+                    style={{
+                      width: `${cappedStaminaPct}%`,
+                      backgroundImage:
+                        'repeating-linear-gradient(-45deg, rgba(225,29,72,0.88), rgba(225,29,72,0.88) 3px, rgba(136,19,55,0.92) 3px, rgba(136,19,55,0.92) 6px)',
+                    }}
+                  />
+                )}
               </div>
               <span className="font-mono text-[10px] font-semibold text-sky-200">
                 {curStamina}/{maxStamina}
@@ -1904,33 +1974,52 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           </div>
         )}
 
-        {/* Auto-fading 3rd-Person Party Chronicle Ticker (hidden whenever any modal/card is open — zero collisions!) */}
-        {!isDrawerOpen && !promptTarget && !sceneModal && latestChronicleTicker && (
-          <div className="absolute bottom-16 left-3 z-10 max-w-md sm:bottom-14">
-            <div className="flex items-start gap-2 rounded-xl border border-zinc-700/80 bg-zinc-950/88 px-3 py-2 text-[11px] leading-snug text-zinc-200 shadow-xl backdrop-blur-md">
-              <button
-                type="button"
-                onClick={() => setPanel({ kind: 'log' })}
-                className="min-w-0 flex-1 text-left transition hover:text-white"
-                title="Click to open the full Adventure Chronicle"
-              >
-                <span
-                  className={`mr-1.5 font-mono text-[9px] font-bold uppercase tracking-wider ${
-                    latestChronicleTicker.isWorld ? 'text-amber-300' : 'text-emerald-300'
-                  }`}
+        {/* Persistent Compact Activity Log (bottom-left — readable, collapsible, opens full Log on click!) */}
+        {!isDrawerOpen && !promptTarget && !sceneModal && !isMyDeceased && (
+          <div className="absolute bottom-16 left-3 z-10 w-[min(22rem,calc(100vw-1.5rem))] sm:bottom-14">
+            <div className="rounded-xl border border-zinc-700/75 bg-zinc-950/86 shadow-xl backdrop-blur-md overflow-hidden">
+              <div className="flex items-center justify-between border-b border-zinc-800/80 px-2.5 py-1">
+                <button
+                  type="button"
+                  onClick={() => setPanel({ kind: 'log' })}
+                  className="inline-flex items-center gap-1.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-zinc-300 hover:text-amber-200 transition"
+                  title="Open full Activity Log"
                 >
-                  {latestChronicleTicker.actor}
-                </span>
-                <span>{latestChronicleTicker.text}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDismissedTickerId(latestChronicleTicker.id)}
-                className="shrink-0 rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
-                title="Dismiss"
-              >
-                <X className="h-3 w-3" />
-              </button>
+                  <BookOpen className="h-3 w-3 text-amber-400" />
+                  Log ({entries.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLogCollapsed((v) => !v)}
+                  className="rounded px-1.5 py-0.5 font-mono text-[9px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                >
+                  {logCollapsed ? 'Show' : 'Hide'}
+                </button>
+              </div>
+              {!logCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setPanel({ kind: 'log' })}
+                  className="block w-full space-y-1 px-2.5 py-1.5 text-left text-[10.5px] leading-snug text-zinc-200 hover:bg-zinc-900/60 transition"
+                >
+                  {recentCompactLog.length === 0 ? (
+                    <div className="text-zinc-500 italic">No recent activity yet.</div>
+                  ) : (
+                    recentCompactLog.map((row) => (
+                      <div key={row.id} className="truncate">
+                        <span
+                          className={`mr-1 font-mono text-[9px] font-bold uppercase ${
+                            row.isWorld ? 'text-amber-300' : 'text-emerald-300'
+                          }`}
+                        >
+                          {row.actor}:
+                        </span>
+                        <span className="text-zinc-200/95">{row.text}</span>
+                      </div>
+                    ))
+                  )}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -2091,6 +2180,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
           }}
           onCorpseAct={(_corpse, actionText) => {
             submitEntry('action', actionText, { forceRoll: false });
+            setPanel({ kind: 'log' });
           }}
           fateTokens={myProfile?.fateTokens ?? 0}
           onPushLuckSearch={(target) => {
@@ -2165,7 +2255,7 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
                     <BookOpen className="h-4 w-4 text-emerald-400" />
                   )}
                   <span className="font-semibold text-zinc-100">
-                    {combatActive ? 'Active Combat Encounter' : 'Adventure Chronicle'}
+                    {combatActive ? 'Active Combat Encounter' : 'Activity Log'}
                   </span>
                 </div>
                 {!combatActive && (
@@ -2203,6 +2293,16 @@ export function WorldStageCanvas({ onOpenOoc }: WorldStageCanvasProps) {
             </div>
           )}
         </div>
+      )}
+      {/* Dramatic Context-Aware Game Over Modal (locks out all actions until respawn) */}
+      {isMyDeceased && myProfile && (
+        <GameOverModal
+          profile={myProfile}
+          world={world}
+          locationTitle={currentNode.title}
+          llmSettings={llmSettings}
+          onRespawn={respawnNewSurvivorAction}
+        />
       )}
     </div>
   );

@@ -701,9 +701,13 @@ export function BodyInspectorPanel() {
                   />
                   {stamina.tiredCapPct < 100 && (
                     <div
-                      className="absolute inset-y-0 right-0 bg-violet-950/80 border-l border-violet-400/70"
-                      style={{ width: `${100 - stamina.tiredCapPct}%` }}
-                      title={`Sleep debt caps Stamina at ${stamina.tiredCapPct}% — sleep to restore full capacity`}
+                      className="absolute inset-y-0 right-0 border-l-2 border-rose-300/90 bg-rose-600/80"
+                      style={{
+                        width: `${100 - stamina.tiredCapPct}%`,
+                        backgroundImage:
+                          'repeating-linear-gradient(-45deg, rgba(225,29,72,0.85), rgba(225,29,72,0.85) 4px, rgba(136,19,55,0.9) 4px, rgba(136,19,55,0.9) 8px)',
+                      }}
+                      title={`Capped at ${stamina.tiredCapPct}% (${stamina.capReason || 'Limited'}) — recover to unlock full Stamina`}
                     />
                   )}
                 </div>

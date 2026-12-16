@@ -1463,6 +1463,51 @@ export function scavengeCurrentRoom(params: {
   };
 }
 
+export function computeCorpseDecayStage(
+  ageHours: number
+): 'fresh' | 'stale' | 'rotten' | 'bones' | 'expired' {
+  if (ageHours >= 144) return 'expired';
+  if (ageHours >= 72) return 'bones';
+  if (ageHours >= 36) return 'rotten';
+  if (ageHours >= 12) return 'stale';
+  return 'fresh';
+}
+
+/**
+ * Advances corpse decay (`fresh -> stale -> rotten -> bones -> auto-GC after 6 days`)
+ * across all rooms so multiplayer worlds stay bounded and atmospheric.
+ */
+export function tickCorpsesOverMinutes(map: CampaignMap, currentTotalMinute: number): CampaignMap {
+  let anyChanged = false;
+  const nextNodes = map.nodes.map((n) => {
+    if (!n.corpses || n.corpses.length === 0) return n;
+    const nextCorpses: RoomCorpse[] = [];
+    let nodeChanged = false;
+    for (const c of n.corpses) {
+      if (c.disposed) {
+        nodeChanged = true;
+        continue;
+      }
+      const ageHours = Math.max(0, (currentTotalMinute - c.diedAtMinute) / 60);
+      const stage = computeCorpseDecayStage(ageHours);
+      if (stage === 'expired') {
+        nodeChanged = true;
+        continue;
+      }
+      if (c.decayStage !== stage) {
+        nodeChanged = true;
+        nextCorpses.push({ ...c, decayStage: stage });
+      } else {
+        nextCorpses.push(c);
+      }
+    }
+    if (!nodeChanged) return n;
+    anyChanged = true;
+    return { ...n, corpses: nextCorpses };
+  });
+  return anyChanged ? { ...map, nodes: nextNodes } : map;
+}
+
 /**
  * Decays acoustic `noiseLevel` across all rooms, regenerates `scavengeResource` according to
  * `schema.geography.lootRegen` (`none` | `renewable_only` | `all_rooms`), and spends accumulated
