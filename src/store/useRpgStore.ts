@@ -3189,6 +3189,7 @@ export const useRpgStore = create<RpgState>((set, get) => {
         ? Math.max(spec.min, Math.min(spec.max, Math.round(params.calledNumber)))
         : undefined;
     const needsRoll =
+      !state.world.combat?.active &&
       !isOoc &&
       !isPass &&
       (risk.requiresRoll ||
