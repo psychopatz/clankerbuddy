@@ -3,17 +3,24 @@ import { Clock, MapPin, Trash2, Upload, User } from 'lucide-react';
 import { getStorageUsageBytes } from '../../services/storage/localStore';
 import { getMediaDataUrl, isMediaRef } from '../../services/storage/mediaDb';
 import {
-  deriveSavedCampaignTitle,
+  deriveSavedCampaignSummary,
   findSavedCampaignImageRef,
   formatRelativeSaveTime,
   getRoomLatestActivityTs,
   renderRoomSnapshotThumb,
+  type SavedCampaignSummary,
 } from '../../services/storage/savePreview';
 import { confirmAction } from '../../store/useConfirmStore';
 import { useRpgStore } from '../../store/useRpgStore';
 import type { RoomRecord } from '../../types/rpg';
 
-function CampaignPreviewBanner({ room }: { room: RoomRecord }) {
+function CampaignPreviewBanner({
+  room,
+  summary,
+}: {
+  room: RoomRecord;
+  summary: SavedCampaignSummary;
+}) {
   const [thumbSrc, setThumbSrc] = useState<string | null>(null);
 
   useEffect(() => {
@@ -33,9 +40,6 @@ function CampaignPreviewBanner({ room }: { room: RoomRecord }) {
   }, [room]);
 
   const day = room.world?.clock?.day ?? 1;
-  const participants = Object.values(room.participants || {});
-  const leadHero =
-    participants.find((p) => (p.hp ?? 1) > 0)?.name?.trim() || participants[0]?.name?.trim();
   const rawWeather = room.world?.weather;
   const weather =
     typeof rawWeather === 'string'
@@ -47,7 +51,7 @@ function CampaignPreviewBanner({ room }: { room: RoomRecord }) {
       {thumbSrc ? (
         <img
           src={thumbSrc}
-          alt={deriveSavedCampaignTitle(room)}
+          alt={summary.title}
           className="h-full w-full object-cover opacity-85 transition duration-300 group-hover:scale-[1.03]"
           loading="lazy"
         />
@@ -55,6 +59,13 @@ function CampaignPreviewBanner({ room }: { room: RoomRecord }) {
         <div className="h-full w-full bg-gradient-to-br from-zinc-900 via-slate-900 to-zinc-950" />
       )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-zinc-950/20 to-transparent" />
+      {summary.scenarioBadge && (
+        <div className="absolute top-1.5 left-1.5">
+          <span className="rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 backdrop-blur-xs">
+            {summary.scenarioBadge}
+          </span>
+        </div>
+      )}
       <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
         <span className="rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 backdrop-blur-xs">
           Day {day}
@@ -66,10 +77,10 @@ function CampaignPreviewBanner({ room }: { room: RoomRecord }) {
         )}
       </div>
       <div className="absolute right-2 bottom-1.5 left-2 flex items-center justify-between gap-2 text-[10.5px] text-zinc-200">
-        {leadHero ? (
+        {summary.partyLabel ? (
           <span className="inline-flex min-w-0 items-center gap-1 truncate font-medium">
             <User className="h-3 w-3 shrink-0 text-amber-300" />
-            <span className="truncate">{leadHero}</span>
+            <span className="truncate">{summary.partyLabel}</span>
           </span>
         ) : (
           <span />
@@ -147,7 +158,7 @@ export function SavedCampaignsPanel() {
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sortedRooms.map((room) => {
-            const displayTitle = deriveSavedCampaignTitle(room);
+            const summary = deriveSavedCampaignSummary(room);
             const savedAgo = formatRelativeSaveTime(getRoomLatestActivityTs(room));
             return (
               <div
@@ -155,21 +166,21 @@ export function SavedCampaignsPanel() {
                 className="group flex flex-col justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3 hover:border-zinc-700 transition"
               >
                 <div className="space-y-2.5">
-                  <CampaignPreviewBanner room={room} />
+                  <CampaignPreviewBanner room={room} summary={summary} />
 
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div
                         className="truncate text-sm font-semibold text-zinc-100"
-                        title={displayTitle}
+                        title={summary.title}
                       >
-                        {displayTitle}
+                        {summary.title}
                       </div>
                       <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-400">
-                        {room.world.location && (
+                        {summary.location && (
                           <span className="flex min-w-0 items-center gap-1 truncate">
                             <MapPin className="h-3 w-3 shrink-0 text-zinc-500" />
-                            <span className="truncate">{room.world.location}</span>
+                            <span className="truncate">{summary.location}</span>
                           </span>
                         )}
                         {savedAgo && (
@@ -179,13 +190,18 @@ export function SavedCampaignsPanel() {
                           </span>
                         )}
                       </div>
+                      {summary.contextLine && (
+                        <div className="mt-1 truncate text-[11px] text-zinc-500" title={summary.contextLine}>
+                          {summary.contextLine}
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"
                       onClick={() => {
                         void confirmAction({
                           title: 'Delete Saved Campaign?',
-                          message: `Permanently delete "${displayTitle}" (${room.entries.length} story entries)? Export a backup first if you want to keep it.`,
+                          message: `Permanently delete "${summary.title}" (${room.entries.length} story entries)? Export a backup first if you want to keep it.`,
                           confirmLabel: 'Delete Campaign',
                           cancelLabel: 'Keep Save',
                           tone: 'danger',

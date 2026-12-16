@@ -68,47 +68,118 @@ export function formatRelativeSaveTime(ts: number, now = Date.now()): string {
   }
 }
 
+export interface SavedCampaignSummary {
+  /** Primary scenario/world title (never duplicates location or hero name). */
+  title: string;
+  /** Short scenario/mode badge shown on the map banner (e.g., "Survival", "Sandbox", "Expedition"). */
+  scenarioBadge: string;
+  /** Current location (omitted if identical to title). */
+  location: string;
+  /** Relevant live context (active goal, current threat, or setting snippet). */
+  contextLine: string;
+  /** Lead hero name + party count (e.g. "Gideon" or "Gideon + 1"). */
+  partyLabel: string;
+}
+
+function cleanSnippet(raw: string | undefined | null, maxLen = 72): string {
+  const s = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (s.length <= maxLen) return s;
+  return `${s.slice(0, maxLen - 1).trim()}…`;
+}
+
 /**
- * Derives a human-friendly campaign title from the save itself when `world.title`
- * is missing or left as `"Untitled World"`.
+ * Derives a human-friendly scenario title from the save itself when `world.title`
+ * is missing or left as `"Untitled World"`. Never duplicates the location or hero name.
  */
 export function deriveSavedCampaignTitle(room: RoomRecord): string {
   const rawTitle = (room.world?.title || '').trim();
   if (!isGenericTitle(rawTitle)) return rawTitle;
 
-  const participants = Object.values(room.participants || {});
-  const leadHero =
-    participants.find((p) => (p.hp ?? 1) > 0)?.name?.trim() ||
-    participants[0]?.name?.trim() ||
-    '';
+  const genre = (room.world?.ruleset?.genre || '').trim();
+  const mapMode = room.world?.schema?.geography?.mapMode || room.world?.campaignMap?.mapMode;
+  const modeLabel = mapMode === 'sandbox' ? 'Sandbox' : mapMode === 'expedition' ? 'Expedition' : '';
 
-  const currentLoc = (room.world?.location || '').trim();
-  const visitedNamedNode = (room.world?.campaignMap?.nodes || []).find(
-    (n) => !isGenericLocation(n.title)
-  )?.title?.trim();
-  const bestLocation = !isGenericLocation(currentLoc)
-    ? currentLoc
-    : visitedNamedNode || '';
-
-  const firstGoal = (room.world?.schema?.goals || [])
+  // Check for a meaningful scenario-level goal or setting summary
+  const activeGoal = (room.world?.goals || room.world?.schema?.goals || [])
     .find((g) => g.title && g.title.trim().length >= 3)
     ?.title?.trim();
+  const mapGoal = (room.world?.campaignMap?.goalSummary || '').trim();
 
-  if (bestLocation && leadHero) {
-    return `${leadHero} — ${bestLocation}`;
+  if (genre && !isGenericTitle(genre)) {
+    return modeLabel && !genre.toLowerCase().includes(modeLabel.toLowerCase())
+      ? `${genre} ${modeLabel}`
+      : genre;
   }
-  if (bestLocation) {
-    return bestLocation;
+  if (activeGoal) {
+    return cleanSnippet(activeGoal, 48);
   }
-  if (firstGoal) {
-    return firstGoal;
+  if (mapGoal && !isGenericLocation(mapGoal)) {
+    return cleanSnippet(mapGoal, 48);
   }
-  if (leadHero) {
-    const day = room.world?.clock?.day ?? 1;
-    return `${leadHero}'s Journey · Day ${day}`;
+  if (modeLabel) {
+    return `Blank World Mold · ${modeLabel}`;
   }
-  const day = room.world?.clock?.day ?? 1;
-  return currentLoc ? `${currentLoc} · Day ${day}` : `Expedition · Day ${day}`;
+  return 'Blank World Mold';
+}
+
+/**
+ * Builds a clean, non-duplicative summary of scenario, location, party, and live goal/threat
+ * for Saved Campaign cards.
+ */
+export function deriveSavedCampaignSummary(room: RoomRecord): SavedCampaignSummary {
+  const title = deriveSavedCampaignTitle(room);
+  const genre = (room.world?.ruleset?.genre || '').trim();
+  const mapMode = room.world?.schema?.geography?.mapMode || room.world?.campaignMap?.mapMode;
+  const modeLabel = mapMode === 'sandbox' ? 'Sandbox' : mapMode === 'expedition' ? 'Expedition' : '';
+
+  // Pick a scenario badge that doesn't repeat the title verbatim
+  let scenarioBadge = '';
+  if (genre && !title.toLowerCase().includes(genre.toLowerCase())) {
+    scenarioBadge = cleanSnippet(genre, 20);
+  } else if (modeLabel && !title.toLowerCase().includes(modeLabel.toLowerCase())) {
+    scenarioBadge = modeLabel;
+  } else if (isGenericTitle(room.world?.title)) {
+    scenarioBadge = 'Blank Mold';
+  }
+
+  const rawLocation = (room.world?.location || '').trim();
+  const location =
+    rawLocation && rawLocation.toLowerCase() !== title.toLowerCase() ? rawLocation : '';
+
+  const participants = Object.values(room.participants || {});
+  const leadHero =
+    participants.find((p) => !p.body?.deceased && (p.hp ?? 1) > 0)?.name?.trim() ||
+    participants[0]?.name?.trim() ||
+    '';
+  const extraCount = Math.max(0, participants.length - 1);
+  const partyLabel = leadHero
+    ? extraCount > 0
+      ? `${leadHero} + ${extraCount}`
+      : leadHero
+    : '';
+
+  // Most relevant context line: active goal > non-generic threat > setting snippet
+  const liveGoal = (room.world?.goals || room.world?.schema?.goals || []).find(
+    (g) => g.status !== 'completed' && g.status !== 'failed' && g.title?.trim()
+  );
+  const rawThreat = (room.world?.sceneThreat || '').trim();
+  const isGenericThreat =
+    !rawThreat ||
+    /^open exploration$/i.test(rawThreat) ||
+    /^unknown threats?$/i.test(rawThreat) ||
+    /^none$/i.test(rawThreat);
+
+  let contextLine = '';
+  if (liveGoal && liveGoal.title.trim().toLowerCase() !== title.toLowerCase()) {
+    contextLine = `Goal: ${cleanSnippet(liveGoal.title, 58)}`;
+  } else if (!isGenericThreat && rawThreat.toLowerCase() !== title.toLowerCase()) {
+    contextLine = cleanSnippet(rawThreat, 64);
+  } else if (room.world?.setting?.trim()) {
+    contextLine = cleanSnippet(room.world.setting, 64);
+  }
+
+  return { title, scenarioBadge, location, contextLine, partyLabel };
 }
 
 /**
