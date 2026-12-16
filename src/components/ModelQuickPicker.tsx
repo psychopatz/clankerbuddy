@@ -87,25 +87,6 @@ export function ModelQuickPicker({
 
       {open && (
         <div className="absolute right-0 z-50 mt-1.5 w-80 max-w-[90vw] rounded-xl border border-zinc-800 bg-zinc-950 p-2.5 shadow-2xl">
-          {/* 1-Click Pure Engine (No-LLM) Benchmark Mode Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              updateLlmSettings({ provider: isEngineOnly ? 'horde' : 'engine-only' });
-              setOpen(false);
-            }}
-            className={`mb-2 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition ${
-              isEngineOnly
-                ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
-                : 'border-zinc-800 bg-zinc-900/75 text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-200'
-            }`}
-          >
-            <span>⚙️ Engine Only (No LLM · 0ms)</span>
-            <span className="font-mono text-[9px] uppercase">
-              {isEngineOnly ? 'ACTIVE · Click for AI' : 'Benchmark'}
-            </span>
-          </button>
-
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
               {isEngineOnly

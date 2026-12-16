@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ONNX_LLM_MODEL_PRESETS, OPENAI_ENDPOINT_PRESETS } from '../../data/presets';
 import { detectLocalHardware } from '../../services/compute/hardware';
+import { isDebugModeEnabled } from '../../services/debug/debugMode';
 import type { CachedOnnxModelInfo } from '../../services/storage/onnxCache';
 import { confirmAction } from '../../store/useConfirmStore';
 import { useRpgStore } from '../../store/useRpgStore';
@@ -112,8 +113,12 @@ export function TextLlmTab({ cachedModels, onDeleteCachedModel }: TextLlmTabProp
 
   return (
     <>
-      {/* 4-Way Text Provider Switcher */}
-      <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1 sm:grid-cols-4">
+      {/* Text Provider Switcher (Engine Only is strictly gated behind Debug Mode!) */}
+      <div
+        className={`grid grid-cols-2 gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1 ${
+          isDebugModeEnabled() ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+        }`}
+      >
         <button
           type="button"
           onClick={() => void handleSwitchLlmProvider('horde')}
@@ -144,16 +149,18 @@ export function TextLlmTab({ cachedModels, onDeleteCachedModel }: TextLlmTabProp
           <Server className="h-3.5 w-3.5" />
           Local ONNX
         </button>
-        <button
-          type="button"
-          onClick={() => void handleSwitchLlmProvider('engine-only')}
-          className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
-            isEngineOnlyText ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
-          }`}
-        >
-          <Cpu className="h-3.5 w-3.5" />
-          Engine Only
-        </button>
+        {isDebugModeEnabled() && (
+          <button
+            type="button"
+            onClick={() => void handleSwitchLlmProvider('engine-only')}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+              isEngineOnlyText ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            Engine Only (Debug)
+          </button>
+        )}
       </div>
 
       {/* Pure Engine (No-LLM) Benchmark Mode Info */}

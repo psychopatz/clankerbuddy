@@ -3,7 +3,7 @@ import { DEFAULT_GM_INSTRUCTIONS, PLAYER_COLORS, WORLD_PRESETS } from '../data/p
 import { playSoundEffect, primeAudioContext } from '../services/audio/sfx';
 import { selectComputeCandidates } from '../services/compute/balancer';
 import { detectLocalHardware } from '../services/compute/hardware';
-import { patchLlmExchange, upsertLlmExchange } from '../services/debug/debugMode';
+import { isDebugModeEnabled, patchLlmExchange, upsertLlmExchange } from '../services/debug/debugMode';
 import { fetchHordeUserInfo, isAnonymousHordeKey } from '../services/horde/auth';
 import {
   buildSceneImagePrompt,
@@ -7411,7 +7411,15 @@ export const useRpgStore = create<RpgState>((set, get) => {
     uiSettings: loadUiSettings(),
     toasts: [],
 
-    llmSettings: loadLlmSettings(),
+    llmSettings: (() => {
+      const loaded = loadLlmSettings();
+      if (loaded.provider === 'engine-only' && !isDebugModeEnabled()) {
+        const healed: LlmSettings = { ...loaded, provider: 'horde' };
+        saveLlmSettings(healed);
+        return healed;
+      }
+      return loaded;
+    })(),
     availableModels: [],
     loadingModels: false,
     modelLoadError: null,
@@ -7818,7 +7826,11 @@ export const useRpgStore = create<RpgState>((set, get) => {
 
     updateLlmSettings: (patch) => {
       const prev = get().llmSettings;
-      const next: LlmSettings = { ...prev, ...patch };
+      const safePatch: Partial<LlmSettings> =
+        patch.provider === 'engine-only' && !isDebugModeEnabled()
+          ? { ...patch, provider: prev.provider === 'engine-only' ? 'horde' : prev.provider }
+          : patch;
+      const next: LlmSettings = { ...prev, ...safePatch };
       saveLlmSettings(next);
 
       const providerChanged = prev.provider !== next.provider;
