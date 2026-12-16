@@ -218,8 +218,16 @@ export function dehydrateRoomMediaForStorage(record: RoomRecord): RoomRecord {
       }
     : undefined;
 
+  const previewThumb =
+    record.previewThumb &&
+    !isMediaRef(record.previewThumb) &&
+    record.previewThumb.startsWith('data:image/')
+      ? putMediaDataUrl(record.previewThumb)
+      : record.previewThumb;
+
   return {
     ...record,
+    ...(previewThumb ? { previewThumb } : {}),
     world: {
       ...record.world,
       ...(campaignMap ? { campaignMap } : {}),
@@ -265,8 +273,16 @@ export async function hydrateRoomMediaFromStorage(record: RoomRecord): Promise<R
       }
     : undefined;
 
+  const previewThumb =
+    record.previewThumb &&
+    !isMediaRef(record.previewThumb) &&
+    record.previewThumb.startsWith('data:image/')
+      ? putMediaDataUrl(record.previewThumb)
+      : record.previewThumb;
+
   return {
     ...record,
+    ...(previewThumb ? { previewThumb } : {}),
     world: {
       ...record.world,
       ...(campaignMap ? { campaignMap } : {}),
@@ -289,6 +305,11 @@ export function collectRoomMediaIds(record: RoomRecord): string[] {
     if (!img) continue;
     if (isMediaRef(img)) ids.add(extractMediaId(img));
     else if (img.startsWith('data:image/')) ids.add(hashMediaDataUrl(img));
+  }
+  if (record.previewThumb) {
+    if (isMediaRef(record.previewThumb)) ids.add(extractMediaId(record.previewThumb));
+    else if (record.previewThumb.startsWith('data:image/'))
+      ids.add(hashMediaDataUrl(record.previewThumb));
   }
   return Array.from(ids);
 }

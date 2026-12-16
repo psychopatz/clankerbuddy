@@ -8487,6 +8487,31 @@ export const useRpgStore = create<RpgState>((set, get) => {
     },
 
     leaveRoom: async () => {
+      // Capture a compact 240x120 WebP preview thumbnail into IndexedDB before leaving
+      const curState = get();
+      if (curState.roomId && curState.savedRooms[curState.roomId]) {
+        try {
+          const {
+            compressImageToCompactThumb,
+            findSavedCampaignImageRef,
+            renderRoomSnapshotThumb,
+          } = await import('../services/storage/savePreview');
+          const rec = curState.savedRooms[curState.roomId];
+          const existingImg = findSavedCampaignImageRef(rec);
+          const thumbRef = existingImg
+            ? (await compressImageToCompactThumb(existingImg)) ?? renderRoomSnapshotThumb(rec)
+            : renderRoomSnapshotThumb(rec);
+          if (thumbRef) {
+            const updatedRec = { ...rec, previewThumb: thumbRef };
+            saveRoomRecord(updatedRec);
+            set((s) => ({
+              savedRooms: { ...s.savedRooms, [rec.roomId]: updatedRec },
+            }));
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
       get().cancelGmGeneration();
       get().cancelImageGeneration();
       await roomRuntime.resetSession();

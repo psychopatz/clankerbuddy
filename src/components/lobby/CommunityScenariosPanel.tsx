@@ -97,7 +97,7 @@ export function CommunityScenariosPanel({
       const preset = await fetchCommunityScenarioPreset(manifest.scenarioId);
       if (!preset) {
         setStatusNote(
-          `Could not fetch "${manifest.title}" — seeder may have gone offline or payload failed SHA-256 integrity check.`
+          `Could not load "${manifest.title}" — the creator may have gone offline.`
         );
         return;
       }
@@ -106,7 +106,7 @@ export function CommunityScenariosPanel({
       } else {
         onSavePresetToMolds(preset);
         setMyMolds(loadCustomPresets());
-        setStatusNote(`Saved "${preset.world.title}" to My Saved Molds (SHA-256 verified).`);
+        setStatusNote(`Saved "${preset.world.title}" to your worlds.`);
       }
     } finally {
       setLoadingId(null);
@@ -121,9 +121,9 @@ export function CommunityScenariosPanel({
     setMyMolds(nextList);
     if (nextMode === 'private' && preset.scenarioId) {
       await tombstonePublishedScenario(preset.scenarioId);
-      setStatusNote(`Set "${preset.world.title}" to Private & sent signed tombstone to swarm.`);
+      setStatusNote(`Set "${preset.world.title}" to Private — no longer shared.`);
     } else {
-      setStatusNote(`Set "${preset.world.title}" to Public — now seeding to online peers.`);
+      setStatusNote(`Set "${preset.world.title}" to Public — now visible to online players.`);
     }
   };
 
@@ -135,10 +135,10 @@ export function CommunityScenariosPanel({
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold text-emerald-200">
               <Globe className="h-4 w-4 text-emerald-400" />
-              Serverless Community Scenario Hub (P2P Swarm)
+              Community Scenarios
             </h2>
             <p className="text-[11px] text-zinc-400">
-              Tamper-proof SHA-256 content addressing + secp256k1 author signatures. Scenarios are fetched on-demand only when clicked.
+              Browse, play, and share worlds created by other players.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -152,19 +152,19 @@ export function CommunityScenariosPanel({
               }`}
             >
               <Shield className="h-3.5 w-3.5" />
-              Hub: {privacy.enabled ? 'Connected' : 'Opted Out (Offline)'}
+              {privacy.enabled ? 'Online' : 'Offline (Private)'}
             </button>
             <button
               type="button"
               onClick={() => {
                 clearCommunityScenarioCache();
-                setStatusNote('Cleared temporary Community LRU cache (My Saved Molds untouched).');
+                setStatusNote('Cleared temporary downloaded previews (your saved worlds are untouched).');
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-zinc-500"
-              title="Purge temporary downloaded preview cache"
+              title="Clear temporary downloaded previews"
             >
               <Trash2 className="h-3 w-3" />
-              Clear Cache
+              Clear Temp
             </button>
           </div>
         </div>
@@ -178,7 +178,7 @@ export function CommunityScenariosPanel({
               onChange={(e) => updatePrivacy({ autoSeedImported: e.target.checked })}
               className="accent-emerald-500"
             />
-            Co-seed imported scenarios
+            Help share worlds I download
           </label>
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-1 text-zinc-300">
             <input
@@ -189,7 +189,7 @@ export function CommunityScenariosPanel({
               }
               className="accent-amber-500"
             />
-            Default new molds to Private
+            Keep my new worlds private
           </label>
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-1 text-zinc-300">
             <input
@@ -198,7 +198,7 @@ export function CommunityScenariosPanel({
               onChange={(e) => updatePrivacy({ anonymousPublish: e.target.checked })}
               className="accent-sky-500"
             />
-            Publish anonymously
+            Hide my name when sharing
           </label>
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-1 text-zinc-300">
             <input
@@ -240,9 +240,9 @@ export function CommunityScenariosPanel({
           {filtered.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950/50 p-6 text-center text-xs text-zinc-400 space-y-1.5">
               <RefreshCw className="mx-auto h-5 w-5 text-zinc-500" />
-              <div className="font-semibold text-zinc-200">Listening for Online Scenario Seeders...</div>
+              <div className="font-semibold text-zinc-200">Looking for Community Worlds...</div>
               <p className="max-w-md mx-auto text-[11px] text-zinc-500">
-                Any public custom molds you or other online peers create appear here automatically with verified SHA-256 integrity.
+                Public worlds shared by online players will appear here automatically.
               </p>
             </div>
           ) : (
@@ -325,7 +325,7 @@ export function CommunityScenariosPanel({
         </section>
       ) : (
         <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-6 text-center text-xs text-zinc-400">
-          Community Scenario Hub is turned OFF. Zero P2P or relay discovery traffic is being sent.
+          Community browsing is paused. Switch back to Online anytime to discover or share worlds.
         </div>
       )}
 
@@ -334,7 +334,7 @@ export function CommunityScenariosPanel({
         <section className="rounded-2xl border border-zinc-800/90 bg-zinc-900/60 p-4 space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            My Saved Molds — Sharing &amp; Privacy ({myMolds.length})
+            My Worlds — Visibility ({myMolds.length})
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {myMolds.map((mold) => {
@@ -348,7 +348,7 @@ export function CommunityScenariosPanel({
                   <div className="min-w-0">
                     <div className="truncate font-semibold text-zinc-100">{mold.world.title}</div>
                     <div className="text-[10px] text-zinc-500">
-                      {isPrivate ? 'Local only — never shared' : 'Seeding to online P2P swarm'}
+                      {isPrivate ? 'Only on this device' : 'Shared with online players'}
                     </div>
                   </div>
                   <button

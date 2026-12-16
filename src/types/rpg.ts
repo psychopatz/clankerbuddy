@@ -2644,6 +2644,8 @@ export interface RoomRecord {
   entries: StoryEntry[];
   lastSeq: number;
   roundState?: RoundState;
+  /** Compact 240x120 WebP preview thumbnail stored in IndexedDB (`idb://...` ref, ~24 bytes in localStorage). */
+  previewThumb?: string;
 }
 
 export type TypingChannel = 'ic' | 'ooc';
